@@ -20,6 +20,12 @@ dotnet publish -c Release
 
 The published `wwwroot` is a static Blazor WASM application. Serve it over HTTP with a fallback to `index.html` and the proper WebAssembly MIME type.
 
+### GitHub Pages
+
+In the repository, open **Settings → Pages**, then set **Build and deployment → Source** to **GitHub Actions**. After these files are on `main`, run **Actions → Deploy town to GitHub Pages → Run workflow**, or push to `main`. The deployment job links to the live site (by default, `https://bartczernicki.github.io/IsometricTownSimulation/`).
+
+The workflow uses the SDK in `global.json` to publish Release and uploads only the published `wwwroot`. It uses the Pages base path and copies an uncompressed worker runtime alias from that publish's static asset manifest. Local `dotnet run` still serves `/` without these changes; town saves stay in the browser origin where they were created and do not transfer from localhost to Pages.
+
 ## Explore
 
 - Drag to orbit, scroll/pinch to zoom, right-drag or two-finger drag to pan.
