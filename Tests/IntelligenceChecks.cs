@@ -1,0 +1,656 @@
+using Americana.Simulation.Intelligence;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Diagnostics;
+
+public static class IntelligenceChecks
+{
+    private static int assertions;
+    private static void Check(bool condition, string message)
+    {
+        assertions++;
+        if (!condition) throw new InvalidOperationException("Intelligence check failed: " + message);
+    }
+    private static void Reject(Action action, string message)
+    {
+        try { action(); }
+        catch (InvalidDataException) { assertions++; return; }
+        throw new InvalidOperationException("Intelligence check failed: " + message);
+    }
+    private static AgentObservation At(int id, double x, double z, bool inside = false, int? vehicle = null) =>
+        new(id, x, z, true, false, inside, vehicle, "native test observation");
+    private static WorldMemory Snapshot(IntelligenceWorld w) =>
+        JsonSerializer.Deserialize<WorldMemory>(w.ExportMemory(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+    private static string Durable(IntelligenceWorld w) => JsonSerializer.Serialize(Snapshot(w).Residents.Select(r =>
+        new { r.Id, r.RandomState, r.Needs, r.Emotion, r.Memories, r.Relationships, r.Information, r.Preferences }));
+    private static string Leaf(IntelligenceWorld w, int id) => w.Inspect(id).Sections.First(s => s.Title == "Hierarchical BT and GOAP").Rows.First(r => r.Label == "Leaf").Value;
+    private static IntelligenceWorld New(int seed = 1946, int capacity = 12, int vehicles = 0)
+    {
+        var w = new IntelligenceWorld(seed, capacity, vehicles);
+        w.Configure("eventFrequency", 0);
+        w.Configure("sociability", 0);
+        return w;
+    }
+    public static void Run()
+    {
+        assertions = 0;
+        ReplayAndTraits();
+        ObservationActivity();
+        PlaceCorrespondence();
+        AuthoredCompletionEffects();
+        IndoorArrivalObservation();
+        PersonalWorkRoutines();
+        NeedsAndWeather();
+        PlansAndReservations();
+        SelfRepairPersistence();
+        Transport();
+        PostalPerformance();
+        SocialAndInformation();
+        CommitmentsAndPersistence();
+        OrganicEvents();
+        SharedTrainTransitions();
+        RoadsideRepairStand();
+        ScaleAndLod();
+        Console.WriteLine($"PASS · cognitive society · {assertions} assertions · deterministic replay, seven needs, GOAP/BT, transport, mutual social memory, persistence, 300/80 scale");
+    }
+
+    private static void ObservationActivity()
+    {
+        var world = New(capacity: 3);
+        var observations = new[] { At(0, 0, 0), At(1, 1, 0), At(2, 2, 0) with { Active = false } };
+        world.Step(.1, .1, 14, "clear", 1, observations, []);
+        Check(world.GetPerceptionRange(0) == 8 && world.GetPerceptionRange(1) == 0 && observations[1].Active,
+            "Population limits deactivate out-of-range observations without changing the caller's input");
+        world.Step(.1, .2, 14, "clear", 3, observations, []);
+        Check(world.GetPerceptionRange(1) == 8 && world.GetPerceptionRange(2) == 0,
+            "Increasing population reactivates eligible observations without activating inactive actors");
+    }
+
+    private static void SharedTrainTransitions()
+    {
+        var w = New(capacity: 1);
+        w.Step(1, 5, 14, "clear", 1, [At(0, -33, -47.5)], []);
+        w.Step(1, 6, 15.5, "clear", 1, [At(0, -33, -47.5)], []);
+        Check(!w.Events.Any(e => e.Kind == "train") && !w.Affordances.Single(a => a.Id == "platform").Available,
+            "clock crossing 15.25 cannot invent train arrival or boarding availability");
+        Check(w.Affordances.Single(a => a.Id == "station").Available, "general station waiting remains available without a train");
+        w.Step(36, 42, 15.5, "clear", 1, [At(0, -33, -47.5)], []);
+        Check(Americana.Simulation.TrainSchedule.Sample(42).State == Americana.Simulation.TrainSchedule.Phase.AtPlatform &&
+            w.Events.Count(e => e.Kind == "train") == 1 && w.Affordances.Single(a => a.Id == "platform").Available && w.Train.Arriving,
+            "actual shared physical AtPlatform transition emits arrival and enables platform affordance");
+        w.Step(1, 43, 15.5, "clear", 1, [At(0, -33, -47.5)], []);
+        Check(w.Events.Count(e => e.Kind == "train") == 1, "holding at the platform does not repeat arrival emissions");
+        w.Step(23, 66, 15.5, "clear", 1, [At(0, -33, -47.5)], []);
+        Check(!w.Affordances.Single(a => a.Id == "platform").Available && !w.Train.Arriving &&
+            w.Events.Single(e => e.Kind == "train").Resolved, "actual departure closes platform activity and expires arrival incident");
+    }
+
+    private static void RoadsideRepairStand()
+    {
+        var w = New(capacity: 2, vehicles: 1);
+        VehicleObservation car = new(0, 1, 30, 49.6, 0, true, true, true, "broken at curb", Math.PI / 2);
+        w.Step(0, 0, 12, "clear", 2, [At(0, 30, 48.1), At(1, 30, 48.1)], [car]);
+        var incident = w.Events.Single(e => e.Kind == "breakdown");
+        var response = w.Affordances.Single(a => a.EventId == incident.Id);
+        Check(incident.X == car.X && incident.Z == car.Z && response.Z == 48.1 && response.X == 30 &&
+            Math.Abs(response.Z - car.Z) > 1.25 && incident.Expires - incident.Started >= 180,
+            "parked-car incident stays at motor while its repair goal is reachable outside the body on same-side sidewalk");
+        car = car with { X = 32 };
+        w.Step(1, 1, 12, "clear", 2, [At(0, 32, 48.1), At(1, 32, 48.1)], [car]);
+        Check(response.X == 32 && response.Z == 48.1, "repair stand follows the actual observed vehicle pose");
+        Check(w.RequestActivity(0, response.Id, true), "bystander can plan assistance at the reachable roadside stand");
+        for (var t = 2; t < 160 && !incident.Resolved; t++)
+        {
+            var intent = w.GetIntent(0);
+            w.Step(1, t, 12, "clear", 2, [At(0, intent.DestinationX, intent.DestinationZ, intent.Inside), At(1, 32, 48.1)], [car]);
+        }
+        Check(incident.Resolved && incident.Resolution.Contains("Assistance completed") &&
+            Snapshot(w).Residents[1].Memories.Any(m => m.Kind == "help"),
+            "actual tool acquisition and safe-stand performance repair that same observed breakdown, not an expiry");
+        var lane = New(capacity: 2, vehicles: 1);
+        lane.Step(0, 0, 12, "clear", 2, [At(0, 30, 48.1), At(1, 30, 48.1)],
+            [new(0, 1, 30, 44.65, 0, true, false, true, "broken in lane", Math.PI / 2)]);
+        var stand = lane.Affordances.Single(a => a.EventId == lane.Events.Single(e => e.Kind == "breakdown").Id);
+        Check(stand.Z == 48.1 && stand.X == 30, "lane offset 1.65 maps to same-side sidewalk offset 5.1");
+    }
+
+    private static void AuthoredCompletionEffects()
+    {
+        static void AssertEffect(string id, Func<Needs, double> need, Func<NeedDelta, double> delta, double drift, bool authored = true)
+        {
+            var w = New(capacity: 1);
+            var saved = Snapshot(w);
+            saved.Residents[0].Needs = new(.9, .9, .9, .9, .9, .9, .9);
+            w.ImportMemory(JsonSerializer.Serialize(saved, IntelligenceJsonContext.Default.WorldMemory));
+            var target = w.Affordances.Single(a => a.Id == id);
+            w.Step(0, 0, 12, "clear", 1, [At(0, target.X, target.Z)], []);
+            Check(w.RequestActivity(0, id, true), "named affordance supports a real observed completion: " + id);
+            var completed = false;
+            for (var t = 1; t <= 180 && !completed; t++)
+            {
+                var before = Snapshot(w).Residents[0].Needs;
+                var intent = w.GetIntent(0);
+                w.Step(1, t, 12, "clear", 1, [At(0, intent.DestinationX, intent.DestinationZ, intent.Inside)], []);
+                if (w.GetIntent(0).AffordanceId != id || w.GetIntent(0).ActionProgress != 1) continue;
+                var after = Snapshot(w).Residents[0].Needs;
+                var expected = Math.Clamp(Math.Clamp(need(before) + drift, 0, 1) + delta(target.NeedDeltas), 0, 1);
+                Check(Math.Abs(need(after) - expected) < 1e-12, "completion applies the declared typed delta, not an activity-name substitute: " + id);
+                Check(target.UsesActivityDefaultEffects == !authored &&
+                    w.Inspect(0).Sections.Single(s => s.Title == "Affordance effects").Rows
+                        .Single(r => r.Label == "Executable effects").Value == target.Effects,
+                    "inspector effect readout uses the same authored/default data as completion: " + id);
+                completed = true;
+            }
+            Check(completed, "named affordance actually finished before its physical timeout: " + id);
+        }
+        AssertEffect("bakery", n => n.Hunger, d => d.Hunger, .0013);
+        AssertEffect("pharmacy", n => n.Safety, d => d.Safety, -.001);
+        AssertEffect("bench-0", n => n.Fatigue, d => d.Fatigue, .00085);
+        AssertEffect("bed-0", n => n.Fatigue, d => d.Fatigue, .00085, false);
+    }
+
+    private static void PersonalWorkRoutines()
+    {
+        var w = New(capacity: 300, vehicles: 80);
+        var shifts = w.Residents.Select(r => w.GetSchedule(r.Id).Single(s => s.Activity == "work")).ToArray();
+        Check(shifts.Select(s => (s.StartHour, s.EndHour)).Distinct().Count() > 20, "seeded job-specific work shifts are genuinely staggered");
+        foreach (var resident in w.Residents)
+        {
+            var schedule = shifts[resident.Id];
+            var offer = w.Affordances.Single(a => a.Id == "shift-" + resident.Id);
+            Check(schedule.StartHour == offer.Opens && schedule.EndHour == offer.Closes && offer.Activity == "work",
+                "one personal work window governs the schedule and shift affordance");
+            if (resident.Id < 12 && resident.Role != "postal") continue;
+            var building = w.Affordances.First(a => a.ResidentId is null && a.Indoor && a.PlaceId == resident.Workplace.Id);
+            Check(offer.Opens >= building.Opens && offer.Closes <= building.Closes, "commercial work shifts respect their real building hours");
+        }
+        var bakeryStarts = w.Residents.Where(r => r.Id >= 12 && r.Workplace.Id == "place-2").Select(r => shifts[r.Id].StartHour).Average();
+        var bookStarts = w.Residents.Where(r => r.Id >= 12 && r.Workplace.Id == "place-4").Select(r => shifts[r.Id].StartHour).Average();
+        Check(bookStarts > bakeryStarts + 2, "bakery and bookshop occupations have materially different routine windows");
+        var same = New(capacity: 300, vehicles: 80);
+        var different = New(1947, 300, 80);
+        Check(w.Residents.All(r => w.GetSchedule(r.Id).SequenceEqual(same.GetSchedule(r.Id))) &&
+            w.Residents.Any(r => !w.GetSchedule(r.Id).SequenceEqual(different.GetSchedule(r.Id))),
+            "personal schedules replay by seed and differ across seeds");
+        Check(w.Residents.Where(r => r.Role == "postal").All(r => r.Workplace.Id == "place-5" &&
+            w.GetSchedule(r.Id).Any(s => s.Activity == "deliver") &&
+            w.Affordances.Single(a => a.Id == "shift-" + r.Id).Name.Contains("sorting")),
+            "postal workers sort at the actual post office while delivery remains a separate routine");
+        var one = New(capacity: 1);
+        var window = one.GetSchedule(0).Single(s => s.Activity == "work");
+        var work = one.Residents[0].Workplace;
+        one.Step(0, 0, window.StartHour - .01, "clear", 1, [At(0, work.X, work.Z)], []);
+        Check(!one.RequestActivity(0, "shift-0", true), "personal shift cannot start before its schedule window");
+        one.Step(0, 0, (window.StartHour + window.EndHour) / 2, "clear", 1, [At(0, work.X, work.Z)], []);
+        Check(one.RequestActivity(0, "shift-0", true), "personal shift is eligible inside the same schedule window");
+        one.Step(0, 0, window.EndHour + .01, "clear", 1, [At(0, work.X, work.Z)], []);
+        Check(!one.RequestActivity(0, "shift-0", true), "personal shift closes when its schedule window ends");
+    }
+
+    private static void IndoorArrivalObservation()
+    {
+        var w = New(capacity: 1);
+        var hardware = w.Affordances.Single(a => a.Id == "hardware");
+        w.Step(0, 0, 12, "clear", 1, [At(0, hardware.X, hardware.Z)], []);
+        var incident = w.NotifyEvent("breakdown", "A nearby motor needs tools", hardware.X, hardware.Z, 240);
+        w.Step(1, 1, 12, "clear", 1, [At(0, hardware.X, hardware.Z)], []);
+        Check(w.RequestActivity(0, "respond-" + incident.Id, true), "repair plan begins at the actual hardware doorway");
+        w.Step(.05, 1.05, 12, "clear", 1, [new(0, hardware.X, hardware.Z - 1.15, true, true, true, null, "Entering the shop")], []);
+        Check(w.GetIntent(0).Inside && !w.GetIntent(0).Travelling && Leaf(w, 0) == "Acquire",
+            "authoritative indoor arrival is not reversed by the entry animation's lingering Moving flag");
+        for (var t = 1.1; t <= 15 && !Snapshot(w).Residents[0].HasTools; t += .1)
+            w.Step(.1, t, 12, "clear", 1, [new(0, hardware.X, hardware.Z - 1.15, true, false, true, null, "Inside the shop")], []);
+        Check(Snapshot(w).Residents[0].HasTools, "stable observed interior performance actually acquires tools and unblocks assistance");
+    }
+
+    private static void ReplayAndTraits()
+    {
+        var a = New(1946);
+        var b = New(1946);
+        var c = New(1947);
+        var observations = Enumerable.Range(0, 12).Select(id => At(id, id * .5, 4)).ToArray();
+        for (var t = 0; t < 60; t++)
+        {
+            a.Step(.5, t * .5, 15, "clear", 12, observations, []);
+            b.Step(.5, t * .5, 15, "clear", 12, observations, []);
+            c.Step(.5, t * .5, 15, "clear", 12, observations, []);
+        }
+        Check(a.ExportMemory() == b.ExportMemory(), "same seed and physical inputs replay identically");
+        Check(a.ExportMemory() != c.ExportMemory(), "different seeds change actual decisions and identity");
+        var decisions = Snapshot(a).Residents.SelectMany(r => r.Memories).Where(m => m.Decision is not null).ToArray();
+        Check(decisions.Length > 0 && decisions.All(m => m.Kind == "decision" && m.Decision!.Candidates.Count <= 12 &&
+            m.Decision.Candidates.Any(c => c.AffordanceId == m.Decision.SelectedAffordanceId &&
+                c.Probability == m.Decision.Probability && c.Utility == m.Decision.Utility) &&
+            m.Decision.Reason.Contains("Softmax")), "successful stochastic choices persist selected and candidate utilities/probabilities/reasoning");
+        var remembered = New(1946);
+        remembered.ImportMemory(a.ExportMemory());
+        Check(Durable(remembered) == Durable(a), "structured decision histories survive source-generated persistence");
+        var longLived = New(capacity: 1);
+        for (var t = 0; t <= 1000; t++)
+        {
+            var intent = longLived.GetIntent(0);
+            longLived.Step(1, t, 12, "clear", 1, [At(0, intent.DestinationX, intent.DestinationZ, intent.Inside)], []);
+        }
+        Check(Snapshot(longLived).Residents[0].Memories.Count(m => m.Kind == "decision") == 16 &&
+            Snapshot(longLived).Residents[0].Memories.Count <= 64,
+            "many actually completed stochastic goals retain only sixteen structured decisions within bounded episodes");
+        Check(a.Residents.Take(12).Select(r => r.Name.Split(' ')[0]).SequenceEqual(
+            new[] { "Arthur", "Eleanor", "Walter", "Dorothy", "Henry", "Margaret", "George", "Ruth", "Edward", "Betty", "Frank", "Alice" }), "original twelve identities preserved");
+        for (var id = 0; id < 11; id++)
+        {
+            var left = a.Residents[id].Personality;
+            var right = a.Residents[id + 1].Personality;
+            Check(left.Conscientiousness != right.Openness && left.Extraversion != right.Conscientiousness,
+                "neighboring trait RNG streams are avalanche-derived, not shifted copies");
+        }
+        var p = new Personality(.5, .5, .05, .5, .5, .5, .5, .5, .5, .5, .5);
+        var needs = new Needs(.2, .2, .4, .4, .1, .2, .1);
+        double Social(Personality trait) => DecisionPolicy.Softmax(
+            [DecisionPolicy.Utility(trait, needs, "socialize", 8, 0, 0, false, 0),
+             DecisionPolicy.Utility(trait, needs, "read", 8, 0, 0, false, 0)], .8)[0];
+        Check(Social(p with { Extraversion = .95 }) > Social(p) + .25, "extraversion materially changes softmax social probability");
+        Check(DecisionPolicy.SocialAcceptance(p with { Extraversion = .95 }, needs, new(0, .2, .1), .2) >
+            DecisionPolicy.SocialAcceptance(p, needs, new(0, .2, .1), .2) + .3, "recipient traits affect mutual acceptance");
+        var low = DecisionPolicy.Utility(p, needs, "work", 0, 0, 0, false, 0);
+        var high = DecisionPolicy.Utility(p, needs with { WorkObligation = .9 }, "work", 0, 0, 0, false, 0);
+        Check(high > low + 2, "distinct work obligation affects actual work utility");
+        Check(Math.Abs(DecisionPolicy.Softmax([1000, 1001], .7).Sum() - 1) < 1e-12, "numerically stable normalized softmax");
+    }
+
+    private static void PlaceCorrespondence()
+    {
+        var w = New();
+        w.Step(0, 0, 12, "clear", 12, Enumerable.Range(0, 12).Select(id => At(id, -28.05, 7)).ToArray(), []);
+        Check(w.GetPerceptionRange(0) == 8 && w.Debug("perception").Points.Any(p => p.Id == "person-0"),
+            "public perception range agrees with active outdoor debug rings");
+        var places = w.Affordances.Where(a => a.ResidentId is null && a.PlaceId.StartsWith("place-"))
+            .Select(a => int.Parse(a.PlaceId.AsSpan(6))).Distinct().Order();
+        Check(places.SequenceEqual(Enumerable.Range(0, 24)), "all 24 actual world.js selectable places have stable render correspondence");
+        var bakery = w.Affordances.Single(a => a.Id == "bakery");
+        var hardware = w.Affordances.Single(a => a.Id == "hardware");
+        var post = w.Affordances.Single(a => a.Id == "post");
+        Check(bakery.Name == "Rose’s Bakery" && bakery.PlaceId == "place-2" && bakery.X == -28.05 && bakery.Z == 7 &&
+            hardware.Name == "Harris Hardware" && hardware.PlaceId == "place-3" &&
+            post.Name == "Maplewood Post" && post.PlaceId == "place-5",
+            "bakery, hardware and post use source-grounded building names and registration IDs");
+        var diner = w.Affordances.Single(a => a.Id == "diner");
+        var cafe = w.Affordances.Single(a => a.Id == "cafe");
+        Check(diner.PlaceId == "place-8" && diner.X == -.5 && diner.Z == 37.5 &&
+            cafe.PlaceId == diner.PlaceId && !cafe.Indoor && Math.Abs(cafe.X - diner.X) > 5,
+            "June's actual door and outdoor café tables are distinct stands at one real building");
+        Check(w.Affordances.Single(a => a.Id == "general").PlaceId == "place-6" &&
+            w.Affordances.Single(a => a.Id == "general").X == 13 && !w.Affordances.Any(a => a.Id == "tailor"),
+            "Whitman's actual entrance replaces the invented tailor/store labels");
+        var clock = w.Affordances.Single(a => a.Id == "clock");
+        Check(clock.X == -7 && clock.Z == -9 && clock.PlaceId == "place-15",
+            "clock viewing stand is beside the actual -7,-6 tower rather than the gazebo");
+        Check(w.Affordances.Single(a => a.Id == "bench-0").X == -6 &&
+            w.Affordances.Single(a => a.Id == "bench-0").Z == 5.75 &&
+            w.Affordances.Single(a => a.Id == "bench-4").X == 10.75,
+            "park affordances respect actual bench positions and rotated safe front offsets");
+        var hunger = Snapshot(w).Residents[0].Needs.Hunger;
+        Check(w.RequestActivity(0, "bakery", true), "actual bakery can satisfy an eating goal");
+        for (var t = 1; t <= 40; t++)
+        {
+            var intent = w.GetIntent(0);
+            w.Step(1, t, 12, "clear", 12, Enumerable.Range(0, 12).Select(id => id == 0
+                ? At(id, intent.DestinationX, intent.DestinationZ, intent.Inside) : At(id, 55, 55)).ToArray(), []);
+            if (Snapshot(w).Residents[0].Memories.Any(m => m.Kind == "activity" && m.Text.Contains("eat at bakery"))) break;
+        }
+        Check(Snapshot(w).Residents[0].Needs.Hunger < hunger &&
+            Snapshot(w).Residents[0].Memories.Any(m => m.Text.Contains("eat at bakery")),
+            "correctly mapped bakery executes a real indoor meal and reduces hunger");
+        w.Step(1, 41, 12, "clear", 12, Enumerable.Range(0, 12).Select(id => At(id, 0, 0, id == 0)).ToArray(), []);
+        Check(w.GetPerceptionRange(0) == 0 && !w.Debug("perception").Points.Any(p => p.Id == "person-0"),
+            "indoor actors do not get fictitious outdoor perception rings");
+    }
+
+    private static void NeedsAndWeather()
+    {
+        var w = New(capacity: 1);
+        w.Step(0, 0, 10, "clear", 1, [At(0, 0, 0)], []);
+        var initial = Snapshot(w).Residents[0].Needs;
+        for (var i = 1; i <= 100; i++) w.Step(1, i, 10, "rain", 1, [At(0, 0, 0)], []);
+        var wet = Snapshot(w).Residents[0].Needs;
+        Check(wet.Hunger > initial.Hunger + .1 && wet.WorkObligation > initial.WorkObligation + .1, "continuous hunger and work obligations evolve independently of completed goals");
+        Check(wet.Comfort > initial.Comfort + .3 && wet.Safety > initial.Safety + .2, "rain raises comfort deficit and safety pressure");
+        for (var i = 101; i <= 160; i++) w.Step(1, i, 10, "rain", 1, [At(0, 0, 0, true)], []);
+        var dry = Snapshot(w).Residents[0].Needs;
+        Check(dry.Comfort < wet.Comfort - .1, "observed indoor shelter restores comfort even while rain continues");
+        foreach (var n in Snapshot(w).Residents.Select(r => r.Needs))
+            Check(new[] { n.Hunger, n.Fatigue, n.Social, n.Stimulation, n.Safety, n.WorkObligation, n.Comfort }.All(v => v >= 0 && v <= 1), "all seven needs bounded");
+        var rows = w.Inspect(0).Sections.First(s => s.Title == "Needs").Rows;
+        Check(rows.Any(r => r.Label == "Work obligation") && rows.Any(r => r.Label.Contains("Comfort")), "inspector exposes distinct needs");
+        var isolated = New(capacity: 9);
+        var crowded = New(capacity: 9);
+        for (var t = 0; t <= 30; t++)
+        {
+            isolated.Step(1, t, 12, "clear", 9, Enumerable.Range(0, 9).Select(id => At(id, 80 + id * 10, 80)).ToArray(), []);
+            crowded.Step(1, t, 12, "clear", 9, Enumerable.Range(0, 9).Select(id => At(id, 80, 80)).ToArray(), []);
+        }
+
+        Check(Snapshot(crowded).Residents[0].Needs.Comfort > Snapshot(isolated).Residents[0].Needs.Comfort + .03,
+            "local crowding independently raises comfort deficit");
+        var worker = New(capacity: 1);
+        worker.Step(0, 0, 12, "clear", 1, [At(0, -12, 26.8)], []);
+        var beforeWork = Snapshot(worker).Residents[0].Needs.WorkObligation;
+        Check(worker.RequestActivity(0, "shift-0", true), "personal workplace supports work goal");
+        for (var t = 1; t <= 180; t++)
+        {
+            var intent = worker.GetIntent(0);
+            worker.Step(1, t, 12, "clear", 1, [At(0, intent.DestinationX, intent.DestinationZ, intent.Inside)], []);
+            if (worker.GetIntent(0).AffordanceId == "shift-0" && worker.GetIntent(0).ActionProgress == 1) break;
+        }
+        Check(Snapshot(worker).Residents[0].Needs.WorkObligation < beforeWork &&
+            Snapshot(worker).Residents[0].Memories.Any(m => m.Kind == "activity" && m.Text.Contains("work at shift-0")),
+            "actually completed semi-Markov work satisfies obligation without assuming a fixed dwell");
+    }
+
+    private static void PlansAndReservations()
+    {
+        var w = New(capacity: 3);
+        w.Step(0, 0, 12, "clear", 3, [At(0, 5, 4), At(1, 5, 4), At(2, 55, 55)], []);
+        var e = w.NotifyEvent("breakdown", "Test stalled motor", 5, 4, 180, 0);
+        w.Step(2, 2, 12, "clear", 2, [At(0, 5, 4), At(1, 5, 4)], []);
+        Check(w.RequestActivity(0, "respond-" + e.Id, true), "known event can become an assistance goal");
+        Check(w.GetIntent(0).Plan.Count == 4 && w.GetIntent(0).Plan[0].Name == "Navigate supply" &&
+            w.GetIntent(0).Plan[0].AffordanceId == "hardware", "GOAP computes an actual hardware-store prerequisite detour before assistance");
+        var oldPlan = w.GetIntent(0).Plan;
+        try
+        {
+            ((IList<PlannedAction>)oldPlan).Add(oldPlan[0]);
+            throw new InvalidOperationException("Intelligence check failed: intent plan must remain read-only");
+        }
+        catch (NotSupportedException) { assertions++; }
+        for (var t = 3; t <= 10; t++) w.Step(1, t, 12, "clear", 2, [At(0, 5, 4), At(1, 5, 4)], []);
+        Check(!Snapshot(w).Residents[0].HasTools && !e.Resolved, "elapsed time cannot complete navigation or manufacture tools");
+        var seen = new HashSet<string>();
+        for (var t = 11; t <= 90 && !e.Resolved; t++)
+        {
+            var intent = w.GetIntent(0);
+            seen.Add(Leaf(w, 0));
+            w.Step(1, t, 12, "clear", 2, [At(0, intent.DestinationX, intent.DestinationZ, intent.Inside), At(1, 55, 55)], []);
+        }
+        Check(Snapshot(w).Residents[0].HasTools && seen.Contains("Acquire") && seen.Contains("Perform"), "observed arrival progresses real acquire/perform BT leaves");
+        Check(e.Resolved && e.Resolution.Contains("GOAP"), "physical multistep assistance resolves breakdown with reported mechanism");
+        Check(!w.Affordances.First(a => a.Id == "respond-" + e.Id).Reservations.Any(r => r.ResidentId == 0), "completion releases reservation");
+        Check(w.RequestActivity(0, "barber", true) && w.RequestActivity(1, "barber", true), "two compatible residents reserve two barber chairs");
+        Check(oldPlan.Count == 4 && oldPlan[0].AffordanceId == "hardware" &&
+            w.GetIntent(0).Plan.All(action => action.AffordanceId != "hardware"),
+            "a captured read-only plan remains attached to its original list when a new goal replaces it");
+        Check(!w.RequestActivity(2, "barber", true), "a third resident cannot overbook two chairs");
+        Check(w.Affordances.First(a => a.Id == "barber").Reservations.Count == 2, "capacity is enforced by real reservations");
+        w.Step(1, 91, 12, "clear", 1, [At(0, -28, -13), At(1, -28, -13)], []);
+        Check(w.Affordances.First(a => a.Id == "barber").Reservations.Count <= 1, "population/physical deactivation releases reservations");
+        w.Step(1, 92, 23, "clear", 1, [At(0, -28, -13)], []);
+        Check(!w.RequestActivity(0, "barber", true), "opening hours change eligibility");
+        Check(!w.RequestActivity(0, "bed-1", true), "apartment unit belongs to its actual resident");
+        Check(w.Residents.Select(r => r.Home.Id).Distinct().Count() == 3 &&
+            w.Affordances.Where(a => a.Id.StartsWith("bed-")).Select(a => a.Name).Distinct().Count() == 3, "distinct semantic apartments, not three shared beds");
+    }
+
+    private static void SelfRepairPersistence()
+    {
+        var w = New(capacity: 1, vehicles: 1);
+        VehicleObservation car = new(0, 0, 20, 20, 0, true, true, false, "parked");
+        w.Step(0, 0, 12, "clear", 1, [At(0, 5, 4)], [car]);
+        var incident = w.NotifyEvent("breakdown", "My motor needs repairs", 5, 4, 180, 0);
+        w.Step(2, 2, 12, "clear", 1, [At(0, 5, 4)], [car]);
+        Check(w.RequestActivity(0, "respond-" + incident.Id, true), "owner can plan assistance to their own vehicle");
+        for (var t = 3; t < 100 && !incident.Resolved; t++)
+        {
+            var intent = w.GetIntent(0);
+            w.Step(1, t, 12, "clear", 1, [At(0, intent.DestinationX, intent.DestinationZ, intent.Inside)], [car]);
+        }
+        var saved = Snapshot(w).Residents[0];
+        Check(incident.Resolved && saved.Memories.Any(m => m.Kind == "help" && m.Text.Contains("repaired")),
+            "successful self-repair preserves the repair episode");
+        Check(saved.Relationships.All(r => r.OtherId != 0), "self-repair does not create a self relationship");
+        var restored = New(capacity: 1, vehicles: 1);
+        restored.ImportMemory(w.ExportMemory());
+        Check(Durable(restored) == Durable(w), "self-repaired vehicle memory exports/imports without invalid identity relationships");
+    }
+
+    private static void Transport()
+    {
+        var w = New(capacity: 2, vehicles: 1);
+        var owner = w.Residents.Single(r => r.VehicleId == 0).Id;
+        var other = 1 - owner;
+        VehicleObservation Car(double x, double z, bool parked) => new(0, owner, x, z, parked ? 0 : 2, true, parked, false, parked ? "parked" : "driving");
+        w.Step(0, 0, 12, "clear", 2, [At(owner, 30, -28), At(other, 0, 0)], [Car(33, -28, true)]);
+        Check(w.RequestActivity(owner, "barber", true), "owner can select distant errand");
+        var intent = w.GetIntent(owner);
+        Check(intent.WantsVehicle && intent.DestinationX == -28.05 && intent.DestinationZ == -13, "walk-to-car retains final destination and observable vehicle desire");
+        for (var t = 1; t <= 5; t++) w.Step(1, t, 12, "clear", 2, [At(owner, 30, -28), At(other, 0, 0)], [Car(33, -28, true)]);
+        Check(Leaf(w, owner) == "Board vehicle", "boarding waits for physical occupant transition, not time");
+        w.Step(1, 6, 12, "clear", 2, [At(owner, 33, -28, false, 0), At(other, 0, 0)], [Car(33, -28, true)]);
+        Check(Leaf(w, owner) == "Drive / park" && w.GetIntent(owner).WantsVehicle, "observed boarding advances to driving");
+        w.Step(1, 7, 12, "clear", 2, [At(owner, -23, -13, false, 0), At(other, 0, 0)], [Car(-23, -13, false)]);
+        Check(w.GetIntent(owner).WantsVehicle, "unparked vehicle cannot complete travel");
+        w.Step(1, 8, 12, "clear", 2, [At(owner, -23, -13, false, 0), At(other, 0, 0)], [Car(-23, -13, true)]);
+        Check(Leaf(w, owner) == "Exit vehicle" && !w.GetIntent(owner).WantsVehicle, "physical parked state requests exiting");
+        w.Step(1, 9, 12, "clear", 2, [At(owner, -23, -13), At(other, 0, 0)], [Car(-23, -13, true)]);
+        Check(Leaf(w, owner) == "Walk last leg" && !w.GetIntent(owner).WantsVehicle, "observed exit walks final leg without reboarding");
+        w.Step(1, 10, 12, "clear", 2, [At(owner, -28.05, -13), At(other, 0, 0)], [Car(-23, -13, true)]);
+        Check(w.GetIntent(owner).Inside, "physical arrival requests entry to interior activity");
+        Check(w.InspectVehicle(0).Sections.Any(s => s.Title == "Transport intent"), "vehicle inspector has owner and physical routing state");
+        var distant = New(capacity: 2, vehicles: 1);
+        distant.Step(0, 0, 12, "clear", 2, [At(owner, 30, -28), At(other, 0, 0)], [Car(33, -28, true)]);
+        Check(distant.RequestActivity(owner, "barber", true), "distant-parking test starts an owner trip");
+        distant.Step(1, 1, 12, "clear", 2, [At(owner, 33, -28, false, 0), At(other, 0, 0)], [Car(33, -28, true)]);
+        Check(Leaf(distant, owner) == "Drive / park", "newly boarded parked car is not mistaken for completed parking");
+        distant.Step(1, 2, 12, "clear", 2, [At(owner, 33, 35, false, 0), At(other, 0, 0)], [Car(33, 35, false)]);
+        distant.Step(1, 3, 12, "clear", 2, [At(owner, 33, 35, false, 0), At(other, 0, 0)], [Car(33, 35, true)]);
+        Check(Leaf(distant, owner) == "Exit vehicle" && !distant.GetIntent(owner).WantsVehicle,
+            "completed parking beyond 35 units from the goal still requests exit");
+        distant.Step(1, 4, 12, "clear", 2, [At(owner, 33, 35), At(other, 0, 0)], [Car(33, 35, true)]);
+        Check(Leaf(distant, owner) == "Walk last leg" && !distant.GetIntent(owner).WantsVehicle &&
+            distant.GetIntent(owner).DestinationX == -28.05, "distant parked bay continues final walk without reboarding");
+        var authoritative = New(capacity: 2, vehicles: 1);
+        authoritative.Step(0, 0, 12, "clear", 2, [At(owner, 30, -28), At(other, 0, 0)], [Car(33, -28, true)]);
+        Check(authoritative.RequestActivity(owner, "barber", true), "host-disembark test starts trip");
+        authoritative.Step(1, 1, 12, "clear", 2, [At(owner, 33, -28, false, 0), At(other, 0, 0)], [Car(33, -28, true)]);
+        authoritative.Step(1, 2, 12, "clear", 2, [At(owner, 33, 35, false, 0), At(other, 0, 0)], [Car(33, 35, false)]);
+        authoritative.Step(1, 3, 12, "clear", 2, [At(owner, 33, 35), At(other, 0, 0)], [Car(33, 35, true)]);
+        Check(Leaf(authoritative, owner) == "Walk last leg" && !authoritative.GetIntent(owner).WantsVehicle,
+            "authoritative occupant-to-null transition suppresses reboarding even without a preceding Exit intent");
+    }
+
+    private static void PostalPerformance()
+    {
+        var w = New();
+        w.Step(0, 0, 12, "clear", 12, Enumerable.Range(0, 12).Select(id => At(id, 0, 0)).ToArray(), []);
+        Check(w.RequestActivity(11, "mailbox-0", true), "postal occupation can request actual mailbox");
+        var observedProgress = new List<double>();
+        for (var t = 1; t <= 20; t++)
+        {
+            var intent = w.GetIntent(11);
+            var obs = Enumerable.Range(0, 12).Select(id => id == 11 ? At(id, intent.DestinationX, intent.DestinationZ) : At(id, 55, 55)).ToArray();
+            w.Step(.5, t * .5, 12, "clear", 12, obs, []);
+            intent = w.GetIntent(11);
+            if (intent.MailboxIndex == 0 && intent.Gesture == "delivering") observedProgress.Add(intent.ActionProgress);
+            if (observedProgress.LastOrDefault() == 1) break;
+        }
+        Check(observedProgress.Any(p => p > 0 && p < 1) && observedProgress.Last() == 1 &&
+            observedProgress.SequenceEqual(observedProgress.Order()), "physical mailbox performance publishes monotonic progress through authoritative deposit completion");
+        Check(w.RequestActivity(11, "shift-11", true), "postal carrier can return to a sorting shift at the post office");
+        var sorted = false;
+        for (var t = 0; t < 60 && !sorted; t++)
+        {
+            var intent = w.GetIntent(11);
+            w.Step(.5, w.Elapsed + .5, 12, "clear", 12, Enumerable.Range(0, 12).Select(id => id == 11
+                ? At(id, intent.DestinationX, intent.DestinationZ, intent.Inside) : At(id, 55, 55)).ToArray(), []);
+            intent = w.GetIntent(11);
+            Check(intent.MailboxIndex is null && intent.Gesture != "delivering", "sorting shift never emits a ghost mailbox delivery");
+            sorted = intent.Activity == "work" && intent.Gesture == "sorting" && intent.ActionProgress > 0;
+        }
+        Check(sorted, "observed post-office work performs sorting rather than an unaddressed letter delivery");
+    }
+
+    private static void SocialAndInformation()
+    {
+        var w = New(capacity: 4);
+        w.Step(0, 0, 12, "clear", 4, [At(0, 0, 0), At(1, 0, 0), At(2, 45, 35), At(3, 50, 35)], []);
+        var e = w.NotifyEvent("gathering", "Local news at the fountain", 0, 0, 300);
+        w.Step(2, 2, 12, "clear", 4, [At(0, 0, 0), At(1, 0, 0), At(2, 45, 35), At(3, 50, 35)], []);
+        Check(Snapshot(w).Residents[0].Information.Any(i => i.EventId == e.Id) &&
+            !Snapshot(w).Residents[2].Information.Any(i => i.EventId == e.Id), "events are locally witnessed rather than globally injected");
+        w.Step(1, 3, 12, "clear", 0, [], []);
+        w.Configure("sociability", 3);
+        w.Step(0, 3, 12, "clear", 4, [At(0, 35, 35), At(1, 50, 35), At(2, 35, 35), At(3, 50, 35)], []);
+        var accepted = false;
+        var time = 3d;
+        for (var i = 0; i < 40 && !accepted; i++)
+        {
+            w.NotifyInterrupted(0, "Host arrived at a social rendezvous.");
+            w.NotifyInterrupted(2, "Host arrived at a social rendezvous.");
+            accepted = w.OfferConversation(0, 2);
+            if (accepted) break;
+            time += 7;
+            // Inactivity ends incidental goals but preserves honest invitations and cooldowns.
+            w.Step(7, time, 12, "clear", 0, [], []);
+            w.Step(0, time, 12, "clear", 4, [At(0, 35, 35), At(1, 50, 35), At(2, 35, 35), At(3, 50, 35)], []);
+        }
+
+        Check(accepted, "mutual probabilistic invitation eventually accepted");
+        Check(w.GetIntent(0).PartnerId == 2 && w.GetIntent(2).PartnerId == 0, "social commitment is reciprocal");
+        Check(w.GetIntent(0).Activity == "greeting" && w.GetIntent(2).Gesture == "greeting" &&
+            !Snapshot(w).Residents[2].Information.Any(i => i.EventId == e.Id),
+            "accepted partners genuinely greet before talking or exchanging information");
+        for (var greeting = 0; greeting < 2; greeting++)
+        {
+            time++;
+            w.Step(1, time, 12, "clear", 4, [At(0, 35, 35), At(1, 50, 35), At(2, 35, 35), At(3, 50, 35)], []);
+        }
+        Check(w.GetIntent(0).Activity == "conversation" && w.GetIntent(0).Gesture == "talking",
+            "C# greeting phase progresses to actual talking");
+        Check(Snapshot(w).Residents[2].Information.Any(i => i.EventId == e.Id && i.SourceId == 0), "organic conversation propagates information with provenance");
+        Check(!w.OfferConversation(0, 1), "committed residents reject competing social invitations");
+        var end = w.GetIntent(0).CommitmentUntil;
+        while (time <= end + 1)
+        {
+            time++;
+            w.Step(1, time, 12, "clear", 4, [At(0, 35, 35), At(1, 50, 35), At(2, 35, 35), At(3, 50, 35)], []);
+        }
+        Check(Snapshot(w).Residents[0].Relationships.Any(r => r.OtherId == 2 && r.Trust > .15) &&
+            Snapshot(w).Residents[2].Relationships.Any(r => r.OtherId == 0 && r.Conversations == 1), "completed conversation builds reciprocal persistent relationships");
+        Check(!w.OfferConversation(0, 2), "pair cooldown prevents repetitive fixed-loop conversations");
+        Check(w.Debug("propagation").Links.Any(l => l.FromId == 0 && l.ToId == 2), "debug propagation records real source links");
+        w.Configure("sociability", 0);
+        time += 60;
+        w.Step(60, time, 12, "clear", 0, [], []);
+        time += 5;
+        w.Step(5, time, 12, "clear", 4, [At(0, 35, 35), At(1, 50, 35), At(2, 35, 35), At(3, 50, 35)], []);
+        w.Configure("sociability", 3);
+        var recognized = false;
+        for (var attempt = 0; attempt < 10 && !recognized; attempt++)
+        {
+            w.NotifyInterrupted(0, "Host arranged a second meeting.");
+            w.NotifyInterrupted(2, "Host arranged a second meeting.");
+            recognized = w.OfferConversation(0, 2);
+            if (recognized) break;
+            time += 7;
+            w.Step(7, time, 12, "clear", 4, [At(0, 35, 35), At(1, 50, 35), At(2, 35, 35), At(3, 50, 35)], []);
+        }
+        Check(recognized && w.GetIntent(0).Gesture == "greeting" && w.GetIntent(0).Narrative.Contains("Recognizes") &&
+            Snapshot(w).Residents[0].Memories.Any(m => m.Kind == "greeting" && m.Text.Contains("Recognizes")),
+            "repeat greeting recognizes the actual prior relationship and persists its episode");
+        var copy = New(capacity: 4);
+        copy.ImportMemory(w.ExportMemory());
+        Check(Durable(copy) == Durable(w), "greeting/recognition memories persist while transient partner states reset");
+    }
+
+    private static void CommitmentsAndPersistence()
+    {
+        var w = New(capacity: 4);
+        w.Step(0, 0, 12, "clear", 4, [At(0, 5, 4), At(1, 5, 4), At(2, 5, 4), At(3, 5, 4)], []);
+        Check(w.RequestActivity(0, "books", true), "explicit eligible goal accepted");
+        Check(!w.RequestActivity(0, "diner"), "nonurgent goal cannot override protected commitment");
+        var emergency = w.NotifyEvent("emergency", "Urgent assistance at the square", 5, 4, 100);
+        w.Step(2, 2, 12, "clear", 4, [At(0, 5, 4), At(1, 5, 4), At(2, 5, 4), At(3, 5, 4)], []);
+        Check(Snapshot(w).Residents.Any(r => r.GoalId == "respond-" + emergency.Id &&
+            r.Memories.Any(m => m.Kind == "interruption")), "reactive emergency can interrupt commitment and records why");
+        var saved = w.ExportMemory();
+        var restored = New(capacity: 4);
+        restored.ImportMemory(saved);
+        Check(Durable(restored) == Durable(w) && restored.Elapsed == w.Elapsed, "versioned persistence roundtrips durable cognition and clock");
+        Check(restored.Affordances.All(a => a.Reservations.Count == 0) && Enumerable.Range(0, 4).All(id => !restored.GetIntent(id).Inside),
+            "reload discards stale reservations and interior/transport state");
+        var normalized = restored.ExportMemory();
+        Reject(() => restored.ImportMemory("{"), "malformed import rejected explicitly");
+        var incompatible = JsonNode.Parse(saved)!.AsObject();
+        incompatible["seed"] = 123;
+        Reject(() => restored.ImportMemory(incompatible.ToJsonString()), "identity seed mismatch rejected");
+        incompatible = JsonNode.Parse(saved)!.AsObject();
+        incompatible["residents"]![0]!["needs"]!["comfort"] = 2;
+        Reject(() => restored.ImportMemory(incompatible.ToJsonString()), "out of range comfort rejected");
+        incompatible = JsonNode.Parse(saved)!.AsObject();
+        incompatible["residents"]![0]!["relationships"] = new JsonArray((JsonNode?)null);
+        Reject(() => restored.ImportMemory(incompatible.ToJsonString()), "null collection entries explicitly rejected");
+        Check(restored.ExportMemory() == normalized, "failed imports are atomic");
+        w.ImportMemory(saved);
+        for (var t = 3; t < 20; t++)
+        {
+            var obs = Enumerable.Range(0, 4).Select(id => At(id, 5, 4)).ToArray();
+            w.Step(1, t, 12, "clear", 4, obs, []);
+            restored.Step(1, t, 12, "clear", 4, obs, []);
+        }
+        Check(w.ExportMemory() == restored.ExportMemory(), "two restored worlds advance deterministically from actual fresh observations");
+        var next = restored.Elapsed + 1;
+        restored.Step(1, next, 12, "clear", 4, Enumerable.Range(0, 4).Select(id => At(id, -55, -55)).ToArray(), []);
+        Check(Enumerable.Range(0, 4).All(id => !restored.GetIntent(id).Inside), "fresh distant physical poses cannot inherit successful interior arrival");
+    }
+
+    private static void ScaleAndLod()
+    {
+        var w = New(capacity: 300, vehicles: 80);
+        var far = New(capacity: 300, vehicles: 80);
+        far.SetFocus(500, 500);
+        var obs = Enumerable.Range(0, 300).Select(id => At(id, -35 + id % 20 * 3.5, -35 + id / 20 * 4.5)).ToArray();
+        var vehicles = Enumerable.Range(0, 80).Select(id => new VehicleObservation(id, 80 + id, 20, -30 + id % 10, 0, true, false, false, "stopped")).ToArray();
+        var stopwatch = Stopwatch.StartNew();
+        for (var t = 0; t <= 200; t++)
+        {
+            w.Step(.05, t * .05, 15, "clear", 300, obs, vehicles);
+            far.Step(.05, t * .05, 15, "clear", 300, obs, vehicles);
+        }
+        stopwatch.Stop();
+        Check(w.Residents.Count == 300 && w.Metrics.VehicleOwners == 80 && w.Residents.Where(r => r.VehicleId is not null).Select(r => r.Id).SequenceEqual(Enumerable.Range(80, 80)), "300 persistent residents and owners 80..159");
+        Check(w.Metrics.CognitiveUpdates > 1500 && w.Metrics.PlannerExpansions > 0 && w.Metrics.PerceptionCandidates > 0, "scale run executes actual staggered cognition, GOAP and perception");
+        Check(far.Metrics.CognitiveUpdates < w.Metrics.CognitiveUpdates * .6, "camera-distance LOD reduces cognition without freezing needs");
+        Check(w.Events.Any(e => e.Kind == "congestion" && e.KnownBy > 0), "stopped observed traffic derives locally known congestion");
+        Check(w.Affordances.All(a => a.Reservations.Count <= a.Capacity && a.Occupancy <= a.Capacity), "capacity invariant holds at scale");
+        Check(w.Metrics.Memories <= 300 * 64 && w.Metrics.Relationships <= 300 * 32, "bounded histories at scale");
+        Check(new IntelligenceWorld(capacity: 5).Residents.Count == 5, "default owner allocation safely adapts to small capacity");
+        var saved = w.ExportMemory();
+        var copy = New(capacity: 300, vehicles: 80);
+        copy.ImportMemory(saved);
+        Check(Durable(copy) == Durable(w) && copy.Elapsed == w.Elapsed, "300/80 source-generated durable persistence roundtrip");
+        Console.WriteLine($"PASS · 300/80 native scale · {w.Metrics.CognitiveUpdates} cognitive updates · {w.Metrics.PlannerExpansions} GOAP expansions · {w.Metrics.PerceptionCandidates} spatial candidates · paired 10s runs {stopwatch.ElapsedMilliseconds}ms · snapshot {saved.Length} chars");
+    }
+
+    private static void OrganicEvents()
+    {
+        var w = new IntelligenceWorld(1946, 24, 4);
+        var kinds = new HashSet<string>();
+        var obs = Enumerable.Range(0, 24).Select(id => At(id, -30 + id % 6 * 10, -30 + id / 6 * 15)).ToArray();
+        var cars = Enumerable.Range(0, 4).Select(id => new VehicleObservation(id, 20 + id, 20, -30 + id * 15, 2, true, false, false, "moving")).ToArray();
+        var rainOverride = false;
+        for (var t = 1; t <= 2200; t++)
+        {
+            w.Step(1, t, 15.5, "clear", 24, obs, cars);
+            foreach (var e in w.Events) kinds.Add(e.Kind);
+            rainOverride |= w.WeatherOverride == "rain";
+        }
+        Check(new[] { "rain", "breakdown", "emergency", "gathering", "train" }.All(kinds.Contains),
+            "normal seeded controls generate rain, vehicle breakdown, emergency, gatherings and elapsed-cycle trains without Broken input");
+        Check(rainOverride, "organic rain supplies a weather override for physical host and needs");
+        Check(w.InspectVehicle(0).Sections.Any(s => s.Title == "Needs") &&
+            w.InspectVehicle(0).Sections.Any(s => s.Title == "Utility and softmax") &&
+            w.InspectVehicle(0).Sections.Any(s => s.Title == "Memory"), "vehicle report composes the complete owner cognition");
+        var restored = new IntelligenceWorld(1946, 24, 4);
+        restored.ImportMemory(w.ExportMemory());
+        Check(Durable(restored) == Durable(w), "mature event retirement keeps information persistence consistent");
+        Console.WriteLine("PASS · normal-seed organic events · " + string.Join(", ", kinds.Order()));
+    }
+}

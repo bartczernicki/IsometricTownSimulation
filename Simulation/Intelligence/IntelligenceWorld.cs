@@ -1,0 +1,1281 @@
+using System.Globalization;
+using System.Text.Json;
+using PhysicalTrainSchedule = Americana.Simulation.TrainSchedule;
+
+namespace Americana.Simulation.Intelligence;
+
+public sealed partial class IntelligenceWorld
+{
+    private sealed class Mind(ResidentIdentity identity, SeededRandom random)
+    {
+        public ResidentIdentity Identity { get; } = identity;
+        public SeededRandom Random { get; } = random;
+        public Needs Needs { get; set; } = new(.2, .2, .3, .2, .05);
+        public Emotion Emotion { get; set; } = new(.1, .2, .1);
+        public Dictionary<string, double> Preferences { get; } = [];
+        public List<ScheduleEntry> Schedule { get; } = [];
+        public Dictionary<int, Relationship> Relationships { get; } = [];
+        public List<MemoryEntry> Memories { get; } = [];
+        public Dictionary<string, KnownInformation> Information { get; } = [];
+        public HashSet<string> Discovered { get; } = [];
+        public Dictionary<int, double> Cooldowns { get; } = [];
+        public List<ChoiceEstimate> Choices { get; set; } = [];
+        public SemanticAffordance? Goal { get; set; }
+        public List<PlannedAction> Plan { get; set; } = [];
+        private List<PlannedAction>? planViewSource;
+        private IReadOnlyList<PlannedAction>? planView;
+        private string? narrativeStage, narrativeReason;
+        private string goalNarrative = "";
+        public IReadOnlyList<PlannedAction> PlanView
+        {
+            get
+            {
+                if (!ReferenceEquals(planViewSource, Plan))
+                {
+                    planViewSource = Plan;
+                    planView = Plan.AsReadOnly();
+                }
+                return planView!;
+            }
+        }
+        public string GoalNarrative
+        {
+            get
+            {
+                if (narrativeStage != Stage || narrativeReason != Reason)
+                {
+                    narrativeStage = Stage;
+                    narrativeReason = Reason;
+                    goalNarrative = $"{Stage}: {Reason}";
+                }
+                return goalNarrative;
+            }
+        }
+        public int PlanIndex { get; set; }
+        public string Stage { get; set; } = "Idle";
+        public double PerformUntil { get; set; }
+        public double PerformStarted { get; set; }
+        public double CommitmentUntil { get; set; }
+        public double NextThink { get; set; }
+        public double GoalStarted { get; set; }
+        public double LastDecay { get; set; }
+        public bool HasTools { get; set; }
+        public string CarriedItem { get; set; } = "";
+        public double CarryUntil { get; set; }
+        public bool HasRidden { get; set; }
+        public bool RideMoved { get; set; }
+        public double RideOriginX { get; set; }
+        public double RideOriginZ { get; set; }
+        public int? Partner { get; set; }
+        public double GreetingUntil { get; set; }
+        public string Reason { get; set; } = "Discovering the neighborhood.";
+        public AgentIntent Intent { get; set; } = new("idle", "Awaiting physical observation", 0, 0, false, false, false, null, null, null, "", 0, []);
+    }
+
+    private readonly int seed;
+    private readonly bool expanded;
+    private readonly int vehicleCapacity;
+    private readonly SeededRandom random;
+    private readonly List<ResidentIdentity> residents = [];
+    private readonly List<SemanticAffordance> affordances = [];
+    private readonly List<TownEvent> events = [];
+    private readonly List<SemanticAffordance> publicAffordances = [];
+    private readonly Dictionary<string, SemanticAffordance> byAffordance = [];
+    private readonly Dictionary<int, AgentObservation> observations = [];
+    private readonly Dictionary<int, VehicleObservation> vehicleObservations = [];
+    private readonly Dictionary<int, double> stopped = [];
+    private readonly SpatialHash spatial = new();
+    private readonly Mind[] minds;
+    private sealed record CognitionContext(Mind Mind, AgentObservation Observation);
+    private readonly BehaviorNode<CognitionContext> cognitionTree;
+    private double now;
+    private double hour = 15.5;
+    private double randomness = 1;
+    private double sociability = 1;
+    private double eventFrequency = 1;
+    private string weather = "clear";
+    private int population;
+    private int eventSequence;
+    private long cognitiveUpdates;
+    private long plannerExpansions;
+    private long perceptionCandidates;
+    private int conversationCount;
+    private double previousHour = -1;
+    private double trainUntil;
+    private (double X, double Z)? focus;
+    private readonly Dictionary<string, double> cascadeCooldown = [];
+
+    public IReadOnlyList<ResidentIdentity> Residents => residents.AsReadOnly();
+    public IReadOnlyList<SemanticAffordance> Affordances => affordances.AsReadOnly();
+    public IReadOnlyList<TownEvent> Events => events.AsReadOnly();
+    public double Elapsed => now;
+    public string? WeatherOverride => events.Any(e => e.Kind == "rain" && !e.Resolved) ? "rain" : null;
+    public TrainSchedule Train => new(15.25, AtPlatform, trainUntil, NextPlatformTransition());
+    public void SetFocus(double x, double z)
+    {
+        if (!double.IsFinite(x) || !double.IsFinite(z)) throw new ArgumentOutOfRangeException(nameof(x));
+        focus = (x, z);
+    }
+    public IntelligenceMetrics Metrics => new(observations.Values.Count(o => o.Active), residents.Count(r => r.VehicleId is not null),
+        cognitiveUpdates, plannerExpansions, perceptionCandidates, conversationCount,
+        affordances.Sum(a => a.Slots.Count), minds.Sum(m => m.Memories.Count), minds.Sum(m => m.Relationships.Count),
+        minds.Sum(m => m.Information.Count), events.Count(e => !e.Resolved));
+
+    public IntelligenceWorld(int seed = 1946, int capacity = 300, int vehicleCapacity = 80, bool expanded = false)
+    {
+        if (capacity is < 1 or > 2000) throw new ArgumentOutOfRangeException(nameof(capacity));
+        if (vehicleCapacity < 0 || vehicleCapacity > 2000) throw new ArgumentOutOfRangeException(nameof(vehicleCapacity));
+        vehicleCapacity = Math.Min(vehicleCapacity, capacity);
+        this.seed = seed;
+        this.expanded = expanded;
+        this.vehicleCapacity = vehicleCapacity;
+        random = new(unchecked((ulong)(long)seed));
+        CreatePlaces();
+        if (expanded) CreateNeighborhood();
+        minds = new Mind[capacity];
+        string[] names = ["Arthur", "Eleanor", "Walter", "Dorothy", "Henry", "Margaret", "George", "Ruth", "Edward", "Betty", "Frank", "Alice", "James", "Helen", "William", "Clara", "Robert", "Mary", "Thomas", "Florence", "Charles", "Virginia", "Joseph", "Frances"];
+        string[] surnames = ["Miller", "Bennett", "Harris", "Wilson", "Cooper", "Anderson", "Whitman", "Ellis", "Parker", "Sullivan"];
+        string[] roles = ["newsboy", "sweeper", "mechanic", "officer", "gardener", "seated", "seated", "hopscotch", "chase", "chase", "dogowner", "postal"];
+        string[] occupations = ["Newspaper seller", "Street cleaner", "Mechanic", "Police officer", "Gardener", "Retired teacher", "Retired carpenter", "Student", "Student", "Student", "Accountant", "Postal carrier"];
+        (double X, double Z)[] legacyWork = [(-12, 26.8), (-25.5, 10.5), (38, 35), (-14.6, 15), (10.5, 10.5), (-12, 38.5), (-11, 39.6), (25.4, 4), (9, 7), (11, 7), (-14.7, -14.7), (14.8, -27)];
+        var ownerStart = capacity >= 160 ? 80 : Math.Max(0, capacity - vehicleCapacity);
+        var ownerCount = Math.Min(vehicleCapacity, capacity - ownerStart);
+        var workplaces = publicAffordances.Where(a => a.Indoor && !a.Id.StartsWith("home-", StringComparison.Ordinal)).ToArray();
+        for (var id = 0; id < capacity; id++)
+        {
+            var rng = new SeededRandom(SeededRandom.Derive(seed, id));
+            var p = new Personality(rng.Next(), rng.Next(), rng.Next(), rng.Next(), rng.Next(),
+                rng.Next(), rng.Next(), rng.Next(), rng.Next(), rng.Next(), rng.Next());
+            var homeCount = expanded ? 9 : 3;
+            var homeStand = publicAffordances.First(a => a.Id == "home-" + id % homeCount);
+            var home = new SemanticAddress("apartment-" + id, $"{homeStand.Name}, apartment {id / homeCount + 1}", homeStand.X, homeStand.Z);
+            var role = id < 12 ? roles[id] : id % 15 == 0 ? "postal" : "walker";
+            var appearance = ComposeAppearance(seed, id, role);
+            var student = expanded && appearance.Category == "child" && id > 12;
+            var workplace = student ? byAffordance["school"] : role == "postal" ? byAffordance["post"] : workplaces[id % workplaces.Length];
+            var work = role == "postal"
+                ? new SemanticAddress(workplace.PlaceId, workplace.Name, workplace.X, workplace.Z)
+                : id < 12
+                ? new SemanticAddress("work-" + id, occupations[id] + " rounds", legacyWork[id].X, legacyWork[id].Z)
+                : new SemanticAddress(workplace.PlaceId, workplace.Name, workplace.X, workplace.Z);
+            int? vehicleId = id >= ownerStart && id < ownerStart + ownerCount ? id - ownerStart : null;
+            var identity = new ResidentIdentity(id, $"{names[id % names.Length]} {surnames[id / 7 % surnames.Length]}",
+                id < 12 ? occupations[id] : student ? "Student" : role == "postal" ? "Postal carrier" : $"{workplace.Name} employee", home, work, p, vehicleId, role,
+                homeStand.PlaceId, id / homeCount, appearance);
+            residents.Add(identity);
+            var mind = minds[id] = new(identity, rng)
+            {
+                Needs = new(rng.Between(.12, .65), rng.Between(.1, .6), rng.Between(.1, .7), rng.Between(.15, .6), .05),
+                NextThink = id % 20 * .07
+            };
+            foreach (var activity in new[] { "eat", "rest", "socialize", "read", "explore", "work", "deliver", "assist", "shelter" })
+                mind.Preferences[activity] = rng.Between(-.5, .5);
+            var shift = BuildRoutine(mind, workplace);
+            var bed = Add($"bed-{id}", home.Name, homeStand.PlaceId, "rest", home.X, home.Z, 1,
+                expanded ? 60 + p.Habit * 100 : 35, 0, 24, true, id, "Own apartment", "sleep in own apartment");
+            var job = Add($"shift-{id}", role == "postal" ? work.Name + " · sorting letters" : work.Name, work.Id, "work",
+                work.X, work.Z, 1, 18, shift.StartHour, shift.EndHour, id >= 12 || role == "postal", id,
+                "Own workplace; personal shift opening hours", "purpose");
+            mind.Discovered.UnionWith([bed.Id, job.Id, "general", "hardware", "fountain", "clock", "bench-0", "diner", "cafe"]);
+            mind.Intent = Idle(mind, null);
+        }
+        cognitionTree = new ReactiveSelector<CognitionContext>("Society reactive root",
+            new BehaviorLeaf<CognitionContext>("Emergency assistance", c => TryEmergency(c.Mind, c.Observation) ? BehaviorStatus.Running : BehaviorStatus.Failure),
+            new BehaviorLeaf<CognitionContext>("Reciprocal social commitment", c => c.Mind.Partner is not null ? BehaviorStatus.Running : BehaviorStatus.Failure),
+            new BehaviorLeaf<CognitionContext>("Visible open food store", c => TryVisibleFood(c.Mind, c.Observation) ? BehaviorStatus.Running : BehaviorStatus.Failure),
+            new ReactiveSequence<CognitionContext>("Committed GOAP sequence",
+                new BehaviorLeaf<CognitionContext>("Has goal", c => c.Mind.Goal is not null ? BehaviorStatus.Success : BehaviorStatus.Failure),
+                new BehaviorLeaf<CognitionContext>("Protect or reconsider", ProtectGoal)),
+            new BehaviorLeaf<CognitionContext>("Mutual invitation", c => TrySocial(c.Mind, c.Observation) ? BehaviorStatus.Running : BehaviorStatus.Failure),
+            new BehaviorLeaf<CognitionContext>("Softmax goal and GOAP", c => { Choose(c.Mind, c.Observation); return c.Mind.Goal is not null ? BehaviorStatus.Running : BehaviorStatus.Failure; }),
+            new BehaviorLeaf<CognitionContext>("Idle fallback", c => { c.Mind.Intent = Idle(c.Mind, c.Observation); return BehaviorStatus.Success; }));
+    }
+
+    public void Configure(string key, double value)
+    {
+        if (!double.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
+        switch (key)
+        {
+            case "randomness": randomness = Math.Clamp(value, 0, 3); break;
+            case "sociability": sociability = Math.Clamp(value, 0, 3); break;
+            case "eventFrequency": eventFrequency = Math.Clamp(value, 0, 3); break;
+            default: throw new ArgumentException("Supported settings: randomness, sociability, eventFrequency.", nameof(key));
+        }
+    }
+
+    public void Step(double dt, double elapsed, double hour, string weather, int population,
+        IReadOnlyList<AgentObservation> agents, IReadOnlyList<VehicleObservation> vehicles, IReadOnlyList<int>? crowdCounts = null)
+    {
+        if (!double.IsFinite(dt) || dt < 0 || dt > 60 || !double.IsFinite(elapsed) || elapsed < now ||
+            !double.IsFinite(hour)) throw new ArgumentOutOfRangeException(nameof(dt), "Finite dt in [0,60], monotonic elapsed, and finite hour required.");
+        ArgumentNullException.ThrowIfNull(agents);
+        ArgumentNullException.ThrowIfNull(vehicles);
+        if (crowdCounts is not null && (crowdCounts.Count != minds.Length || crowdCounts.Any(c => c is < 0 or > 9)))
+            throw new ArgumentException("Crowding counts must cover all residents and range from zero to nine.", nameof(crowdCounts));
+        var previousElapsed = now;
+        now = elapsed;
+        this.hour = (hour % 24 + 24) % 24;
+        this.weather = weather ?? "clear";
+        this.population = Math.Clamp(population, 0, minds.Length);
+        observations.Clear();
+        vehicleObservations.Clear();
+        foreach (var a in agents)
+        {
+            if (a.Id < 0 || a.Id >= minds.Length || !double.IsFinite(a.X) || !double.IsFinite(a.Z)) continue;
+            observations[a.Id] = a.Active && a.Id >= this.population ? a with { Active = false } : a;
+        }
+        foreach (var v in vehicles)
+            if (v.Id >= 0 && v.Id < vehicleCapacity && double.IsFinite(v.X) && double.IsFinite(v.Z) &&
+                double.IsFinite(v.Speed) && double.IsFinite(v.Yaw))
+                vehicleObservations[v.Id] = v;
+        spatial.Rebuild(observations.Values);
+        UpdateEvents(dt, previousElapsed);
+        UpdateAvailability();
+        // Execute current intentions every step; perception and new decisions can run less often at a distance.
+        foreach (var mind in minds)
+        {
+            UpdateNeeds(mind, dt, crowdCounts?[mind.Identity.Id]);
+            if (!observations.TryGetValue(mind.Identity.Id, out var observation) || !observation.Active)
+            {
+                Interrupt(mind, "Inactive physical actor; reservations released.", false);
+                mind.Intent = Idle(mind, observation);
+                continue;
+            }
+            Execute(mind, observation);
+            if (now < mind.NextThink) continue;
+            cognitiveUpdates++;
+            var lod = focus is { } camera && Distance(camera.X, camera.Z, observation.X, observation.Z) > 65 ? 5 :
+                focus is { } nearby && Distance(nearby.X, nearby.Z, observation.X, observation.Z) > 35 ? 2.5 : 0;
+            mind.NextThink = now + Math.Max(lod, observation.Inside ? 3.5 : observation.VehicleId is not null ? 2.5 : .8 + mind.Identity.Id % 7 * .1);
+            Perceive(mind, observation);
+            Decay(mind);
+            cognitionTree.Tick(new(mind, observation));
+        }
+        foreach (var e in events) e.KnownBy = minds.Count(m => m.Information.ContainsKey(e.Id));
+        foreach (var a in affordances)
+        {
+            var occupancy = 0;
+            foreach (var slot in a.Slots)
+            {
+                var mind = minds[slot.ResidentId];
+                if (mind.Stage is "Perform" or "Acquire" && mind.Intent.AffordanceId == a.Id) occupancy++;
+            }
+            a.Occupancy = occupancy;
+        }
+    }
+
+    public AgentIntent GetIntent(int id)
+    {
+        var mind = GetMind(id);
+        return mind.Intent with { CarriedItem = Carrying(mind) };
+    }
+    internal AgentIntent GetCurrentIntent(int id) => GetMind(id).Intent;
+    internal string GetCarriedItem(int id) => Carrying(GetMind(id));
+    public IReadOnlyList<ScheduleEntry> GetSchedule(int id) => GetMind(id).Schedule.AsReadOnly();
+    public double GetPerceptionRange(int id)
+    {
+        GetMind(id);
+        return observations.TryGetValue(id, out var o) && o.Active && !o.Inside && o.VehicleId is null ? 8 : 0;
+    }
+    public IReadOnlyList<ChoiceEstimate> EvaluateChoices(int residentId)
+    {
+        var m = GetMind(residentId);
+        var o = observations.GetValueOrDefault(residentId) ?? new(residentId, m.Identity.Home.X, m.Identity.Home.Z, true, false, false, null, "unknown");
+        return Evaluate(m, o).AsReadOnly();
+    }
+
+    // A host may communicate a player-requested errand, but cannot bypass eligibility, commitments or navigation.
+    public bool RequestActivity(int residentId, string affordanceId, bool urgent = false)
+    {
+        var m = GetMind(residentId);
+        if (!byAffordance.TryGetValue(affordanceId, out var a) || !Eligible(m, a)) return false;
+        if (!urgent && (m.Partner is not null || m.Goal is not null && now < m.CommitmentUntil)) return false;
+        Interrupt(m, urgent ? "Urgent host request interrupted the prior commitment." : "Accepted a requested errand.", false);
+        m.Discovered.Add(a.Id);
+        return StartGoal(m, a, "Accepted requested errand; physical prerequisites still apply.");
+    }
+
+    public void NotifyInterrupted(int residentId, string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        var m = GetMind(residentId);
+        Interrupt(m, reason, true);
+        m.NextThink = now + 1;
+        m.Intent = Idle(m, observations.GetValueOrDefault(residentId));
+    }
+
+    public bool OfferConversation(int initiatorId, int recipientId)
+    {
+        var a = GetMind(initiatorId);
+        var b = GetMind(recipientId);
+        if (initiatorId == recipientId || !observations.TryGetValue(initiatorId, out var oa) ||
+            !observations.TryGetValue(recipientId, out var ob) || !oa.Active || !ob.Active ||
+            oa.Inside || ob.Inside || oa.VehicleId is not null || ob.VehicleId is not null ||
+            Distance(oa.X, oa.Z, ob.X, ob.Z) > 3 || a.Partner is not null || b.Partner is not null ||
+            a.Goal is not null && now < a.CommitmentUntil || b.Goal is not null && now < b.CommitmentUntil ||
+            a.Cooldowns.GetValueOrDefault(recipientId) > now || b.Cooldowns.GetValueOrDefault(initiatorId) > now) return false;
+        var ap = DecisionPolicy.SocialAcceptance(a.Identity.Personality, a.Needs, a.Emotion, a.Relationships.GetValueOrDefault(recipientId)?.Trust ?? .1, sociability);
+        var bp = DecisionPolicy.SocialAcceptance(b.Identity.Personality, b.Needs, b.Emotion, b.Relationships.GetValueOrDefault(initiatorId)?.Trust ?? .1, sociability);
+        if (a.Random.Next() > ap || b.Random.Next() > bp)
+        {
+            a.Cooldowns[recipientId] = b.Cooldowns[initiatorId] = now + 6;
+            Remember(a, "social", $"Invitation to {b.Identity.Name} was declined.", recipientId, null, .2);
+            return false;
+        }
+        Interrupt(a, "Mutually accepted conversation.", false);
+        Interrupt(b, "Mutually accepted conversation.", false);
+        var until = now + Duration(a, 9 + 8 * b.Identity.Personality.Patience);
+        a.Partner = recipientId;
+        b.Partner = initiatorId;
+        a.CommitmentUntil = b.CommitmentUntil = until;
+        a.Stage = b.Stage = "Greeting";
+        var familiarA = a.Relationships.GetValueOrDefault(recipientId)?.Conversations > 0;
+        var familiarB = b.Relationships.GetValueOrDefault(initiatorId)?.Conversations > 0;
+        a.GreetingUntil = b.GreetingUntil = now + (familiarA && familiarB ? 1.2 : 1.8);
+        var acceptance = $"Both accepted (p={ap:F2}, {bp:F2}); holding a reciprocal commitment. ";
+        a.Reason = acceptance + (familiarA ? $"Recognizes {b.Identity.Name} from prior meetings." : $"Introduces themself to {b.Identity.Name}.");
+        b.Reason = acceptance + (familiarB ? $"Recognizes {a.Identity.Name} from prior meetings." : $"Introduces themself to {a.Identity.Name}.");
+        a.Intent = SocialIntent(a, oa);
+        b.Intent = SocialIntent(b, ob);
+        Remember(a, "greeting", a.Reason, recipientId, null, .55);
+        Remember(b, "greeting", b.Reason, initiatorId, null, .55);
+        conversationCount++;
+        return true;
+    }
+
+    public TownEvent NotifyEvent(string kind, string title, double x, double z, double duration = 60, int? targetId = null)
+    {
+        if (kind is not ("breakdown" or "congestion" or "gathering" or "rain" or "train" or "emergency"))
+            throw new ArgumentException("Unknown town event kind.", nameof(kind));
+        if (!double.IsFinite(x) || !double.IsFinite(z) || !double.IsFinite(duration) || duration <= 0 || duration > 3600)
+            throw new ArgumentOutOfRangeException(nameof(duration));
+        if (duration == 60 && kind == "breakdown") duration = 240;
+        if (duration == 60 && kind == "emergency") duration = 180;
+        if (events.Count(e => !e.Resolved) >= 16) throw new InvalidOperationException("At most 16 simultaneous town events.");
+        while (events.Count >= 48)
+            RetireEvent(events.Where(e => e.Resolved).MinBy(e => e.Started)!);
+        var e = new TownEvent
+        {
+            Id = $"event-{eventSequence++}", Kind = kind, Title = title, X = x, Z = z,
+            Started = now, Expires = now + duration, TargetId = targetId
+        };
+        events.Add(e);
+        AddEventAffordance(e);
+        return e;
+    }
+
+    public void NotifyVehicleRepaired(int vehicleId)
+    {
+        foreach (var e in events.Where(e => e.Kind == "breakdown" && e.TargetId == vehicleId && !e.Resolved))
+            Resolve(e, "Host confirmed physical vehicle repair.");
+    }
+
+    public InspectorReport Inspect(int residentId)
+    {
+        var m = GetMind(residentId);
+        var p = m.Identity.Personality;
+        var choices = m.Choices.Count > 0 ? m.Choices : EvaluateChoices(residentId);
+        var currentAffordance = m.Goal ?? (m.Intent.AffordanceId is not null ? byAffordance.GetValueOrDefault(m.Intent.AffordanceId) : null);
+        InspectorRow[] personality =
+        [
+            Row("Openness", p.Openness), Row("Conscientiousness", p.Conscientiousness), Row("Extraversion", p.Extraversion),
+            Row("Agreeableness", p.Agreeableness), Row("Neuroticism", p.Neuroticism), Row("Patience", p.Patience),
+            Row("Curiosity", p.Curiosity), Row("Punctuality", p.Punctuality), Row("Generosity", p.Generosity),
+            Row("Risk tolerance", p.RiskTolerance), Row("Habit", p.Habit)
+        ];
+        return new($"person-{residentId}", m.Identity.Name, m.Identity.Occupation, m.Intent.Activity, m.Reason,
+        [
+            new("Identity", [new("Home", m.Identity.Home.Name), new("Workplace", m.Identity.Workplace.Name),
+                new("Render role (not a policy)", m.Identity.Role), new("Vehicle", m.Identity.VehicleId?.ToString(CultureInfo.InvariantCulture) ?? "None")]),
+            new("Personality", personality),
+            new("Needs", [Row("Hunger", m.Needs.Hunger), Row("Fatigue", m.Needs.Fatigue), Row("Social", m.Needs.Social),
+                Row("Stimulation", m.Needs.Stimulation), Row("Safety", m.Needs.Safety),
+                Row("Work obligation", m.Needs.WorkObligation), Row("Comfort deficit", m.Needs.Comfort)]),
+            new("Emotion", [new("Valence", F(m.Emotion.Valence)), Row("Arousal", m.Emotion.Arousal), Row("Stress", m.Emotion.Stress)]),
+            new("Affordance effects", currentAffordance is null ? Array.Empty<InspectorRow>() :
+                [new("Target", currentAffordance.Name), new("Source", currentAffordance.UsesActivityDefaultEffects ? "Activity-wide defaults" : "Authored catalogue deltas"),
+                 new("Executable effects", currentAffordance.Effects)]),
+            new("Preferences and schedule", [.. m.Preferences.Select(kv => new InspectorRow(kv.Key, F(kv.Value))),
+                .. m.Schedule.Select(s => new InspectorRow(s.Activity, $"{s.StartHour:0.#}–{s.EndHour:0.#}; importance {s.Importance:0.##}"))]),
+            new("Utility and softmax", choices.Select(c => new InspectorRow(c.Activity + " · " + c.AffordanceId,
+                $"u={c.Utility:F3}; p={c.Probability:P1}; {c.Reason}", c.Probability)).ToArray()),
+            new("Hierarchical BT and GOAP", [new("Root", "Reactive selector: emergency > reciprocal social > committed sequence > utility > idle"),
+                new("Leaf", m.Stage), new("Goal", m.Goal?.Id ?? "None"), new("Commitment until", F(m.CommitmentUntil)),
+                new("Tools", m.HasTools.ToString()), .. m.Plan.Select((a, i) => new InspectorRow($"{(i == m.PlanIndex ? "▶" : "·")} {a.Name}",
+                    $"{a.AffordanceId}; requires {a.Preconditions}; effects {a.Effects}"))]),
+            new("Relationships", m.Relationships.Values.OrderByDescending(r => r.Affinity).Select(r =>
+                new InspectorRow(residents[r.OtherId].Name, $"trust {r.Trust:F2}; affinity {r.Affinity:F2}; meetings {r.Conversations}", r.Trust)).ToArray()),
+            new("Memory", m.Memories.AsEnumerable().Reverse().Select(e => new InspectorRow($"{e.At:F1} · {e.Kind}", e.Text, e.Salience)).ToArray()),
+            new("Remembered decisions", m.Memories.AsEnumerable().Reverse().Where(e => e.Decision is not null).Select(e =>
+                new InspectorRow($"{e.At:F1} · {e.Decision!.SelectedAffordanceId}",
+                    $"u={e.Decision.Utility:F3}; p={e.Decision.Probability:P1}; {e.Decision.Reason}; candidates: " +
+                    string.Join("; ", e.Decision.Candidates.Select(c => $"{c.AffordanceId} u={c.Utility:F3} p={c.Probability:P1} {c.Reason}")),
+                    e.Decision.Probability)).ToArray()),
+            new("Information", m.Information.Values.Select(i => new InspectorRow(i.EventId,
+                $"source {i.SourceId?.ToString() ?? "witness"}; confidence {i.Confidence:F2}; learned {i.Learned:F1}", i.Confidence)).ToArray()),
+            new("Destination and perception", [new("Stand position", $"{m.Intent.DestinationX:F2}, {m.Intent.DestinationZ:F2}"),
+                new("Travel", m.Intent.Travelling.ToString()), new("Physical observation", observations.GetValueOrDefault(residentId)?.MotionState ?? "Absent"),
+                new("Discovered affordances", m.Discovered.Count.ToString(CultureInfo.InvariantCulture)), new("Reasoning", m.Reason)])
+        ]);
+    }
+
+    public InspectorReport InspectVehicle(int vehicleId)
+    {
+        var owner = residents.FirstOrDefault(r => r.VehicleId == vehicleId) ?? throw new ArgumentOutOfRangeException(nameof(vehicleId));
+        var m = minds[owner.Id];
+        var v = vehicleObservations.GetValueOrDefault(vehicleId);
+        var ownerReport = Inspect(owner.Id);
+        return new($"car-{vehicleId}", $"{owner.Name}'s vehicle", owner.Occupation, v?.State ?? "Not observed", m.Reason,
+        [
+            .. ownerReport.Sections,
+            new("Owner", [new("Resident", owner.Name), new("Home", owner.Home.Name), new("Work", owner.Workplace.Name),
+                Row("Risk tolerance", owner.Personality.RiskTolerance), Row("Punctuality", owner.Personality.Punctuality),
+                Row("Patience", owner.Personality.Patience)]),
+            new("Transport intent", [new("Stage", m.Stage), new("Wants vehicle", m.Intent.WantsVehicle.ToString()),
+                new("Observed occupant", observations.GetValueOrDefault(owner.Id)?.VehicleId?.ToString() ?? "Walking"),
+                new("Parked", v?.Parked.ToString() ?? "Unknown"), new("Broken", v?.Broken.ToString() ?? "Unknown"),
+                new("Destination", $"{m.Intent.DestinationX:F2}, {m.Intent.DestinationZ:F2}"),
+                new("Physical route", "Host owns A*, road path, parking and IDM; cognition owns errand and transport stages.")]),
+            new("Relevant incidents", events.Where(e => e.TargetId == vehicleId).Select(e =>
+                new InspectorRow(e.Kind, $"{e.Title}; resolved {e.Resolved}; {e.Resolution}")).ToArray())
+        ]);
+    }
+
+    public IntelligenceDebug Debug(string mode)
+    {
+        var points = new List<DebugPoint>();
+        var links = new List<DebugLink>();
+        switch (mode)
+        {
+            case "social":
+                foreach (var m in minds)
+                    foreach (var r in m.Relationships.Values.Where(r => r.OtherId > m.Identity.Id))
+                        links.Add(new(m.Identity.Id, r.OtherId, r.Trust, m.Partner == r.OtherId ? "conversation" : "relationship"));
+                break;
+            case "perception":
+                foreach (var o in observations.Values.Where(o => o.Active && !o.Inside && o.VehicleId is null))
+                {
+                    points.Add(new("person-" + o.Id, o.X, o.Z, "8-unit perception radius"));
+                    foreach (var other in spatial.Nearby(o.X, o.Z, 8).Where(n => n.Id > o.Id))
+                        links.Add(new(o.Id, other.Id, 1, "visible"));
+                }
+                break;
+            case "occupancy":
+                points.AddRange(affordances.Where(a => a.Slots.Count > 0).Select(a =>
+                    new DebugPoint(a.Id, a.X, a.Z, $"{a.Occupancy} present; {a.Slots.Count}/{a.Capacity} reserved")));
+                break;
+            case "intent":
+                points.AddRange(minds.Where(m => m.Goal is not null).Select(m =>
+                    new DebugPoint("person-" + m.Identity.Id, m.Intent.DestinationX, m.Intent.DestinationZ, m.Stage + ": " + m.Intent.Activity)));
+                break;
+            case "events":
+            case "propagation":
+                points.AddRange(events.Select(e => new DebugPoint(e.Id, e.X, e.Z, $"{e.Kind}: {e.KnownBy} informed; {e.Resolution}")));
+                foreach (var m in minds)
+                    foreach (var i in m.Information.Values.Where(i => i.SourceId is not null))
+                        links.Add(new(i.SourceId!.Value, m.Identity.Id, i.Confidence, i.EventId));
+                break;
+            default: throw new ArgumentException("Debug modes: social, perception, occupancy, intent, events, propagation.", nameof(mode));
+        }
+        return new(mode, points, links, ["Coordinates are safe actor stands; navigation and traffic overlays belong to the physical host."]);
+    }
+
+    private static ScheduleEntry BuildRoutine(Mind mind, SemanticAffordance workplace)
+    {
+        var identity = mind.Identity;
+        var evening = identity.Id % 2 != 0;
+        var (start, end) = identity.Role switch
+        {
+            "newsboy" => (6.5, 14.5),
+            "sweeper" => (6, 14),
+            "mechanic" => (8, 17),
+            "officer" => (7, 16),
+            "gardener" => (7, 15),
+            "seated" => (10, 13),
+            "hopscotch" or "chase" => (9, 15),
+            "dogowner" => (8.5, 17),
+            "postal" => (7.5, 15.5),
+            _ => workplace.Id switch
+            {
+                "bakery" => (6, 14),
+                "hardware" => (7.5, 16),
+                "books" => (9.5, 18),
+                "school" => (8.5, 14.5),
+                "post" => (7.5, 15.5),
+                "general" => (7, 15.5),
+                "diner" => evening ? (14, 22) : (6, 14),
+                "gas" => evening ? (14, 21) : (7, 15),
+                "station" => evening ? (15, 23.5) : (7, 15),
+                "barber" => evening ? (10, 18) : (8, 16),
+                "pharmacy" => evening ? (13, 21) : (8, 16),
+                "theater" => evening ? (15, 23) : (13, 21),
+                _ => (8, 16)
+            }
+        };
+        var commercial = identity.Id >= 12 || identity.Role == "postal";
+        var opens = commercial ? workplace.Opens : 0;
+        var closes = commercial ? workplace.Closes : 24;
+        var jitter = mind.Random.Between(-.6, .6);
+        var length = end - start + mind.Random.Between(-.35, .35);
+        start = Math.Clamp(Math.Round((start + jitter) * 4) / 4, opens, closes - 2);
+        end = Math.Min(closes, Math.Round((start + length) * 4) / 4);
+        var work = new ScheduleEntry(start, end, "work", identity.Role == "seated" ? .3 : .75);
+        var breakfast = start >= 12 ? mind.Random.Between(7.2, 9.2) : Math.Clamp(start - 1.1 + mind.Random.Between(-.25, .25), 5, 10);
+        var social = start >= 12 ? Math.Clamp(start - 2.4, 10, 17.5) : Math.Clamp(end + .75, 16, 21.75);
+        var bedtime = Math.Clamp(Math.Max(21.5, end + .75) + mind.Random.Between(-.45, .45), 21, 23.85);
+        mind.Schedule.AddRange([new(breakfast, breakfast + .8, "eat", .65), work,
+            new(social, social + 1.5, "socialize", .7), new(bedtime, breakfast - .6, "rest", 1.25)]);
+        if (identity.Role == "postal")
+            mind.Schedule.Add(new(start + .8, end - .8, "deliver", .7));
+        return work;
+    }
+
+    private void CreatePlaces()
+    {
+        AddPublic("barber", "Frank’s Barber", "groom", -28.05, -13, 2, 18, 8, 18, true, "haircut", new(Stimulation: -.2));
+        AddPublic("pharmacy", "Maplewood Pharmacy", "shelter", -28.05, -3, 4, 12, 8, 21, true, "reassurance and shelter", new(Safety: -.4));
+        AddPublic("bakery", "Rose’s Bakery", "eat", -28.05, 7, 4, 12, 6, 18, true, "fresh meal", new(Hunger: -.55));
+        AddPublic("hardware", "Harris Hardware", "shop", -6.933, -26.9, 5, 10, 7, 20, true, "tools and supplies");
+        AddPublic("books", "The Book Nook", "read", 3.067, -26.9, 3, 22, 9, 19, true, "reading", new(Stimulation: -.55));
+        AddPublic("post", "Maplewood Post", "post", 13.067, -26.9, 4, 8, 7, 18, true, "letter posted; purpose");
+        AddPublic("general", "Whitman’s General", "shop", 13, 37.1, 5, 10, 7, 20, true, "groceries and supplies");
+        AddPublic("diner", "June’s Diner", "eat", -.5, 37.5, 8, 24, 6, 23, true, "blue-plate meal", new(Hunger: -.6));
+        AddPublic("cafe", "June’s outdoor café tables", "socialize", -9, 37.6, 6, 20, 7, 22, false, "company at the tables", new(Social: -.35));
+        AddPublic("theater", "Bijou Theatre", "read", -33, 37.85, 16, 45, 13, 23, true, "cultural stimulation", new(Stimulation: -.6));
+        AddPublic("gas", "Miller’s Service Station", "shop", 33, 33.4, 3, 15, 6, 22, true, "supplies");
+        AddPublic("station", "Maplewood Station", "explore", -33, -27.95, 8, 20, 0, 24, true, "station news", new(Stimulation: -.3));
+        AddPublic("platform", "Maplewood Station platform", "explore", -33, -47.5, 12, 20, 0, 24, false, "meet the arrived train", new(Stimulation: -.3));
+        AddPublic("home-0", "The Anderson home", "shelter", 28.12, -10, 8, 15, 0, 24, true, "porch shelter", new(Safety: -.5));
+        AddPublic("home-1", "The Bennett home", "shelter", 28.12, 10, 8, 15, 0, 24, true, "porch shelter", new(Safety: -.5));
+        AddPublic("home-2", "The Wilson home", "shelter", 33, -28.12, 8, 15, 0, 24, true, "porch shelter", new(Safety: -.5));
+        AddPublic("fountain", "Founders’ Fountain", "explore", 5, 4, 8, 14, 0, 24, false, "watch the fountain", new(Stimulation: -.3));
+        AddPublic("clock", "Maplewood Clock Tower", "explore", -7, -9, 6, 10, 0, 24, false, "watch the clock", new(Stimulation: -.25));
+        AddPublic("gazebo", "Saturday Bandstand", "socialize", 12, -9, 8, 22, 0, 24, false, "bandstand company", new(Social: -.4));
+        AddPublic("newsstand", "Corner Newsstand", "read", -12, 26.8, 3, 9, 6, 19, false, "daily news", new(Stimulation: -.3));
+        (double X, double Z)[] benches = [(-6, 5.75), (7, 6.75), (7, -6.75), (-8, 10.75), (10.75, 2), (-10.75, 2)];
+        for (var i = 0; i < benches.Length; i++) AddPublic("bench-" + i, "Park bench " + (i + 1), "rest", benches[i].X, benches[i].Z, 2, 16, 0, 24, false, "park rest", new(Fatigue: -.35));
+        (double X, double Z)[] mailboxes = [(25.7, -8), (25.7, 12), (25.7, -31), (-12, -27.1), (12, 37.8), (-25.5, 12)];
+        for (var i = 0; i < mailboxes.Length; i++) AddPublic("mailbox-" + i, "Three-cent letter " + (i + 1), "deliver", mailboxes[i].X, mailboxes[i].Z + .95, 1, 5, 6, 20, false, "letter delivered; purpose");
+    }
+
+    private void AddPublic(string id, string name, string activity, double x, double z, int capacity, double duration,
+        double opens, double closes, bool indoor, string effects, NeedDelta? needDeltas = null)
+    {
+        var index = id switch
+        {
+            "barber" => 0, "pharmacy" => 1, "bakery" => 2, "hardware" => 3, "books" => 4, "post" => 5,
+            "general" => 6, "theater" => 7, "diner" or "cafe" => 8, "gas" => 9,
+            "home-0" => 10, "home-1" => 11, "home-2" => 12, "station" or "platform" => 13,
+            "fountain" => 14, "clock" => 15, "gazebo" => 16, "newsstand" => 17,
+            _ => id.StartsWith("mailbox-", StringComparison.Ordinal) && int.TryParse(id.AsSpan(8), out var mailbox) ? 18 + mailbox : -1
+        };
+        var place = index >= 0 ? "place-" + index : id;
+        publicAffordances.Add(Add(id, name, place, activity, x, z, capacity, duration, opens, closes, indoor, null,
+            id == "platform" ? "Shared physical train schedule is AtPlatform; free capacity" :
+            activity == "deliver" ? "Postal occupation; opening hours; free capacity" : "Opening hours; free capacity",
+            effects, needDeltas: needDeltas));
+        if (id == "platform") publicAffordances[^1].Available = AtPlatform;
+    }
+
+    private SemanticAffordance Add(string id, string name, string place, string activity, double x, double z, int capacity,
+        double duration, double opens, double closes, bool indoor, int? owner, string preconditions, string effects, string? eventId = null,
+        NeedDelta? needDeltas = null)
+    {
+        var deltas = needDeltas ?? DefaultNeedDeltas(activity);
+        var a = new SemanticAffordance { Id = id, Name = name, PlaceId = place, Activity = activity, X = x, Z = z,
+            Capacity = capacity, Duration = duration, Opens = opens, Closes = closes, Indoor = indoor, ResidentId = owner,
+            Preconditions = preconditions, Effects = effects + "; " + FormatNeedDeltas(deltas), EventId = eventId,
+            NeedDeltas = deltas, UsesActivityDefaultEffects = needDeltas is null };
+        affordances.Add(a);
+        byAffordance.Add(a.Id, a);
+        return a;
+    }
+
+    private void AddEventAffordance(TownEvent e)
+    {
+        var activity = e.Kind is "breakdown" or "emergency" ? "assist" : e.Kind == "gathering" ? "socialize" : "explore";
+        // Road incidents are attended from the nearest sidewalk, never the carriageway center.
+        var (x, z) = ResponseStand(e);
+        var response = Add("respond-" + e.Id, e.Title, "incident", activity, x, z, e.Kind == "gathering" ? 8 : 2,
+            e.Kind == "breakdown" ? 24 : 16, 0, 24, false, null,
+            activity == "assist" ? "Known active incident; tools acquired via GOAP; free capacity" : "Known active incident; free capacity",
+            activity == "assist" ? "incident resolved; trust grows" : "information; social satisfaction", e.Id);
+        response.Available = !e.Resolved;
+        publicAffordances.Add(response);
+    }
+
+    private void UpdateAvailability()
+    {
+        foreach (var a in affordances)
+        {
+            if (a.EventId is not null && events.FirstOrDefault(e => e.Id == a.EventId) is { } incident)
+                (a.X, a.Z) = ResponseStand(incident);
+            if (a.Slots.Count != 0)
+                a.Slots.RemoveAll(r => r.Until <= now || !observations.TryGetValue(r.ResidentId, out var o) || !o.Active);
+            a.Available = a.Enabled && InHours(hour, a.Opens, a.Closes) &&
+                (a.Id != "platform" || AtPlatform) &&
+                (a.EventId is null || events.Any(e => e.Id == a.EventId && !e.Resolved));
+        }
+    }
+
+    private bool Eligible(Mind m, SemanticAffordance a) => a.Available &&
+        InHours(hour, a.Opens, a.Closes) && (a.ResidentId is null || a.ResidentId == m.Identity.Id) &&
+        (a.Id != "platform" || AtPlatform) &&
+        (a.Activity != "deliver" || m.Identity.Role == "postal") &&
+        (a.Activity != "assist" || m.HasTools || byAffordance["hardware"].Available) &&
+        (a.EventId is null || m.Information.ContainsKey(a.EventId)) &&
+        (a.Slots.Count < a.Capacity || a.Slots.Any(r => r.ResidentId == m.Identity.Id));
+
+    private BehaviorStatus ProtectGoal(CognitionContext context)
+    {
+        var m = context.Mind;
+        if (now < m.CommitmentUntil) return BehaviorStatus.Running;
+        m.Choices = Evaluate(m, context.Observation);
+        var current = m.Choices.FirstOrDefault(c => c.AffordanceId == m.Goal!.Id)?.Utility ?? double.NegativeInfinity;
+        if (m.Choices.Count == 0 || m.Choices.Max(c => c.Utility) <= current + 1.4) return BehaviorStatus.Running;
+        Interrupt(m, "Commitment elapsed and a materially stronger need warrants replanning.", true);
+        return BehaviorStatus.Failure;
+    }
+
+    private List<ChoiceEstimate> Evaluate(Mind m, AgentObservation o)
+    {
+        var choices = new List<ChoiceEstimate>();
+        foreach (var id in m.Discovered.Order(StringComparer.Ordinal))
+        {
+            if (!byAffordance.TryGetValue(id, out var a) || !Eligible(m, a)) continue;
+            var distance = Distance(o.X, o.Z, a.X, a.Z);
+            var schedule = m.Schedule.Where(s => InHours(hour, s.StartHour, s.EndHour) && s.Activity == a.Activity).Sum(s => s.Importance);
+            var familiarity = m.Memories.Count(e => e.Kind == "activity" && e.Text.Contains(a.Id, StringComparison.Ordinal)) / 8d;
+            var utility = DecisionPolicy.Utility(m.Identity.Personality, m.Needs, a.Activity, distance,
+                m.Preferences.GetValueOrDefault(a.Activity), schedule, EffectiveRain, Math.Min(1, familiarity), sociability);
+            if (EffectiveRain && !a.Indoor) utility -= .8 * (1 + m.Identity.Personality.Neuroticism);
+            if (a.Activity == "assist") utility += 1.2;
+            choices.Add(new(a.Id, a.Activity, utility, 0, $"distance {distance:F1}; schedule {schedule:F2}; learned {m.Discovered.Contains(a.Id)}"));
+        }
+        var probabilities = DecisionPolicy.Softmax(choices.Select(c => c.Utility).ToArray(), .12 + .75 * randomness);
+        for (var i = 0; i < choices.Count; i++) choices[i] = choices[i] with { Probability = probabilities[i] };
+        return choices;
+    }
+
+    private void Choose(Mind m, AgentObservation o)
+    {
+        m.Choices = Evaluate(m, o);
+        if (m.Choices.Count == 0) { m.Reason = "No discovered, open, compatible, unreserved affordance."; return; }
+        var sample = m.Random.Next();
+        var choice = m.Choices[^1];
+        foreach (var c in m.Choices) { sample -= c.Probability; if (sample <= 0) { choice = c; break; } }
+        if (StartGoal(m, byAffordance[choice.AffordanceId],
+            $"Softmax selected {choice.Activity} (utility {choice.Utility:F2}, probability {choice.Probability:P1}); needs, traits, schedule and travel cost contributed."))
+        {
+            var candidates = m.Choices.OrderByDescending(c => c.Probability).Take(12).ToList();
+            if (candidates.All(c => c.AffordanceId != choice.AffordanceId)) candidates[^1] = choice;
+            while (m.Memories.Count(e => e.Kind == "decision") >= 16)
+                m.Memories.RemoveAt(m.Memories.FindIndex(e => e.Kind == "decision"));
+            Remember(m, "decision", m.Reason, null, m.Goal?.EventId, .7,
+                new(choice.AffordanceId, choice.Activity, choice.Utility, choice.Probability,
+                    $"{m.Reason} {choice.Reason}", candidates.AsReadOnly()));
+        }
+    }
+
+    private bool StartGoal(Mind m, SemanticAffordance a, string reason)
+    {
+        if (!Eligible(m, a)) return false;
+        var plan = GoapPlanner.Plan(a, byAffordance["hardware"], m.HasTools, out var expanded);
+        plannerExpansions += expanded;
+        if (plan.Count == 0 || plan.Any(p => !byAffordance[p.AffordanceId].Available)) return false;
+        a.Slots.Add(new(m.Identity.Id, now + 120));
+        m.Goal = a;
+        m.HasRidden = false;
+        m.RideMoved = false;
+        m.Plan = plan;
+        m.PlanIndex = 0;
+        m.Stage = "Navigate";
+        m.PerformUntil = 0;
+        m.GoalStarted = now;
+        m.CommitmentUntil = now + 6 + 12 * m.Identity.Personality.Conscientiousness + 8 * m.Identity.Personality.Patience;
+        m.Reason = reason;
+        if (observations.TryGetValue(m.Identity.Id, out var observation)) Execute(m, observation);
+        return true;
+    }
+
+    private void Execute(Mind m, AgentObservation o)
+    {
+        if (m.Partner is int partner)
+        {
+            if (!observations.TryGetValue(partner, out var other) || !other.Active || other.Inside || other.VehicleId is not null ||
+                Distance(o.X, o.Z, other.X, other.Z) > 4)
+                Interrupt(m, "Conversation interrupted by physical separation.", false);
+            else if (now >= m.CommitmentUntil) CompleteConversation(m, minds[partner]);
+            else
+            {
+                if (m.Stage == "Greeting" && now >= m.GreetingUntil)
+                {
+                    var counterpart = minds[partner];
+                    m.Stage = counterpart.Stage = "Conversation";
+                    Share(m, counterpart);
+                    Share(counterpart, m);
+                    Remember(m, "social", $"Talking with {counterpart.Identity.Name} after greeting.", partner, null, .65);
+                    Remember(counterpart, "social", $"Talking with {m.Identity.Name} after greeting.", m.Identity.Id, null, .65);
+                    counterpart.Intent = SocialIntent(counterpart, other);
+                }
+                m.Intent = SocialIntent(m, o);
+            }
+            return;
+        }
+        if (m.Goal is null) { m.Intent = Idle(m, o); return; }
+        if (m.Stage == "Await fresh observation")
+        {
+            m.Plan = GoapPlanner.Plan(m.Goal, byAffordance["hardware"], m.HasTools, out var expanded);
+            plannerExpansions += expanded;
+            m.PlanIndex = 0;
+            m.GoalStarted = now;
+            m.Stage = "Navigate";
+            m.Reason = "Reload discarded transient navigation; replanning from fresh physical observations.";
+        }
+        if (!m.Goal.Available || now - m.GoalStarted > 240)
+        {
+            Interrupt(m, "Goal closed, incident resolved, or physical navigation timed out; no false success.", false);
+            m.Intent = Idle(m, o);
+            return;
+        }
+        var ownReservation = m.Goal.Slots.FindIndex(r => r.ResidentId == m.Identity.Id);
+        if (ownReservation < 0)
+        {
+            if (!Eligible(m, m.Goal)) { Interrupt(m, "Reservation lost; retry utility selection.", false); return; }
+            m.Goal.Slots.Add(new(m.Identity.Id, now + 30));
+        }
+        else m.Goal.Slots[ownReservation] = new(m.Identity.Id, now + 30);
+        if (m.PlanIndex >= m.Plan.Count) { Finish(m); return; }
+        var action = m.Plan[m.PlanIndex];
+        var target = byAffordance[action.AffordanceId];
+        if (!target.Available)
+        {
+            Interrupt(m, "GOAP prerequisite location closed.", false);
+            return;
+        }
+        if (action.Name.StartsWith("Navigate", StringComparison.Ordinal))
+        {
+            if (Navigate(m, o, target)) { m.PlanIndex++; m.Stage = "Ready"; }
+            return;
+        }
+        if (action.Name == "Acquire tools")
+        {
+            if (!Navigate(m, o, target)) return;
+            if (!target.Slots.Any(r => r.ResidentId == m.Identity.Id))
+            {
+                if (target.Slots.Count >= target.Capacity) { m.Reason = "Supply shop is full; waiting without asserting GOAP effects."; return; }
+                target.Slots.Add(new(m.Identity.Id, now + 12));
+            }
+            if (!o.Inside) { m.Intent = Intent(m, target, false, true, false, null, "entering"); return; }
+            if (m.Stage != "Acquire") { m.Stage = "Acquire"; m.PerformUntil = now + Duration(m, 4); }
+            m.Intent = Intent(m, target, false, true, false, null, "shopping");
+            if (now >= m.PerformUntil)
+            {
+                m.HasTools = true;
+                target.Slots.RemoveAll(r => r.ResidentId == m.Identity.Id);
+                m.PlanIndex++;
+                m.Stage = "Navigate";
+                Remember(m, "plan", "Acquired tools after physically reaching the supply shop.", null, null, .6);
+            }
+            return;
+        }
+        if (!Navigate(m, o, target)) return;
+        if (target.Indoor && !o.Inside) { m.Intent = Intent(m, target, false, true, false, null, "entering"); return; }
+        if (m.Stage != "Perform")
+        {
+            m.Stage = "Perform";
+            m.PerformStarted = now;
+            m.PerformUntil = now + Duration(m, target.Duration);
+            m.CommitmentUntil = Math.Max(m.CommitmentUntil, m.PerformUntil);
+        }
+        m.Intent = Intent(m, target, false, target.Indoor, false, null, Gesture(m, target.Activity));
+        if (now >= m.PerformUntil)
+        {
+            var completedIntent = m.Intent with { ActionProgress = 1, Inside = false, Narrative = $"Completed {target.Activity} at {target.Name}." };
+            ApplyEffects(m, target);
+            m.PlanIndex++;
+            Finish(m);
+            m.Intent = completedIntent;
+        }
+    }
+
+    private bool Navigate(Mind m, AgentObservation o, SemanticAffordance target)
+    {
+        var distance = Distance(o.X, o.Z, target.X, target.Z);
+        var vehicle = m.Identity.VehicleId is int vehicleId ? vehicleObservations.GetValueOrDefault(vehicleId) : null;
+        if (o.VehicleId is int observedVehicle)
+        {
+            var occupied = vehicleObservations.GetValueOrDefault(observedVehicle);
+            if (occupied is null || occupied.OwnerId != m.Identity.Id)
+            {
+                m.Stage = "Await vehicle observation";
+                m.Intent = Intent(m, target, true, false, true, observedVehicle, "driving");
+                return false;
+            }
+            if (!m.HasRidden)
+            {
+                m.HasRidden = true;
+                m.RideOriginX = occupied.X;
+                m.RideOriginZ = occupied.Z;
+            }
+            m.RideMoved |= !occupied.Parked || Math.Abs(occupied.Speed) >= .15 ||
+                Distance(occupied.X, occupied.Z, m.RideOriginX, m.RideOriginZ) > 2;
+            if (occupied.Parked && Math.Abs(occupied.Speed) < .15 && m.RideMoved)
+            {
+                m.Stage = "Exit vehicle";
+                m.Intent = Intent(m, target, true, false, false, observedVehicle, "exiting");
+            }
+            else
+            {
+                m.Stage = occupied.Broken ? "Await repair" : "Drive / park";
+                m.Intent = Intent(m, target, true, false, true, observedVehicle, "driving");
+            }
+            return false;
+        }
+        if (distance < 1.25 && (!o.Moving || o.Inside && target.Indoor))
+        {
+            m.Intent = Intent(m, target, false, target.Indoor, false, null, "arrived");
+            return true;
+        }
+        if (m.HasRidden || m.Stage is "Exit vehicle" or "Walk last leg" || distance <= 35 || vehicle is null || !vehicle.Active || vehicle.Broken ||
+            vehicle.OwnerId != m.Identity.Id)
+        {
+            m.Stage = m.HasRidden || m.Stage is "Exit vehicle" or "Walk last leg" ? "Walk last leg" : "Navigate";
+            m.Intent = Intent(m, target, true, false, false, null, "walking");
+            return false;
+        }
+        var walkToCar = Distance(o.X, o.Z, vehicle.X, vehicle.Z);
+        // Driver boards at the curb stand; the host owns the actual occupant transition.
+        m.Stage = walkToCar <= 7 && vehicle.Parked && Math.Abs(vehicle.Speed) < .15 ? "Board vehicle" : "Walk to vehicle";
+        m.Intent = new(m.Goal?.Activity ?? target.Activity, m.GoalNarrative, target.X, target.Z,
+            true, false, true, vehicle.Id, null, target.Id, m.Stage == "Board vehicle" ? "boarding" : "walking", m.CommitmentUntil, m.PlanView);
+        return false;
+    }
+
+    private void Finish(Mind m)
+    {
+        if (m.Goal is null) return;
+        Remember(m, "activity", $"Completed {m.Goal.Activity} at {m.Goal.Id}; observed arrival and duration elapsed.", null, m.Goal.EventId, .6);
+        m.Preferences[m.Goal.Activity] = Math.Clamp(m.Preferences.GetValueOrDefault(m.Goal.Activity) + .03, -1, 1);
+        Release(m);
+        m.Goal = null;
+        m.Stage = "Idle";
+        m.PlanIndex = m.Plan.Count;
+        m.CommitmentUntil = now;
+        m.NextThink = Math.Max(m.NextThink, now + .7);
+        m.Reason = "Goal completed through observed navigation and timed performance; free to reconsider.";
+        m.Intent = Idle(m, observations.GetValueOrDefault(m.Identity.Id));
+    }
+
+    private void ApplyEffects(Mind m, SemanticAffordance a)
+    {
+        var n = m.Needs;
+        var d = a.NeedDeltas;
+        m.Needs = new(Clamp(n.Hunger + d.Hunger), Clamp(n.Fatigue + d.Fatigue), Clamp(n.Social + d.Social),
+            Clamp(n.Stimulation + d.Stimulation), Clamp(n.Safety + d.Safety), Clamp(n.WorkObligation + d.WorkObligation),
+            Clamp(n.Comfort + d.Comfort));
+        m.Emotion = m.Emotion with { Valence = Math.Clamp(m.Emotion.Valence + .15, -1, 1), Stress = Clamp(m.Emotion.Stress - .12) };
+        var carried = a.Id switch
+        {
+            "market" or "cooperative" or "general" => "shopping-bag",
+            "bakery" => "bread", "library" or "books" => "book", _ => ""
+        };
+        if (carried.Length > 0) { m.CarriedItem = carried; m.CarryUntil = now + 55 + m.Identity.Personality.Habit * 65; }
+        if (a.Activity == "assist" && m.HasTools && events.FirstOrDefault(e => e.Id == a.EventId) is { } e)
+        {
+            Resolve(e, $"Assistance completed by {m.Identity.Name} after GOAP tool acquisition, physical arrival and {a.Duration:0}s sampled performance.");
+            if (e.TargetId is int motor && e.Kind == "emergency")
+                foreach (var related in events.Where(incident => !incident.Resolved && incident.Kind == "breakdown" && incident.TargetId == motor))
+                    Resolve(related, $"Cascaded engine emergency repaired by {m.Identity.Name}; host may clear Broken.");
+            if (e.TargetId is int target && e.Kind == "breakdown" && vehicleObservations.TryGetValue(target, out var v) &&
+                v.OwnerId >= 0 && v.OwnerId < minds.Length)
+            {
+                UpdateRelationship(minds[v.OwnerId], m, .2);
+                Remember(minds[v.OwnerId], "help", $"{m.Identity.Name} repaired my vehicle; host may now clear Broken.", m.Identity.Id, e.Id, .9);
+            }
+        }
+    }
+
+    private void UpdateNeeds(Mind m, double dt, int? crowdCount)
+    {
+        var p = m.Identity.Personality;
+        var n = m.Needs;
+        var observed = observations.GetValueOrDefault(m.Identity.Id);
+        var sheltered = observed?.Inside == true;
+        var crowding = observed is { Active: true, Inside: false } ? (crowdCount ?? spatial.Nearby(observed.X, observed.Z, 4).Take(9).Count()) / 9d : 0;
+        var workingHours = false;
+        foreach (var entry in m.Schedule)
+            if (entry.Activity == "work" && InHours(hour, entry.StartHour, entry.EndHour)) { workingHours = true; break; }
+        m.Needs = new(Clamp(n.Hunger + dt * .0013), Clamp(n.Fatigue + dt * .00085),
+            Clamp(n.Social + dt * (.0005 + p.Extraversion * .001)), Clamp(n.Stimulation + dt * (.0005 + p.Curiosity * .0011)),
+            Clamp(n.Safety + dt * (EffectiveRain && !sheltered ? .003 : -.001)),
+            Clamp(n.WorkObligation + dt * (workingHours
+                ? .0012 + .0008 * p.Conscientiousness : -.0003)),
+            Clamp(n.Comfort + dt * (sheltered ? -.0025 : EffectiveRain ? .004 : .0015 * crowding - .0004)));
+        var pressure = (m.Needs.Hunger + m.Needs.Fatigue + m.Needs.Safety + m.Needs.Comfort + m.Needs.WorkObligation * .5) / 4.5;
+        var blend = 1 - Math.Exp(-dt / 18);
+        m.Emotion = new(Math.Clamp(m.Emotion.Valence + ((.4 - pressure) - m.Emotion.Valence) * blend, -1, 1),
+            Clamp(m.Emotion.Arousal + (pressure - m.Emotion.Arousal) * blend),
+            Clamp(m.Emotion.Stress + (pressure * (.3 + .7 * p.Neuroticism) - m.Emotion.Stress) * blend));
+    }
+
+    private void Perceive(Mind m, AgentObservation o)
+    {
+        foreach (var a in publicAffordances)
+            if (Distance(o.X, o.Z, a.X, a.Z) <= 18 && a.EventId is null) m.Discovered.Add(a.Id);
+        foreach (var e in events.Where(e => !e.Resolved && (e.Kind is "rain" or "train" || Distance(o.X, o.Z, e.X, e.Z) <= 18)))
+            Learn(m, e, null, 1);
+        foreach (var other in spatial.Nearby(o.X, o.Z, 8))
+        {
+            perceptionCandidates++;
+            if (other.Id == o.Id) continue;
+            if (m.Stage == "Conversation" && m.Partner == other.Id) Share(minds[other.Id], m);
+        }
+    }
+
+    private bool TrySocial(Mind m, AgentObservation o)
+    {
+        if (o.Inside || o.Moving || o.VehicleId is not null || m.Needs.Social < .35 || sociability == 0) return false;
+        foreach (var other in spatial.Nearby(o.X, o.Z, 3).Where(n => n.Id != o.Id).OrderBy(n => n.Id))
+            if (OfferConversation(o.Id, other.Id)) return true;
+        return false;
+    }
+
+    private bool TryEmergency(Mind m, AgentObservation o)
+    {
+        var emergency = events.FirstOrDefault(e => !e.Resolved && e.Kind == "emergency" &&
+            m.Information.ContainsKey(e.Id) && Distance(o.X, o.Z, e.X, e.Z) < 22);
+        if (emergency is null || m.Goal?.EventId == emergency.Id || m.Identity.Personality.Generosity + m.Identity.Personality.RiskTolerance < .6) return false;
+        var goal = byAffordance["respond-" + emergency.Id];
+        if (!Eligible(m, goal) || !m.HasTools && !byAffordance["hardware"].Available) return false;
+        Interrupt(m, "Emergency reactive BT branch preempted the commitment.", true);
+        return StartGoal(m, goal, "Emergency: helping outweighs the current commitment; planning prerequisites before assistance.");
+    }
+
+    private void Share(Mind source, Mind recipient)
+    {
+        foreach (var i in source.Information.Values.OrderByDescending(i => i.Confidence).Take(3))
+            if (events.FirstOrDefault(e => e.Id == i.EventId && !e.Resolved) is { } e)
+                Learn(recipient, e, source.Identity.Id, i.Confidence * .9);
+    }
+
+    private void Learn(Mind m, TownEvent e, int? source, double confidence)
+    {
+        if (m.Information.TryGetValue(e.Id, out var existing) && existing.Confidence >= confidence) return;
+        m.Information[e.Id] = new(e.Id, now, source, confidence);
+        while (m.Information.Count > 32) m.Information.Remove(m.Information.Values.MinBy(i => i.Learned)!.EventId);
+        m.Discovered.Add("respond-" + e.Id);
+        Remember(m, "information", source is null ? $"Witnessed {e.Title}." : $"{residents[source.Value].Name} told me: {e.Title}.", source, e.Id, confidence * .8);
+    }
+
+    private void CompleteConversation(Mind a, Mind b)
+    {
+        Share(a, b);
+        Share(b, a);
+        UpdateRelationship(a, b, .08);
+        UpdateRelationship(b, a, .08);
+        foreach (var m in new[] { a, b })
+        {
+            m.Needs = m.Needs with { Social = Clamp(m.Needs.Social - .4) };
+            m.Emotion = m.Emotion with { Valence = Math.Clamp(m.Emotion.Valence + .2, -1, 1) };
+            m.Cooldowns[m.Partner!.Value] = now + 25 + 35 * m.Identity.Personality.Habit;
+            Remember(m, "social", $"Conversation completed with {residents[m.Partner.Value].Name}; trust strengthened.", m.Partner, null, .7);
+            m.Partner = null;
+            m.Stage = "Idle";
+            m.CommitmentUntil = now;
+            m.NextThink = now + 1;
+            m.Intent = Idle(m, observations.GetValueOrDefault(m.Identity.Id));
+        }
+        if (eventFrequency > 0 && events.Count(e => !e.Resolved) < 16 &&
+            observations.TryGetValue(a.Identity.Id, out var observation) && spatial.Nearby(observation.X, observation.Z, 8).Count() >= 4 &&
+            cascadeCooldown.GetValueOrDefault("gathering") <= now)
+        {
+            cascadeCooldown["gathering"] = now + 90;
+            NotifyEvent("gathering", "Neighbors linger around a lively conversation", observation.X, observation.Z, 55);
+        }
+    }
+
+    private void UpdateRelationship(Mind a, Mind b, double amount)
+    {
+        if (a.Identity.Id == b.Identity.Id) return;
+        var old = a.Relationships.GetValueOrDefault(b.Identity.Id) ?? new(b.Identity.Id, .15, .1, 0, now);
+        a.Relationships[b.Identity.Id] = old with { Trust = Clamp(old.Trust + amount), Affinity = Clamp(old.Affinity + amount),
+            Conversations = old.Conversations + 1, LastMet = now };
+        while (a.Relationships.Count > 32) a.Relationships.Remove(a.Relationships.Values.MinBy(r => r.Trust + r.LastMet / Math.Max(1, now))!.OtherId);
+    }
+
+    private void Interrupt(Mind m, string reason, bool memory)
+    {
+        if (m.Partner is int partner)
+        {
+            var other = minds[partner];
+            other.Partner = null;
+            other.Stage = "Idle";
+            other.CommitmentUntil = now;
+            other.Cooldowns[m.Identity.Id] = now + 15;
+            other.Reason = reason;
+            other.Intent = Idle(other, observations.GetValueOrDefault(partner));
+            m.Cooldowns[partner] = now + 15;
+            m.Partner = null;
+        }
+        if (memory && (m.Goal is not null || m.Stage != "Idle"))
+            Remember(m, "interruption", reason, null, m.Goal?.EventId, .8);
+        Release(m);
+        m.Goal = null;
+        m.Plan = [];
+        m.PlanIndex = 0;
+        m.Stage = "Idle";
+        m.CommitmentUntil = now;
+        m.Reason = reason;
+    }
+
+    private void Release(Mind m)
+    {
+        foreach (var a in affordances.Where(a => a.Slots.Count > 0))
+            a.Slots.RemoveAll(r => r.ResidentId == m.Identity.Id);
+    }
+
+    private void Remember(Mind m, string kind, string text, int? other, string? eventId, double salience, DecisionMemory? decision = null)
+    {
+        m.Memories.Add(new(now, kind, text, other, eventId, Clamp(salience), decision));
+        if (m.Memories.Count > 64) m.Memories.RemoveAt(0);
+    }
+
+    private void Decay(Mind m)
+    {
+        var delta = Math.Max(0, now - m.LastDecay);
+        m.LastDecay = now;
+        for (var i = 0; i < m.Memories.Count; i++)
+            m.Memories[i] = m.Memories[i] with { Salience = m.Memories[i].Salience * Math.Exp(-delta / 600) };
+        m.Memories.RemoveAll(e => now - e.At > 1800 || e.Salience * Math.Exp(-(now - e.At) / 600) < .04);
+        foreach (var id in m.Relationships.Keys.ToArray())
+        {
+            var r = m.Relationships[id];
+            var amount = Math.Exp(-delta / 7200);
+            m.Relationships[id] = r with { Trust = r.Trust * amount, Affinity = r.Affinity * amount };
+            if (now - r.LastMet > 14400) m.Relationships.Remove(id);
+        }
+        while (m.Relationships.Count > 32) m.Relationships.Remove(m.Relationships.Values.MinBy(r => r.Trust + r.LastMet / Math.Max(1, now))!.OtherId);
+        foreach (var id in m.Information.Keys.ToArray())
+            if (now - m.Information[id].Learned > 1200 || !events.Any(e => e.Id == id)) { m.Information.Remove(id); m.Discovered.Remove("respond-" + id); }
+        while (m.Information.Count > 32) m.Information.Remove(m.Information.Values.MinBy(i => i.Learned)!.EventId);
+        foreach (var id in m.Cooldowns.Where(kv => kv.Value < now).Select(kv => kv.Key).ToArray()) m.Cooldowns.Remove(id);
+    }
+
+    private void UpdateEvents(double dt, double previousElapsed)
+    {
+        foreach (var e in events.Where(e => !e.Resolved && now >= e.Expires))
+            Resolve(e, e.Kind == "breakdown" ? "Expired: roadside service fallback; host must acknowledge before restoring physical vehicle." : "Incident naturally expired.");
+        foreach (var e in events.Where(e => e.Resolved && now - e.Expires > 300).ToArray())
+            RetireEvent(e);
+        if (events.Count > 48)
+        {
+            foreach (var e in events.Where(e => e.Resolved).OrderBy(e => e.Started).Take(events.Count - 48).ToArray())
+            {
+                RetireEvent(e);
+            }
+        }
+        if (this.weather == "rain" && !events.Any(e => e.Kind == "rain" && !e.Resolved) && events.Count(e => !e.Resolved) < 16)
+            NotifyEvent("rain", "Rain sends neighbors looking for shelter", 0, 0, 60, -1);
+        if (this.weather != "rain")
+            foreach (var e in events.Where(e => e.Kind == "rain" && !e.Resolved && e.TargetId == -1)) Resolve(e, "Weather cleared.");
+        var platformArrival = AtPlatform && PhysicalTrainSchedule.Sample(previousElapsed).State != PhysicalTrainSchedule.Phase.AtPlatform;
+        if (platformArrival &&
+            events.Count(e => !e.Resolved) < 16)
+        {
+            trainUntil = PlatformDeparture();
+            NotifyEvent("train", "The Chicago train brings mail and returning families", -33, -47.5, Math.Max(1, trainUntil - now));
+            if (eventFrequency > 0 && events.Count(e => !e.Resolved) < 16)
+                NotifyEvent("gathering", "Families gather at Maplewood Station", -33, -47.5, 60);
+        }
+        foreach (var v in vehicleObservations.Values.OrderBy(v => v.Id))
+        {
+            if (v.Active && v.Broken && !events.Any(e => e.Kind == "breakdown" && e.TargetId == v.Id))
+            {
+                if (events.Count(e => !e.Resolved) >= 16) break;
+                var e = NotifyEvent("breakdown", "A stalled motor needs a neighbor's help", v.X, v.Z, 240, v.Id);
+                if (v.OwnerId >= 0 && v.OwnerId < minds.Length) Learn(minds[v.OwnerId], e, null, 1);
+                if (eventFrequency > 0 && random.Next() < .2 && events.Count(e => !e.Resolved) < 16)
+                    NotifyEvent("emergency", "A leaking motor needs urgent attention", v.X, v.Z, 180, v.Id);
+            }
+            stopped[v.Id] = v.Active && !v.Parked && Math.Abs(v.Speed) < .2 ? stopped.GetValueOrDefault(v.Id) + dt : 0;
+        }
+        foreach (var id in stopped.Keys.Where(id => !vehicleObservations.ContainsKey(id)).ToArray()) stopped.Remove(id);
+        var jam = vehicleObservations.Values.Where(v => stopped.GetValueOrDefault(v.Id) >= 8).OrderBy(v => v.Id).ToArray();
+        if (jam.Length >= 3 && !events.Any(e => e.Kind == "congestion" && !e.Resolved) &&
+            events.Count(e => !e.Resolved) < 16)
+        {
+            var center = jam.FirstOrDefault(v => jam.Count(other => Distance(v.X, v.Z, other.X, other.Z) < 14) >= 3);
+            if (center is not null) NotifyEvent("congestion", "Stopped traffic backs up near the crossing", center.X, center.Z, 35);
+        }
+        foreach (var e in events.Where(e => e.Kind == "congestion" && !e.Resolved))
+            if (jam.Count(v => Distance(v.X, v.Z, e.X, e.Z) < 18) < 3) Resolve(e, "Observed traffic started moving again.");
+        if (eventFrequency > 0 && dt > 0 && events.Count(e => !e.Resolved) < 8 && random.Next() < 1 - Math.Exp(-dt * eventFrequency / 100))
+        {
+            var a = publicAffordances[randomIndex(publicAffordances.Count)];
+            var hazard = random.Next();
+            if (hazard < .22 && !events.Any(e => e.Kind == "rain" && !e.Resolved))
+                NotifyEvent("rain", "A passing rain shower rolls across Maplewood", 0, 0, random.Between(25, 60));
+            else if (hazard < .60)
+            {
+                var candidates = vehicleObservations.Values.Where(v => v.Active && !v.Broken &&
+                    !events.Any(e => e.Kind == "breakdown" && e.TargetId == v.Id && !e.Resolved)).OrderBy(v => v.Id).ToArray();
+                if (candidates.Length > 0)
+                {
+                    var v = candidates[randomIndex(candidates.Length)];
+                    var e = NotifyEvent("breakdown", "A worn fan belt brings a motor to a halt", v.X, v.Z, 240, v.Id);
+                    if (v.OwnerId >= 0 && v.OwnerId < minds.Length) Learn(minds[v.OwnerId], e, null, 1);
+                    if (random.Next() < .3 && events.Count(e => !e.Resolved) < 16)
+                        NotifyEvent("emergency", "Smoke from a stalled engine needs immediate attention", v.X, v.Z, 180, v.Id);
+                }
+                else NotifyEvent("gathering", "Neighbors linger outside a local business", a.X, a.Z, 45);
+            }
+            else if (hazard < .78)
+                NotifyEvent("emergency", "A neighbor calls for help with fallen cargo", a.X, a.Z, 180);
+            else NotifyEvent("gathering", "An impromptu neighborhood gathering", a.X, a.Z, random.Between(35, 80));
+        }
+    }
+
+    private (double X, double Z) ResponseStand(TownEvent incident)
+    {
+        if (incident.Kind is not ("breakdown" or "emergency") || incident.TargetId is not int id ||
+            !vehicleObservations.TryGetValue(id, out var vehicle))
+        {
+            var sx = incident.X;
+            var sz = incident.Z;
+            foreach (var road in new[] { -47d, -20d, 20d, 47d })
+                if (Math.Abs(sx - road) < 3) sx = road + (sx < 0 ? 5.1 : -5.1);
+            foreach (var road in new[] { -43d, -20d, 20d, 43d })
+                if (Math.Abs(sz - road) < 3) sz = road + (sz < 0 ? 5.1 : -5.1);
+            return (sx, sz);
+        }
+        static double Nearest(double value, double[] roads) => roads.MinBy(road => Math.Abs(value - road));
+        static double Side(double offset, double fallback) => Math.Abs(offset) > .05 ? Math.Sign(offset) : fallback >= 0 ? 1 : -1;
+        double[] roadX = [-47, -20, 20, 47];
+        double[] roadZ = [-43, -20, 20, 43];
+        var sin = Math.Sin(vehicle.Yaw);
+        var cos = Math.Cos(vehicle.Yaw);
+        double x, z;
+        if (Math.Abs(sin) > Math.Abs(cos))
+        {
+            var road = Nearest(vehicle.Z, roadZ);
+            x = vehicle.X;
+            z = road + Side(vehicle.Z - road, sin) * 5.1;
+            var crossing = Nearest(x, roadX);
+            if (Math.Abs(x - crossing) < 3.5) x = crossing + Side(x - crossing, sin) * 5.1;
+        }
+        else
+        {
+            var road = Nearest(vehicle.X, roadX);
+            x = road + Side(vehicle.X - road, -cos) * 5.1;
+            z = vehicle.Z;
+            var crossing = Nearest(z, roadZ);
+            if (Math.Abs(z - crossing) < 3.5) z = crossing + Side(z - crossing, cos) * 5.1;
+        }
+        var along = (x - vehicle.X) * sin + (z - vehicle.Z) * cos;
+        var lateral = (x - vehicle.X) * cos - (z - vehicle.Z) * sin;
+        if (Math.Abs(along) < 3.5 && Math.Abs(lateral) < 1.45)
+        {
+            x += sin * 4;
+            z += cos * 4;
+        }
+        return (x, z);
+    }
+
+    private int randomIndex(int count) => Math.Min(count - 1, (int)(random.Next() * count));
+    private void RetireEvent(TownEvent e)
+    {
+        events.Remove(e);
+        if (byAffordance.Remove("respond-" + e.Id, out var a)) { affordances.Remove(a); publicAffordances.Remove(a); }
+        foreach (var m in minds)
+        {
+            m.Information.Remove(e.Id);
+            m.Discovered.Remove("respond-" + e.Id);
+            if (m.Goal?.EventId == e.Id) Interrupt(m, "Resolved incident retired from the bounded event registry.", false);
+        }
+    }
+    private void Resolve(TownEvent e, string resolution)
+    {
+        e.Resolved = true;
+        e.Resolution = resolution;
+        if (byAffordance.TryGetValue("respond-" + e.Id, out var a)) { a.Available = false; a.Slots.Clear(); }
+    }
+
+    private double Duration(Mind m, double baseline)
+    {
+        // Lognormal dwell, with trait-scaled mean: duration depends on activity/state, not a periodic role phase.
+        var u = Math.Max(1e-12, m.Random.Next());
+        var normal = Math.Sqrt(-2 * Math.Log(u)) * Math.Cos(2 * Math.PI * m.Random.Next());
+        return Math.Clamp(baseline * (.7 + .6 * m.Identity.Personality.Patience) * Math.Exp(normal * .3 - .045), 3, 180);
+    }
+
+    private AgentIntent Intent(Mind m, SemanticAffordance target, bool travelling, bool inside, bool vehicle, int? vehicleId, string gesture)
+    {
+        var progress = m.Stage == "Perform" ? Clamp((now - m.PerformStarted) / Math.Max(.001, m.PerformUntil - m.PerformStarted)) : 0;
+        int? mailbox = target.Activity == "deliver" && target.Id.StartsWith("mailbox-", StringComparison.Ordinal) &&
+            int.TryParse(target.Id.AsSpan(8), out var index) && index is >= 0 and < 6 ? index : null;
+        if (gesture == "delivering" && mailbox is null) gesture = "sorting";
+        return new(m.Goal?.Activity ?? target.Activity, m.GoalNarrative, target.X, target.Z, travelling, inside, vehicle, vehicleId,
+            m.Partner, target.Id, target.Id.StartsWith("bed-", StringComparison.Ordinal) && m.Stage == "Perform" ? "sleeping" : gesture,
+            m.CommitmentUntil, m.PlanView, progress, mailbox);
+    }
+    private AgentIntent SocialIntent(Mind m, AgentObservation o) =>
+        new(m.Stage == "Greeting" ? "greeting" : "conversation", m.Reason, o.X, o.Z, false, false, false, null,
+            m.Partner, null, m.Stage == "Greeting" ? "greeting" : "talking", m.CommitmentUntil, []);
+    private AgentIntent Idle(Mind m, AgentObservation? o) =>
+        new("idle", m.Reason, o?.X ?? m.Identity.Home.X, o?.Z ?? m.Identity.Home.Z, false, false, false,
+            o?.VehicleId, null, null, "idle", now, m.PlanView);
+    private static string Gesture(Mind m, string activity) => activity switch
+    {
+        "assist" => "repairing", "deliver" => "delivering", "rest" => "seated", "socialize" => "talking", "eat" => "eating",
+        "read" => "reading", "work" => m.Identity.Role switch
+        {
+            "sweeper" => "sweeping", "gardener" => "watering", "mechanic" => "repairing", "officer" => "directing",
+            "newsboy" => "selling", "hopscotch" => "hopscotch", "chase" => "playing", "dogowner" => "petting",
+            "postal" => "sorting", _ => "working"
+        },
+        _ => "looking"
+    };
+    private Mind GetMind(int id) => id >= 0 && id < minds.Length ? minds[id] : throw new ArgumentOutOfRangeException(nameof(id));
+    private bool EffectiveRain => weather == "rain" || WeatherOverride == "rain";
+    private bool AtPlatform => PhysicalTrainSchedule.Sample(now).State == PhysicalTrainSchedule.Phase.AtPlatform;
+    private double NextPlatformTransition()
+    {
+        for (var offset = 1; offset <= 240; offset++)
+        {
+            var t = Math.Floor(now) + offset;
+            if (PhysicalTrainSchedule.Sample(t).State == PhysicalTrainSchedule.Phase.AtPlatform &&
+                PhysicalTrainSchedule.Sample(t - 1).State != PhysicalTrainSchedule.Phase.AtPlatform) return t;
+        }
+        throw new InvalidOperationException("Shared train schedule has no bounded next platform arrival.");
+    }
+    private double PlatformDeparture()
+    {
+        for (var offset = 1; offset <= 240; offset++)
+        {
+            var t = Math.Floor(now) + offset;
+            if (PhysicalTrainSchedule.Sample(t).State != PhysicalTrainSchedule.Phase.AtPlatform) return t;
+        }
+        throw new InvalidOperationException("Shared train schedule has no bounded platform departure.");
+    }
+    private static bool InHours(double value, double opens, double closes) =>
+        opens <= closes ? value >= opens && value < closes : value >= opens || value < closes;
+    private static double Distance(double x, double z, double tx, double tz) => Math.Sqrt((x - tx) * (x - tx) + (z - tz) * (z - tz));
+    private static double Clamp(double value) => Math.Clamp(value, 0, 1);
+    private static NeedDelta DefaultNeedDeltas(string activity) => activity switch
+    {
+        "eat" => new(Hunger: -.6),
+        "rest" => new(Fatigue: -.5, Comfort: -.25),
+        "socialize" => new(Social: -.32),
+        "read" or "explore" => new(Stimulation: -.5),
+        "shelter" => new(Safety: -.6, Comfort: -.6),
+        "work" or "deliver" => new(Stimulation: -.25, WorkObligation: -.6),
+        _ => new(Stimulation: -.25)
+    };
+    private static string FormatNeedDeltas(NeedDelta d) => string.Join("; ",
+        new (string Label, double Value)[] { ("hunger", d.Hunger), ("fatigue", d.Fatigue), ("social", d.Social),
+            ("stimulation", d.Stimulation), ("safety", d.Safety), ("work obligation", d.WorkObligation), ("comfort", d.Comfort) }
+        .Where(item => item.Value != 0).Select(item => item.Label + " " + item.Value.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)));
+    private static string F(double value) => value.ToString("0.000", CultureInfo.InvariantCulture);
+    private static InspectorRow Row(string label, double value) => new(label, F(value), value);
+}

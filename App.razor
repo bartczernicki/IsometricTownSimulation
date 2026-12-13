@@ -1,0 +1,402 @@
+@using System.Globalization
+@using Microsoft.JSInterop
+@using Americana.Simulation
+@using Americana.Simulation.Intelligence
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<main class="museum @((exploring || selected is not null) ? "exploring" : "") @((time < 6 || time >= 20.5) ? "night" : "")">
+    <div id="town-canvas" aria-label="Interactive three-dimensional miniature town"></div>
+    <div class="vignette"></div>
+    <header class="masthead">
+        <a class="identity" href="/" aria-label="Summer of 1946 home"><span class="monogram">46</span><span>THE AMERICANA COLLECTION<small>A LIVING MINIATURE · No. 001</small></span></a>
+        <div class="header-right"><span class="live-dot"></span><span>Maplewood, USA</span><span class="header-date">August 17, 1946</span><button class="icon-button" @onclick="TogglePanel" title="Toggle town controls" aria-label="Toggle town controls">☷</button></div>
+    </header>
+
+    <section class="intro">
+        <div class="eyebrow"><span></span> A SATURDAY TO REMEMBER</div>
+        <h1>Summer<br />of <em>’46.</em></h1>
+        <p>Somewhere between the last war<br />and the next great adventure.</p>
+        <div class="intro-rule"></div>
+        <span class="intro-caption">A whole world. In a little town.</span>
+    </section>
+
+    @if (!ready && error is null)
+    {
+        <div class="scene-loading"><div class="spinner"></div><span>Setting the streets in motion…</span></div>
+    }
+    @if (error is not null)
+    {
+        <section class="scene-error" role="alert"><h2>The miniature needs attention</h2><p>@error</p><a href="/">Reload</a></section>
+    }
+
+    <aside class="control-panel @(panelOpen ? "" : "collapsed")" aria-label="Town controls">
+        <button class="panel-heading" @onclick="TogglePanel" aria-expanded="@(panelOpen ? "true" : "false")"><span><span class="tiny-sun">☀</span> THE TOWN, YOUR WAY</span><span>@(panelOpen ? "−" : "+")</span></button>
+        @if (panelOpen)
+        {
+            <div class="panel-body">
+                <div class="time-heading"><span>@Period</span><strong>@TimeLabel</strong></div>
+                <label class="sr-only" for="time">Time of day</label>
+                <input id="time" type="range" min="0" max="24" step="0.1" value="@Number(time)" @oninput="ChangeTime" />
+                <div class="range-labels"><span>DAWN</span><span>NOON</span><span>DUSK</span></div>
+                <button class="cycle-button @(dayCycle ? "active" : "")" @onclick="ToggleDayCycle"><span>@(dayCycle ? "◉" : "○")</span> Let the day unfold <small>@(dayCycle ? "ON" : "OFF")</small></button>
+                <div class="divider"></div>
+                <div class="control-label">WEATHER <span>@(weather == "rain" ? "A summer shower" : weather == "cloudy" ? "Clouds drifting by" : "Blue skies ahead")</span></div>
+                <div class="segmented weather">
+                    <button class="@(weather == "clear" ? "active" : "")" @onclick='() => SetWeather("clear")'>☀ <span>Clear</span></button>
+                    <button class="@(weather == "cloudy" ? "active" : "")" @onclick='() => SetWeather("cloudy")'>☁ <span>Cloudy</span></button>
+                    <button class="@(weather == "rain" ? "active" : "")" @onclick='() => SetWeather("rain")'>☂ <span>Rain</span></button>
+                </div>
+                <div class="divider"></div>
+                <div class="control-label">PACE OF LIFE <span>@Number(speed)×</span></div>
+                <div class="segmented speed">
+                    @foreach (var value in new[] { 0.5, 1.0, 2.0, 4.0 })
+                    {
+                        <button class="@(speed == value ? "active" : "")" @onclick="() => SetSpeed(value)">@Number(value)×</button>
+                    }
+                </div>
+                <label class="control-label density" for="quality">RENDER DETAIL</label>
+                <select id="quality" value="@quality" @onchange="ChangeQuality" disabled="@(!ready)">
+                    <option value="full">Full detail</option>
+                    <option value="efficient">Efficient · fewer effects</option>
+                </select>
+                @if (quality == "efficient") { <p class="quality-note">Lower resolution, no ambient occlusion, smaller shadows.</p> }
+                <label class="control-label density" for="traffic">ON THE ROAD <span>@traffic vehicles</span></label>
+                <input id="traffic" type="range" min="0" max="80" step="1" value="@traffic" @oninput="ChangeTraffic" />
+                <label class="control-label density" for="people">AROUND TOWN <span>@people neighbors</span></label>
+                <input id="people" type="range" min="0" max="300" step="1" value="@people" @oninput="ChangePeople" />
+                <details class="society-controls">
+                    <summary>THE ARTIFICIAL SOCIETY</summary>
+                    <label class="control-label density" for="randomness">BEHAVIORAL RANDOMNESS <span>@Number(randomness)</span></label>
+                    <input id="randomness" type="range" min="0" max="1" step=".05" value="@Number(randomness)" @oninput='e => ChangeSociety(e, "randomness")' />
+                    <label class="control-label density" for="sociability">SOCIABILITY <span>@Number(sociability)</span></label>
+                    <input id="sociability" type="range" min="0" max="2" step=".1" value="@Number(sociability)" @oninput='e => ChangeSociety(e, "sociability")' />
+                    <label class="control-label density" for="eventFrequency">EVENT FREQUENCY <span>@Number(eventFrequency)×</span></label>
+                    <input id="eventFrequency" type="range" min="0" max="3" step=".1" value="@Number(eventFrequency)" @oninput='e => ChangeSociety(e, "eventFrequency")' />
+                    <label class="control-label density" for="seed">RANDOM SEED</label>
+                    <input @key="seedControlVersion" id="seed" type="number" min="1" max="1000000" value="@seed" disabled="@switchingSeed" @onchange="ChangeSeed" />
+                    <label class="control-label density" for="workers">LIFE WORKERS <span>@workerCount</span></label>
+                    <input id="workers" type="number" min="1" max="8" value="@workerCount" disabled="@(!ready || changingWorkers || simulation?.IsWorker != true)" @onchange="ChangeWorkers" />
+                    <label class="control-label density" for="debug">DEVELOPER LENS</label>
+                    <select id="debug" value="@debugMode" @onchange="ChangeDebug">
+                        <option value="none">The miniature</option><option value="navigation">Navigation graphs</option>
+                        <option value="traffic">Traffic flow</option><option value="social">Social connections</option>
+                        <option value="perception">Perception ranges</option><option value="occupancy">Building occupancy</option>
+                        <option value="intentions">Agent intentions</option><option value="events">Event propagation</option>
+                    </select>
+                    <p class="simulation-note">C# cognition · fixed 20 Hz motion.<br />@computeStatus<br />Memories saved locally every 30 simulated seconds.</p>
+                </details>
+                <div class="divider"></div>
+                <button class="cinema-button @(cinematic ? "active" : "")" @onclick="ToggleCinematic"><span>◎</span> Cinematic orbit <span class="toggle"><i></i></span></button>
+            </div>
+        }
+    </aside>
+
+    @if (selected is not null)
+    {
+        <section class="story-card" aria-live="polite">
+            <button class="story-close" @onclick="ClearSelection" aria-label="Close town story">×</button>
+            <span class="eyebrow">@selected.Kind · MAPLEWOOD STORIES</span>
+            <h2>@selected.Name</h2><p>@selected.Description</p>
+            <div class="story-bottom"><span class="story-status">@selected.Status</span>
+            @if (selected.Followable)
+            {
+                <button @onclick="FollowSelected">@(following ? "Stop following" : "Follow along ↗")</button>
+            }
+            else
+            {
+                <button @onclick="VisitSelected">Take a closer look ↗</button>
+            }
+            </div>
+            @if (inspector is not null)
+            {
+                <details class="intelligence-inspector" open>
+                    <summary>AGENT INTELLIGENCE INSPECTOR</summary>
+                    <p class="decision-reason">@inspector.Reasoning</p>
+                    <div class="inspector-current"><strong>@inspector.Occupation</strong><span>@inspector.Behavior</span></div>
+                    @foreach (var section in inspector.Sections)
+                    {
+                        <details class="inspector-section" open="@(section.Title.Contains("Needs") || section.Title.Contains("Decision"))">
+                            <summary>@section.Title</summary>
+                            @foreach (var row in section.Rows)
+                            {
+                                <div class="inspector-row"><span>@row.Label</span><strong>@row.Value</strong></div>
+                                @if (row.Fraction is { } fraction)
+                                {
+                                    <div class="need-track"><i style="width:@(Number(Math.Clamp(fraction, 0, 1) * 100))%"></i></div>
+                                }
+                            }
+                        </details>
+                    }
+                </details>
+            }
+        </section>
+    }
+    @if (notice is not null)
+    {
+        <div class="memory-notice" role="status">@notice<button @onclick="() => notice = null" aria-label="Dismiss memory notice">×</button></div>
+    }
+
+    <footer class="bottom-bar">
+        <div class="scene-meta"><span class="live-dot"></span><strong>@(paused ? "A moment, held still" : "Life goes on")</strong><span class="meta-divider">/</span><span>@stats.People neighbors · @stats.Vehicles on the road</span></div>
+        <nav class="view-dock" aria-label="Camera and simulation">
+            <button @onclick="TogglePause" title="Pause or resume simulation" aria-label="Pause or resume simulation">@(paused ? "▶" : "Ⅱ")</button>
+            <span></span>
+            <button @onclick='() => Camera("overview")' title="Town overview" aria-label="Town overview">⌂</button>
+            <button @onclick='() => Camera("square")' title="Visit the town square" aria-label="Visit the town square">♧</button>
+            <button @onclick='() => Camera("mainstreet")' title="Visit Main Street" aria-label="Visit Main Street">▥</button>
+            <button @onclick='() => Camera("station")' title="Visit the railway station" aria-label="Visit the railway station">▤</button>
+            <button @onclick='() => Camera("district")' title="Visit the school and apartment district" aria-label="Visit the new district">▥</button>
+            <span></span>
+            <button @onclick="ZoomIn" title="Zoom in" aria-label="Zoom in">+</button>
+            <button @onclick="ZoomOut" title="Zoom out" aria-label="Zoom out">−</button>
+        </nav>
+        <div class="interaction-hint">DRAG TO ORBIT <span>·</span> SCROLL TO EXPLORE <span>·</span> CLICK FOR A STORY</div>
+    </footer>
+    <div class="corner-caption">HANDCRAFTED IN CODE <span>·</span> .NET 11 + THREE.JS</div>
+</main>
+
+@code {
+    private IJSObjectReference? module;
+    private DotNetObjectReference<App>? reference;
+    private bool ready, panelOpen = true, paused, cinematic, following, dayCycle, exploring, panelToggled, switchingSeed, changingWorkers;
+    private double time = 15.5, speed = 1;
+    private int traffic = 60, people = 240, seed = 1946;
+    private int workerCount = 4;
+    private int seedControlVersion;
+    private int simulationGeneration;
+    private long settingsRevision;
+    private readonly SemaphoreSlim saveLock = new(1, 1);
+    private bool memoryWritable = true;
+    private double randomness = .5, sociability = 1, eventFrequency = 1, lastSave;
+    private string debugMode = "none";
+    private string quality = "full";
+    private string weather = "clear";
+    private string computeStatus = "Checking GPU compute…";
+    private string? error;
+    private TownStory? selected;
+    private InspectorReport? inspector;
+    private string? notice;
+    private TownStats stats = new();
+    private LifeHost? simulation;
+    private static string Number(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+    private string TimeLabel => DateTime.Today.AddHours(time % 24).ToString("h:mm tt", CultureInfo.InvariantCulture);
+    private string Period => time < 6 || time >= 21 ? "A quiet night" : time < 11 ? "Good morning" : time < 17 ? "Afternoon glow" : time < 20 ? "The golden hour" : "Evening lights";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/town.js");
+            try { simulation = await LifeHost.CreateWorkerAsync(module, seed); }
+            catch (JSException ex)
+            {
+                notice = $"Background life processing is unavailable; using the main thread: {ex.Message}";
+                Console.Error.WriteLine(notice);
+                simulation = LifeHost.Local(seed);
+                workerCount = 1;
+            }
+            if (simulation.IsWorker)
+            {
+                try { await module.InvokeVoidAsync("configureLifeWorkers", workerCount); }
+                catch (JSException ex) { workerCount = 1; notice = $"Life helpers are unavailable; using local crowding and animation: {ex.Message}"; Console.Error.WriteLine(notice); }
+            }
+            memoryWritable = await RestoreMemories(simulation, seed);
+            reference = DotNetObjectReference.Create(this);
+            await module.InvokeVoidAsync("initialize", "town-canvas", reference, simulation.Worker);
+            ready = true;
+        }
+        catch (JSException ex) { error = ex.Message; }
+        StateHasChanged();
+    }
+
+    private async Task Apply(string key, object value)
+    {
+        if (simulation is null) return;
+        settingsRevision++;
+        var host = simulation;
+        try
+        {
+            await host.Configure(key, value);
+            if (ReferenceEquals(host, simulation) && key is ("people" or "traffic" or "time"))
+            {
+                var snapshot = await host.Advance(0);
+                if (ReferenceEquals(host, simulation))
+                    stats = new TownStats { People = snapshot.Neighbors.Count(n => n.Active), Vehicles = snapshot.Cars.Count(c => c.Active), Time = snapshot.Time };
+            }
+            if (module is not null && ready) await module.InvokeVoidAsync("configure", key, value);
+        }
+        catch (JSException ex) { error = ex.Message; }
+    }
+    private void TogglePanel() { panelToggled = true; panelOpen = !panelOpen; }
+    private async Task ChangeTime(ChangeEventArgs e) { if (double.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var value)) { time = value; dayCycle = false; await Apply("dayCycle", false); await Apply("time", time); } }
+    private async Task ChangeTraffic(ChangeEventArgs e) { if (int.TryParse(e.Value?.ToString(), out var value)) { traffic = value; await Apply("traffic", traffic); } }
+    private async Task ChangePeople(ChangeEventArgs e) { if (int.TryParse(e.Value?.ToString(), out var value)) { people = value; await Apply("people", people); } }
+    private async Task ChangeSociety(ChangeEventArgs e, string key)
+    {
+        if (!double.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var value)) return;
+        if (key == "randomness") randomness = value;
+        if (key == "sociability") sociability = value;
+        if (key == "eventFrequency") eventFrequency = value;
+        await Apply(key, value);
+    }
+    private async Task ChangeDebug(ChangeEventArgs e) { debugMode = e.Value?.ToString() ?? "none"; await Apply("debug", debugMode); }
+    private async Task ChangeQuality(ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString();
+        if (value is not ("full" or "efficient") || module is null || !ready) return;
+        try { await module.InvokeVoidAsync("configure", "quality", value); quality = value; }
+        catch (JSException ex) { error = ex.Message; }
+    }
+    private async Task ChangeWorkers(ChangeEventArgs e)
+    {
+        if (changingWorkers || module is null || simulation?.IsWorker != true) return;
+        if (!int.TryParse(e.Value?.ToString(), out var count) || count is < 1 or > 8)
+        { notice = "Choose from 1 to 8 life workers."; return; }
+        changingWorkers = true;
+        try { await module.InvokeVoidAsync("configureLifeWorkers", count); workerCount = count; }
+        catch (JSException ex) { notice = $"The worker count was not changed: {ex.Message}"; Console.Error.WriteLine(notice); }
+        finally { changingWorkers = false; }
+    }
+    private async Task ChangeSeed(ChangeEventArgs e)
+    {
+        if (switchingSeed) return;
+        if (!int.TryParse(e.Value?.ToString(), out var value) || value < 1 || value > 1000000) { notice = "Choose a seed from 1 to 1,000,000."; return; }
+        switchingSeed = true;
+        try
+        {
+            await SaveMemories(true);
+            if (simulation is null || module is null) return;
+            var next = simulation.IsWorker ? await LifeHost.CreateWorkerAsync(module, value) : LifeHost.Local(value);
+            var committed = false;
+            try
+            {
+                if (!await RestoreMemories(next, value)) return;
+                long revision;
+                TownSimulation.Snapshot nextSnapshot;
+                do
+                {
+                    revision = settingsRevision;
+                    foreach (var pair in new (string Key, object Value)[] { ("time", time), ("speed", speed), ("paused", paused), ("dayCycle", dayCycle), ("traffic", traffic), ("people", people), ("weather", weather), ("randomness", randomness), ("sociability", sociability), ("eventFrequency", eventFrequency), ("debug", debugMode) })
+                        await next.Configure(pair.Key, pair.Value);
+                    nextSnapshot = await next.Advance(0);
+                } while (revision != settingsRevision);
+                var previous = simulation;
+                seed = value; simulation = next; lastSave = nextSnapshot.Elapsed;
+                simulationGeneration++;
+                committed = true;
+                memoryWritable = true;
+                selected = null; inspector = null;
+                try { await module.InvokeVoidAsync("resetSimulation", next.Worker); }
+                finally { await previous.DisposeAsync(); }
+            }
+            finally { if (!committed) await next.DisposeAsync(); }
+        }
+        catch (JSException ex) { notice = $"The new town could not be opened: {ex.Message}"; Console.Error.WriteLine(notice); }
+        finally { switchingSeed = false; seedControlVersion++; }
+    }
+    private async Task<bool> RestoreMemories(LifeHost target, int targetSeed)
+    {
+        if (module is null) return true;
+        try
+        {
+            var json = await module.InvokeAsync<string?>("loadMemory", targetSeed);
+            if (!string.IsNullOrEmpty(json)) await target.ImportMemory(json);
+            return true;
+        }
+        catch (Exception ex) when (ex is JSException or System.Text.Json.JsonException or InvalidOperationException or ArgumentException or System.IO.InvalidDataException)
+        { notice = $"Saved memories could not be restored; the saved history will not be overwritten: {ex.Message}"; Console.Error.WriteLine(notice); return false; }
+    }
+    private async Task SaveMemories(bool seedSwitch = false)
+    {
+        if (module is null || simulation is null || !memoryWritable) return;
+        await saveLock.WaitAsync();
+        try
+        {
+            if (switchingSeed && !seedSwitch || module is null || simulation is null || !memoryWritable) return;
+            var host = simulation; var savingSeed = seed; var storage = module;
+            await storage.InvokeVoidAsync("saveMemory", savingSeed, await host.ExportMemory());
+        }
+        catch (JSException ex) { notice = $"Local memory storage is unavailable: {ex.Message}"; Console.Error.WriteLine(notice); }
+        finally { saveLock.Release(); }
+    }
+    private async Task SetWeather(string value) { weather = value; await Apply("weather", weather); }
+    private async Task SetSpeed(double value) { speed = value; await Apply("speed", speed); }
+    private async Task ToggleDayCycle() { dayCycle = !dayCycle; await Apply("dayCycle", dayCycle); }
+    private async Task TogglePause() { paused = !paused; await Apply("paused", paused); }
+    private async Task ToggleCinematic() { cinematic = !cinematic; following = false; await Apply("cinematic", cinematic); }
+    private async Task Camera(string view) { following = false; cinematic = false; await Apply("view", view); }
+    private async Task ZoomIn() => await Apply("zoom", 1.25);
+    private async Task ZoomOut() => await Apply("zoom", 0.8);
+    private async Task VisitSelected() { if (selected is not null) await Apply("visit", selected.Id); }
+    private async Task FollowSelected() { following = !following; cinematic = false; await Apply("follow", following ? selected?.Id ?? "" : ""); }
+    private async Task ClearSelection() { selected = null; inspector = null; following = false; await Apply("follow", ""); await Apply("clearSelection", true); }
+
+    [JSInvokable] public async Task ShowStory(TownStory story)
+    {
+        selected = story; following = false;
+        var host = simulation;
+        var report = host is null ? null : await host.Inspect(story.Id);
+        if (ReferenceEquals(host, simulation) && ReferenceEquals(story, selected)) inspector = report;
+        StateHasChanged();
+    }
+    [JSInvokable] public async Task<InspectorReport?> GetIntelligence(string id) => simulation is null ? null : await simulation.Inspect(id);
+    [JSInvokable] public async Task<TownSimulation.SocietyIncident[]> GetIncidents() => simulation is null ? [] : await simulation.GetIncidents();
+    [JSInvokable] public async Task SetSimulationFocus(double x, double z) { if (simulation is not null) await simulation.SetFocus(x, z); }
+    [JSInvokable] public async Task UpdateStats(TownStats value)
+    {
+        if (value.Generation != simulationGeneration) return;
+        stats = value; if (dayCycle) time = value.Time;
+        if (simulation is null) return;
+        var host = simulation;
+        if (selected is { } story)
+        {
+            var report = await host.Inspect(story.Id);
+            if (!ReferenceEquals(host, simulation)) return;
+            if (ReferenceEquals(story, selected)) inspector = report;
+        }
+        if (ReferenceEquals(host, simulation) && !switchingSeed && value.Elapsed - lastSave >= 30)
+        { lastSave = value.Elapsed; await SaveMemories(); }
+        StateHasChanged();
+    }
+    [JSInvokable] public void CameraChanged() { cinematic = false; following = false; StateHasChanged(); }
+    [JSInvokable] public void SetExploring(bool value) { exploring = value; StateHasChanged(); }
+    [JSInvokable] public void SetNarrowScreen(bool value) { if (!panelToggled) { panelOpen = !value; StateHasChanged(); } }
+    [JSInvokable] public async Task<TownSimulation.Snapshot> Advance(double delta) => await (simulation ?? throw new InvalidOperationException("Life engine is not initialized.")).Advance(delta);
+    [JSInvokable] public void ReportFailure(string message) { error = message; StateHasChanged(); }
+    [JSInvokable] public void WorkerFailure(string message) { workerCount = 1; notice = message; Console.Error.WriteLine(message); StateHasChanged(); }
+    [JSInvokable] public void ComputeStatus(string status) { computeStatus = status; StateHasChanged(); }
+
+    public sealed class TownStory
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Kind { get; set; } = "";
+        public string Description { get; set; } = "";
+        public string Status { get; set; } = "";
+        public bool Followable { get; set; }
+    }
+    public sealed class TownStats
+    {
+        public int People { get; set; } = 240;
+        public int Vehicles { get; set; } = 60;
+        public double Time { get; set; } = 15.5;
+        public double Elapsed { get; set; }
+        public int Generation { get; set; }
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if (simulation is not null)
+        {
+            try { await simulation.DisposeAsync(); }
+            catch (JSException ex) { Console.Error.WriteLine($"Life worker cleanup failed: {ex.Message}"); }
+        }
+        if (module is not null)
+        {
+            try { await module.InvokeVoidAsync("dispose"); await module.DisposeAsync(); }
+            catch (JSException ex) { Console.Error.WriteLine($"Town renderer cleanup failed: {ex.Message}"); }
+        }
+        reference?.Dispose();
+    }
+}

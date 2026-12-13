@@ -1,0 +1,164 @@
+namespace Americana.Simulation.Intelligence;
+
+internal enum BehaviorStatus { Failure, Running, Success }
+internal abstract class BehaviorNode<T>(string name)
+{
+    public string Name { get; } = name;
+    public abstract BehaviorStatus Tick(T context);
+}
+internal sealed class BehaviorLeaf<T>(string name, Func<T, BehaviorStatus> tick) : BehaviorNode<T>(name)
+{
+    public override BehaviorStatus Tick(T context) => tick(context);
+}
+internal sealed class ReactiveSelector<T>(string name, params BehaviorNode<T>[] children) : BehaviorNode<T>(name)
+{
+    public override BehaviorStatus Tick(T context)
+    {
+        foreach (var child in children)
+        {
+            var status = child.Tick(context);
+            if (status != BehaviorStatus.Failure) return status;
+        }
+        return BehaviorStatus.Failure;
+    }
+}
+internal sealed class ReactiveSequence<T>(string name, params BehaviorNode<T>[] children) : BehaviorNode<T>(name)
+{
+    public override BehaviorStatus Tick(T context)
+    {
+        foreach (var child in children)
+        {
+            var status = child.Tick(context);
+            if (status != BehaviorStatus.Success) return status;
+        }
+        return BehaviorStatus.Success;
+    }
+}
+
+internal sealed class SeededRandom(ulong seed)
+{
+    public static ulong Derive(int seed, int stream)
+    {
+        var z = unchecked((ulong)(long)seed + (ulong)(stream + 1) * 0x9E3779B97F4A7C15UL);
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+        return z ^ (z >> 31);
+    }
+    public ulong State { get; set; } = seed;
+    public double Next()
+    {
+        State += 0x9E3779B97F4A7C15UL;
+        var z = State;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+        return ((z ^ (z >> 31)) >> 11) * (1.0 / 9007199254740992.0);
+    }
+    public double Between(double low, double high) => low + Next() * (high - low);
+}
+
+public static class DecisionPolicy
+{
+    public static double SocialAcceptance(Personality p, Needs needs, Emotion emotion, double trust, double sociability = 1) =>
+        Math.Clamp((.08 + .43 * p.Extraversion + .19 * p.Agreeableness + .24 * needs.Social +
+            .13 * trust - .3 * emotion.Stress - .16 * needs.Fatigue) * sociability, .01, .98);
+
+    public static double Utility(Personality p, Needs n, string activity, double distance, double preference,
+        double schedule, bool rain, double familiarity, double sociality = 1)
+    {
+        var value = activity switch
+        {
+            "eat" => 3.5 * n.Hunger + .25 * p.Generosity,
+            "rest" => 3.4 * n.Fatigue + .7 * n.Comfort + .2 * p.Patience,
+            "socialize" => sociality * (2.8 * n.Social + 1.7 * p.Extraversion + .5 * p.Agreeableness),
+            "read" => 2.1 * n.Stimulation + 1.35 * p.Openness + .7 * p.Curiosity,
+            "explore" => 1.8 * n.Stimulation + 1.5 * p.Curiosity + .6 * p.RiskTolerance,
+            "work" or "deliver" => 3.1 * n.WorkObligation + 1.2 * p.Conscientiousness + .7 * p.Punctuality,
+            "assist" => 1.6 * p.Generosity + 1.1 * p.Agreeableness + .8 * p.RiskTolerance,
+            "shelter" => 3 * n.Safety + 2 * n.Comfort + (rain ? 2 : -.7) + p.Neuroticism,
+            _ => n.Stimulation + .5 * p.Openness
+        };
+        return value + preference * .65 + schedule * (1 + p.Punctuality) +
+            familiarity * p.Habit * .5 - distance * (.013 + .012 * (1 - p.Patience));
+    }
+
+    public static IReadOnlyList<double> Softmax(IReadOnlyList<double> utilities, double temperature)
+    {
+        if (!double.IsFinite(temperature) || temperature <= 0) throw new ArgumentOutOfRangeException(nameof(temperature));
+        if (utilities.Count == 0) return Array.Empty<double>();
+        if (utilities.Any(u => !double.IsFinite(u))) throw new ArgumentException("Utilities must be finite.", nameof(utilities));
+        var max = utilities.Max();
+        var weights = utilities.Select(u => Math.Exp((u - max) / temperature)).ToArray();
+        var sum = weights.Sum();
+        return weights.Select(w => w / sum).ToArray();
+    }
+}
+
+[Flags]
+internal enum Facts { None = 0, AtSupply = 1, Tools = 2, AtGoal = 4, Complete = 8 }
+internal sealed record Operator(string Name, string Target, Facts Requires, Facts Adds, Facts Removes, double Cost);
+internal sealed record SearchNode(Facts State, double Cost, List<Operator> Path);
+
+internal static class GoapPlanner
+{
+    // Uniform-cost graph search, not an activity-to-script lookup. Repair prerequisites cause a supply detour.
+    public static List<PlannedAction> Plan(SemanticAffordance goal, SemanticAffordance supply, bool tools, out int expanded)
+    {
+        var requiredTools = goal.Activity == "assist" ? Facts.Tools : Facts.None;
+        Operator[] actions =
+        [
+            new("Navigate supply", supply.Id, Facts.None, Facts.AtSupply, Facts.AtGoal, 1.2),
+            new("Acquire tools", supply.Id, Facts.AtSupply, Facts.Tools, Facts.None, .7),
+            new("Navigate goal", goal.Id, requiredTools, Facts.AtGoal, Facts.AtSupply, 1),
+            new("Perform " + goal.Activity, goal.Id, Facts.AtGoal | requiredTools, Facts.Complete, Facts.None, 1)
+        ];
+        var queue = new PriorityQueue<SearchNode, double>();
+        var start = tools ? Facts.Tools : Facts.None;
+        queue.Enqueue(new(start, 0, []), 0);
+        var best = new Dictionary<Facts, double> { [start] = 0 };
+        expanded = 0;
+        while (queue.TryDequeue(out var node, out _))
+        {
+            if (node.Cost > best[node.State]) continue;
+            expanded++;
+            if (node.State.HasFlag(Facts.Complete))
+                return node.Path.Select(a => new PlannedAction(a.Name, a.Target, a.Requires.ToString(), a.Adds.ToString())).ToList();
+            foreach (var action in actions)
+            {
+                if ((node.State & action.Requires) != action.Requires) continue;
+                var next = (node.State & ~action.Removes) | action.Adds;
+                var cost = node.Cost + action.Cost;
+                if (next == node.State || best.TryGetValue(next, out var previous) && previous <= cost) continue;
+                best[next] = cost;
+                queue.Enqueue(new(next, cost, [.. node.Path, action]), cost);
+            }
+        }
+        return [];
+    }
+}
+
+internal sealed class SpatialHash
+{
+    private const double Cell = 8;
+    private readonly Dictionary<(int X, int Z), List<AgentObservation>> cells = [];
+    private static (int, int) Key(double x, double z) => ((int)Math.Floor(x / Cell), (int)Math.Floor(z / Cell));
+    public void Rebuild(IEnumerable<AgentObservation> observations)
+    {
+        foreach (var list in cells.Values) list.Clear();
+        foreach (var observation in observations.Where(o => o.Active && !o.Inside && o.VehicleId is null))
+        {
+            var key = Key(observation.X, observation.Z);
+            if (!cells.TryGetValue(key, out var list)) cells[key] = list = [];
+            list.Add(observation);
+        }
+    }
+    public IEnumerable<AgentObservation> Nearby(double x, double z, double radius)
+    {
+        var (cx, cz) = Key(x, z);
+        var range = (int)Math.Ceiling(radius / Cell);
+        for (var dx = -range; dx <= range; dx++) for (var dz = -range; dz <= range; dz++)
+            if (cells.TryGetValue((cx + dx, cz + dz), out var list))
+                foreach (var observation in list)
+                    if ((observation.X - x) * (observation.X - x) + (observation.Z - z) * (observation.Z - z) <= radius * radius)
+                        yield return observation;
+    }
+}

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#253e36" />
+    <meta name="description" content="An interactive miniature American town in the summer of 1946. Built with .NET 11 Blazor WebAssembly and locally vendored Three.js." />
+    <title>Summer of '46 — A living miniature</title>
+    <base href="/" />
+    <link rel="preload" id="webassembly" />
+    <link rel="stylesheet" href="css/app.css" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <script type="importmap">
+        {"imports":{"three":"/vendor/three/three.module.js","three/addons/":"/vendor/three/addons/"}}
+    </script>
+</head>
+
+<body>
+    <div id="app">
+        <div class="boot"><span class="boot-mark">46</span><h1>A town worth slowing down for.</h1><p>Opening the miniature · .NET 11 WebAssembly</p><div class="boot-line"></div></div>
+    </div>
+
+    <div id="blazor-error-ui">
+        The town could not continue. <a href="." class="reload">Reload the miniature</a>
+    </div>
+    <script src="_framework/blazor.webassembly#[.{fingerprint}].js"></script>
+</body>
+
+</html>

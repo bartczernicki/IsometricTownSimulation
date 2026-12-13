@@ -1,0 +1,208 @@
+using System.Diagnostics;
+using Americana.Simulation;
+
+public static class SocietyChecks
+{
+    private static void Check(bool value, string message) { if (!value) throw new InvalidOperationException(message); }
+    private sealed record Journey(int VehicleId, double X, double Z, bool Driven = false, bool Exited = false);
+    public static void Run(int seed = 1946, double time = 15.5, int seconds = 600)
+    {
+        var town = new TownSimulation(seed, true);
+        town.Configure("time", time);
+        if (seed != 1946) town.Configure("eventFrequency", 0.0);
+        var initial = town.Advance(0);
+        Check(initial.Neighbors.Length == 300 && initial.Cars.Length == 80, "Cognitive society has the scalable roster");
+        Check(initial.Neighbors.Count(n => n.Active) == 240 && initial.Cars.Count(c => c.Active) == 60, "Initial society target");
+        Check(initial.Cars.All(c => c.OwnerId >= 0), "Every authoritative vehicle has a resident owner");
+        town.Configure("people", 300); town.Configure("traffic", 80);
+        var watch = Stopwatch.StartNew();
+        var moved = new HashSet<int>(); var boarded = new HashSet<int>(); var exited = new HashSet<int>();
+        var drivenOwners = new HashSet<int>();
+        var journeys = new Dictionary<int, Journey>();
+        var completed = new HashSet<int>(); var lateCompleted = new HashSet<int>();
+        var states = new HashSet<string>();
+        var maximumMoving = 0;
+        var stopped = new Dictionary<int, double>(); var longestWait = 0.0;
+        var longestWaitDetail = "";
+        var longestWaitId = -1;
+        var previous = town.Advance(0);
+        for (var tick = 0; tick < seconds * 20; tick++)
+        {
+            var next = town.Advance(.05);
+            var newBoarders = next.Neighbors.Where(n => n.Active && n.VehicleId.HasValue && !previous.Neighbors[n.Id].VehicleId.HasValue).ToArray();
+            if (newBoarders.Length > 0)
+            {
+                town.Configure("debug", "intentions"); var goals = town.Advance(0).Debug!.Lines; town.Configure("debug", "none");
+                foreach (var n in newBoarders) journeys[n.Id] = new(n.VehicleId!.Value, goals[n.Id].X2, goals[n.Id].Z2);
+            }
+            maximumMoving = Math.Max(maximumMoving, next.Cars.Count(c => c.Active && c.Velocity > .2));
+            if (tick < 2400 || tick % 20 == 0) VerifyFootprints(next);
+            foreach (var c in next.Cars.Where(c => c.Active))
+            {
+                Check(double.IsFinite(c.X) && double.IsFinite(c.Z), "Finite scaled vehicle pose");
+                if (c.Velocity > .2) moved.Add(c.Id);
+                stopped[c.Id] = c.Occupants!.Length > 0 && !c.Broken && c.Velocity < .05 ? stopped.GetValueOrDefault(c.Id) + .05 : 0;
+                if (stopped[c.Id] > longestWait)
+                { longestWait = stopped[c.Id]; longestWaitId = c.Id; longestWaitDetail = $"car {c.Id} at {next.Elapsed:F2}s, {c.X:F2},{c.Z:F2}, {c.Status}"; }
+            }
+            foreach (var n in next.Neighbors.Where(n => n.Active))
+            {
+                Check(double.IsFinite(n.X) && double.IsFinite(n.Z), "Finite scaled resident pose");
+                states.Add(n.State);
+                if (n.VehicleId.HasValue) boarded.Add(n.Id);
+                if (previous.Neighbors[n.Id].VehicleId.HasValue && !n.VehicleId.HasValue && drivenOwners.Contains(n.Id)) exited.Add(n.Id);
+                if (journeys.TryGetValue(n.Id, out var journey))
+                {
+                    if (n.VehicleId == journey.VehicleId && next.Cars[journey.VehicleId].Velocity > .2)
+                        journey = journey with { Driven = true };
+                    if (previous.Neighbors[n.Id].VehicleId == journey.VehicleId && !n.VehicleId.HasValue && journey.Driven)
+                        journey = journey with { Exited = true };
+                    journeys[n.Id] = journey;
+                    if (journey.Exited && !n.VehicleId.HasValue && !n.Walking &&
+                        Math.Sqrt(Math.Pow(n.X - journey.X, 2) + Math.Pow(n.Z - journey.Z, 2)) < 2)
+                    {
+                        town.Configure("debug", "intentions"); var goal = town.Advance(0).Debug!.Lines[n.Id]; town.Configure("debug", "none");
+                        if (Math.Abs(goal.X2 - journey.X) < .01 && Math.Abs(goal.Z2 - journey.Z) < .01)
+                        {
+                            completed.Add(n.Id);
+                            if (next.Elapsed > seconds - 300) lateCompleted.Add(n.Id);
+                            journeys.Remove(n.Id);
+                        }
+                    }
+                }
+                if (n.VehicleId is { } carId)
+                {
+                    Check(next.Cars[carId].Occupants!.Contains(n.Id), "Walking/driving state agrees with occupants");
+                    Check(next.Cars[carId].OwnerId == n.Id, "The same resident owns, boards and drives the vehicle");
+                    if (next.Cars[carId].Velocity > .2) drivenOwners.Add(n.Id);
+                    Check(Math.Sqrt(Math.Pow(n.X - next.Cars[carId].X, 2) + Math.Pow(n.Z - next.Cars[carId].Z, 2)) < .001, "Occupants follow actual car pose");
+                }
+            }
+            previous = next;
+        }
+        Console.WriteLine($"Scaled final car states: {string.Join("; ", previous.Cars.Where(c => c.Active).GroupBy(c => c.Status).Select(g => $"{g.Key}={g.Count()}"))}; moved IDs {string.Join(",", moved.Order())}");
+        Console.WriteLine($"Longest wait: {longestWait:F2}s, {longestWaitDetail}");
+        town.Configure("debug", "intentions");
+        var intents = town.Advance(0).Debug!.Lines;
+        foreach (var c in previous.Cars.Where(c => c.Occupants!.Length > 0).Concat(longestWaitId >= 0 ? new[] { previous.Cars[longestWaitId] } : []).DistinctBy(c => c.Id))
+        {
+            Console.WriteLine($"Journey {c.Id}: {c.Status} at {c.X:F1},{c.Z:F1}; {string.Join("; ", town.Inspect($"car-{c.Id}")!.Sections.Last().Rows.Select(r => $"{r.Label}={r.Value}"))}");
+            if (c.Status == "Yielding to a neighbor")
+                foreach (var n in previous.Neighbors.Where(n => n.Active && !n.Inside && Math.Abs(n.X - c.X) < 5 && Math.Abs(n.Z - c.Z) < 5).Take(6))
+                    Console.WriteLine($"Nearby foot: {n.Id} at {n.X:F2},{n.Z:F2}, {n.State}; activity {n.Activity}; destination {intents[n.Id].X2:F2},{intents[n.Id].Z2:F2}");
+        }
+        if (longestWait >= 120)
+        {
+            foreach (var c in previous.Cars.Where(c => c.Active && Math.Abs(c.X + 20) < 16 && Math.Abs(c.Z - 20) < 16))
+                Console.WriteLine($"Junction nine vehicle {c.Id}: {c.X:F2},{c.Z:F2}, yaw {c.Yaw:F2}, {c.Status}; {string.Join("; ", town.Inspect($"car-{c.Id}")!.Sections.Last().Rows.Select(r => $"{r.Label}={r.Value}"))}");
+            foreach (var n in previous.Neighbors.Where(n => n.Active && !n.Inside && Math.Abs(n.X + 20) < 12 && Math.Abs(n.Z - 20) < 12))
+                Console.WriteLine($"Junction nine foot {n.Id}: {n.X:F2},{n.Z:F2}, {n.State}, walking={n.Walking}");
+            foreach (var n in previous.Neighbors.Where(n => n.Active && (n.State == "crossing" || n.State == "Waiting for a vehicle to clear")).Take(12))
+                Console.WriteLine($"Blocked crossing: {n.Id} at {n.X:F2},{n.Z:F2}, {n.State}");
+        }
+        Check(moved.Count >= 12 && boarded.Count >= 12 && exited.Count >= 10 && maximumMoving >= 3, $"Multiple real autonomous owned journeys complete; moved={moved.Count}, boarded={boarded.Count}, exited={exited.Count}, concurrent={maximumMoving}");
+        Check(longestWait < 180, $"Non-breakdown journeys stay within the three-minute congestion budget: {longestWait:F1}s");
+        Check(stopped.Values.All(wait => wait < 120), "No two-minute stale in-flight wait remains at the end of the soak");
+        Check(completed.Count >= 8 && lateCompleted.Count >= 3, $"Unchanged-goal journeys reach their final walking destination, including the last 300s: {completed.Count} complete / {lateCompleted.Count} late");
+        var report = town.Inspect("car-0")!;
+        Check(report.Sections.Any(s => s.Title.Contains("Needs", StringComparison.OrdinalIgnoreCase)), "Vehicle inspector includes owner needs");
+        Check(report.Sections.Any(s => s.Title.Contains("telemetry")), "Vehicle inspector includes physical route telemetry");
+        var saved = town.ExportMemory();
+        var restored = new TownSimulation(seed, true); restored.ImportMemory(saved);
+        var restoredTick = restored.Advance(.1);
+        Check(restoredTick.Elapsed > previous.Elapsed, "Memory reload aligns and advances the authoritative clock");
+        foreach (var lens in new[] { "navigation", "traffic", "social", "perception", "occupancy", "intentions", "events" })
+        {
+            town.Configure("debug", lens); Check(town.Advance(0).Debug?.Mode == lens, $"Developer lens {lens}");
+        }
+        Check(town.Inspect("parked-92") is null, "Scenery does not request a nonexistent vehicle inspector");
+        Console.WriteLine($"PASS · cognitive 300/80 · {seconds} simulated seconds in {watch.Elapsed.TotalSeconds:F2}s native · {moved.Count} cars moved / {boarded.Count} boarded / {exited.Count} exited / {completed.Count} same-goal arrivals / {lateCompleted.Count} late arrivals / {maximumMoving} concurrent / {longestWait:F1}s longest wait / {stopped.Values.Max():F1}s unfinished wait · {states.Count} physical states · memory reload and seven lenses");
+        VerifyDensityPairs("traffic");
+        VerifyDensityPairs("people");
+    }
+
+    public static void VerifyFootprints(TownSimulation.Snapshot snapshot)
+    {
+        var cars = snapshot.Cars.Where(c => c.Active).ToArray();
+        foreach (var c in cars)
+        {
+            var length = c.Kind == "delivery" ? 2.5 : c.Kind == "fire" ? 2.4 : c.Kind == "bicycle" ? 1.1 : 2.25;
+            var width = c.Kind == "bicycle" ? .6 : 1.18;
+            var shift = c.Kind == "delivery" ? -.35 : c.Kind == "fire" ? -.25 : 0;
+            var x = c.X + Math.Sin(c.Yaw) * shift; var z = c.Z + Math.Cos(c.Yaw) * shift;
+            foreach (var n in snapshot.Neighbors.Where(n => n.Active && !n.Inside && !n.VehicleId.HasValue))
+            {
+                if (Math.Abs(n.X - x) > 4 || Math.Abs(n.Z - z) > 4) continue;
+                var along = (n.X - x) * Math.Sin(c.Yaw) + (n.Z - z) * Math.Cos(c.Yaw);
+                var side = (n.X - x) * Math.Cos(c.Yaw) - (n.Z - z) * Math.Sin(c.Yaw);
+                Check(Math.Abs(along) >= length - .01 || Math.Abs(side) >= width - .01,
+                    $"Resident {n.Id} at {n.X:F2},{n.Z:F2} enters physical {c.Kind} {c.Id} at {c.X:F2},{c.Z:F2}, yaw {c.Yaw:F2}, {c.Status} at {snapshot.Elapsed:F1}s ({n.State})");
+            }
+        }
+        for (var a = 0; a < cars.Length; a++) for (var b = a + 1; b < cars.Length; b++)
+        {
+            var first = cars[a]; var second = cars[b];
+            if (Math.Abs(first.X - second.X) > 6 || Math.Abs(first.Z - second.Z) > 6) continue;
+            var one = Hull(first); var two = Hull(second); var separated = false;
+            foreach (var (x, z) in new[] { (one.Fx, one.Fz), (one.Fz, -one.Fx), (two.Fx, two.Fz), (two.Fz, -two.Fx) })
+            {
+                var extent = one.Length * Math.Abs(one.Fx * x + one.Fz * z) + one.Width * Math.Abs(one.Fz * x - one.Fx * z)
+                    + two.Length * Math.Abs(two.Fx * x + two.Fz * z) + two.Width * Math.Abs(two.Fz * x - two.Fx * z);
+                if (Math.Abs((two.X - one.X) * x + (two.Z - one.Z) * z) >= extent - .02) { separated = true; break; }
+            }
+            Check(separated, $"Vehicle {first.Id}/{second.Id} physical bodies overlap at {snapshot.Elapsed:F2}s");
+        }
+    }
+
+    private static (double X, double Z, double Fx, double Fz, double Length, double Width) Hull(TownSimulation.CarPose c)
+    {
+        var shift = c.Kind == "delivery" ? -.35 : c.Kind == "fire" ? -.25 : 0;
+        return (c.X + Math.Sin(c.Yaw) * shift, c.Z + Math.Cos(c.Yaw) * shift, Math.Sin(c.Yaw), Math.Cos(c.Yaw),
+            c.Kind == "delivery" ? 2.5 : c.Kind == "fire" ? 2.4 : c.Kind == "bicycle" ? 1.1 : 2.25, c.Kind == "bicycle" ? .6 : 1.18);
+    }
+
+    private static void VerifyDensityPairs(string key)
+    {
+        var town = new TownSimulation(1946, true);
+        TownSimulation.Snapshot snapshot = town.Advance(0);
+        TownSimulation.NeighborPose? driver = null;
+        for (var tick = 0; tick < 6000 && driver is null; tick++)
+        {
+            snapshot = town.Advance(.1);
+            driver = snapshot.Neighbors.FirstOrDefault(n => n.VehicleId is { } id && snapshot.Cars[id].Velocity > .2);
+        }
+        Check(driver is not null, "Find an actual in-flight owner before density retirement");
+        var vehicle = driver!.VehicleId!.Value;
+        town.Configure(key, key == "traffic" ? vehicle : driver.Id);
+        var retired = town.Advance(0);
+        Check(retired.Neighbors[driver.Id].VehicleId is null && retired.Cars[vehicle].Occupants!.Length == 0, $"Retire {key} without a stranded owner");
+        town.Configure(key, key == "traffic" ? 80 : 300);
+        var restored = town.Advance(.1);
+        Check(restored.Neighbors[driver.Id].VehicleId is null || restored.Cars[vehicle].Active, $"Restore {key} coherently");
+        Console.WriteLine($"PASS · in-flight {key} decrease/restoration · owner {driver.Id}, vehicle {vehicle} · safe cancellation and released occupancy");
+    }
+
+    public static void RunIncidents(string? memoryOutput = null)
+    {
+        var town = new TownSimulation(2046, true);
+        town.Configure("eventFrequency", 3);
+        var incidents = new Dictionary<string, TownSimulation.SocietyIncident>();
+        for (var tick = 0; tick < 10000; tick++)
+        {
+            town.Advance(.1);
+            foreach (var incident in town.GetIncidents()) incidents[incident.Id] = incident;
+        }
+        var repairs = incidents.Values.Where(e => e.Kind == "breakdown" && e.Resolved && e.Resolution.StartsWith("Assistance completed by ", StringComparison.Ordinal)).ToArray();
+        var exported = town.ExportMemory();
+        using var memory = System.Text.Json.JsonDocument.Parse(exported);
+        var memories = memory.RootElement.GetProperty("residents").EnumerateArray()
+            .SelectMany(r => r.GetProperty("memories").EnumerateArray()).ToArray();
+        foreach (var repair in repairs)
+            Check(memories.Any(m => m.GetProperty("eventId").GetString() == repair.Id && m.GetProperty("kind").GetString() == "activity" &&
+                m.GetProperty("text").GetString()!.StartsWith("Completed assist", StringComparison.Ordinal) && m.GetProperty("at").GetDouble() < repair.Expires),
+                $"Physical roadside assistance {repair.Id} has truthful same-incident completed-action memory");
+        Check(repairs.Length > 0, $"Natural physical roadside repair, not expiry; breakdowns={incidents.Values.Count(e => e.Kind == "breakdown")}");
+        if (memoryOutput is not null) File.WriteAllText(memoryOutput, exported);
+        Console.WriteLine($"PASS · natural physical incidents · seed2046/240/60 · 1000 seconds · {repairs.Length} same-incident repairs / {incidents.Values.Count(e => e.Kind == "breakdown")} breakdowns · {exported.Length} memory characters");
+    }
+}

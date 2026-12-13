@@ -1,0 +1,96 @@
+namespace Americana.Simulation;
+
+public sealed partial class TownSimulation
+{
+    private bool AdmitManeuver(Car car)
+    {
+        if (car.ManeuverUntil > car.Distance) return true;
+        car.ManeuverUntil = 0;
+        var end = car.Distance < car.DepartureEnd ? Math.Min(car.Route.Length, car.DepartureEnd + 2.5) :
+            car.Distance >= car.ParkingStart - 6 ? car.Route.Length : 0;
+        if (end == 0) return true;
+        var first = car.Route.Stops[0];
+        var sharedDeparture = car.Distance < car.DepartureEnd && first.Distance - StopGap < end;
+        if (sharedDeparture)
+        {
+            end = car.Route.Stops.Count == 1 ? car.Route.Length : Math.Min(car.Route.Length, first.Distance + 9);
+            var origin = streets[first.Node].Position;
+            if (NearbyResidents(origin, 12).Any(n => n.Crossing && n.Node / 4 == first.Node) ||
+                reservations.TryGetValue(first.Node, out var slot) &&
+                (slot.Car != car.Id && OccupiesIntersection(slot.Car, first.Node) ||
+                 slot.VehiclesUntil <= elapsed && slot.PedestriansUntil > elapsed) ||
+                !HasExitRoom(car, first)) return false;
+        }
+        if (elapsed < car.ManeuverRetry) return false;
+        car.ManeuverRetry = elapsed + .25;
+        foreach (var other in cars.Take(traffic).Where(c => c != car && !c.Pending))
+        {
+            if (CorridorHits(car, car.Distance, end, other.Position, other.Yaw, other.Kind))
+            { car.BlockedBy = other.Id; return false; }
+            if (!other.Trip) continue;
+            if (other.ManeuverUntil > other.Distance)
+            {
+                if (CorridorsOverlap(car, car.Distance, end, other, other.ManeuverStart, other.ManeuverUntil))
+                { car.BlockedBy = other.Id; return false; }
+            }
+            else if (!car.Passed.Any(id => car.Position.Distance(streets[id].Position) < 9) &&
+                other.Passed.Any(id => other.Position.Distance(streets[id].Position) < 9))
+            {
+                if (CorridorsOverlap(car, car.Distance, end, other, other.Distance, Math.Min(other.Route.Length, other.Distance + 12)))
+                { car.BlockedBy = other.Id; return false; }
+            }
+        }
+        car.ManeuverStart = car.Distance; car.ManeuverUntil = end;
+        if (sharedDeparture)
+        {
+            car.Passed.Add(first.Node);
+            reservations[first.Node] = (car.Id, elapsed + 12, elapsed + 12, elapsed + 12 + PedestrianAdmission);
+        }
+        return true;
+    }
+
+    private static bool CorridorHits(Car car, double start, double end, Point position, double yaw, string kind)
+    {
+        foreach (var run in car.Route.SweptRuns(start, end))
+            if (SweptBodiesOverlap(run, car.Kind, (position, position, yaw), kind)) return true;
+        return false;
+    }
+
+    private static bool CorridorsOverlap(Car a, double startA, double endA, Car b, double startB, double endB)
+    {
+        var otherRuns = b.Route.SweptRuns(startB, endB).ToArray();
+        foreach (var run in a.Route.SweptRuns(startA, endA))
+            foreach (var other in otherRuns)
+                if (SweptBodiesOverlap(run, a.Kind, other, b.Kind)) return true;
+        return false;
+    }
+
+    private static bool SweptBodiesOverlap((Point A, Point B, double Yaw) a, string kindA, (Point A, Point B, double Yaw) b, string kindB)
+    {
+        var travelA = a.B - a.A; var travelB = b.B - b.A;
+        if ((a.A + travelA * .5).Distance(b.A + travelB * .5) > (travelA.Length + travelB.Length) * .5 + 7) return false;
+        var hullA = VehicleHull(a.A, a.Yaw, kindA); var hullB = VehicleHull(b.A, b.Yaw, kindB);
+        var separation = hullB.Center + travelB * .5 - hullA.Center - travelA * .5;
+        static double Dot(Point p, Point q) => p.X * q.X + p.Z * q.Z;
+        foreach (var axis in new[] { hullA.Forward, hullA.Side, hullB.Forward, hullB.Side,
+            new Point(-travelA.Z, travelA.X).Normalized, new Point(-travelB.Z, travelB.X).Normalized })
+        {
+            if (axis.Length < .001) continue;
+            var extentA = hullA.Length * Math.Abs(Dot(hullA.Forward, axis)) + hullA.Width * Math.Abs(Dot(hullA.Side, axis)) +
+                Math.Abs(Dot(travelA, axis)) * .5;
+            var extentB = hullB.Length * Math.Abs(Dot(hullB.Forward, axis)) + hullB.Width * Math.Abs(Dot(hullB.Side, axis)) +
+                Math.Abs(Dot(travelB, axis)) * .5;
+            if (Math.Abs(Dot(separation, axis)) >= extentA + extentB + .05) return false;
+        }
+        return true;
+    }
+
+    private bool ManeuverBlocksJunction(Car car, Stop stop)
+    {
+        var end = car.TargetBay >= 0 && ReferenceEquals(car.Route.Stops[^1], stop)
+            ? car.Route.Length : Math.Min(car.Route.Length, stop.Distance + 9);
+        foreach (var other in cars.Take(traffic).Where(c => c != car && !c.Pending && c.Trip && c.ManeuverUntil > c.Distance))
+            if (CorridorsOverlap(car, car.Distance, end, other, other.ManeuverStart, other.ManeuverUntil)) return true;
+        return false;
+    }
+}

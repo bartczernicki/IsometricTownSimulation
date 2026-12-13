@@ -1,0 +1,71 @@
+using Americana.Simulation.Intelligence;
+using Microsoft.JSInterop;
+
+namespace Americana.Simulation;
+
+// Interop failures propagate to the UI/renderer boundary, which reports them.
+#pragma warning disable BL0016
+public sealed class LifeHost : IAsyncDisposable
+{
+    private readonly TownSimulation? local;
+    private readonly IJSObjectReference? worker;
+
+    private LifeHost(TownSimulation? local, IJSObjectReference? worker)
+        => (this.local, this.worker) = (local, worker);
+
+    public bool IsWorker => worker is not null;
+    public IJSObjectReference? Worker => worker;
+    public static LifeHost Local(int seed) => new(new TownSimulation(seed, true), null);
+
+    public static async Task<LifeHost> CreateWorkerAsync(IJSObjectReference module, int seed)
+    {
+        var worker = await module.InvokeAsync<IJSObjectReference>("createLifeWorker");
+        try
+        {
+            await worker.InvokeVoidAsync("initialize", seed);
+            return new LifeHost(null, worker);
+        }
+        catch
+        {
+            await worker.InvokeVoidAsync("terminate");
+            await worker.DisposeAsync();
+            throw;
+        }
+    }
+
+    // Both execution modes return the same authoritative snapshot to the renderer.
+    public async Task<TownSimulation.Snapshot> Advance(double seconds)
+        => worker is null ? local!.Advance(seconds) : await worker.InvokeAsync<TownSimulation.Snapshot>("advance", seconds);
+    public async Task Configure(string key, object value)
+    {
+        if (worker is null) local!.Configure(key, value);
+        else await worker.InvokeVoidAsync("configure", key, value);
+    }
+    public async Task<InspectorReport?> Inspect(string id)
+        => worker is null ? local!.Inspect(id) : await worker.InvokeAsync<InspectorReport?>("inspect", id);
+    public async Task<TownSimulation.SocietyIncident[]> GetIncidents()
+        => worker is null ? local!.GetIncidents() : await worker.InvokeAsync<TownSimulation.SocietyIncident[]>("incidents");
+    public async Task<string> ExportMemory()
+        => worker is null ? local!.ExportMemory() : await worker.InvokeAsync<string>("exportMemory");
+    public async Task ImportMemory(string json)
+    {
+        if (worker is null) local!.ImportMemory(json);
+        else await worker.InvokeVoidAsync("importMemory", json);
+    }
+    public async Task SetFocus(double x, double z)
+    {
+        if (worker is null) local!.SetFocus(x, z);
+        else await worker.InvokeVoidAsync("focus", x, z);
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if (worker is null) return;
+        try { await worker.InvokeVoidAsync("drain"); }
+        finally
+        {
+            try { await worker.InvokeVoidAsync("terminate"); }
+            finally { await worker.DisposeAsync(); }
+        }
+    }
+}
+#pragma warning restore BL0016

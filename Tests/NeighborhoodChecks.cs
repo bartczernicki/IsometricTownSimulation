@@ -1,0 +1,129 @@
+using System.Text.Json.Nodes;
+using Americana.Simulation;
+using Americana.Simulation.Intelligence;
+
+public static class NeighborhoodChecks
+{
+    private static void Check(bool value, string message) { if (!value) throw new InvalidOperationException(message); }
+
+    public static void Run(string? previousMemory = null)
+    {
+        var town = new TownSimulation(1946, true);
+        Check(town.Layout.PlayableArea == 10_246 && town.Layout.PlayableArea == 12_126 - 94 * 20, "One complete twenty-unit block row is removed");
+        Check(town.Layout.StreetCorners == 80 && town.Layout.RoadZ.SequenceEqual(new double[] { -43, -20, 20, 43, 66 }), "Five road rows and 80 real crossing corners");
+        town.Configure("people", 300); town.Configure("traffic", 80); town.Configure("eventFrequency", 0.0);
+        var initial = town.Advance(0);
+        var market = town.Layout.Sites.Single(s => s.Id == "market");
+        var school = town.Layout.Sites.Single(s => s.Id == "school");
+        Check(initial.Neighbors.Select(n => n.Appearance!.Category).Distinct().Count() == 3, "Children, women and men are composed");
+        Check(initial.Neighbors.Select(n => n.Appearance).Distinct().Count() == 300, "Seeded appearance combinations are diverse");
+        var second = new TownSimulation(1946, true).Advance(0);
+        Check(initial.Neighbors.Select(n => n.Appearance).SequenceEqual(second.Neighbors.Select(n => n.Appearance)), "Appearance is reproducible");
+
+        var brain = new IntelligenceWorld(1946, 300, 80, true);
+        brain.Configure("eventFrequency", 0);
+        var memory = JsonNode.Parse(brain.ExportMemory())!;
+        memory["residents"]![17]!["needs"]!["hunger"] = .95;
+        brain.ImportMemory(memory.ToJsonString());
+        var agents = brain.Residents.Select(r => new AgentObservation(r.Id, r.Home.X, r.Home.Z, true, false, false, null, "idle")).ToArray();
+        agents[17] = agents[17] with { X = market.X, Z = market.Z + 1.2 };
+        for (var i = 1; i <= 20; i++) brain.Step(.1, i * .1, 14, "clear", 300, agents, []);
+        Check(brain.GetIntent(17).AffordanceId == "market", $"A hungry resident sees and chooses the nearby open food store: {brain.GetIntent(17)}");
+        agents[17] = agents[17] with { Z = market.Z, Inside = true };
+        for (var i = 1; i < 400; i++) brain.Step(.1, 2 + i * .1, 14, "clear", 300, agents, []);
+        Check(brain.GetIntent(17).CarriedItem == "shopping-bag", "Completed real purchase produces a carried shopping bag");
+        var purchaseMemory = JsonNode.Parse(brain.ExportMemory())!;
+        Check(purchaseMemory["residents"]![17]!["needs"]!["hunger"]!.GetValue<double>() < .55, "Eating actually reduces hunger");
+        var restored = new IntelligenceWorld(1946, 300, 80, true); restored.ImportMemory(brain.ExportMemory());
+        Check(restored.ExportMemory().Contains("\"carriedItem\":\"shopping-bag\""), "Carried purchase survives atomic memory reload");
+        Check(brain.Affordances.Where(a => a.Id.StartsWith("bed-")).Select(a => a.Duration).Distinct().Count() > 100, "Sleep durations vary by resident");
+
+        var crossed = false; var enteredSchool = false; var enteredMarket = false;
+        var occupied = false; var sleeping = false; var awake = false; var carried = false; var fullTraffic = false;
+        var rooms = new HashSet<(string Place, int Unit)>(); var departures = new HashSet<(string Place, int Unit)>();
+        for (var i = 0; i < 12_000; i++)
+        {
+            var snapshot = town.Advance(.05);
+            crossed |= snapshot.Neighbors.Any(n => n.Active && n.Z > 43 && n.State == "crossing");
+            enteredSchool |= snapshot.Neighbors.Any(n => n.Inside && n.VehicleId is null && Math.Abs(n.Z - school.Z) < 3 && Math.Abs(n.X - school.X) < 3);
+            enteredMarket |= snapshot.Neighbors.Any(n => n.Inside && n.VehicleId is null && Math.Abs(n.Z - market.Z) < 3 && Math.Abs(n.X - market.X) < 3);
+            carried |= snapshot.Neighbors.Any(n => n.CarriedItem == "shopping-bag" && !n.Inside);
+            foreach (var room in snapshot.Apartments!)
+            {
+                Check(!room.Lit || room.Occupied && !room.Sleeping, "Apartment lights are truthful occupancy, not time-only animation");
+                var key = (room.PlaceId, room.Unit);
+                if (room.Occupied) rooms.Add(key); else if (rooms.Contains(key)) departures.Add(key);
+                occupied |= room.Occupied; sleeping |= room.Sleeping; awake |= room.Lit;
+            }
+            if (i % 20 == 0)
+            {
+                VerifyBounds(snapshot);
+                SocietyChecks.VerifyFootprints(snapshot);
+                fullTraffic |= snapshot.Cars.Count(c => c.Active) == 80;
+            }
+        }
+        Check(crossed, "Real reserved crossings are used in the new district");
+        Check(enteredSchool && enteredMarket, $"Real doorway journeys enter both new school ({enteredSchool}) and market ({enteredMarket})");
+        Check(carried, "Purchased items are carried outdoors by actual autonomous residents");
+        Check(occupied && sleeping && awake && departures.Count > 0, "Apartment entry, varied sleep, lights and exit happen physically");
+        Check(rooms.Select(r => r.Place).Distinct().Count() == 6, "All six retained courts receive visitors");
+        Check(fullTraffic, "The compact grid safely supports all 80 vehicles");
+        if (previousMemory is not null) CheckPreviousMemory(File.ReadAllText(previousMemory));
+        Console.WriteLine($"Shorter district passed: area {town.Layout.PlayableArea:F0}; one block row removed; 300 residents / 80 vehicles; school/market/crossings; {rooms.Count} occupied rooms, {departures.Count} exits; carrying, hunger, bounds and clearance.");
+    }
+
+    private static void VerifyBounds(TownSimulation.Snapshot snapshot)
+    {
+        Check(snapshot.Neighbors.Count(n => n.Active) == 300, "All 300 residents remain active");
+        var car = snapshot.Cars.FirstOrDefault(c => c.Active && (Math.Abs(c.X) > 53.7 || c.Z is < -49.7 or > 72.7));
+        Check(car is null, $"Vehicle outside compact bounds at {snapshot.Elapsed:F2}s: {car}");
+        var person = snapshot.Neighbors.FirstOrDefault(n => n.Active && (Math.Abs(n.X) > 53.7 || n.Z is < -49.7 or > 79.7));
+        Check(person is null, $"Resident outside compact bounds at {snapshot.Elapsed:F2}s: {person}");
+    }
+
+    private static void CheckPreviousMemory(string raw)
+    {
+        var before = JsonNode.Parse(raw)!;
+        var currentEvent = new JsonObject
+        {
+            ["id"] = "event-" + before["eventSequence"]!.GetValue<int>(), ["kind"] = "gathering",
+            ["title"] = "Neighbors at the retained courtyard", ["x"] = -28.05, ["z"] = 74.1,
+            ["started"] = before["elapsed"]!.GetValue<double>(), ["expires"] = before["elapsed"]!.GetValue<double>() + 120,
+            ["targetId"] = null, ["resolved"] = false, ["resolution"] = ""
+        };
+        before["eventSequence"] = before["eventSequence"]!.GetValue<int>() + 1;
+        before["events"]!.AsArray().Add(currentEvent);
+        raw = before.ToJsonString();
+        var town = new TownSimulation(before["seed"]!.GetValue<int>(), true);
+        town.Configure("people", 300); town.Configure("traffic", 80); town.Configure("eventFrequency", 0);
+        town.ImportMemory(raw);
+        var after = JsonNode.Parse(town.ExportMemory())!;
+        Check(!after["events"]!.AsArray().Single(e => e!["id"]!.GetValue<string>() == currentEvent["id"]!.GetValue<string>())!["resolved"]!.GetValue<bool>(),
+            "A current courtyard incident is retained while obsolete northern incidents are archived");
+        var retired = before["events"]!.AsArray().Where(e => !e!["resolved"]!.GetValue<bool>() && e["z"]!.GetValue<double>() > 74.1).ToArray();
+        var obsoleteGoals = new HashSet<string>();
+        foreach (var e in retired)
+        {
+            var saved = after["events"]!.AsArray().Single(item => JsonNode.DeepEquals(item!["id"], e!["id"]))!;
+            Check(saved["resolved"]!.GetValue<bool>() && JsonNode.DeepEquals(saved["z"], e!["z"]), "Outside incidents retain original history but become non-actionable");
+            obsoleteGoals.Add("respond-" + saved["id"]!.GetValue<string>());
+        }
+        var originalResidents = before["residents"]!.AsArray();
+        for (var i = 0; i < originalResidents.Count; i++)
+        {
+            var old = originalResidents[i]!;
+            var resident = after["residents"]![i]!;
+            foreach (var key in new[] { "memories", "relationships", "information", "discovered", "needs", "carriedItem", "carryUntil" })
+                Check(JsonNode.DeepEquals(old[key], resident[key]), $"Resident {i} retains {key}");
+            var oldGoal = old["goalId"]?.GetValue<string>();
+            Check(oldGoal is not null && obsoleteGoals.Contains(oldGoal) ? resident["goalId"] is null :
+                JsonNode.DeepEquals(old["goalId"], resident["goalId"]), $"Resident {i} resumes only a retained destination");
+        }
+        for (var i = 0; i < 1200; i++)
+        {
+            var snapshot = town.Advance(.05);
+            if (i % 20 == 0) { VerifyBounds(snapshot); SocietyChecks.VerifyFootprints(snapshot); }
+        }
+        Console.WriteLine($"Previous layout memory migrated: {originalResidents.Count} resident histories; {retired.Length} off-map incidents retained as resolved.");
+    }
+}
