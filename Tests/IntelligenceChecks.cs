@@ -277,7 +277,7 @@ public static class IntelligenceChecks
         var cafe = w.Affordances.Single(a => a.Id == "cafe");
         Check(diner.PlaceId == "place-8" && diner.X == -.5 && diner.Z == 37.5 &&
             cafe.PlaceId == diner.PlaceId && !cafe.Indoor && Math.Abs(cafe.X - diner.X) > 5,
-            "June's actual door and outdoor café tables are distinct stands at one real building");
+            "Zofia's actual door and outdoor café tables are distinct stands at one real building");
         Check(w.Affordances.Single(a => a.Id == "general").PlaceId == "place-6" &&
             w.Affordances.Single(a => a.Id == "general").X == 13 && !w.Affordances.Any(a => a.Id == "tailor"),
             "Whitman's actual entrance replaces the invented tailor/store labels");

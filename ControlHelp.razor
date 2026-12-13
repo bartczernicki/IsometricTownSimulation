@@ -1,0 +1,16 @@
+<button type="button" class="control-help-button" data-control-help="@HelpId"
+        aria-label="@($"Help: {Title}")" aria-controls="@HelpId" aria-expanded="false" aria-haspopup="dialog">
+    <span aria-hidden="true">i</span>
+</button>
+<div id="@HelpId" class="control-help-content" role="dialog" aria-labelledby="@($"{HelpId}-title")" hidden>
+    <strong id="@($"{HelpId}-title")">@Title</strong>
+    <p>@Text</p>
+    <button type="button" class="control-help-close" aria-label="@($"Close {Title} help")">Got it</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+    private string HelpId => $"help-{Id}";
+}

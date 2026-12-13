@@ -330,7 +330,7 @@ export function createWorld(scene, layout) {
     for (const x of [-6.5, 6.5]) text(theater, 'BIJOU', x, 2.25, 5.45, 1.1, 2.1, '#f2d695', '#9b5346', { size: 56, serif: true });
     for (let x = -5.5; x < 6; x += 1.6) box(theater, '#b37852', x, 7.6, 5.35, .35, 2.3, .3);
 
-    const diner = building(-7, 32, 16.5, 4.8, 9, 0, '#c7b998', 'June’s Diner', 'A nickel jukebox plays softly while June pours another coffee. The blue-plate special is meatloaf, potatoes, and peach cobbler.');
+    const diner = building(-7, 32, 16.5, 4.8, 9, 0, '#c7b998', 'Zofia’s Diner', 'A nickel jukebox plays softly while Zofia pours another coffee. The blue-plate special is meatloaf, potatoes, and peach cobbler.');
     const dinerMetal = material('#c3ccc1', { metalness: .65, roughness: .3 }), dinerShell = world.envelopes.get(diner);
     dinerShell.material = dinerMetal; dinerShell.walls.forEach(wall => { wall.material = dinerMetal; });
     for (const y of [.7, 1.05, 1.4, 4.1]) {
@@ -340,7 +340,7 @@ export function createWorld(scene, layout) {
     for (let x = -6.5; x < 7; x += 2.35) if (Math.abs(x - 6.5) > 2) window(diner, x, 2.75, 4.75, 1.85, 1.7);
     door(diner, 6.5, 4.8, '#467773');
     rounded(diner, '#4f7972', 0, 5, 0, 17.8, .55, 10);
-    const dinerSign = text(diner, 'JUNE’S DINER', -1, 6.2, 3.7, 11.5, 1.5, '#ffe2a6', '#c55545', { glow: true, italic: true, serif: true, size: 63 });
+    const dinerSign = text(diner, 'ZOFIA’S DINER', -1, 6.2, 3.7, 11.5, 1.5, '#ffe2a6', '#c55545', { glow: true, italic: true, serif: true, size: 63 });
     world.animated.push({ type: 'neon', object: dinerSign, material: dinerSign.material });
     for (const x of [-5, 5]) cylinder(diner, '#d4c59e', x, 5.7, 3.5, .05, 1.9);
     for (let x = -5; x < 4; x += 3) { cylinder(statics, '#b7a07a', x - 7, .8, 39, .07, 1); cylinder(statics, palette.cream, x - 7, 1.35, 39, .8, .12); for (const z of [38.1, 39.9]) bench(statics, x - 7, z, z < 39 ? 0 : Math.PI, 1.4); }
@@ -620,7 +620,7 @@ export function createWorld(scene, layout) {
             return building(x - facingX * leaf, z - (facingX ? 0 : facingZ * leaf), w, h, d,
                 facingX ? facingX * Math.PI / 2 : facingZ < 0 ? Math.PI : 0, color, name, description, kind, id);
         };
-        const school = frontage('school', 4.92, 13, 8.4, 9.5, '#a35f4d', 'Maplewood Elementary School',
+        const school = frontage('school', 4.92, 13, 8.4, 9.5, '#a35f4d', 'Kamila Elementary School',
             'Summer reading beneath the bell tower. Children bring their schoolbooks; the playground awaits after lessons.', 'SCHOOL');
         pitchedRoof(school, 13, 10.5, 8.4, '#526c62', .22);
         for (const x of [-5, -3.5, 3.5, 5]) for (const y of [2.4, 6.1]) window(school, x, y, 4.85, 1.1, 2);
@@ -630,7 +630,8 @@ export function createWorld(scene, layout) {
             box(school, '#e5d7b7', x, 4.8, 5.3, .6, .25, .6);
         }
         box(school, '#e5d7b7', 0, 4.9, 5.3, 4.5, .35, 1.4);
-        text(school, 'MAPLEWOOD SCHOOL · 1908', 0, 7.8, 5.03, 13, .7, '#f2dfb5', '#825244', { serif: true });
+        for (const x of [-4, 4]) beam(school, '#d7c6a4', [x, 8.3, 5.2], [x, 10.65, 5.2], .06);
+        text(school, 'KAMILA ELEMENTARY SCHOOL', 0, 10.3, 5.3, 10, 1.15, '#f2dfb5', '#825244', { serif: true });
         rounded(school, '#eadcbb', 0, 12, 0, 2.6, 2.4, 2.6);
         for (const x of [-.75, .75]) window(school, x, 12, 1.36, .65, 1.3);
         pitchedRoof(school, 3.3, 3.3, 13.3, '#536b5e', .62);
@@ -654,14 +655,54 @@ export function createWorld(scene, layout) {
         recordBounds('market', market);
         for (const [id, name, label, color, kind, description] of [
             ['library', 'Carnegie Reading Room', 'LIBRARY', '#cbad80', 'LIBRARY', 'The librarian keeps a shelf of stories for the summer school.'],
-            ['cooperative', 'Sunrise Farmers’ Cooperative', 'SUNRISE CO-OP', '#ba7652', 'MARKET', 'Local growers bring apples, bread and lunch baskets before sunrise.'],
-            ['hall', 'Veterans’ Community Hall', 'VETERANS’ HALL', '#9b6755', 'COMMUNITY', 'Cards, coffee and neighbors reunited after the war.']
+            ['cooperative', 'Sunrise Farmers’ Cooperative', 'SUNRISE CO-OP', '#ba7652', 'MARKET', 'Local growers bring apples, bread and lunch baskets before sunrise.']
         ]) {
             const p = frontage(id, 4.18, 4, 7.4, 8, color, name, description, kind);
             pitchedRoof(p, 4.2, 8.5, 7.4, '#5e7463', .28); door(p, 0, 4.18);
             for (const x of [-1.2, 1.2]) window(p, x, 5.6, 4.13, .85, 1.6);
             text(p, label, 0, 3.65, 4.26, 3.7, .58, '#f1ddb0', '#58735c', { serif: true });
         }
+
+        // The preserved hall stand is on the sidewalk; all play equipment sits behind it.
+        const playgroundSite = sites.get('hall');
+        const playground = new THREE.Group();
+        playground.position.set(playgroundSite.x, .43, playgroundSite.z + 4.25); statics.add(playground);
+        rounded(playground, '#b7bd8c', 0, .03, 0, 3.9, .06, 7.4);
+        for (const x of [-1.7, 1.7]) {
+            beam(playground, '#4d756a', [x, .1, -3.2], [x, 3.2, -3.2], .045);
+        }
+        const playgroundSign = text(playground, 'IZA’S PLAYGROUND', 0, 2.8, -3.24, 3.7, .78, '#f7e7c2', '#4d756a', { serif: true, size: 44 });
+        playgroundSign.rotation.y = Math.PI;
+        text(playground, 'IZA’S PLAYGROUND', 0, 2.8, -3.16, 3.7, .78, '#f7e7c2', '#4d756a', { serif: true, size: 44 });
+
+        const swingX = -.95, swingZ = -.7;
+        for (const x of [swingX - .65, swingX + .65]) {
+            for (const z of [swingZ - .55, swingZ + .55])
+                beam(playground, '#6d8171', [x, .1, z], [x, 2.45, swingZ], .055);
+        }
+        beam(playground, '#b86b51', [swingX - .74, 2.45, swingZ], [swingX + .74, 2.45, swingZ], .07);
+        for (const x of [swingX - .34, swingX + .34])
+            beam(playground, '#c6b796', [x, 2.42, swingZ], [x, .82, swingZ], .018);
+        rounded(playground, '#8e6849', swingX, .78, swingZ, .83, .11, .33);
+
+        const slideX = 1.05, slideZ = -.6;
+        for (const x of [slideX - .35, slideX + .35]) {
+            beam(playground, '#a7634e', [x, .12, slideZ - .9], [x, 1.9, slideZ + .2], .045);
+            beam(playground, '#a7634e', [x, .12, slideZ + 1.05], [x, 1.9, slideZ + .2], .045);
+        }
+        for (let step = 1; step <= 4; step++)
+            beam(playground, '#d7bc84', [slideX - .35, step * .36, slideZ - .9 + step * .21],
+                [slideX + .35, step * .36, slideZ - .9 + step * .21], .025);
+        const chute = box(playground, '#dbb764', slideX, 1.03, slideZ + .71, .72, .09, 2.05);
+        chute.rotation.x = .72;
+        for (const x of [slideX - .4, slideX + .4])
+            beam(playground, '#d6a957', [x, 1.72, slideZ + .05], [x, .34, slideZ + 1.55], .045);
+        rounded(playground, '#d3b58a', 0, .14, 2.65, 3.35, .28, 1.5);
+        rounded(playground, '#eed6a4', 0, .3, 2.65, 3.05, .06, 1.2);
+        world.register(playground, { id: 'hall', name: 'Iza’s Playground', kind: 'PLAYGROUND',
+            description: 'A little neighborhood playground for children, with a swing, slide and sandbox. Families meet here after school.',
+            status: 'Open air · All neighbors welcome', followable: false }, [3.9, 3, 7.4]);
+        recordBounds('playground', playground);
 
         const apartmentGlass = material('#ffffff', { emissive: '#ffffff', emissiveIntensity: .65, roughness: .25, metalness: .15 });
         apartmentGlass.onBeforeCompile = shader => {

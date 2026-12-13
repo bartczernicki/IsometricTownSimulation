@@ -30,54 +30,93 @@
         <section class="scene-error" role="alert"><h2>The miniature needs attention</h2><p>@error</p><a href="/">Reload</a></section>
     }
 
-    <aside class="control-panel @(panelOpen ? "" : "collapsed")" aria-label="Town controls">
+    <aside @ref="controlPanel" class="control-panel @(panelOpen ? "" : "collapsed")" aria-label="Town controls">
         <button class="panel-heading" @onclick="TogglePanel" aria-expanded="@(panelOpen ? "true" : "false")"><span><span class="tiny-sun">☀</span> THE TOWN, YOUR WAY</span><span>@(panelOpen ? "−" : "+")</span></button>
         @if (panelOpen)
         {
             <div class="panel-body">
-                <div class="time-heading"><span>@Period</span><strong>@TimeLabel</strong></div>
+                <div class="control-row">
+                    <div class="time-heading"><span>@Period</span><strong>@TimeLabel</strong></div>
+                    <ControlHelp Id="time" Title="Time of day" Text="Set the town's clock. This changes daylight and daily routines. Moving the slider turns off the automatic day cycle." />
+                </div>
                 <label class="sr-only" for="time">Time of day</label>
                 <input id="time" type="range" min="0" max="24" step="0.1" value="@Number(time)" @oninput="ChangeTime" />
                 <div class="range-labels"><span>DAWN</span><span>NOON</span><span>DUSK</span></div>
-                <button class="cycle-button @(dayCycle ? "active" : "")" @onclick="ToggleDayCycle"><span>@(dayCycle ? "◉" : "○")</span> Let the day unfold <small>@(dayCycle ? "ON" : "OFF")</small></button>
+                <div class="control-row toggle-row">
+                    <button class="cycle-button @(dayCycle ? "active" : "")" @onclick="ToggleDayCycle"><span>@(dayCycle ? "◉" : "○")</span> Let the day unfold <small>@(dayCycle ? "ON" : "OFF")</small></button>
+                    <ControlHelp Id="cycle" Title="Let the day unfold" Text="Let the clock move through day and night automatically. Switch this off to hold the chosen hour while the town keeps moving." />
+                </div>
                 <div class="divider"></div>
-                <div class="control-label">WEATHER <span>@(weather == "rain" ? "A summer shower" : weather == "cloudy" ? "Clouds drifting by" : "Blue skies ahead")</span></div>
+                <div class="control-row">
+                    <div class="control-label">WEATHER <span>@(weather == "rain" ? "A summer shower" : weather == "cloudy" ? "Clouds drifting by" : "Blue skies ahead")</span></div>
+                    <ControlHelp Id="weather" Title="Weather" Text="Choose clear skies, drifting clouds, or a summer shower. Rain adds falling drops and wet streets and can take more graphics power." />
+                </div>
                 <div class="segmented weather">
                     <button class="@(weather == "clear" ? "active" : "")" @onclick='() => SetWeather("clear")'>☀ <span>Clear</span></button>
                     <button class="@(weather == "cloudy" ? "active" : "")" @onclick='() => SetWeather("cloudy")'>☁ <span>Cloudy</span></button>
                     <button class="@(weather == "rain" ? "active" : "")" @onclick='() => SetWeather("rain")'>☂ <span>Rain</span></button>
                 </div>
                 <div class="divider"></div>
-                <div class="control-label">PACE OF LIFE <span>@Number(speed)×</span></div>
+                <div class="control-row">
+                    <div class="control-label">PACE OF LIFE <span>@Number(speed)×</span></div>
+                    <ControlHelp Id="speed" Title="Pace of life" Text="Run the town at half, normal, double, or four times its usual pace. Higher speeds ask your device to do more work." />
+                </div>
                 <div class="segmented speed">
                     @foreach (var value in new[] { 0.5, 1.0, 2.0, 4.0 })
                     {
                         <button class="@(speed == value ? "active" : "")" @onclick="() => SetSpeed(value)">@Number(value)×</button>
                     }
                 </div>
-                <label class="control-label density" for="quality">RENDER DETAIL</label>
+                <div class="control-row density">
+                    <label class="control-label" for="quality">RENDER DETAIL</label>
+                    <ControlHelp Id="quality" Title="Render detail" Text="Full keeps all visual effects. Efficient draws fewer pixels and simplifies lighting and shadows so the town is easier to render. Residents behave the same way in both modes." />
+                </div>
                 <select id="quality" value="@quality" @onchange="ChangeQuality" disabled="@(!ready)">
                     <option value="full">Full detail</option>
                     <option value="efficient">Efficient · fewer effects</option>
                 </select>
                 @if (quality == "efficient") { <p class="quality-note">Lower resolution, no ambient occlusion, smaller shadows.</p> }
-                <label class="control-label density" for="traffic">ON THE ROAD <span>@traffic vehicles</span></label>
+                <div class="control-row density">
+                    <label class="control-label" for="traffic">ON THE ROAD <span>@traffic vehicles</span></label>
+                    <ControlHelp Id="traffic" Title="On the road" Text="Choose how many vehicles can be active, from 0 to 80. This changes road traffic, not the number of people." />
+                </div>
                 <input id="traffic" type="range" min="0" max="80" step="1" value="@traffic" @oninput="ChangeTraffic" />
-                <label class="control-label density" for="people">AROUND TOWN <span>@people neighbors</span></label>
+                <div class="control-row density">
+                    <label class="control-label" for="people">AROUND TOWN <span>@people neighbors</span></label>
+                    <ControlHelp Id="people" Title="Around town" Text="Choose how many residents take part, from 0 to 300. More neighbors make the town livelier and require more processing." />
+                </div>
                 <input id="people" type="range" min="0" max="300" step="1" value="@people" @oninput="ChangePeople" />
                 <details class="society-controls">
                     <summary>THE ARTIFICIAL SOCIETY</summary>
-                    <label class="control-label density" for="randomness">BEHAVIORAL RANDOMNESS <span>@Number(randomness)</span></label>
+                    <div class="control-row density">
+                        <label class="control-label" for="randomness">BEHAVIORAL RANDOMNESS <span>@Number(randomness)</span></label>
+                        <ControlHelp Id="randomness" Title="Behavioral randomness" Text="Lower values make residents favor their strongest needs more consistently. Higher values make their choices less predictable." />
+                    </div>
                     <input id="randomness" type="range" min="0" max="1" step=".05" value="@Number(randomness)" @oninput='e => ChangeSociety(e, "randomness")' />
-                    <label class="control-label density" for="sociability">SOCIABILITY <span>@Number(sociability)</span></label>
+                    <div class="control-row density">
+                        <label class="control-label" for="sociability">SOCIABILITY <span>@Number(sociability)</span></label>
+                        <ControlHelp Id="sociability" Title="Sociability" Text="Adjust how strongly neighbors seek company. Lower values favor time alone; higher values encourage conversation and shared activities. The usual value is 1." />
+                    </div>
                     <input id="sociability" type="range" min="0" max="2" step=".1" value="@Number(sociability)" @oninput='e => ChangeSociety(e, "sociability")' />
-                    <label class="control-label density" for="eventFrequency">EVENT FREQUENCY <span>@Number(eventFrequency)×</span></label>
+                    <div class="control-row density">
+                        <label class="control-label" for="eventFrequency">EVENT FREQUENCY <span>@Number(eventFrequency)×</span></label>
+                        <ControlHelp Id="eventFrequency" Title="Event frequency" Text="Control how often new town events begin. 0 turns off new events, 1× is the usual rate, and higher values bring more surprises. Events already underway can finish." />
+                    </div>
                     <input id="eventFrequency" type="range" min="0" max="3" step=".1" value="@Number(eventFrequency)" @oninput='e => ChangeSociety(e, "eventFrequency")' />
-                    <label class="control-label density" for="seed">RANDOM SEED</label>
+                    <div class="control-row density">
+                        <label class="control-label" for="seed">RANDOM SEED</label>
+                        <ControlHelp Id="seed" Title="Random seed" Text="Choose a number that starts a reproducible society of residents and personalities. Each seed has its own saved memories; returning to a seed restores its history." />
+                    </div>
                     <input @key="seedControlVersion" id="seed" type="number" min="1" max="1000000" value="@seed" disabled="@switchingSeed" @onchange="ChangeSeed" />
-                    <label class="control-label density" for="workers">LIFE WORKERS <span>@workerCount</span></label>
+                    <div class="control-row density">
+                        <label class="control-label" for="workers">LIFE WORKERS <span>@workerCount</span></label>
+                        <ControlHelp Id="workers" Title="Life workers" Text="Background .NET workers, not residents. One runs the simulation; extra workers share nearby-crowd calculations and animation poses. Four is the default. More workers may not be faster." />
+                    </div>
                     <input id="workers" type="number" min="1" max="8" value="@workerCount" disabled="@(!ready || changingWorkers || simulation?.IsWorker != true)" @onchange="ChangeWorkers" />
-                    <label class="control-label density" for="debug">DEVELOPER LENS</label>
+                    <div class="control-row density">
+                        <label class="control-label" for="debug">DEVELOPER LENS</label>
+                        <ControlHelp Id="debug" Title="Developer lens" Text="Show the miniature normally, or reveal where people walk and cars drive, friendships, what neighbors notice, who's inside buildings, what they plan to do, or how news spreads. These views do not change behavior." />
+                    </div>
                     <select id="debug" value="@debugMode" @onchange="ChangeDebug">
                         <option value="none">The miniature</option><option value="navigation">Navigation graphs</option>
                         <option value="traffic">Traffic flow</option><option value="social">Social connections</option>
@@ -87,7 +126,10 @@
                     <p class="simulation-note">C# cognition · fixed 20 Hz motion.<br />@computeStatus<br />Memories saved locally every 30 simulated seconds.</p>
                 </details>
                 <div class="divider"></div>
-                <button class="cinema-button @(cinematic ? "active" : "")" @onclick="ToggleCinematic"><span>◎</span> Cinematic orbit <span class="toggle"><i></i></span></button>
+                <div class="control-row">
+                    <button class="cinema-button @(cinematic ? "active" : "")" @onclick="ToggleCinematic"><span>◎</span> Cinematic orbit <span class="toggle"><i></i></span></button>
+                    <ControlHelp Id="cinematic" Title="Cinematic orbit" Text="Let the camera circle the town slowly. Switch this off, or move the camera yourself, to explore at your own pace." />
+                </div>
             </div>
         }
     </aside>
@@ -158,6 +200,8 @@
 
 @code {
     private IJSObjectReference? module;
+    private IJSObjectReference? helpModule, helpController;
+    private ElementReference controlPanel;
     private DotNetObjectReference<App>? reference;
     private bool ready, panelOpen = true, paused, cinematic, following, dayCycle, exploring, panelToggled, switchingSeed, changingWorkers;
     private double time = 15.5, speed = 1;
@@ -188,6 +232,8 @@
         if (!firstRender) return;
         try
         {
+            helpModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/control-help.js");
+            helpController = await helpModule.InvokeAsync<IJSObjectReference>("initialize", controlPanel);
             module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/town.js");
             try { simulation = await LifeHost.CreateWorkerAsync(module, seed); }
             catch (JSException ex)
@@ -387,6 +433,15 @@
     }
     public async ValueTask DisposeAsync()
     {
+        if (helpModule is not null)
+        {
+            try
+            {
+                if (helpController is not null) { await helpController.InvokeVoidAsync("dispose"); await helpController.DisposeAsync(); }
+                await helpModule.DisposeAsync();
+            }
+            catch (JSException ex) { Console.Error.WriteLine($"Control help cleanup failed: {ex.Message}"); }
+        }
         if (simulation is not null)
         {
             try { await simulation.DisposeAsync(); }

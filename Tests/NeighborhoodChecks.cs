@@ -22,6 +22,41 @@ public static class NeighborhoodChecks
 
         var brain = new IntelligenceWorld(1946, 300, 80, true);
         brain.Configure("eventFrequency", 0);
+        var playground = brain.Affordances.Single(a => a.Id == "hall");
+        var schoolPlace = brain.Affordances.Single(a => a.Id == "school");
+        Check(playground.Name == "Iza’s Playground" && !playground.Indoor && playground.Activity == "socialize" &&
+            playground.X == 4.4 && playground.Z == 71.1, "The former hall stand remains a reachable outdoor social destination");
+        Check(schoolPlace.Name == "Kamila Elementary School" && schoolPlace.Indoor &&
+            schoolPlace.X == school.X && schoolPlace.Z == school.Z, "School name changes without moving its indoor doorway");
+        Check(brain.Residents.Where(r => r.Id >= 12 && r.Role != "postal" && r.Appearance!.Category != "child")
+            .All(r => r.Workplace.Id != "hall"), "Former hall employees have a real indoor workplace");
+        var oldWorkplaceSlots = brain.Affordances.Where(a => a.ResidentId is null && a.EventId is null &&
+            (a.Indoor || a.Id == "hall") && !a.Id.StartsWith("home-", StringComparison.Ordinal)).ToArray();
+        foreach (var resident in brain.Residents.Where(r => r.Id >= 12 && r.Role != "postal" && r.Appearance!.Category != "child"))
+        {
+            var oldSlot = oldWorkplaceSlots[resident.Id % oldWorkplaceSlots.Length];
+            var expected = oldSlot.Id == "hall" ? schoolPlace : oldSlot;
+            Check(resident.Workplace.Id == expected.PlaceId && resident.Workplace.X == expected.X && resident.Workplace.Z == expected.Z,
+                $"Resident {resident.Id} keeps the original seeded workplace slot, with only hall reassigned");
+        }
+        var visit = new IntelligenceWorld(1946, 1, 0, true);
+        visit.Configure("eventFrequency", 0);
+        AgentObservation AtPlayground() => new(0, playground.X, playground.Z, true, false, false, null, "standing");
+        visit.Step(0, 0, 12, "clear", 1, [AtPlayground()], []);
+        Check(visit.RequestActivity(0, "hall", true), "The preserved hall ID still admits a playground visit");
+        var savedVisit = visit.ExportMemory();
+        var reloaded = new IntelligenceWorld(1946, 1, 0, true);
+        reloaded.ImportMemory(savedVisit);
+        Check(reloaded.ExportMemory().Contains("\"goalId\":\"hall\""), "A saved hall goal reloads as the same site");
+        var socialized = false;
+        for (var t = 1; t <= 120; t++)
+        {
+            reloaded.Step(1, t, 12, "clear", 1, [AtPlayground()], []);
+            var intent = reloaded.GetIntent(0);
+            Check(!intent.Inside, "A playground visit never enters an invisible hall");
+            if (intent.AffordanceId == "hall" && intent.ActionProgress == 1) { socialized = true; break; }
+        }
+        Check(socialized, "A restored playground goal can complete outdoors at its original stand");
         var memory = JsonNode.Parse(brain.ExportMemory())!;
         memory["residents"]![17]!["needs"]!["hunger"] = .95;
         brain.ImportMemory(memory.ToJsonString());

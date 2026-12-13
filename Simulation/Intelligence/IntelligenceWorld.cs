@@ -140,7 +140,9 @@ public sealed partial class IntelligenceWorld
         (double X, double Z)[] legacyWork = [(-12, 26.8), (-25.5, 10.5), (38, 35), (-14.6, 15), (10.5, 10.5), (-12, 38.5), (-11, 39.6), (25.4, 4), (9, 7), (11, 7), (-14.7, -14.7), (14.8, -27)];
         var ownerStart = capacity >= 160 ? 80 : Math.Max(0, capacity - vehicleCapacity);
         var ownerCount = Math.Min(vehicleCapacity, capacity - ownerStart);
-        var workplaces = publicAffordances.Where(a => a.Indoor && !a.Id.StartsWith("home-", StringComparison.Ordinal)).ToArray();
+        // Keep the former hall's workplace slot so unrelated seeded jobs stay stable.
+        var workplaces = publicAffordances.Where(a => (a.Indoor || a.Id == "hall") && !a.Id.StartsWith("home-", StringComparison.Ordinal))
+            .Select(a => a.Id == "hall" ? byAffordance["school"] : a).ToArray();
         for (var id = 0; id < capacity; id++)
         {
             var rng = new SeededRandom(SeededRandom.Derive(seed, id));
@@ -539,8 +541,8 @@ public sealed partial class IntelligenceWorld
         AddPublic("books", "The Book Nook", "read", 3.067, -26.9, 3, 22, 9, 19, true, "reading", new(Stimulation: -.55));
         AddPublic("post", "Maplewood Post", "post", 13.067, -26.9, 4, 8, 7, 18, true, "letter posted; purpose");
         AddPublic("general", "Whitman’s General", "shop", 13, 37.1, 5, 10, 7, 20, true, "groceries and supplies");
-        AddPublic("diner", "June’s Diner", "eat", -.5, 37.5, 8, 24, 6, 23, true, "blue-plate meal", new(Hunger: -.6));
-        AddPublic("cafe", "June’s outdoor café tables", "socialize", -9, 37.6, 6, 20, 7, 22, false, "company at the tables", new(Social: -.35));
+        AddPublic("diner", "Zofia’s Diner", "eat", -.5, 37.5, 8, 24, 6, 23, true, "blue-plate meal", new(Hunger: -.6));
+        AddPublic("cafe", "Zofia’s outdoor café tables", "socialize", -9, 37.6, 6, 20, 7, 22, false, "company at the tables", new(Social: -.35));
         AddPublic("theater", "Bijou Theatre", "read", -33, 37.85, 16, 45, 13, 23, true, "cultural stimulation", new(Stimulation: -.6));
         AddPublic("gas", "Miller’s Service Station", "shop", 33, 33.4, 3, 15, 6, 22, true, "supplies");
         AddPublic("station", "Maplewood Station", "explore", -33, -27.95, 8, 20, 0, 24, true, "station news", new(Stimulation: -.3));

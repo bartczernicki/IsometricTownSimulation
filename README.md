@@ -2,6 +2,14 @@
 
 A living, procedural miniature of Maplewood, USA, on August 17, 1946.
 
+## What's new
+
+**December 13, 2026**
+
+- June's Diner is now Zofia's Diner.
+- Town Controls have circled help icons explaining every setting, including Life Workers.
+- Kamila Elementary School has a new sign, and Iza's Playground adds a swing, slide, sandbox and sign.
+
 ## Run
 
 Requires the **.NET 11 SDK**. No Node, npm, JavaScript build step, external assets, or paid dependencies.
@@ -34,13 +42,14 @@ The workflow uses the SDK in `global.json` to publish Release and uploads only t
 - Adjust the hour, optionally run the full day cycle, set clear/cloudy/rainy weather, vary simulation speed and agent density, pause, or turn on cinematic orbit.
 - **Render detail** defaults to Full. Efficient is reversible and lowers render resolution to 75%, disables ambient occlusion, and caps shadow maps at 1024; it does not change the simulation.
 - Collapse the controls with their heading or the top-right menu button.
+- Each Town Controls setting has a circled **i**: hover for help, or use click, tap, Enter, or Space to keep it open. Dismiss with **Got it**, Escape, or a click elsewhere. On narrow screens help expands inside the scrolling menu instead of covering other controls.
 - Expand **The artificial society** to set the seed, behavioral randomness, sociability and event frequency, or inspect navigation, traffic, relationships, perception, occupancy, intentions and information propagation.
 - Set **Life workers** from 1 to 8 (default 4). The count includes the simulation owner; additional workers share crowding calculations. GPU compute status appears in the controls.
 - Select a resident or their vehicle for live needs, personality, utility probabilities, behavior-tree state, GOAP steps, commitments, relationships and memories. Vehicle reports also show the actual owner, occupants, route and parking reservations.
 
 ## Artificial society
 
-The playable road network spans **94 × 109 world units (10,246 square units)**. One additional full-width block row (66–86) has been removed from the previous 94 × 129 compact town; downtown and the railway are unchanged. The school district retains Maplewood Elementary, Parker’s Fresh Market, a Carnegie reading room, a farmers’ cooperative, Veterans’ Hall, six apartment courts and a pocket memorial garden. School and market share the retained block; north-facing civic storefronts and courtyard approaches line its outer sidewalk. The district camera button brings the neighborhood into view.
+The playable road network spans **94 × 109 world units (10,246 square units)**. One additional full-width block row (66–86) has been removed from the previous 94 × 129 compact town; downtown and the railway are unchanged. The school district includes Kamila Elementary School, Iza’s Playground, Parker’s Fresh Market, a Carnegie reading room, a farmers’ cooperative, six apartment courts and a pocket memorial garden. School and market share the retained block; the playground and civic storefronts line the opposite sidewalk. The district camera button brings the neighborhood into view. The playground keeps the former hall’s saved site ID and sidewalk stand, but is an outdoor social destination.
 
 Residents are composed from independently seeded child/woman/man proportions, four head and body styles, three leg styles and four period footwear styles. Purchases, books, mail, schoolbooks and tools have authoritative carried-item states. A hungry resident who notices an available nearby food store can interrupt an errand, physically enter, spend time purchasing/eating and leave with a bag. Apartment entry, dwell, departure, individualized sleep duration and each occupied window’s lamp come from C# snapshots; empty and sleeping rooms stay dark rather than lighting randomly at sunset.
 

@@ -11,7 +11,7 @@ public sealed partial class IntelligenceWorld
             AddPublic(id, name, activity, site.X, site.Z, capacity, duration, opens, closes, indoor, effects, needs);
         }
 
-        Site("school", "Maplewood Elementary School", "read", 24, 32, 8, 16, true,
+        Site("school", "Kamila Elementary School", "read", 24, 32, 8, 16, true,
             "summer reading and lessons", new(Stimulation: -.6));
         Site("market", "Parker’s Fresh Market", "eat", 12, 16, 6, 21, true,
             "purchase a packed lunch and eat", new(Hunger: -.65));
@@ -19,8 +19,8 @@ public sealed partial class IntelligenceWorld
             "borrow a book", new(Stimulation: -.55));
         Site("cooperative", "Sunrise Farmers’ Cooperative", "eat", 8, 14, 6, 19, true,
             "buy fruit and a fresh sandwich", new(Hunger: -.6));
-        Site("hall", "Veterans’ Community Hall", "socialize", 12, 26, 8, 23, true,
-            "neighbors and returning servicemen", new(Social: -.5));
+        Site("hall", "Iza’s Playground", "socialize", 12, 26, 8, 23, false,
+            "neighbors meeting by the playground", new(Social: -.5));
         Site("memorial", "Victory Rose Garden", "explore", 12, 20, 0, 24, false,
             "quiet reflection among the roses", new(Stimulation: -.35, Comfort: -.3));
         for (var row = 0; row < 3; row++)

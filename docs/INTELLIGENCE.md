@@ -302,8 +302,8 @@ stand coordinates:
 | books | 3.067,-26.9 | read / 3 |
 | post | 13.067,-26.9 | Maplewood Post: post a letter / 4 |
 | general | 13,37.1 | Whitman's General: shop / 5 |
-| diner | -.5,37.5 | June's Diner: eat / 8 (door is -.5,36.8) |
-| cafe | -9,37.6 | June's outdoor café tables: socialize / 6 |
+| diner | -.5,37.5 | Zofia's Diner: eat / 8 (door is -.5,36.8) |
+| cafe | -9,37.6 | Zofia's outdoor café tables: socialize / 6 |
 | theater | -33,37.85 | cultural stimulation / 16 |
 | gas | 33,33.4 | shop / 3 (door is 33,32.7) |
 | station | -33,-27.95 | station entrance: explore / 8 |
