@@ -4,6 +4,8 @@ public static class TrainSchedule
 {
     public enum Phase { Arriving, AtPlatform, Departing }
     public readonly record struct Pose(double X, double Velocity, bool Visible, Phase State);
+    public static double StopProgress(double elapsed) => Math.Clamp((elapsed % 120 - 42) / 23, 0, 1);
+
     public static Pose Sample(double elapsed)
     {
         var cycle = elapsed % 120;

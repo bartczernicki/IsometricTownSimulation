@@ -46,6 +46,9 @@ public static class IntelligenceChecks
         Transport();
         PostalPerformance();
         SocialAndInformation();
+        InformationRetention();
+        StoryAndRetirement();
+        TownBulletin();
         CommitmentsAndPersistence();
         OrganicEvents();
         SharedTrainTransitions();
@@ -491,11 +494,14 @@ public static class IntelligenceChecks
     {
         var w = New(capacity: 4);
         w.Step(0, 0, 12, "clear", 4, [At(0, 0, 0), At(1, 0, 0), At(2, 45, 35), At(3, 50, 35)], []);
+        var old = Enumerable.Range(1, 3).Select(i => w.NotifyEvent("gathering", $"Previous meeting {i}", 0, 0, 2.5)).ToArray();
         var e = w.NotifyEvent("gathering", "Local news at the fountain", 0, 0, 300);
         w.Step(2, 2, 12, "clear", 4, [At(0, 0, 0), At(1, 0, 0), At(2, 45, 35), At(3, 50, 35)], []);
         Check(Snapshot(w).Residents[0].Information.Any(i => i.EventId == e.Id) &&
             !Snapshot(w).Residents[2].Information.Any(i => i.EventId == e.Id), "events are locally witnessed rather than globally injected");
         w.Step(1, 3, 12, "clear", 0, [], []);
+        Check(old.All(ev => ev.Resolved && ev.KnownBy == 2),
+            "Three earlier witnessed events remain in memory after resolution");
         w.Configure("sociability", 3);
         w.Step(0, 3, 12, "clear", 4, [At(0, 35, 35), At(1, 50, 35), At(2, 35, 35), At(3, 50, 35)], []);
         var accepted = false;
@@ -524,7 +530,11 @@ public static class IntelligenceChecks
         }
         Check(w.GetIntent(0).Activity == "conversation" && w.GetIntent(0).Gesture == "talking",
             "C# greeting phase progresses to actual talking");
-        Check(Snapshot(w).Residents[2].Information.Any(i => i.EventId == e.Id && i.SourceId == 0), "organic conversation propagates information with provenance");
+        var received = Snapshot(w).Residents[2].Information;
+        Check(received.Any(i => i.EventId == e.Id && i.SourceId == 0 && i.Confidence == .9) &&
+            !received.Any(i => old.Any(stale => stale.Id == i.EventId)),
+            "Resolved high-confidence memories do not displace a live story or spread during conversation");
+        Check(e.KnownBy == 3, "Repeated conversations count a recipient only once");
         Check(!w.OfferConversation(0, 1), "committed residents reject competing social invitations");
         var end = w.GetIntent(0).CommitmentUntil;
         while (time <= end + 1)
@@ -558,6 +568,77 @@ public static class IntelligenceChecks
         var copy = New(capacity: 4);
         copy.ImportMemory(w.ExportMemory());
         Check(Durable(copy) == Durable(w), "greeting/recognition memories persist while transient partner states reset");
+    }
+
+    private static void InformationRetention()
+    {
+        var w = New(capacity: 1);
+        for (var i = 1; i <= 35; i++)
+        {
+            w.NotifyEvent("gathering", $"News {i}", 0, 0, 1.5);
+            w.Step(1, i, 12, "clear", 1, [At(0, 0, 0)], []);
+        }
+        var retained = Snapshot(w).Residents[0].Information.Select(i => i.EventId).ToHashSet();
+        Check(retained.Count == 32 && !retained.Contains(w.Events[0].Id) &&
+            w.Events.All(e => e.KnownBy == (retained.Contains(e.Id) ? 1 : 0)),
+            "Evicting old information also updates the informed count");
+        var copy = New(capacity: 1);
+        copy.ImportMemory(w.ExportMemory());
+        Check(copy.Events.Select(e => e.KnownBy).SequenceEqual(w.Events.Select(e => e.KnownBy)),
+            "Reload restores informed counts from retained information");
+        for (var i = 1; i <= 6; i++) copy.Step(60, 35 + i * 60, 12, "clear", 0, [], []);
+        Check(!copy.Events.Any(e => e.Kind == "gathering") && Snapshot(copy).Residents[0].Information.Count == 0,
+            "Retiring events drops their information even for inactive residents");
+    }
+
+    private static void StoryAndRetirement()
+    {
+        var w = New(capacity: 3, vehicles: 1);
+        var observations = new[] { At(0, 0, 0), At(1, 0, 1), At(2, 0, 2) };
+        w.NotifyEvent("gathering", "Families visit the fountain", 0, 0);
+        w.Step(1, 1, 12, "clear", 3, observations, []);
+        Check(w.RequestActivity(2, "fountain", true), "Owner can choose a destination");
+        var person = w.Inspect(2);
+        var car = w.InspectVehicle(0);
+        foreach (var (summary, detail) in new[] { (w.Inspect(2, false), person), (w.InspectVehicle(0, false), car) })
+            Check(summary.Sections.Count == 0 && detail.Sections.Count > 0 &&
+                summary with { Sections = detail.Sections, RecentMemories = detail.RecentMemories } == detail &&
+                summary.RecentMemories!.SequenceEqual(detail.RecentMemories!), "Lightweight story agrees with full inspector");
+        Check(person.Destination == w.Affordances.Single(a => a.Id == "fountain").Name &&
+            car.Destination == person.Destination && person.RecentMemories is { Length: > 0 and <= 3 } &&
+            person.RecentMemories.Any(s => s.Contains("Families visit")) && person.RecentMemories.SequenceEqual(car.RecentMemories!),
+            "Story and vehicle inspector carry the owner's current destination and recent experiences");
+        var hunger = Snapshot(w).Residents[2].Needs.Hunger;
+        for (var i = 2; i <= 20; i++) w.Step(1, i, 12, "clear", 0, observations, []);
+        Check(w.Metrics.Reservations == 0 && w.Inspect(2).Destination is null &&
+            w.GetIntent(2).CommitmentUntil == 20 && Snapshot(w).Residents[2].Needs.Hunger > hunger,
+            "Repeated inactive ticks release claims once while preserving needs and the idle clock");
+        w.Step(1, 21, 12, "clear", 3, observations, []);
+        Check(w.RequestActivity(2, "fountain", true) &&
+            w.Affordances.Single(a => a.Id == "fountain").Reservations.Count(r => r.ResidentId == 2) == 1,
+            "Reactivation allows one fresh reservation");
+    }
+
+    private static void TownBulletin()
+    {
+        var town = new Americana.Simulation.TownSimulation(1946, true);
+        town.Configure("people", 5);
+        town.Configure("traffic", 0);
+        town.Configure("eventFrequency", 0);
+        town.Configure("weather", "rain");
+        town.Advance(.3);
+        var shower = town.GetIncidents().Single(e => e.Kind == "rain");
+        Check(!shower.Resolved && shower.KnownBy == 5 && shower.Title.Contains("Rain"),
+            "The town bulletin exposes a titled weather announcement and its witnesses");
+        town.Configure("weather", "clear");
+        town.Advance(.1);
+        var cleared = town.GetIncidents().Single(e => e.Id == shower.Id);
+        Check(cleared.Resolved && cleared.Resolution == "Weather cleared." && !shower.Resolved,
+            "Resolved bulletins retain their IDs without changing past snapshots");
+        for (var i = 0; i < 140; i++) town.Advance(.3);
+        var train = town.GetIncidents().Single(e => e.Kind == "train");
+        Check(train.X == -33 && train.Z == -47.5 && train.Title.Contains("train") && train.KnownBy > 0,
+            "A scheduled train supplies the platform location and informed count even at zero event frequency");
     }
 
     private static void CommitmentsAndPersistence()

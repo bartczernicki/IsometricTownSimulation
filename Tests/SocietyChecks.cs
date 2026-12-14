@@ -23,6 +23,8 @@ public static class SocietyChecks
         var states = new HashSet<string>();
         var maximumMoving = 0;
         var stopped = new Dictionary<int, double>(); var longestWait = 0.0;
+        var blocked = new double[initial.Cars.Length];
+        var longestRoadblock = 0d;
         var longestWaitDetail = "";
         var longestWaitId = -1;
         var previous = town.Advance(0);
@@ -41,7 +43,12 @@ public static class SocietyChecks
             {
                 Check(double.IsFinite(c.X) && double.IsFinite(c.Z), "Finite scaled vehicle pose");
                 if (c.Velocity > .2) moved.Add(c.Id);
-                stopped[c.Id] = c.Occupants!.Length > 0 && !c.Broken && c.Velocity < .05 ? stopped.GetValueOrDefault(c.Id) + .05 : 0;
+                // Count every stopped second, including time behind a breakdown.
+                var waiting = c.Occupants!.Length > 0 && !c.Broken && c.Velocity < .05;
+                var roadblock = waiting && town.BreakdownInPath(c.Id);
+                blocked[c.Id] = !waiting ? 0 : blocked[c.Id] + (roadblock ? .05 : 0);
+                longestRoadblock = Math.Max(longestRoadblock, blocked[c.Id]);
+                stopped[c.Id] = !waiting ? 0 : stopped.GetValueOrDefault(c.Id) + .05;
                 if (stopped[c.Id] > longestWait)
                 { longestWait = stopped[c.Id]; longestWaitId = c.Id; longestWaitDetail = $"car {c.Id} at {next.Elapsed:F2}s, {c.X:F2},{c.Z:F2}, {c.Status}"; }
             }
@@ -81,7 +88,7 @@ public static class SocietyChecks
             previous = next;
         }
         Console.WriteLine($"Scaled final car states: {string.Join("; ", previous.Cars.Where(c => c.Active).GroupBy(c => c.Status).Select(g => $"{g.Key}={g.Count()}"))}; moved IDs {string.Join(",", moved.Order())}");
-        Console.WriteLine($"Longest wait: {longestWait:F2}s, {longestWaitDetail}");
+        Console.WriteLine($"Longest wait: {longestWait:F2}s, {longestWaitDetail}. Longest hold in a breakdown queue {longestRoadblock:F2}s.");
         town.Configure("debug", "intentions");
         var intents = town.Advance(0).Debug!.Lines;
         foreach (var c in previous.Cars.Where(c => c.Occupants!.Length > 0).Concat(longestWaitId >= 0 ? new[] { previous.Cars[longestWaitId] } : []).DistinctBy(c => c.Id))
@@ -126,10 +133,10 @@ public static class SocietyChecks
         var cars = snapshot.Cars.Where(c => c.Active).ToArray();
         foreach (var c in cars)
         {
-            var length = c.Kind == "delivery" ? 2.5 : c.Kind == "fire" ? 2.4 : c.Kind == "bicycle" ? 1.1 : 2.25;
-            var width = c.Kind == "bicycle" ? .6 : 1.18;
-            var shift = c.Kind == "delivery" ? -.35 : c.Kind == "fire" ? -.25 : 0;
-            var x = c.X + Math.Sin(c.Yaw) * shift; var z = c.Z + Math.Cos(c.Yaw) * shift;
+            var (x, z, _, _, length, width) = Hull(c);
+            var center = new TownSimulation.Point(c.X, c.Z);
+            Check(TownSimulation.ClearOfBuildings(center, center, c.Yaw, c.Kind),
+                $"Vehicle {c.Id} at {c.X:F2},{c.Z:F2} enters an obstacle at {snapshot.Elapsed:F2}s");
             foreach (var n in snapshot.Neighbors.Where(n => n.Active && !n.Inside && !n.VehicleId.HasValue))
             {
                 if (Math.Abs(n.X - x) > 4 || Math.Abs(n.Z - z) > 4) continue;
@@ -156,9 +163,9 @@ public static class SocietyChecks
 
     private static (double X, double Z, double Fx, double Fz, double Length, double Width) Hull(TownSimulation.CarPose c)
     {
-        var shift = c.Kind == "delivery" ? -.35 : c.Kind == "fire" ? -.25 : 0;
+        var shift = c.Kind == "delivery" ? -.33 : c.Kind == "fire" ? -.22 : 0;
         return (c.X + Math.Sin(c.Yaw) * shift, c.Z + Math.Cos(c.Yaw) * shift, Math.Sin(c.Yaw), Math.Cos(c.Yaw),
-            c.Kind == "delivery" ? 2.5 : c.Kind == "fire" ? 2.4 : c.Kind == "bicycle" ? 1.1 : 2.25, c.Kind == "bicycle" ? .6 : 1.18);
+            c.Kind == "delivery" ? 2.54 : c.Kind == "fire" ? 2.44 : c.Kind == "bicycle" ? 1.45 : 2.25, c.Kind == "bicycle" ? .6 : 1.21);
     }
 
     private static void VerifyDensityPairs(string key)
@@ -187,22 +194,50 @@ public static class SocietyChecks
         var town = new TownSimulation(2046, true);
         town.Configure("eventFrequency", 3);
         var incidents = new Dictionary<string, TownSimulation.SocietyIncident>();
+        var repairs = new HashSet<string>();
+        var inspected = new HashSet<int>();
+        var reboarded = new HashSet<int>();
         for (var tick = 0; tick < 10000; tick++)
         {
-            town.Advance(.1);
-            foreach (var incident in town.GetIncidents()) incidents[incident.Id] = incident;
+            var snapshot = town.Advance(.1);
+            foreach (var car in snapshot.Cars)
+            {
+                if (car.Hood > 0)
+                {
+                    var driver = snapshot.Neighbors[car.OwnerId];
+                    Check(driver.VehicleId == null && !car.Occupants!.Contains(driver.Id) && car.Velocity == 0,
+                        "Stationary vehicle with its driver outside");
+                    var curbDistance = (driver.Z - car.Z) * Math.Sin(car.Yaw) - (driver.X - car.X) * Math.Cos(car.Yaw);
+                    Check(curbDistance > 1.4 && curbDistance < 1.95, "Check the engine from the curb side of the lane");
+                    if (car.Hood == 1 && driver.Interaction?.Kind == "inspecting") inspected.Add(car.Id);
+                }
+                if (inspected.Contains(car.Id) && car.Hood == 0 && car.Occupants!.Contains(car.OwnerId)) reboarded.Add(car.Id);
+            }
+            foreach (var incident in town.GetIncidents())
+            {
+                incidents[incident.Id] = incident;
+                if (incident.Kind != "breakdown" || !incident.Resolved ||
+                    !incident.Resolution.StartsWith("Assistance completed by ", StringComparison.Ordinal) ||
+                    !repairs.Add(incident.Id)) continue;
+
+                // Verify when the repair is observed. Episodic memory is bounded and
+                // can legitimately evict a completed action before the soak ends.
+                using var memory = System.Text.Json.JsonDocument.Parse(town.ExportMemory());
+                var memories = memory.RootElement.GetProperty("residents").EnumerateArray()
+                    .SelectMany(r => r.GetProperty("memories").EnumerateArray());
+                Check(memories.Any(m => m.GetProperty("eventId").GetString() == incident.Id &&
+                    m.GetProperty("kind").GetString() == "activity" &&
+                    m.GetProperty("text").GetString()!.StartsWith("Completed assist", StringComparison.Ordinal) &&
+                    m.GetProperty("at").GetDouble() >= incident.Started && m.GetProperty("at").GetDouble() < incident.Expires),
+                    $"Physical roadside assistance {incident.Id} has truthful same-incident completed-action memory");
+                Check(incident.TargetId is int id && !snapshot.Cars[id].Broken,
+                    $"The vehicle for {incident.Id} resumed service after assistance");
+            }
         }
-        var repairs = incidents.Values.Where(e => e.Kind == "breakdown" && e.Resolved && e.Resolution.StartsWith("Assistance completed by ", StringComparison.Ordinal)).ToArray();
+        Check(reboarded.Count > 0, "At least one real driver checks the motor and reboards");
+        Check(repairs.Count > 0, $"Natural physical roadside repair, not expiry; breakdowns={incidents.Values.Count(e => e.Kind == "breakdown")}");
         var exported = town.ExportMemory();
-        using var memory = System.Text.Json.JsonDocument.Parse(exported);
-        var memories = memory.RootElement.GetProperty("residents").EnumerateArray()
-            .SelectMany(r => r.GetProperty("memories").EnumerateArray()).ToArray();
-        foreach (var repair in repairs)
-            Check(memories.Any(m => m.GetProperty("eventId").GetString() == repair.Id && m.GetProperty("kind").GetString() == "activity" &&
-                m.GetProperty("text").GetString()!.StartsWith("Completed assist", StringComparison.Ordinal) && m.GetProperty("at").GetDouble() < repair.Expires),
-                $"Physical roadside assistance {repair.Id} has truthful same-incident completed-action memory");
-        Check(repairs.Length > 0, $"Natural physical roadside repair, not expiry; breakdowns={incidents.Values.Count(e => e.Kind == "breakdown")}");
         if (memoryOutput is not null) File.WriteAllText(memoryOutput, exported);
-        Console.WriteLine($"PASS · natural physical incidents · seed2046/240/60 · 1000 seconds · {repairs.Length} same-incident repairs / {incidents.Values.Count(e => e.Kind == "breakdown")} breakdowns · {exported.Length} memory characters");
+        Console.WriteLine($"PASS · natural physical incidents · seed2046/240/60 · 1000 seconds · {repairs.Count} same-incident repairs / {incidents.Values.Count(e => e.Kind == "breakdown")} breakdowns · {exported.Length} memory characters");
     }
 }

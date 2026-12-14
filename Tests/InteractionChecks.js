@@ -14,7 +14,8 @@ export async function runInteractionChecks() {
     clickWeather('Rain');
     await until(() => maplewood.diagnostics().weather === 'rain' && state.life.rain.visible &&
         state.life.puddles.visible, 'Rain and puddles did not become visible');
-    await until(() => state.life.gpu.status === 'unavailable', 'CPU fallback was not activated');
+    await until(() => !['idle', 'checking'].includes(state.life.gpu.status), 'No rain backend selected');
+    if (!navigator.gpu && state.life.gpu.status !== 'unavailable') throw new Error('Missing CPU fallback');
     const rainBefore = maplewood.animationSamples();
     await wait(500);
     const rainAfter = maplewood.animationSamples();
@@ -52,5 +53,5 @@ export async function runInteractionChecks() {
     if (maplewood.diagnostics().errors.length) throw new Error(JSON.stringify(maplewood.diagnostics().errors));
     maplewood.camera('overview');
     await wait(2000);
-    return { cpuRain: true, umbrellas: true, weatherRestore: true, picked, vehicleFollow: true, close: true };
+    return { rain: state.life.gpu, umbrellas: true, weatherRestore: true, picked, vehicleFollow: true, close: true };
 }

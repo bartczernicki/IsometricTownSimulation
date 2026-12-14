@@ -16,7 +16,7 @@ export async function runEnvironmentChecks() {
     };
     updateSnapshotEnvironment(world, snapshot);
     check(same(read(3), '#efbb65') && same(read(4), '#263f40'), 'Lit and sleeping colors');
-    check(story.status === '2 home · 1 asleep · 1 lit windows' && door.customer, 'Occupancy and door state');
+    check(story.status === '2 home · 1 asleep · 1 lit window' && door.customer, 'Occupancy and door state');
     const version = windows.instanceColor.version;
     updateSnapshotEnvironment(world, snapshot);
     check(windows.instanceColor.version === version, 'Unchanged snapshot colors uploaded again');

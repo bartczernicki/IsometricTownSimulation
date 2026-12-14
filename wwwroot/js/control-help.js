@@ -22,7 +22,7 @@ export function initialize(panel) {
         if (active?.button === button) { active.pinned ||= pinned; return; }
         dismiss();
         const popup = document.getElementById(button.dataset.controlHelp);
-        const floating = matchMedia('(min-width: 701px)').matches;
+        const floating = matchMedia('(min-width: 701px) and (min-height: 501px)').matches;
         active = { button, popup, pinned, floating };
         popup.hidden = false;
         button.setAttribute('aria-expanded', 'true');
@@ -67,6 +67,7 @@ export function initialize(panel) {
     document.addEventListener('keydown', event => {
         if (event.key === 'Escape' && active) {
             event.preventDefault();
+            event.stopImmediatePropagation();
             dismiss(true);
         }
     }, options);

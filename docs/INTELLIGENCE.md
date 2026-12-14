@@ -11,18 +11,19 @@ intent. This is a procedural cognitive model, not a claim of human consciousness
 
 ### Connected district and embodied residents
 
-Production `TownSimulation` uses a compact 20-intersection grid with 80 sidewalk
-corners. The navigable bounds are 94 × 109 (10,246 square units), one full-width
-twenty-unit block row shorter than the previous compact town. The original downtown streets and railway are
-unchanged. `TownLayout.Sites` supplies the same positions and facing directions
-to cognition, physical entrances and the renderer. Doors connect to their own
-sidewalk block before curb bays are allocated; a coincident doorstep and
-sidewalk approach share one node.
+Production `TownSimulation` uses a 24-intersection grid with 96 sidewalk
+corners and 94 parking bays, including two pump bays. The road network spans
+94 × 133 world units (12,502 square units). The last block extends from Z = 66
+to Z = 90. Downtown streets and the railway keep their previous locations.
+`TownLayout.Sites` supplies positions and facing directions to cognition, physical
+entrances and the renderer. Doors connect to their own sidewalk block before
+curb bays are allocated. A coincident doorstep and sidewalk share one node.
 
-The six apartment identities remain. Outer courts use a short off-road courtyard
-approach from the final sidewalk corner; their physical doors remain within the
-diorama's border, while the street graph stops at Z=66. Site facing includes both
-axes, so the civic buildings across the last street face the correct sidewalk.
+The six apartment courts retain their building IDs. The first four units in
+each of the nine homes use the first 36 identities. The remaining tenants live
+in the courts. Each room has its own visible pane, including side windows on
+the cottages. The home ID plus the zero-based unit indexes that pane. The
+number shown on a directory or story card is one-based.
 
 Place and room IDs are stable across the layout change. On import, goals for
 retained places use the new coordinates. Incidents beyond the compact district's
@@ -42,11 +43,16 @@ bounded carrying lifetimes that persist with version-2 histories; missing fields
 in older histories default to empty hands. Mail and schoolbooks are role/context
 appropriate authoritative intents, not random renderer props.
 
-Residents have private home units. Bed duration varies with personality and
-sampled dwell; the host reports actual room occupancy, sleep and lamp state.
+Household return, bedtime, waking and departure vary with age, personality
+and work hours. A running clock uses the walking and entrance controllers.
+Selecting an hour directly can reconstruct a trip whose arrival was missed.
+Active crossings and occupied vehicles keep their physical state. Changes to
+weather, time and population also refresh paused snapshots without a time step.
+
 Windows are instanced, with per-room color also applied to emissive radiance.
-Empty and sleeping rooms remain dark; awake occupants light their own window.
-The resident inspector exposes composition, carrying and current room state.
+A lamp is lit only for an awake resident at home. In dry weather two residents
+per court can spend the evening on the balconies. The directory, the window
+picker and the resident inspector all use the same assignment.
 
 All engine types belong to `Americana.Simulation.Intelligence`.
 
@@ -126,16 +132,19 @@ is emitted only with a valid actual `MailboxIndex` in 0–5.
 Planned actions contain `Name`, `AffordanceId`, `Preconditions`, `Effects`.
 Destinations are actor stands/door approaches, not building centers.
 
-Inspectors have the exact shapes:
+The resident story shows the current activity, a named destination when a goal
+exists and up to three recent memories, newest first. A vehicle uses its owner's
+destination and memories. Full diagnostic sections remain available on demand.
 
 ```csharp
 InspectorReport(string Id, string Name, string Occupation, string Behavior,
-    string Reasoning, IReadOnlyList<InspectorSection> Sections);
+    string Reasoning, IReadOnlyList<InspectorSection> Sections,
+    string? Destination = null, string[]? RecentMemories = null);
 InspectorSection(string Title, IReadOnlyList<InspectorRow> Rows);
 InspectorRow(string Label, string Value, double? Fraction = null);
 ```
 
-Other useful DTOs: `Needs(Hunger, Fatigue, Social, Stimulation, Safety,
+Related types include `Needs(Hunger, Fatigue, Social, Stimulation, Safety,
 WorkObligation = .2, Comfort = .2)`, `Emotion(Valence, Arousal, Stress)`,
 `ScheduleEntry`, `Relationship`, `MemoryEntry`, `KnownInformation`,
 `ChoiceEstimate`, `Reservation`, `TrainSchedule`.
@@ -248,9 +257,11 @@ as `Navigate goal → Perform activity`. Assistance without tools plans:
 3. `Navigate goal` (requires tools);
 4. `Perform assist` (requires observed arrival and tools).
 
-The unused supply branch is not appended to every plan: graph search selects the
-cheapest fact-satisfying route. Opening a shop, finding tools, learning an incident
-or losing a reservation changes real eligibility/execution.
+Hardware and service station employees start with tools in the expanded town.
+Completing a purchase at Harris Hardware also provides a kit. An informed,
+equipped neighbor on foot within 18 units of a breakdown can volunteer for
+an available slot. The helper still needs to reach the roadside stand and
+finish the timed repair. Graph search skips the supply stop for equipped helpers.
 
 The executor retains the GOAP action index while BT leaves run. Navigation
 requires observed distance under 1.25 units **and** `Moving == false`.
@@ -288,10 +299,10 @@ fixed-role timer. Time only completes **performance after observed arrival**.
 
 ## Places, discovery and reservations
 
-Semantic proxies cover 18 building/home/landmark destinations and six selectable
-mailboxes (24 actual selectable places), plus six park resting stands and
-separate diner-patio/railway-platform activities. Source-grounded IDs and safe
-stand coordinates:
+The original downtown includes 18 building, home and landmark destinations,
+six mailboxes, six resting stands and separate diner patio and platform activities.
+The expanded society adds the school district and six apartment courts. The
+following coordinates are the positions residents use to approach each site.
 
 | ID | Stand X,Z | Activity / capacity |
 | --- | --- | --- |
@@ -302,32 +313,61 @@ stand coordinates:
 | books | 3.067,-26.9 | read / 3 |
 | post | 13.067,-26.9 | Maplewood Post: post a letter / 4 |
 | general | 13,37.1 | Whitman's General: shop / 5 |
-| diner | -.5,37.5 | Zofia's Diner: eat / 8 (door is -.5,36.8) |
-| cafe | -9,37.6 | Zofia's outdoor café tables: socialize / 6 |
+| diner | -.5,34.9 | Zofia's Diner, indoor meals / 8 |
+| cafe | -9,35.65 | Zofia's patio, meals and drinks / 6 |
 | theater | -33,37.85 | cultural stimulation / 16 |
 | gas | 33,33.4 | shop / 3 (door is 33,32.7) |
 | station | -33,-27.95 | station entrance: explore / 8 |
 | platform | -33,-47.5 | outdoor railway platform: explore / 12 |
+| station-wait | -33,-47.5 | Two sheltered benches / 4 |
 | home-0, home-1, home-2 | 28.12,-10; 28.12,10; 33,-28.12 | shared shelter entrance / 8 each |
 | fountain, clock | 5,4; -7,-9 | view/explore / 8,6 (meshes are 2,1.5 and -7,-6) |
 | gazebo, newsstand | 12,-9; -12,26.8 | socialize, read / 8,3 |
 | bench-0…5 | -6,5.75; 7,6.75; 7,-6.75; -8,10.75; 10.75,2; -10.75,2 | rest / 2 each |
-| mailbox-0…5 | 25.7,-7.05; 25.7,12.95; 25.7,-30.05; -12,-26.15; 12,38.75; -25.5,12.95 | postal delivery / 1 each |
+| mailbox-0…5 | 25.7,-7.05; 25.7,12.95; 25.7,-30.05; -8.2,-26.15; 12,38.75; -27.9,12.95 | postal delivery / 1 each |
+| school | 7.5,60.9 | Kamila Elementary School, indoor reading / 24 |
+| market | -7.5,60.9 | Parker’s Fresh Market, eat / 12 |
+| library | -4.4,71.1 | Carnegie Reading Room, read / 12 |
+| cooperative | 0,71.1 | Sunrise Farmers’ Cooperative, eat / 8 |
+| hall | 4.4,71.1 | Iza’s Playground, outdoor socializing / 12 |
+| play | 4.4,71.1 | Children’s swing, slide and sandbox / 4 |
+| memorial | 13,71.1 | Victory Rose Garden, explore / 12 |
+| home-3…8 | ±28.05 at Z 74.1, 51.2 and 57.8 | Maple Court and Elm Court, shelter / 48 each |
+| tavern | -8,84.9 | The Night Owl, 5 PM–2 AM / 12 |
+| press | 6,84.9 | Maplewood Daily News, 4 AM–2 PM / 5 |
 
-Names and building associations are grounded in the actual `world.js` shop calls,
-door transforms and `world.register` order, not earlier assumed storefront labels.
-`PlaceId` is the actual rendered `place-N` ID; private apartment beds point to
-their real home building while `ResidentIdentity.Home.Id` remains a unique
-semantic apartment unit. The outdoor café and railway platform are additional
-activities at the actual diner/station, not fictitious buildings.
+The playground retains the former hall's `hall` ID so existing social goals
+remain valid. Residents whose seeded workplace previously used the hall now work
+at the school. Other workplace assignments keep their previous indices.
+
+Downtown `PlaceId` values use the rendered `place-N` IDs. Added sites retain their
+district IDs. Private beds point to the home building, and
+`ResidentIdentity.Home.Id` identifies the apartment unit.
 Render correspondence is exactly: `place-0` barber, 1 pharmacy, 2 bakery,
 3 hardware, 4 books, 5 post, 6 general, 7 theater, 8 diner (also patio café),
 9 gas, 10 Anderson home, 11 Bennett home, 12 Wilson home, 13 station (also
 platform), 14 fountain, 15 clock, 16 gazebo, 17 newsstand, 18–23 mailboxes.
-The six unregistered park benches retain semantic `bench-N` IDs. Their actual
-mesh centers are (-6,5), (7,6), (7,-6), (-8,10), (10,2), (-10,2); standing
-targets are .75 units in front, respecting each bench's rotation. The removed
-`tailor` alias had no corresponding building.
+The six park benches retain semantic `bench-N` IDs. Their mesh centers are
+(-6,5), (7,6), (7,-6), (-8,10), (10,2) and (-10,2). Each reservation selects
+an individual stand or seat from `TownLayout.ActivitySlots`. The walker uses
+its approach node before taking the final step. The renderer receives an
+interaction pose only after arrival. Physical slots are reacquired on reload.
+
+The adjoining lawn has two spots each for `catch` and `hopscotch`. Children
+can wait up to 45 simulated seconds for a partner. Both must physically arrive
+before they start a 20-second game of catch or two nine-second hopscotch turns.
+Both players use one clock. Only a completed round grants social and stimulation
+benefits. Rain, closing or losing a partner ends the round. A newsstand visit
+supplies a carried newspaper, which unfolds during a bench reading activity.
+
+The station dispatcher offers one occupied motor vehicle at a time a stop
+at Miller’s. Both pump bays use the parking reservation system. An arriving
+driver stays aboard while the mechanic walks from the shop to the pump.
+The meter advances during 13 simulated seconds of attended service. If the
+shop closes or the attendant cannot come within 40 seconds of arrival, the
+driver continues toward the original destination. A cooldown spaces out
+visits. There is no fuel inventory or fuel level in the save format.
+
 Postal stations are available only to postal occupations. Apartment `bed-N` and
 work station `shift-N` are available only to resident N. Shops have real opening
 hours; home/park/station activities can remain open around the clock.
@@ -369,11 +409,13 @@ inactivity or emergency interruption clears both partners without manufacturing
 a completed interaction. Completed gatherings of four or more nearby neighbors
 can spawn a new gathering incident with a cascade cooldown.
 
-Information is learned by witnessing an incident locally, or through an actual
-accepted conversation. Sharing forwards up to three active incident beliefs with
-source resident ID, learned time and confidence multiplied by .9. It is not
-global broadcasts disguised as friendship. Rain/train are public sensory
-announcements; other incidents use an 18-unit witness radius.
+Residents learn about rain and train arrivals town-wide. Other events require
+witnessing the incident within 18 units or hearing about it in a conversation.
+Residents share up to three active incidents in descending confidence order.
+Resolved events stay in memory without taking up those three slots. Recipients
+record who told them, when they learned it and 90% of the source's confidence.
+`KnownBy` counts residents who currently remember the event. Learning the same
+story again cannot inflate that count, and forgetting it reduces the count.
 
 ## Cascading events and host obligations
 
@@ -381,11 +423,41 @@ announcements; other incidents use an 18-unit witness radius.
 nullable `TargetId`, `Resolved`, `KnownBy`, and explicit `Resolution`.
 Kinds are `breakdown`, `congestion`, `gathering`, `rain`, `train`, `emergency`.
 
-Normal seeded hazards generate rain, breakdowns, emergencies and gatherings
-without requiring a preexisting `Broken` observation. Breakdown targets an
-observed active vehicle; it can cascade into a smoky-engine emergency. The host
-derives its physical broken/repair state from these incident results. Observed
-`Broken` can also introduce a previously unknown incident.
+`TownSimulation.Saturday` adds nine scheduled scenes to the bulletin. The scheduler
+in `TownDay.cs` tracks one occurrence per time window. The club wraps
+past midnight. Seated guests can turn over under a held clock. The press,
+ticket queue, night clerk and band use the same residents and walk network
+as ordinary errands. An appointment reserves the resident. Only time spent
+at the destination can generate a memory of that activity. The mail clerk
+follows the train's existing platform phase. The four animals follow separate
+paths in `Snapshot.Strays` and use the laundry shelter during rain.
+
+The **Town Events** bulletin reads `TownSimulation.GetIncidents()`. Each
+`SocietyIncident` contains `Id`, `Kind`, `TargetId`, `Resolved`, `Resolution`,
+`Started`, `Expires`, `Title`, `X`, `Z` and `KnownBy`. The browser console exposes
+the same rows through `await maplewood.incidents()`. Live incidents and everyday
+activities travel in `Snapshot.Moments`. The worker sends changes to this list,
+and the renderer projects the current actor positions each frame. The overlay
+limits the view to six bubbles on desktop and three on phones. It groups nearby
+moments and reserves offscreen indicators for incidents.
+
+The bulletin and bubbles share `PauseForMoment`. The simulation owner checks
+the ID against current activity, resolves the location and pauses in one
+command. A stale visit leaves the clock and camera alone. Closing a paused
+card leaves the clock stopped until the user resumes. The event propagation
+lens displays active event markers and links
+between sources and recipients.
+
+The random trigger probability per step is
+`1 - exp(-dt * eventFrequency / 100)` while fewer than eight incidents are active.
+At 1× this yields a mean interval of about 100 simulated seconds under that
+condition. Random triggers generate passing showers, breakdowns, emergencies or
+gatherings. A breakdown can lead to a smoke emergency. Frequency zero stops
+random triggers and optional cascades. It still allows scheduled train arrivals,
+observed congestion, configured rain and newly observed vehicle faults.
+
+The host derives physical vehicle failures and repairs from incident outcomes.
+An active `Broken` observation may also introduce a previously unknown breakdown.
 
 `VehicleObservation.Yaw` uses the physical host's heading (forward
 `sin(yaw), cos(yaw)`). The incident remains at the motor's actual location; its
@@ -443,9 +515,10 @@ unreciprocal social state and overbooked reservations fail explicitly.
 **Navigation is not restored as a physical fact.** Import drops transient
 reservations, partners, boarding, indoor state and performance timers. Saved
 goals replan from the next active physical observation and currently held tools.
-Host must set its elapsed clock to `brain.Elapsed`, clear its motion remainder,
-and provide its reconciled fresh poses. Re-export may differ in transient fields;
-durable memory roundtrips unchanged. Identical restored worlds and fresh
+The host restores both `brain.Elapsed` and the saved hour, clears its motion
+remainder and rebuilds the corresponding scene. When switching town seeds the
+user's current time takes precedence. Re-export may differ in transient fields.
+Durable memories survive the round trip. Identical restored worlds and fresh
 observations replay deterministically.
 
 Bounds: 64 episodes (including at most 16 decisions, 12 candidates each) and 32 relationships/information beliefs per resident;
@@ -455,52 +528,67 @@ information expires after 1200 seconds or incident retirement. Resolved event
 retirement removes stale semantic discovery/information but keeps bounded
 historical episodes. These are elapsed-time model constants, not wall-clock time.
 
-## Performance, diagnostics and native checks
+### Browser saves and seed changes
 
-The browser runs the physical host and cognition in one dedicated .NET worker.
-The configurable total defaults to four independent runtimes: one state owner
-and three helpers. At each fixed step, helpers partition immutable resident
-observations and calculate the same capped neighborhood counts as the serial
-spatial hash; the owner awaits those results before applying needs and commits
-all state in order. Helpers also produce optional animation poses. Helper errors
-or timeouts revert to owner-side crowding and local pose animation. If worker
-startup fails, the host falls back to the main thread. A running owner crash
-halts the simulation with a reload notice rather than pretending to reconstruct
-in-flight movement; persisted cognition may be restored on reload.
+The browser saves one history per origin and seed in IndexedDB after roughly
+30 simulated seconds, when the tab is hidden and before committing a change of
+seed. Hidden time does not advance the town. Saving a worker-owned world passes
+JSON through JavaScript directly to storage, avoiding a second trip through
+Blazor. A legacy localStorage history is removed only after the IndexedDB
+transaction completes.
 
-This uses isolated .NET runtimes and messages, not shared-memory WASM threads.
-WebGPU is an independent optional rendering workload: a compute shader updates
-rain particles, whose results are read back for WebGL geometry. It does not run
-C# cognition. CPU animation handles unavailable or lost devices. See the UI
-status and `--workers` native regression for the active configuration and
-parallel/serial parity.
+A failed write leaves the town running with **Retry save**. Failed reads and
+imports protect the original history against writes. A seed change suspends
+updates, prepares the new engine, restores its memories, reapplies current
+settings and saves the old town. It replaces the scene only after the new
+snapshot and models are ready. Failure resumes the old town.
 
-Helper messages carry coordinate/flag triples rather than full resident records.
-An eight-unit sparse cell map queries only cells intersecting the four-unit
-crowding radius, retaining the exact inclusive radius and nine-neighbor cap
-(including the subject when eligible). Finite coordinates must also fit the
-supported cell-index range. Physical car/resident cell lists are cleared and
-reused at both original rebuild boundaries; query and update order are unchanged.
+## Performance and diagnostics
 
-When `MessageChannel` is available, each owner has direct links to the configured
-helpers. The rendering thread does not relay each query or assemble its results.
-Port generations cancel in-flight requests safely during reconfiguration; pool
-epochs ignore delayed failure notices, and disposed seed owners detach their
-helper-side ports. A failed helper request returns to exact owner-side crowding
-and posts an explicit UI notice. Browsers without channels retain the message
-relay. `helperMetrics()` reports actual helper export time separately from total
-callback wait.
+The town starts with one dedicated .NET worker. When no valid cached result
+exists, the browser tests one, two and four total workers during real advances.
+The score is the median cost per simulated second across three windows, including
+owner work, helper wait, serialization and decoding. Additional workers must
+reduce cost by more than 12%. The preferred count is cached for up to seven
+days for the same reported core count. Users can choose 1–8 manually.
 
-`maplewood.lifeMetrics()` reports cumulative advance calls, fixed-step helper
-requests, non-helper owner wall time, helper callback wall time and snapshot
-serialization. Helper time includes transport and scheduling; these are not
-GPU timings. Two matched foreground Chrome measurements at 300/80 and four
-workers, on the unchanged 12,126-unit map, reduced helper wait from 12.9–13.1 to
-5.9–6.3 ms per step and advance wall time by 37–41%. Simulation remained near
-1× before and after. Main-thread render cost did not reliably improve; animated
-matrix preparation and WebGL submission remain substantial. Native identical-state
-checks preserve snapshot and memory hashes and reduce crowding-job time from
-1.256 to .027 ms. These measurements do not promise an FPS increase.
+A single owner commits physical and cognitive state in fixed order. With one
+worker it uses the local spatial index and skips helper serialization. With
+helpers, it partitions crowding queries over immutable coordinate and flag
+triples. Both paths count up to nine eligible neighbors within four units,
+including the subject when eligible. Helpers also compute animation poses.
+Direct `MessageChannel` links avoid relaying work through the renderer when
+supported. Pool changes discard stale responses. Failed helpers fall back to
+local crowding and animation. Owner startup failure uses the main thread. A
+running owner failure stops updates and prompts a reload.
+
+Each owner sends a full first snapshot with static layout, appearance, ownership
+and apartment metadata. Subsequent ordered JSON packets contain full-precision
+motion and state for every resident and vehicle, the train and clock, plus room
+flags only when changed. The decoder validates sequence and roster lengths.
+An omitted debug overlay means reuse the last one. Explicit null clears it.
+Worker overlays refresh at half-second simulated intervals or on invalidation.
+The native snapshot API still returns complete data.
+
+One outstanding request at a time targets roughly ten updates per real second
+independently of rendering. The physical step stays at 50 simulated milliseconds.
+Pausing stops periodic advances while allowing settings refreshes and camera
+movement. Auto render detail adapts graphics to frame times. Full and Efficient
+are manual choices. The first shower tests GPU rain acceleration against CPU
+animation. WebGPU only affects rain. Unavailable or lost devices use the CPU.
+
+The owner reuses read-only views, physical spatial buckets and unchanged
+apartment poses. Releasing a goal checks the goal and its tool prerequisite
+instead of scanning every place for every inactive resident. The owner computes
+rain and emotion blending once per step and indexes active breakdowns once for
+all vehicles. Crowding uses a capped count without allocating a query iterator.
+
+Use `maplewood.diagnostics()` for FPS, elapsed time and worker status.
+`await maplewood.lifeMetrics()` includes cumulative advance time, helper wait,
+serialization, decode time and packet sizes. Advance time already includes
+helper wait. `maplewood.helperMetrics()` reports direct helper jobs and aggregate
+compute time. Compare differences across the same workload and distinguish
+simulation pace from rendered FPS.
 
 Courtesy movement validates each short escape segment against current vehicle
 bodies. It does not demand monotonically increasing distance from a padded
@@ -541,30 +629,51 @@ those actors. Conversation admission is within **3 units**; public affordance
 discovery and local incident witnessing are separate **18-unit** ranges.
 Camera-distance LOD changes cognition cadence, not these radii.
 
-`Tests/IntelligenceChecks.cs` defines `public static class IntelligenceChecks`
-with `public static void Run()` and no top-level entrypoint. The focused native
-suite covers seeded replay/different seeds, unshifted trait streams, meaningful
-personality softmax influence, seven bounded evolving needs, weather/crowding/
-shelter/work satisfaction, true tool-acquisition GOAP, physical BT progression,
-capacity/closure/release, observed car boarding/parking/exit, mutual invitations,
-relationship memory/provenance/cooldowns, commitment interruption, atomic
-versioned persistence and advancing actual restored worlds, normal-seed organic
-events, camera LOD and 300 residents/80 owners.
+### Saturday schedule and live events
 
-An isolated `net11.0` console harness can link the engine files and the check
-file plus `Simulation/TrainSchedule.cs` and call `IntelligenceChecks.Run()`. No project-file or existing test
-entrypoint edits are required by this engine.
+`TownDay` coordinates temporary assignments on the simulation owner. Clock
+boundaries run before expired assignments are released so pupils in class
+can be dismissed through the same door. When the day cycle runs, keepers,
+musicians and lunch guests can start their journeys ahead of time. Staff
+come from each workplace. Escorts meet pupils at pavement nodes, then pace
+the group between crossings. The regular walking controller still owns
+crossings and doorways. Lunch guests reserve real seats or indoor service
+through the normal activity planner. Time changes, staff availability and
+weather can interrupt a scene.
 
-The integrated native physical regression is
-`dotnet run --project Tests/TownChecks.csproj -c Release -- --incidents`.
-Its seed-2046, 240-resident/60-vehicle, frequency-3, 1000-second fixture latches
-real incident resolutions and requires matching `Completed assist` activity
-memory with the **same event ID** and timestamp **before expiry**. It passes
-without teleporting residents. The original blocker was an interior-entry
-feedback loop: the host's first authoritative indoor observation still carried
-the entry animation's `Moving` flag, so cognition incorrectly withdrew `Inside`
-and repeatedly forced exit/re-entry. Accepting that spatially valid indoor proof
-allows actual tool acquisition and subsequent physical roadside assistance.
+Group announcements join the bulletin and live moments with a stable ID per
+occurrence. They do not consume random incident capacity or spread as news.
+The browser charges each displayed ID individually for unpaused time and
+retires it after 15 seconds. The owner validates every visit against current
+activity and resolves the subject again before pausing. Temporary assignments
+are reconstructed from the clock when a town is loaded.
+
+### Native and browser checks
+
+```sh
+dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
+dotnet run --project Tests/TownChecks.csproj -c Release -- --incidents
+dotnet run --project Tests/TownChecks.csproj -c Release -- --saturday
+```
+
+`--intelligence` covers seeded decisions, needs, reservations, transport,
+social commitments, information retention, persistence, camera-distance
+updates and the town bulletin. It checks that three resolved stories cannot
+block fresh news, that evicted information updates informed counts, and that
+an inactive resident can return without a duplicate reservation.
+
+`--incidents` runs seed 2046 at 240 residents, 60 vehicles and frequency 3 for
+1,000 simulated seconds. On a direct breakdown repair it checks the vehicle
+state and a matching `Completed assist` memory for that incident before expiry.
+It verifies the memory at resolution because a long run may later evict it.
+It also checks for an actual owner outside a stationary vehicle during a
+hood inspection and a subsequent return to the same vehicle.
+
+`--workers` checks serial and parallel parity, owner fallback, packet sizes,
+precision and overlay reuse. `--allocation` measures 1,000 physical steps.
+`--replay` hashes snapshots and saved cognition for both seeds. See the
+[browser harness](../README.md#browser) for desktop and touch runs, worker
+transport, interaction fixtures and performance comparisons.
 
 ### Physical host, rendering boundary and model limits
 
@@ -587,22 +696,26 @@ to the actual endpoint, not a proximity snap. Blocked doorway exits retreat
 inside before retrying.
 Blazor provides controls and inspectors; local Three.js modules perform picking
 and render the authoritative poses and gestures, not autonomous decisions.
-The navigation lens uses the actual directed lanes and sidewalk graph.
-The `--society` regression covers both seed 1946 and the alternate seed 2046 at
-14:00 with events disabled, for 900 seconds at 300 residents/80 vehicles. It
-requires unchanged-goal arrivals in the final 300 seconds, a three-minute
-congestion budget, and no unfinished two-minute wait at the horizon.
-The accepted seed-1946/2046 fixtures reported 56/60 completed same-goal arrivals,
-including 22/19 late arrivals; their cleared historical maximum waits were
-90.9/135.6 seconds. Those are observed busy queues, not perpetual stalls.
-`--neighborhood` separately covers the exact compact area, reproducible composition,
-food purchase/carry persistence, new-district crossings and actual school,
-market and apartment entry/dwell/sleep/lights/exit.
+Road nodes 9 and 10 have four-way suspended signals. A 46-second cycle gives
+each axis 18 seconds of green, 3 of amber and 2 of all-red clearance. Node 10
+leads by 11 seconds. A car needs a green for new admission. Vehicles that
+already hold the junction can clear it, and pedestrian protection still applies.
 
-Commercial
-socialize performance can relieve social pressure without a reciprocal
-conversation; only accepted outdoor conversations build relationships/diffuse
-news. Tools are an abstract reusable prerequisite, not an economic inventory.
-Emergency assistance is a procedural help model, not medical treatment.
-Apartment units and work stations are semantic, not hundreds of rendered rooms.
-There is no external-language-model dialogue or real-world cognition claim.
+The navigation lens uses the directed lanes and sidewalk graph. Traffic samples
+the next 28 units of each active route. Activity and occupancy markers refer to
+the same seats, entrances and bays used by the simulation. The renderer batches
+the markings as depth-tested ground geometry and keeps the selected actor's
+halo aligned with its interpolated position. Disabled lenses send no geometry.
+The `--society` regression runs for 900 simulated seconds at 300 residents and
+80 vehicles per seed. Seed 1946 starts at 15:30 with normal event frequency.
+Seed 2046 starts at 14:00 with random events disabled. Both require unchanged-goal
+arrivals during the final 300 seconds, a three-minute congestion budget and no
+unfinished two-minute wait at the end. `--neighborhood` covers district bounds,
+appearance, purchases, carrying and reload, crossings, outdoor playground visits,
+school and market entrances, and apartment occupancy, sleep and lighting.
+
+Visiting a social venue can ease loneliness. Only accepted outdoor conversations
+strengthen social ties and spread news. Tools are reusable prerequisites.
+Emergency assistance is a procedural activity. Apartment units and work
+stations represent destinations, with windows indicating occupancy. The town
+uses no external dialogue or decision service.

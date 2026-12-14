@@ -92,7 +92,7 @@ public sealed partial class IntelligenceWorld
             "Drive / park", "Exit vehicle", "Walk last leg", "Await repair", "Await vehicle observation", "Await fresh observation"];
         foreach (var r in d.Residents!)
         {
-            Require(r.CarriedItem is "" or "shopping-bag" or "bread" or "book" && Time(r.CarryUntil), "Invalid carried item.");
+            Require(r.CarriedItem is "" or "shopping-bag" or "bread" or "book" or "newspaper" && Time(r.CarryUntil), "Invalid carried item.");
             var n = r.Needs;
             Require(n is not null && Unit(n.Hunger) && Unit(n.Fatigue) && Unit(n.Social) && Unit(n.Stimulation) &&
                 Unit(n.Safety) && Unit(n.WorkObligation) && Unit(n.Comfort), $"Invalid bounded needs for resident {r.Id}.");
@@ -126,6 +126,8 @@ public sealed partial class IntelligenceWorld
             if (r.GoalId is not null)
             {
                 var goal = byAffordance[r.GoalId];
+                Require(goal.Id is not ("catch" or "hopscotch" or "play") || minds[r.Id].Identity.Appearance?.Category == "child",
+                    "The playground is reserved for children.");
                 Require(goal.ResidentId is null || goal.ResidentId == r.Id, "Saved goal belongs to another resident.");
                 foreach (var a in r.Plan!)
                     Require(a is not null && byAffordance.ContainsKey(a.AffordanceId) && Text(a.Preconditions) && Text(a.Effects) &&
@@ -162,6 +164,7 @@ public sealed partial class IntelligenceWorld
 
     private void RestoreMemory(WorldMemory d)
     {
+        SetFuelService(null, null);
         foreach (var a in publicAffordances.Where(a => a.EventId is not null).ToArray())
         {
             publicAffordances.Remove(a);
@@ -208,6 +211,9 @@ public sealed partial class IntelligenceWorld
             m.Relationships.Clear(); foreach (var relation in r.Relationships) m.Relationships.Add(relation.OtherId, relation);
             m.Information.Clear(); foreach (var information in r.Information) m.Information.Add(information.EventId, information);
             m.Discovered.Clear(); m.Discovered.UnionWith(r.Discovered);
+            // Children who knew the playground in older saves also know its new lawn.
+            if (expanded && m.Identity.Appearance?.Category == "child" && m.Discovered.Contains("play"))
+                m.Discovered.UnionWith(["catch", "hopscotch"]);
             m.Preferences.Clear(); foreach (var preference in r.Preferences) m.Preferences.Add(preference.Key, preference.Value);
             m.Cooldowns.Clear(); foreach (var cooldown in r.Cooldowns) m.Cooldowns.Add(cooldown.Key, cooldown.Value);
             m.CommitmentUntil = now;
@@ -217,12 +223,16 @@ public sealed partial class IntelligenceWorld
             m.RideMoved = false;
             var retiredGoal = r.GoalId is not null && obsoleteResponses.Contains(r.GoalId);
             m.Goal = r.GoalId is not null && !retiredGoal ? byAffordance[r.GoalId] : null;
+            m.Slot = null;
+            m.SlotGesture = null;
             m.Plan = [];
             m.PlanIndex = 0;
             m.Stage = m.Goal is null ? "Idle" : "Await fresh observation";
             m.PerformUntil = 0;
             m.GoalStarted = now;
             m.Partner = null;
+            m.Playmate = null;
+            m.OnDuty = m.Lunch = false;
             m.GreetingUntil = 0;
             m.LastDecay = r.LastDecay;
             m.Reason = retiredGoal ? retiredDistrict : r.Reason;
@@ -233,6 +243,7 @@ public sealed partial class IntelligenceWorld
         foreach (var a in affordances) { a.Slots.Clear(); a.Occupancy = 0; }
         foreach (var a in affordances)
             a.Available = a.Enabled && InHours(hour, a.Opens, a.Closes) && (a.Id != "platform" || AtPlatform) &&
+                (!NeedsDryWeather(a.Id) || !EffectiveRain) &&
                 (a.EventId is null || events.Any(e => e.Id == a.EventId && !e.Resolved));
         foreach (var e in events) e.KnownBy = minds.Count(m => m.Information.ContainsKey(e.Id));
     }

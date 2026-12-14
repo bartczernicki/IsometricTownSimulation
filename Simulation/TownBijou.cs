@@ -1,0 +1,145 @@
+using Americana.Simulation.Intelligence;
+
+namespace Americana.Simulation;
+
+public sealed partial class TownSimulation
+{
+    // Admission runs under the canopy on the north side of the Bijou.
+    // Only the current ticket holder shares the usher's animation clock.
+    private static readonly Point TicketStand = new(-33.85, 38.19), TheatreDoor = new(-33, 37.85);
+    private static Point TicketPosition(int index) => new(-32.81 + .9 * index, TicketStand.Z);
+    private const double TicketDuration = 3.5;
+    private readonly List<Appointment> ticketLine = [];
+    private Appointment? usher;
+    private double ticketStart = -1;
+
+    private void ClearLine()
+    {
+        ticketStart = -1;
+        ticketLine.Clear();
+        usher = null;
+    }
+
+    private void PlanPictureShow(IntelligenceWorld brain, double h, bool skipped)
+    {
+        var booking = h >= (dayCycle ? 17.6 : 19) && h < 20;
+        if (!booking) { windows.Remove("bijou"); return; }
+        if (windows.Contains("bijou"))
+        {
+            // A clock jump can overtake an earlier booking's walk to the box office.
+            if (skipped && h >= 19 && !performances.ContainsKey("bijou")) PlaceTicketLine();
+            return;
+        }
+        ClearLine();
+        var available = Math.Min(6, brain.Site("theater").Capacity - brain.Site("theater").Occupancy);
+        if (available <= 0) return;
+        var staff = NearbyResident(TicketStand, workplace: brain.Site("theater").PlaceId);
+        if (staff is null || staff.Position.Distance(TicketStand) > 26 || CrossesRoad(staff.Position, TicketStand))
+            staff = NearbyResident(TicketStand, preferSameSide: true);
+        usher = Book(staff, "usher", "theater", TicketStand, Math.PI / 2);
+        if (usher is null) return;
+        for (var i = 0; i < available; i++)
+        {
+            var mark = TicketPosition(i);
+            var guest = NearbyResident(mark, preferSameSide: true);
+            if (guest == null) break;
+            ticketLine.Add(Book(guest, "moviegoer", "theater", mark, -Math.PI / 2, i)!);
+        }
+        // Only consume the show once an usher and at least one guest can attend.
+        // Empty towns can try again when the population is restored.
+        if (ticketLine.Count == 0) return;
+        windows.Add("bijou");
+        if (h >= 19 && (skipped || paused)) PlaceTicketLine();
+    }
+
+    private void PlaceTicketLine()
+    {
+        if (usher is null || !StillExpected(usher) || ticketLine.Count == 0) return;
+        if (!AtMark(usher)) SkipWalkTo(usher);
+        for (var i = 0; i < Math.Min(3, ticketLine.Count); i++)
+            if (StillExpected(ticketLine[i]) && !AtMark(ticketLine[i])) SkipWalkTo(ticketLine[i]);
+    }
+
+    private void AdvanceAdmissions(double h)
+    {
+        if (usher == null) return;
+        if (h < (dayCycle ? 17.6 : 19) || h >= 20 || !StillExpected(usher) || elapsed - usher.Started > 145)
+        {
+            ClearLine();
+            return;
+        }
+        for (var i = ticketLine.Count - 1; i >= 0; i--)
+        {
+            if (StillExpected(ticketLine[i])) continue;
+            if (i == 0) ticketStart = -1;
+            ticketLine.RemoveAt(i);
+        }
+        if (ticketLine.Count == 0) { ClearLine(); return; }
+        // Order by actual arrival if a person is still on the other side
+        // of the road. Someone in the queue should never wait for a walker
+        // who hasn't reached the theatre yet.
+        for (var i = 1; i < ticketLine.Count; i++)
+        {
+            var current = ticketLine[i];
+            if (!AtMark(current)) continue;
+            var front = i;
+            while (front > 0 && neighbors[ticketLine[front - 1].Actor].Position.Distance(TicketStand) > 6.5)
+                front--;
+            if (front == i) continue;
+            ticketLine.RemoveAt(i);
+            ticketLine.Insert(front, current);
+        }
+        for (var i = 0; i < ticketLine.Count; i++) ticketLine[i].Target = TicketPosition(i);
+        var holder = ticketLine[0];
+        if (h < 19 || !AtMark(usher) || !AtMark(holder)) { ticketStart = -1; return; }
+        if (ticketStart < 0) ticketStart = elapsed;
+        if (elapsed - ticketStart < TicketDuration) return;
+        ticketStart = -1;
+        holder.Inside = true;
+        holder.Target = TheatreDoor;
+        holder.Arrived = elapsed;
+        var n = neighbors[holder.Actor];
+        n.Node = walks.Single(w => w.Entrance && w.Position == TheatreDoor).Id;
+        ticketLine.RemoveAt(0);
+    }
+
+    private string? PictureShowStory(Appointment d, double h, bool at)
+    {
+        if (d.Inside)
+        {
+            if (h < 19 || h >= 21.4 + .07 * d.Slot || elapsed - d.Arrived >= 84) return null;
+            return neighbors[d.Actor].VisitStage == "inside"
+                ? "Watching the Saturday feature at the Bijou." : "Finding a seat in the balcony.";
+        }
+        if (usher == null || d != usher && !ticketLine.Contains(d)) return null;
+        if (!at) return d == usher ? "Opening the doors for the evening feature." : "Joining the line at the Bijou.";
+        if (ticketStart >= 0 && (d == usher || d == ticketLine[0]))
+        {
+            d.Progress = Math.Clamp((elapsed - ticketStart) / TicketDuration, 0, 1);
+            d.Pose = d == usher ? "usher" : "ticket";
+            return d == usher ? "Tearing balcony tickets at the Bijou." : "Handing a ticket to the usher.";
+        }
+        d.Pose = d == usher ? "doorman" : "queue";
+        d.Progress = (elapsed + d.Actor) % 6 / 6;
+        return d == usher ? "Welcoming the Saturday crowd." : "Waiting under the marquee, ticket in hand.";
+    }
+
+    // Queue positions share one stretch of clear pavement. Move up a
+    // place directly instead of routing back to the nearest street corner.
+    private bool StepInLine(Neighbor n, Point target, double dt)
+    {
+        if (n.VisitStage != "" || n.Crossing || Math.Abs(n.Position.Z - TicketStand.Z) > .08 ||
+            n.Position.X < TicketStand.X - .1 || n.Position.X > TicketPosition(5).X + .1 ||
+            n.Position.Distance(target) > 5.5 || !WalkingBodyClear(n.Position, target, NearbyCars(n.Position, 10)))
+            return false;
+        var delta = target - n.Position;
+        n.Path.Clear();
+        n.Detour.Clear();
+        n.GoalNode = -1;
+        n.Walking = true;
+        n.Yaw = Math.Atan2(delta.X, delta.Z);
+        n.Position += delta.Normalized * Math.Min(delta.Length, dt * n.Pace);
+        n.State = "Moving up in line";
+        return true;
+    }
+}

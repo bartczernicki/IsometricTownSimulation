@@ -1,0 +1,130 @@
+@using Americana.Simulation
+
+<section class="story-card events-sheet" aria-label="Town Events">
+    <button class="story-close" @onclick="OnClose" aria-label="Close town events">×</button>
+    <span class="eyebrow">MAPLEWOOD · TOWN BULLETIN</span>
+    <h2>Town Events</h2>
+    <select class="day-clock" @bind:get="string.Empty" @bind:set="ChooseScene" aria-label="Set the clock to the start of a scheduled activity">
+        <option value="" disabled>Set the clock for…</option>
+        @foreach (var scene in TownSimulation.Saturday)
+        {
+            <option value="@scene.Kind">@StartTime(scene) · @scene.Title</option>
+        }
+    </select>
+    @if (Paused) { <p class="day-hint">Resume to let neighbors arrive.</p> }
+    @{
+        var live = Items.Where(e => !e.Resolved).OrderByDescending(e => e.Started).ToArray();
+        var recent = Items.Where(e => e.Resolved).OrderByDescending(e => e.Started).ToArray();
+    }
+    <h3>Happening now · @live.Length</h3>
+    @if (live.Length == 0) { <p>All quiet in Maplewood.</p> }
+    @foreach (var item in live)
+    {
+        <article @key="item.Id" class="incident live">
+            <div><strong>@Kind(item.Kind)</strong> · @Age(item.Started)</div>
+            <h4>@item.Title</h4>
+            <span>@Location(item)@(item.Id.StartsWith("event-day-") ? "" : $" · {item.KnownBy} informed")</span>
+            <button class="event-visit" aria-label="@($"Visit {item.Title}")" @onclick="() => OnVisit.InvokeAsync(item)">Visit ↗</button>
+        </article>
+    }
+    <details class="day-program" aria-label="Today" open>
+        <summary>Today · Summer Saturday</summary>
+        @foreach (var scene in TownSimulation.Saturday)
+        {
+            var item = scene.Includes(Hour % 24) ? Items.FirstOrDefault(i => i.Kind == scene.Kind) : null;
+            var now = item is { Resolved: false };
+            var status = now ? "Visit ↗" : item?.Resolution ?? (scene.Includes(Hour % 24)
+                ? scene.Kind is "concert" or "garden" && Weather == "rain" ? "Rain" : "Scheduled"
+                : Hour % 24 < scene.Start ? "Later" : "Ended");
+            <button class="day-row" disabled="@(!now)" @onclick="() => OnVisit.InvokeAsync(item!)" title="@scene.Where">
+                <time>@Range(scene)</time>
+                <span>@scene.Title</span><strong>@status</strong>
+            </button>
+        }
+    </details>
+    <details class="event-guide">
+        <summary>What can happen?</summary>
+        <p>Neighbors can gather, help with a stalled car or answer an emergency. Showers change the weather. Stopped cars can cause a traffic jam, and the train arrives on a timetable. In the rain, lunch moves indoors and the concert is cancelled. At seven the Bijou usher takes tickets under the marquee. After dark, follow a pianist at the Night Owl, visit the strays in Elm Court’s wash yard or watch the morning papers roll off the press. Choose Everyday Life to spot balcony visits and shopkeepers turning their signs.</p>
+        <p>Event frequency controls random incidents. At 1×, expect one about every 100 simulated seconds. Scheduled activities, trains, congestion and weather you choose can still appear at 0×.</p>
+    </details>
+    @if (recent.Length > 0)
+    {
+        <h3>Recently resolved · @recent.Length</h3>
+        @foreach (var item in recent)
+        {
+            <article @key="item.Id" class="incident resolved">
+                <div><strong>@Kind(item.Kind)</strong> · @Location(item)</div>
+                <h4>@item.Title</h4>
+                <p>@Outcome(item)</p>
+            </article>
+        }
+    }
+</section>
+
+@code {
+    [Parameter] public TownSimulation.SocietyIncident[] Items { get; set; } = [];
+    [Parameter] public double Hour { get; set; }
+    [Parameter] public string Weather { get; set; } = "";
+    [Parameter] public bool Paused { get; set; }
+    [Parameter] public EventCallback<double> OnSetTime { get; set; }
+    private Task ChooseScene(string? kind) =>
+        TownSimulation.Saturday.FirstOrDefault(scene => scene.Kind == kind) is { } scene
+            ? OnSetTime.InvokeAsync(scene.Start) : Task.CompletedTask;
+
+    private static string StartTime(TownSimulation.DailyScene scene) =>
+        $"{Clock(scene.Start)} {(scene.Start < 12 ? "AM" : "PM")}";
+
+    private static string Clock(double hour) =>
+        DateTime.Today.AddHours(hour).ToString(hour % 1 == 0 ? "%h" : "h:mm", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string Range(TownSimulation.DailyScene scene)
+    {
+        var first = (scene.Start < 12) == (scene.End < 12) ? "" : scene.Start < 12 ? " AM" : " PM";
+        return $"{Clock(scene.Start)}{first}–{Clock(scene.End)} {(scene.End < 12 ? "AM" : "PM")}";
+    }
+    [Parameter] public double Elapsed { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<TownSimulation.SocietyIncident> OnVisit { get; set; }
+    private string Age(double start)
+    {
+        var seconds = Math.Max(0, (int)(Elapsed - start));
+        return seconds < 60 ? $"Started {seconds}s ago" : $"Started {seconds / 60}m ago";
+    }
+    private static string Kind(string kind) => kind switch
+    {
+        "bijou" => "Box office", "garden" => "Victory garden", "nightowl" => "Live piano", "strays" => "Strays", "edition" => "Morning papers",
+        "schoolrun" => "Summer school", "dismissal" => "Dismissal", "lunch" => "Lunch", "concert" => "Concert",
+        "breakdown" => "Breakdown", "congestion" => "Traffic jam", "emergency" => "Emergency",
+        "train" => "Train arrival", "gathering" => "Gathering", "rain" => "Rain", _ => kind
+    };
+    private static string Location(TownSimulation.SocietyIncident e)
+    {
+        if (TownSimulation.Saturday.FirstOrDefault(s => s.Kind == e.Kind) is { } show) return show.Where;
+        if (e.Kind == "rain") return "Town-wide";
+        if (e.Kind == "train" || e.Z < -43) return "Maplewood Station";
+        if (e.Z > 43) return "School district";
+        if (Math.Abs(e.X) < 20 && Math.Abs(e.Z) < 15) return "Town square";
+        var direction = e.Z < -15 ? "North" : e.Z > 15 ? "South" : "";
+        if (direction.Length == 0) return e.X < 0 ? "West Maplewood" : "East Maplewood";
+        return direction + (e.X < 0 ? "west" : "east") + " Maplewood";
+    }
+    internal static string Outcome(TownSimulation.SocietyIncident item)
+    {
+        var text = item.Resolution;
+        if (item.Id.StartsWith("event-day-")) return text;
+        if (text.StartsWith("Expired:")) return "Roadside service cleared the breakdown.";
+        const string assisted = "Assistance completed by ";
+        const string repaired = "Cascaded engine emergency repaired by ";
+        if (text.StartsWith(assisted)) return $"{text[assisted.Length..].Split(" after ")[0]} came to help.";
+        if (text.StartsWith(repaired)) return $"{text[repaired.Length..].Split(';')[0]} repaired the engine.";
+        return item.Kind switch
+        {
+            "breakdown" => "The car was repaired.",
+            "gathering" => "The gathering ended.",
+            "train" => "The train left the station.",
+            "rain" => text == "Weather cleared." ? "The weather cleared." : "The shower ended.",
+            "congestion" => text.StartsWith("Observed") ? "Traffic started moving again." : "The traffic alert ended.",
+            _ => "The emergency alert ended."
+        };
+    }
+}

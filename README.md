@@ -6,6 +6,14 @@ A living, procedural miniature of Maplewood, USA, on August 17, 1946.
 
 **December 13, 2026**
 
+- The North End extends the town by a block. Visit the Night Owl, the Daily News press room, Maple Court’s vegetable plots and the Elm Court wash yard.
+- Follow a resident home, find their window, watch the light go out at bedtime or catch a neighbor on a balcony.
+- The bulletin puts live events first. Set the clock from the Saturday schedule, then visit a scene when its participants arrive.
+- The **Aa** button adds readable place names that stay the same size as you zoom.
+
+- Auto graphics adjusts effects to the device. The simulation runs locally and stops while the tab is hidden.
+- Town Events shows active incidents and recent outcomes. Visit a scene from the bulletin, or select a resident for a live story.
+- The camera dock, keyboard shortcuts and touch controls work while the town is paused.
 - June's Diner is now Zofia's Diner.
 - Town Controls have circled help icons explaining every setting, including Life Workers.
 - Kamila Elementary School has a new sign, and Iza's Playground adds a swing, slide, sandbox and sign.
@@ -19,6 +27,8 @@ dotnet run --urls http://localhost:5186
 ```
 
 Open **http://localhost:5186**. The first run restores Microsoft's Blazor WebAssembly packages. All runtime graphics modules, fonts (system fonts), signs, and textures are local; nothing is loaded from a CDN.
+
+Use `dotnet run -c Release --urls http://localhost:5186` for local performance checks. A plain `dotnet run` uses the project's Debug configuration.
 
 ```sh
 dotnet build
@@ -36,64 +46,178 @@ The workflow uses the SDK in `global.json` to publish Release and uploads only t
 
 ## Explore
 
-- Drag to orbit, scroll/pinch to zoom, right-drag or two-finger drag to pan.
-- Click a building, vehicle, or neighbor for its story. Follow a moving agent or take a closer look at a building.
-- The bottom camera dock visits the square, Main Street, and railway; the house button restores the overview.
-- Adjust the hour, optionally run the full day cycle, set clear/cloudy/rainy weather, vary simulation speed and agent density, pause, or turn on cinematic orbit.
-- **Render detail** defaults to Full. Efficient is reversible and lowers render resolution to 75%, disables ambient occlusion, and caps shadow maps at 1024; it does not change the simulation.
-- Collapse the controls with their heading or the top-right menu button.
-- Each Town Controls setting has a circled **i**: hover for help, or use click, tap, Enter, or Space to keep it open. Dismiss with **Got it**, Escape, or a click elsewhere. On narrow screens help expands inside the scrolling menu instead of covering other controls.
-- Expand **The artificial society** to set the seed, behavioral randomness, sociability and event frequency, or inspect navigation, traffic, relationships, perception, occupancy, intentions and information propagation.
-- Set **Life workers** from 1 to 8 (default 4). The count includes the simulation owner; additional workers share crowding calculations. GPU compute status appears in the controls.
-- Select a resident or their vehicle for live needs, personality, utility probabilities, behavior-tree state, GOAP steps, commitments, relationships and memories. Vehicle reports also show the actual owner, occupants, route and parking reservations.
+- Select **Places → The whole block** to see the North End. Choose **The Night Owl** for a closer look, then set the clock to **12 AM**. On a phone, tap the clock at the top to open controls. **Town Events → Set the clock for…** also jumps directly to the start of any scheduled activity.
+- Use **Aa** to toggle place names. The labels avoid open panels and live bubbles. Select a label to read its story and move the camera there.
+- Drag to orbit, scroll or pinch to zoom, and right-drag or use two fingers to pan. Use the camera dock to visit the square, Main Street, station or school district. The house button restores the overview. Camera jumps respect reduced motion.
+- Select a building, vehicle or neighbor for a story. **Follow along** tracks a moving resident or vehicle. The story shows the current activity, destination and recent memories when available. Expand **Agent intelligence inspector** for detailed reasoning, needs, relationships and plans. Vehicle reports include their owner and route.
+- **Space** pauses or resumes the town. **+** and **−** zoom. **Escape** closes the open help, bulletin, story or controls. Shortcuts leave input fields alone. You can still explore and change settings while paused.
+- On small screens, open Town Controls from the top-right menu. Controls, stories and events take turns using the available space. Hover over a circled **i** for help, or pin it with a tap, click, Enter or Space. Use **Got it** or tap elsewhere to dismiss it.
+- Change the time, day cycle, weather, pace and population, or start a cinematic orbit. Under **The artificial society**, adjust the seed, randomness, sociability and event frequency. **Developer lens** shows navigation, traffic, social links, perception, occupancy, intentions or the spread of news.
+
+### Around town
+
+- At **8 PM** on a dry evening, visit **Maple Court** or **Elm Court**. Neighbors take turns on the balconies. Open **Residents** to see apartment numbers, lamps and current activity. Select a name and use **Find window** to locate that room. At close range you can also tap a pane directly. Empty rooms and sleeping households stay dark.
+- From **10 PM** look for animals near the wash tubs at Elm Court. All four gather between midnight and 4 AM. In the rain they shelter under the laundry roof. By the early hours, most pedestrians have gone home. A night clerk still works the Chicago mail train when it stops at the station.
+- At the **Night Owl**, open 5 PM to 2 AM, use **Inside now** to meet the pianist, dancers, bartender and diners. The **Daily News** runs from 4 AM until 2 PM. Watch the rollers carry the first edition off the press while the staff type and bundle papers.
+- Try 3:30 PM with clear skies. Give the neighbors time to walk over. At Iza’s Playground, children take turns on the swing and slide, build sandcastles and pair up for hopscotch or catch on the adjoining lawn. Look for a folded Daily News leaving the newsstand and an open paper on a park bench. Residents also read books, wait at the station and stop for a bite at Zofia’s three outdoor tables.
+- Switch to **Rain** and zoom in on Main Street to see water spill off the roofs, ripples along the curbs and spray behind moving cars. **Clear** ends a passing shower immediately, even while paused.
+- Select a venue for its hours, current status and headcount, including staff. Door signs, window lights and admissions follow the town clock. School runs from 8 AM to 4 PM, the playground from 8 AM to 8 PM, and the diner from 6 AM to 11 PM. Rain closes the playground and the 7 AM to 10 PM patio. The railway station stays open overnight.
+- Watch the two suspended signals on the south side of the square. The directions alternate through green, amber and a brief all-red interval. Drivers also wait for pedestrians and space beyond the junction.
+- Miller’s takes occasional service stops from 6 AM to 10 PM. An occupied vehicle pulls into one of two dedicated bays, the mechanic works the hose, the meter advances and the driver continues the original trip. The town does not track fuel levels.
+
+### Developer Lens
+
+Choose a view under **The artificial society**. Lines and symbols sit on the ground, so zoom or rotate to see behind buildings. Hover over a mark or tap an exposed path to inspect it. Select a resident or vehicle to emphasize its information. The key folds up, and **×** turns the lens off. You can inspect a paused town.
+
+| Lens | What to look for |
+| --- | --- |
+| Navigation | Footpaths, dashed crossings, entrances and directional lanes |
+| Traffic | Upcoming turns, waiting vehicles, stop lines, free and reserved bays |
+| Social | Relationships formed through encounters |
+| Perception | Each resident’s sensing radius |
+| Occupancy | Closed, empty and occupied venues, homes and individual seats |
+| Intentions | Current paths and destinations, with a dashed final leg to the goal |
+| Events | Incident locations and who passed the news along |
+
+### Town Events
+
+The number beside **Town Events** counts live incidents and scheduled scenes. **Happening now** shows the newest first. **Today** lists the nine group activities for Saturday, August 17, 1946. Choose **Visit** on a live row, or scroll down to see how earlier incidents ended.
+
+| Town time | What to watch for |
+| --- | --- |
+| Midnight–4 AM | Two cats and two dogs share the Elm Court wash yard. |
+| 4:30–6:30 AM | The first edition rolls off the press at the Maplewood Daily News. |
+| 7–8:30 AM | Pupils walk to Kamila Elementary, alone or with an adult. Summer classes start at 8 AM. |
+| 9:30–11 AM | Gardeners tend the cabbages and harvest tomatoes for Zofia’s, weather permitting. |
+| Noon–1 PM | The lunch rush at Zofia’s. Guests take turns at the patio tables and a server carries a tray. Rain moves service indoors. |
+| 4–4:30 PM | Children leave school in small groups, wave goodbye, then walk home or over to Iza’s Playground. |
+| 4–5 PM | The Maplewood Municipal Band plays at the bandstand. Watch for a trumpet, a sliding trombone, drumsticks and applause. The concert is visual only. Rain cancels the performance. |
+| 7–8 PM | The usher tears tickets as the line moves into the Bijou Theatre. |
+| 9 PM–2 AM | Piano and dancing at the Night Owl. The room begins to empty at 1:30 AM. |
+
+A new town starts at 3:30 PM. Choose **Let the day unfold** to watch residents travel on foot or by car. Setting the clock yourself holds the new hour and reconstructs trips that would already be over. Vehicles and pedestrians in a crossing finish their live journeys. Some participants still need time to walk to the scene. If paused, resume to let them arrive. Each group gets one announcement per time window. Holding the clock at noon keeps lunch service going with different diners. At 4 PM the band keeps playing after dismissal ends. With Everyday Life enabled, watch individual shopkeepers turn the hanging signs at the posted opening and closing hours.
+
+Under **Live Bubbles**, choose **Off**, **Town Events** (the default) or **Town Events + Everyday Life**. The browser remembers your choice. Arrows point to events outside the view. Everyday bubbles only appear for nearby activities in view. A **+** count opens a list of nearby moments. Each bubble gets 15 seconds of visible, unpaused time at any simulation speed. Time in a hidden tab or with bubbles off is free. Expiring a bubble leaves its active event available in the bulletin.
+
+Tap a bubble or choose **Visit** on a live bulletin entry to zoom in and pause. A town-wide shower takes you to Main Street. Explore the frozen town, then choose **Resume**, use the dock or press **Space**. Closing the card leaves the town paused. If an event has already ended, the bulletin shows its outcome and the camera stays put.
+
+Breakdowns, emergencies, gatherings and passing showers can start at random. At **1× event frequency**, the average interval between random triggers is about 100 simulated seconds when the town has room for more events. At **0×**, the train still arrives on schedule, backed-up traffic can trigger congestion, and choosing rain still creates a weather event. The Saturday schedule is independent of event frequency. A conversation can spread news of up to three active incidents.
+
+A broken-down motor smokes. If the curb side is clear, the driver gets out, walks to the engine and lifts the hood. Watch the driver inspect the motor, wipe their brow and look down the road. Assistance or roadside service clears the breakdown, then the driver closes the hood, gets back in and continues the trip. Parked cars without a driver and unsafe stops use the same assistance system.
+
+### Display and performance
+
+**Render detail** starts on **Auto**, which adjusts resolution, shadows, ambient occlusion and bloom to match frame times. Choose **Full** to keep the highest supported detail or **Efficient** for 75% resolution, smaller shadows and no ambient occlusion. The browser remembers your choice when local storage is available. These settings leave the simulation unchanged.
+
+**Life workers** starts with one worker. The town compares one, two and four workers during normal play, keeps extra workers only for a clear improvement and caches the result for up to seven days. You can select 1–8 workers manually after testing. The count includes the simulation owner.
 
 ## Artificial society
 
-The playable road network spans **94 × 109 world units (10,246 square units)**. One additional full-width block row (66–86) has been removed from the previous 94 × 129 compact town; downtown and the railway are unchanged. The school district includes Kamila Elementary School, Iza’s Playground, Parker’s Fresh Market, a Carnegie reading room, a farmers’ cooperative, six apartment courts and a pocket memorial garden. School and market share the retained block; the playground and civic storefronts line the opposite sidewalk. The district camera button brings the neighborhood into view. The playground keeps the former hall’s saved site ID and sidewalk stand, but is an outdoor social destination.
+The road network covers **94 × 133 world units (12,502 square units)** with 24 intersections, 96 sidewalk corners and 94 parking bays, including the two pumps. The new block runs from Z = 66 to Z = 90 beyond the school district. Downtown, the railway, the playground equipment and the memorial garden retain their locations.
 
-Residents are composed from independently seeded child/woman/man proportions, four head and body styles, three leg styles and four period footwear styles. Purchases, books, mail, schoolbooks and tools have authoritative carried-item states. A hungry resident who notices an available nearby food store can interrupt an errand, physically enter, spend time purchasing/eating and leave with a bag. Apartment entry, dwell, departure, individualized sleep duration and each occupied window’s lamp come from C# snapshots; empty and sleeping rooms stay dark rather than lighting randomly at sunset.
+Residents are composed from independently seeded child/woman/man proportions, four head and body styles, three leg styles and four period footwear styles. Purchases, books, mail, schoolbooks and tools have authoritative carried-item states. A hungry resident who notices an available nearby food store can interrupt an errand, physically enter, spend time purchasing/eating and leave with a bag. Every resident has an address. The three cottages have four rooms each. Six apartment buildings each have 48 rooms and two furnished balconies. The C# simulation controls arrivals, rest, sleep, waking, departures and the light in each room.
 
 The default town has **240 residents and 60 owned vehicles**, with controls up to **300/80**. Residents have seeded identities, occupations, preferences, individualized daily routines, seven changing needs, emotions and relationship histories. Softmax utility choices feed a hierarchical behavior tree and bounded GOAP search; timed commitments, social acceptance, greeting phases, cooldowns and executable semantic affordance effects prevent a collection of unrelated animation scripts.
 
 Breakdowns, smoke emergencies, congestion, gatherings, passing showers and real station arrivals can interrupt plans and spread through witnesses and conversations. The locomotive's physical platform phase is the same C# schedule that enables arrival and boarding affordances. Postal sorting is work at the post office; letter-deposit gestures occur only at real mailbox goals.
 
-Versioned C# memories and decision histories are stored locally in **IndexedDB**, separately for each seed. Older localStorage histories migrate only after a confirmed database write. Reload preserves cognition and elapsed time, not in-flight physical journeys; vehicles restart safely parked. District and apartment IDs stay stable, so saved goals use their new entrances. Incidents beyond the retained northern courtyard extent stay in history as resolved and no longer generate trips. Current UI controls remain authoritative. Failed reads/imports do not overwrite the saved history, and a seed switch stages its replacement world before committing it.
+Memories and decision histories are saved to this browser's **IndexedDB** by seed and site, approximately every 30 simulated seconds and when the tab becomes hidden. Returning to the tab resumes the town without advancing through time spent away. Reload restores cognition, elapsed time and the saved town hour. The town rebuilds temporary appointments and parks vehicles safely. Switching seeds from the controls keeps the hour you selected.
+
+A failed write keeps the town open and offers **Retry save**. A failed read protects the original history from overwrites. If two tabs share a town, the older copy stops saving once the other tab has saved. Reload the older tab to pick up the new history. Changing seeds waits for a successful save and prepares the replacement town before switching. The camera stays in place. Older localStorage histories migrate after the database confirms the write.
 
 See [the cognition architecture and algorithms](docs/INTELLIGENCE.md) for the data model, utility scoring, behavior tree, planning, social dynamics and persistence contract.
 
 ## Implementation
 
-**C# / .NET 11:** Blazor UI and all authoritative society decisions, seeded random streams, fixed 20 Hz physical ticks, staggered cognition, spatial hashing, camera-distance decision LOD, cached A* walking/directed-lane routes, personality-based Intelligent Driver Model dynamics, intersection reservations, pedestrian yielding, managed curb spaces and owner-linked walking/boarding/driving/parking/exiting. Physical clearance uses kind-specific oriented vehicle bodies. Walking completes admitted crossings and reaches its graph approach before replanning. A compact snapshot crosses JS interop at about 10 Hz; JavaScript is presentation and storage transport, not a second agent simulation.
+The app runs locally in Blazor WebAssembly. C# owns decisions, physical movement and collisions at 20 simulated steps per second. A separate timer requests updates about ten times per second with one request in flight. Three.js interpolates the returned poses between updates. Camera actions go directly to the renderer, and slider changes are batched.
 
-The default four independent .NET Web Worker runtimes comprise one exclusive simulation owner and three helpers that calculate exact per-step crowding for resident needs from immutable observations. Helpers also calculate animation poses. The owner alone commits state, in a fixed order; one worker means owner-side crowding. Workers exchange messages, so shared-memory WASM threads and cross-origin isolation are not required. If startup fails, the town runs on the main thread; helper failure falls back to owner-side crowding and local animation. An active owner failure stops the simulation and asks for a reload: saved cognition can be restored, but in-flight physical trips restart.
+The first worker snapshot includes the layout, resident appearances, vehicle ownership, apartment addresses and posted hours. Subsequent ordered updates carry full-precision motion, activity poses, signal phases, fuel service, changes to live moments, changed venue and room state, and refreshed developer overlays. With one worker, crowding runs on the owner. Extra workers share crowding and animation using messages. Helper failures fall back to the owner. Startup failure allows main-thread simulation. A failed active owner prompts a reload.
 
-Crowding helpers receive only coordinate/flag triples and use eight-unit spatial cells for exact four-unit radius queries, capped at nine neighbors. They do not deserialize identities, clothing or motion strings. Direct `MessageChannel` links keep helper request/results off the rendering thread; pool epochs reject stale failure notices and replaced owners release their ports. Physical spatial-index buckets are reused at both existing tick boundaries. These changes preserve decision order and seeded memory; `--workers` checks serial/helper parity and `--engine <output.json>` measures identical-layout workloads and final state hashes. `maplewood.lifeMetrics()` reports cumulative owner simulation, helper-wait and snapshot-serialization times; helper wait includes message transport and scheduling, not just calculation.
+The WebGL scene uses instanced geometry, articulated residents, opening doors, lighting, weather, animated storefronts and moving trains. Unchanged transforms and hidden model parts skip unnecessary work. A paused, stationary view redraws on demand. During the first shower the app compares CPU and WebGPU rain animation. WebGPU needs a usable device and a secure context such as localhost or HTTPS. The CPU handles unavailable or lost devices.
 
-**Three.js / WebGL:** procedural hollow storefronts with reactive opening doors, rounded period sedans and shorter two-door coupes, canvas-painted signs and brickwork, articulated model presentation and letter-deposit gestures, interpolated movement, orthographic OrbitControls, animated trees/flowers/laundry, steam, fountain jets and watering droplets, birds, eased locomotive arrivals/departures, neon, rain and reflective puddles. Shared static and dynamic instancing batches repeated parts, and invisible instances are excluded from draw counts. Physically based materials, soft directional shadows, screen-space ambient occlusion on desktop, ACES tone mapping, and restrained bloom supply the miniature finish.
+In the browser console, use `maplewood.diagnostics()` for FPS and elapsed simulation time, `maplewood.renderQuality()` for active graphics settings, `await maplewood.lifeMetrics()` for worker timings and update sizes, and `console.table(await maplewood.incidents())` for the bulletin data.
 
-When a usable WebGPU device is available, a compute shader updates 1,800 rain particles and asynchronously reads them into the Three.js geometry. This is separate from WebGL rendering and does not offload C# cognition. Unavailable, software-fallback or lost devices use the CPU rain animation instead. WebGPU requires a secure context, such as HTTPS or localhost; GPU readback has overhead and is not a guaranteed speedup.
+Drivers reserve intersections and parking corridors until the vehicle clears them. Pedestrians can finish a crossing, detour around parked cars or step back inside a blocked doorway. If a density change leaves a car or resident without room to reappear, the simulation finds a safe location or waits. The navigation lens shows the underlying lanes and sidewalks. See the [physical host notes](docs/INTELLIGENCE.md#physical-host-rendering-boundary-and-model-limits) for the collision and journey checks.
 
-Animated instancing uses one parent-first traversal to propagate visibility and changed transforms, instead of rescanning ancestors for every material batch. Unchanged local matrices and instance uploads are retained; hidden subtrees invalidate their compacted slots once and are skipped until they return. The sun's shadow map updates once per lit frame and is reused by the SSAO normal pass; its update is skipped only while the sun has exactly zero intensity. Zero-intensity street lights are excluded from daylight shading. Shared rounded geometry retains identical triangles and vertex attributes while indexing duplicate vertices; apartment state, static environmental animation and story lookups avoid repeated per-frame or linear-scan work. Snapshot JSON uses a source-generated serializer, and unchanged walking destinations reuse their exact nearest-node result.
+On supported GPUs the renderer prepares night lighting shaders in the background. Lettering uses high-resolution canvas textures, with multisampling where the device and quality budget allow. Place names and story text use browser text. The **Aa** labels are useful at distances where individual storefront signs occupy only a few pixels.
 
-Two matched local Chrome runs (1440 × 1000, clear afternoon, 300 residents/80 cars, four workers, warmed foreground, 12 seconds each) reduced main-thread task time per rendered frame from **9.63 to 6.78 ms** (about **30%**). Batch preparation median fell from 4.8–4.9 to 2.2–2.4 ms; draw calls fell from 2025 to 1584 by eliminating duplicate shadow work. These are desktop measurements, not a guarantee for other hardware. `Tests/AnimatedBatchChecks.js` contains browser fixtures for exact instance matrices, visibility/slot transitions, unchanged uploads and identical framebuffer pixels when reusing shadows.
+### North End checks
 
-The life simulation reuses read-only plan views and unchanged intent narratives without changing saved memory or decisions. A native 1,000-tick 300/80 allocation check fell from approximately 725 MB to 523 MB across the allocation optimizations; `dotnet run --project Tests/TownChecks.csproj -c Release -- --allocation` repeats that measurement, and `--replay` checks deterministic snapshots and memory. These allocation results are not a browser frame-rate measurement.
+The North End groups static objects with different paint colors into shared draw calls by area. A check against all 10,764 source meshes verified their geometry, transforms, colors and shadow flags. The expanded scene went from 466 static batches to 252. At 1280 × 800 on an RTX 4090, the expanded view used 2,321 draw calls before grouping and 1,674 afterwards. Three uncapped Chrome samples per version measured 56.6–57.0 FPS before grouping and 58.8–66.4 FPS afterwards (medians of 57.0 and 65.4 FPS). Both versions used Auto tier 0 with 4× multisampling, 240 residents, 60 cars and one worker. The 390 × 844 touch viewport averaged 30 FPS at the normal headless frame cap. These short desktop samples do not measure physical phone performance.
 
-Congested intersections alternate bounded vehicle batches and pedestrian admission. Existing crossers finish before a vehicle enters; drivers stop upstream of the crosswalk, need a clear outbound lane, and keep the junction reserved until their actual model clears it. Entrances connect only to their own sidewalk block. Cars spawn and park mid-block. Density changes relocate unsafe returning cars (or defer them until a safe space opens) and return obstructed crossers to the sidewalk; newly visible models snap to their safe simulation pose without changing ordinary shop-entry interpolation. Picking accepts only single primary taps/clicks, not pinches, drags, or cancelled gestures.
+`MovingNightChecks` runs from 11:36 PM to the first edition using the visible clock controls. It checks that midnight preserves the same piano performance at the Night Owl, four animals arrive, the club closes, the streets get quieter, bedroom lights go out, children are inside by 3 AM and the newspaper presses start.
 
-Parking maneuvers reserve their full swept-body corridor. A departure overlapping its first stop and a final intersection/parking exit are admitted atomically, so an opposing curb maneuver cannot trap a driver holding the junction. Final-stop detection uses the actual stop instance, not a junction ID that may recur on a legal circuit. Only a claimed merging movement asks traffic to yield; tight bays do not overshoot toward a neighboring space. Stationary-car walking detours stay on pavement. A resident already trapped on the roadway can retreat to a body-safe curb refuge, with clearance rechecked on every physical step; admitted crossers still finish their crossing. Blocked shop exits step back inside before retrying. The navigation lens displays the actual directed lane offsets and walking graph.
+### Earlier Release measurements
 
-A curb arrival within five centimeters of its target completes at the current collision-safe pose; it never pushes through a resident or snaps the vehicle to force an exact endpoint.
+The table records the earlier performance pass, before the North End expansion, against commit `6f377a0`. The browser comparison used 1280 × 800 headless Chrome on an RTX 4090 at 240 residents, 60 vehicles and 1× speed. Both builds used full visual effects. The previous build used its default four workers. The updated build includes venue visits, signal hardware and lighting, and used one worker with startup tuning disabled.
 
-Corridor reservations use exact swept-body separating-axis tests over the physical route segments, including both vehicles’ movement axes. This prevents a passing vehicle from occupying a gap between future samples. Body-safe pedestrian refuges use exact segment clearance and accepted movement all the way to the curb, rather than stopping a few centimeters short. A genuinely obstructed admitted crosser can safely retrace the admitted segment while retaining crossing protection until reaching the sidewalk.
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Managed allocations in 1,000 native steps at 300 residents and 80 vehicles | 507 MB | 398 MB |
+| Mean simulation and serialization time per update in the browser run | 55.5 ms | 29.4 ms |
+| Frames per second with Chrome's frame limit disabled | 66.7 | 61.9 |
 
-Run `dotnet run --project Tests/TownChecks.csproj -- --neighborhood` for exact compact bounds, reproducible composed bodies, hungry-store purchase and carrying reload, school/market doorway journeys, district crossings, apartment entry/sleep/lights/exit, and full-density physical clearance. Append the path to a save from the previous expanded layout to check history migration.
+The new run advanced 1.002 simulated seconds per real second. Simulation and serialization took less time, while the more detailed scene rendered fewer frames in this uncapped sample. A 390 × 844 touch viewport on the same desktop averaged 30 FPS with Chrome's usual headless frame limit and Auto at tier 1. Physical phone performance will vary. In the full-density worker transport test the first snapshot was 174,032 bytes and the largest of the next 100 ordinary updates was 35,578 bytes.
 
-Run `dotnet run --project Tests/TownChecks.csproj -c Release -- --workers` for partitioned crowding edge cases, deterministic parallel/serial simulation and memory parity, and serial fallback.
+## Checks
 
-The town is stylized rather than a historical reconstruction. Rain uses physically based wet surfaces and metallic puddles, not expensive ray-traced or planar mirror reflections. Steam and exhaust use lightweight instanced particles. The train runs on a model-railway loop with a station dwell. Ambient occlusion is disabled on narrow screens, and pixel ratio and shadow resolution are capped for mobile performance.
+### Native .NET
 
-The native suite retains the original 24-car/72-person town regression. Production uses the autonomous society. `--society` checks 900 simulated seconds at 300/80 for both seed 1946 and seed 2046 at 14:00 with events disabled. It verifies same-owner boarding/driving/parking/exiting, unchanged-goal final walking arrivals continuing in the last 300 seconds, body clearance, density retirement/restoration, memory reload and debug lenses. A three-minute congestion budget and absence of unfinished two-minute waits distinguish a cleared busy queue from a stale journey; the actual worst wait is reported, not hidden. `--incidents` checks actual same-incident repairs before expiry. Native throughput is not a browser FPS measurement; high-DPI rendering and 4× simulation are more demanding, and no physical-phone performance guarantee is implied. This build uses standard WebAssembly, not AOT.
+Run a focused suite from the repository root. Replace `--intelligence` with another option below, or omit the final `-- --intelligence` for the combined regression suite.
+
+```sh
+dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
+```
+
+| Option | What it checks |
+| --- | --- |
+| `--intelligence` | Decisions, conversations, event sharing and retention, stories, inactive residents and persistence |
+| `--activities` | Hours, rain, exclusive seat and equipment use, physical arrivals, meals and save restoration |
+| `--traffic` | Building clearance, neighboring bays, moving vehicles and admission during the correct signal phase |
+| `--service` | Two seeded runs with occupied cars, a present mechanic, completed fills, onward trips and closing time |
+| `--night` | Household lights, bedtime, balconies, cinema admissions, the club, press, mail, weather and paused clock edits |
+| `--overnight 1946` | A full day at 300 residents and 80 cars, with overnight headcounts, lamp changes and foot travel. Add `--incidents` to include random incidents. |
+| `--saturday` | Clock jumps, held and moving schedules, real participants, lunch turnover, rain, dismissal and concert visits |
+| `--incidents` | A 1,000-second run with repairs matched to their exact incident and completed action before expiry |
+| `--society` | Two 900-second runs at 300 residents and 80 vehicles, including journeys, clearance, congestion, density changes and reload |
+| `--neighborhood` | District bounds, school, playground, shops, carrying, apartments and lights. Append an older save path to check migration |
+| `--workers` | Serial and parallel parity, fallback, compact updates and overlay refresh |
+| `--replay` | Snapshot and memory hashes for two seeds |
+| `--allocation` | Managed bytes allocated in 1,000 full-density steps |
+| `--engine output.json` | Native workload timings, state hashes and a companion memory export |
+
+### Browser
+
+The headless harness uses the .NET Playwright package and installed Chrome by default. Set `TOWN_BROWSER` to another installed Chromium channel such as `msedge` if needed. From the repository root, publish and prepare a fresh static build before testing it.
+
+```sh
+dotnet publish Americana.csproj -c Release -o bin/town-publish
+dotnet run --file .github/scripts/PreparePages.cs -- "$PWD/bin/town-publish" /
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot ExperienceChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile ExperienceChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --landscape ExperienceChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --tablet --local ExperienceChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --storage
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot RenderQualityChecks NightShadowChecks DayNightLightChecks InteractionChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot WorkerSnapshotChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot MomentChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile SaturdayChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --landscape --local MomentChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot LifeAnimationChecks TownLifeChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --compact ScheduleChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile AddressChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --tablet PlaceNameChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot NightlifeChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile MovingNightChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot StaticPaletteChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot LetteringChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot PerformanceChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --benchmark --gpu --tune
+```
+
+Pass fixture names from `Tests/` without the `.js` extension. The harness opens a fresh browser context for each invocation, which keeps the `ExperienceChecks` save and seed tests separate from your town. With no fixture name it checks startup. Desktop is the default. The touch viewports are 320 × 568 for `--compact`, 390 × 844 for `--mobile`, 844 × 390 for `--landscape` and 820 × 1180 for `--tablet`. Use `--local` to exercise the main-thread fallback or `--storage` to check save conflicts and recovery in two tabs.
+
+`--benchmark` samples rendering and simulation pace after warmup. `--gpu` permits WebGPU, and `--tune` enables automatic worker selection. Leave both off for repeatable comparisons with `PerformanceChecks`, which varies density, speed and worker count. For a separate throughput test, `--uncapped` asks Chrome to disable the frame rate limit and vertical sync. Native timings and headless emulation cannot predict performance on a physical phone.
 
 ## Third-party software
 

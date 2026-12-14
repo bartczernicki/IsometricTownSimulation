@@ -1,0 +1,45 @@
+@using Microsoft.AspNetCore.Components
+
+<div class="lens-legend" role="region" aria-label="Developer lens key">
+    <details @key="Mode" open>
+        <summary>@Title</summary>
+        <div class="lens-keys">
+            @if (Empty)
+            {
+                <small>@(Mode == "events" ? "No news spreading yet" : Mode == "social" ? "Waiting for neighbors to meet" : "No active subjects")</small>
+            }
+            else
+            {
+                @foreach (var key in Keys)
+                {
+                    <span><i style="background:@key.Color"></i>@key.Name</span>
+                }
+            }
+        </div>
+    </details>
+    <button aria-label="Turn off developer lens" title="Turn off developer lens" @onclick="OnClose">×</button>
+</div>
+@code {
+    [Parameter, EditorRequired] public string Mode { get; set; } = "";
+    [Parameter] public bool Empty { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string Title => Mode switch
+    {
+        "navigation" => "Navigation", "traffic" => "Traffic flow", "social" => "Social connections",
+        "perception" => "Perception", "occupancy" => "Occupancy", "intentions" => "Intentions",
+        _ => "Event propagation"
+    };
+
+    private (string Name, string Color)[] Keys => Mode switch
+    {
+        "navigation" => [("Footpath", Mint), ("Lane →", Gold), ("Entrance", Ivory)],
+        "traffic" => [("Go", Mint), ("Stop", Red), ("Free bay", Sky), ("Held bay", Gold)],
+        "social" => [("Friendly", "#f5a2dc"), ("Strained", Red)],
+        "perception" => [("Sensing range", Sky), ("Selection", Ivory)],
+        "occupancy" => [("Open", Mint), ("Occupied", Gold), ("Closed", Red)],
+        "intentions" => [("Route", Gold), ("Goal", Ivory)],
+        _ => [("Incident", Gold), ("News →", "#d7a4ff")]
+    };
+    private const string Mint = "#56efc5", Gold = "#ffcb5c", Red = "#ff7863", Sky = "#7cd9ff", Ivory = "#fff2c4";
+}

@@ -19,23 +19,64 @@ public sealed partial class IntelligenceWorld
             "borrow a book", new(Stimulation: -.55));
         Site("cooperative", "Sunrise Farmers’ Cooperative", "eat", 8, 14, 6, 19, true,
             "buy fruit and a fresh sandwich", new(Hunger: -.6));
-        Site("hall", "Iza’s Playground", "socialize", 12, 26, 8, 23, false,
+        Site("hall", "Iza’s Playground", "socialize", 12, 26, 8, 20, false,
             "neighbors meeting by the playground", new(Social: -.5));
+        foreach (var game in new[] { "catch", "hopscotch" })
+            Add(game, game == "catch" ? "Catch lawn" : "Chalk hopscotch", "hall", "socialize",
+                game == "catch" ? 13.2 : 8.35, 73.85, 2, 20, 8, 20, false, null,
+                "Two children present in dry weather", "Taking turns together",
+                needDeltas: new(Social: -.55, Stimulation: -.5));
+        AddPublic("play", "Iza’s Playground equipment", "socialize", 4.4, 71.1, 4, 22, 8, 20, false,
+            "children playing together in dry weather", new(Social: -.35, Stimulation: -.5));
+        AddPublic("station-wait", "Maplewood Station benches", "rest", -33, -47.5, 4, 38, 0, 24, false,
+            "wait on a sheltered bench for the train", new(Fatigue: -.3, Comfort: -.3));
         Site("memorial", "Victory Rose Garden", "explore", 12, 20, 0, 24, false,
             "quiet reflection among the roses", new(Stimulation: -.35, Comfort: -.3));
         for (var row = 0; row < 3; row++)
             for (var side = 0; side < 2; side++)
             {
                 var id = 3 + row * 2 + side;
-                Site($"home-{id}", $"{(side == 0 ? "Maple" : "Elm")} Court · {row + 1}", "shelter", 40, 18, 0, 24, true,
+                Site($"home-{id}", $"{(side == 0 ? "Maple" : "Elm")} Court · {row + 1}", "shelter", 48, 18, 0, 24, true,
                     "a private apartment and porch shelter", new(Safety: -.5));
             }
     }
 
-    private static ResidentAppearance ComposeAppearance(int seed, int id, string role)
+    // The first four households in each column occupy the three cottages
+    // and the six courts. Subsequent rows fill the courts only. Keep the
+    // original court for every existing tenant and give each a unique pane.
+    private (int Building, int Unit) AddressOf(int id)
+    {
+        if (!expanded) return (id % 3, id / 3);
+        var building = id % 9;
+        var row = id / 9;
+        if (row < 4) return (building, row);
+        var first = 4 + (row - 4) / 2 * 3;
+        return building < 3
+            ? (3 + building + row % 2 * 3, first)
+            : (building, first + 1 + row % 2);
+    }
+
+    // These venues allocate a specific stool, work station or table before a
+    // visit. Keep them out of the pool of unscheduled errands and day jobs.
+    private void AddNightVenues()
+    {
+        void Venue(string id, string name, string activity, int capacity, int opens, int closes)
+        {
+            var site = TownLayout.CompactSites.Single(s => s.Id == id);
+            postedHours.Add(Add(id, name, id, activity, site.X, site.Z, capacity, 60, opens, closes,
+                true, null, "A reserved place during opening hours", "A neighborhood visit"));
+        }
+        Venue("tavern", "The Night Owl", "socialize", 12, 17, 2);
+        Venue("press", "Maplewood Daily News", "work", 5, 4, 14);
+    }
+
+    private static ResidentAppearance ComposeAppearance(int seed, int id, string role, bool ownsCar)
     {
         var rng = new SeededRandom(SeededRandom.Derive(seed, id + 500_000));
-        var child = role is "newsboy" or "hopscotch" or "chase" || id > 12 && id % 11 == 0;
+        // IDs 80–159 are permanently paired with the 80 vehicles. Keep those
+        // IDs and their memories stable, and draw pupils from the walking roles.
+        var child = role is "newsboy" or "hopscotch" or "chase" ||
+            !ownsCar && role == "walker" && id > 12 && (id % 11 == 0 || id < 80 && id % 11 == 2);
         var female = id == 4 || id % 2 == 1;
         return new(child ? "child" : female ? "woman" : "man", rng.Between(child ? .62 : .91, child ? .82 : 1.13),
             rng.Between(.79, 1.27), (int)(rng.Next() * 4), (int)(rng.Next() * 4),
@@ -45,8 +86,8 @@ public sealed partial class IntelligenceWorld
     private bool TryVisibleFood(Mind mind, AgentObservation observation)
     {
         if (!expanded || observation.Inside || observation.VehicleId is not null || mind.Needs.Hunger < .68 ||
-            mind.Goal?.Activity == "eat" || mind.Stage == "Perform" || mind.Goal?.Activity == "assist") return false;
-        var shop = publicAffordances.Where(a => a.Indoor && a.Activity == "eat" && Eligible(mind, a) &&
+            mind.Goal?.Activity == "eat" || mind.Goal?.Id == "cafe" || mind.Stage == "Perform" || mind.Goal?.Activity == "assist") return false;
+        var shop = publicAffordances.Where(a => (a.Indoor && a.Activity == "eat" || a.Id == "cafe") && Eligible(mind, a) &&
             Distance(observation.X, observation.Z, a.X, a.Z) <= 18).MinBy(a => Distance(observation.X, observation.Z, a.X, a.Z));
         if (shop is null) return false;
         mind.Discovered.Add(shop.Id);

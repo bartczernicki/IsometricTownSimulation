@@ -17,7 +17,7 @@ public sealed partial class TownSimulation
                 var next = n.Position + delta.Normalized * Math.Min(delta.Length, n.Pace * dt);
                 // Recheck the approved escape segment against moving bodies, not monotonic distance:
                 // rounding a bumper can briefly reduce clearance without entering the vehicle.
-                if (!WalkingBodyClear(n.Position, next, NearbyCars(next, 6), .01))
+                if (!WalkingBodyClear(n.Position, next, NearbyCars(next, 6), 0))
                 { n.CourtesyPoint = null; n.GoalNode = -1; return false; }
                 n.Walking = true; n.Yaw = Math.Atan2(delta.X, delta.Z);
                 n.Position = next;
@@ -36,6 +36,19 @@ public sealed partial class TownSimulation
         var along = dx < dz ? new Point(0, 1) : new Point(1, 0);
         var onRoad = OnRoad(n.Position);
         var candidates = new List<Point> { n.Position + along * 2.5, n.Position - along * 2.5 };
+        if (!onRoad)
+        {
+            // A turning car and adjacent parked vehicles can close both directions
+            // along the curb. Also allow a short step to the side onto clear ground.
+            var across = new Point(-along.Z, along.X);
+            foreach (var side in new[] { -1, 1 })
+            {
+                var refuge = n.Position + across * (1.5 * side);
+                candidates.Add(refuge);
+                candidates.Add(refuge + along * 1.5);
+                candidates.Add(refuge - along * 1.5);
+            }
+        }
         if (onRoad)
         {
             var x = RoadX.MinBy(x => Math.Abs(n.Position.X - x));
@@ -46,6 +59,13 @@ public sealed partial class TownSimulation
             {
                 candidates.Add(new Point(n.Position.X, z + side));
                 candidates.Add(new Point(x + side, n.Position.Z));
+                // When directly beside a bumper, the perpendicular path can
+                // graze its corner. Try a diagonal to the same curb as well.
+                foreach (var shift in new[] { -1.5, 1.5 })
+                {
+                    candidates.Add(new Point(n.Position.X + shift, z + side));
+                    candidates.Add(new Point(x + side, n.Position.Z + shift));
+                }
                 foreach (var otherSide in new[] { -5.1, 5.1 })
                     candidates.Add(new Point(x + side, z + otherSide));
             }
@@ -53,6 +73,10 @@ public sealed partial class TownSimulation
         var ordered = onRoad ? candidates.OrderBy(p => p.Distance(n.Position)) : candidates.OrderByDescending(p => p.Distance(blocker.Position));
         foreach (var candidate in ordered)
         {
+            // A second retreat must not carry a pedestrian past the outside verge.
+            const double verge = TownLayout.SidewalkOffset + 1.5;
+            if (candidate.X < RoadX[0] - verge || candidate.X > RoadX[^1] + verge ||
+                candidate.Z < RoadZ[0] - verge || candidate.Z > RoadZ[^1] + verge) continue;
             if (OnRoad(candidate)) continue;
             if (!WalkingBodyClear(n.Position, candidate, cars.Take(traffic).Where(c => !c.Pending))) continue;
             var valid = true;
@@ -60,7 +84,9 @@ public sealed partial class TownSimulation
             for (var k = 1; k <= samples; k++)
             {
                 var p = n.Position + (candidate - n.Position) * (k / (double)samples);
-                if (!onRoad && OnRoad(p)) { valid = false; break; }
+                if (!onRoad && (OnRoad(p) || TownLayout.Obstacles.Any(w =>
+                    p.X > w.MinX && p.X < w.MaxX && p.Z > w.MinZ && p.Z < w.MaxZ)))
+                { valid = false; break; }
             }
 
             if (!valid) continue;

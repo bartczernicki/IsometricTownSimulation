@@ -13,13 +13,17 @@ public sealed partial class TownSimulation
         var sharedDeparture = car.Distance < car.DepartureEnd && first.Distance - StopGap < end;
         if (sharedDeparture)
         {
-            end = car.Route.Stops.Count == 1 ? car.Route.Length : Math.Min(car.Route.Length, first.Distance + 9);
+            // A near-corner pullout needs a turn at the junction too. Count its
+            // wait so approaching walkers eventually give the driver a gap.
+            car.StopTime += FixedStep;
+            if (!SignalAllows(first)) return false;
+            end = car.Route.Stops.Count == 1 ? car.Route.Length : Math.Min(car.Route.Length, first.ExitDistance ?? first.Distance + 9);
             var origin = streets[first.Node].Position;
             if (NearbyResidents(origin, 12).Any(n => n.Crossing && n.Node / 4 == first.Node) ||
                 reservations.TryGetValue(first.Node, out var slot) &&
                 (slot.Car != car.Id && OccupiesIntersection(slot.Car, first.Node) ||
                  slot.VehiclesUntil <= elapsed && slot.PedestriansUntil > elapsed) ||
-                !HasExitRoom(car, first)) return false;
+                !HasExitRoom(car, first) || OlderLaneWaiter(car, first)) return false;
         }
         if (elapsed < car.ManeuverRetry) return false;
         car.ManeuverRetry = elapsed + .25;
@@ -44,6 +48,7 @@ public sealed partial class TownSimulation
         if (sharedDeparture)
         {
             car.Passed.Add(first.Node);
+            car.StopTime = 0;
             reservations[first.Node] = (car.Id, elapsed + 12, elapsed + 12, elapsed + 12 + PedestrianAdmission);
         }
         return true;
@@ -88,7 +93,7 @@ public sealed partial class TownSimulation
     private bool ManeuverBlocksJunction(Car car, Stop stop)
     {
         var end = car.TargetBay >= 0 && ReferenceEquals(car.Route.Stops[^1], stop)
-            ? car.Route.Length : Math.Min(car.Route.Length, stop.Distance + 9);
+            ? car.Route.Length : Math.Min(car.Route.Length, stop.ExitDistance ?? stop.Distance + 9);
         foreach (var other in cars.Take(traffic).Where(c => c != car && !c.Pending && c.Trip && c.ManeuverUntil > c.Distance))
             if (CorridorsOverlap(car, car.Distance, end, other, other.ManeuverStart, other.ManeuverUntil)) return true;
         return false;

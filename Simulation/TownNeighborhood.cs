@@ -23,6 +23,9 @@ public sealed partial class TownSimulation
             var after = pavement.Where(n => Coordinate(n) >= coordinate).MinBy(Coordinate);
             if (before is null || after is null || before != after && (!before.Edges.Contains(after.Id) || before.Id / 4 == after.Id / 4))
                 throw new InvalidOperationException($"{site.Id} must connect to its own sidewalk block.");
+            // The shorter courts face shallow parking bays. Keep their approach points
+            // in the strip between the parked vehicle and the doorstep.
+            if (vertical && before != after) approach -= outward * 1.15;
             var sharedDoorstep = position.Distance(approach) < .01;
             var approachId = walks.Count; walks.Add(new(approachId, approach, sharedDoorstep) { Outward = outward });
             Connect(walks, before.Id, approachId); if (before != after) Connect(walks, after.Id, approachId);
@@ -34,16 +37,29 @@ public sealed partial class TownSimulation
         }
     }
 
-    private ApartmentPose[] Apartments() => intelligence!.Residents.Where(r => r.HomePlaceId.StartsWith("home-", StringComparison.Ordinal))
-        .Where(r => int.TryParse(r.HomePlaceId.AsSpan(5), out var home) && home >= 3)
-        .Select(r =>
+    private ApartmentPose[]? apartmentState;
+
+    private ApartmentPose[] Apartments()
+    {
+        var brain = intelligence!;
+        apartmentState ??= brain.Residents
+            .Select(r => new ApartmentPose(r.HomePlaceId, r.HomeUnit, false, false, false, r.Id)).ToArray();
+        // The array belongs to this snapshot. The immutable poses can be shared until an occupant changes state.
+        var result = new ApartmentPose[apartmentState.Length];
+        for (var index = 0; index < apartmentState.Length; index++)
         {
-            var n = neighbors[r.Id]; var intent = intelligence.GetCurrentIntent(r.Id);
+            var room = apartmentState[index];
+            var r = brain.Residents[room.ResidentId];
+            var n = neighbors[r.Id];
             var occupied = n.Id < population && n.VisitStage == "inside" &&
-                n.Position.Distance(new(r.Home.X, r.Home.Z)) < 3;
-            var sleeping = occupied && intent.Gesture == "sleeping" && intent.ActionProgress is > .12 and < .94;
-            return new ApartmentPose(r.HomePlaceId, r.HomeUnit, occupied, sleeping, occupied && !sleeping, r.Id);
-        }).ToArray();
+                walks[n.Node].Position == new Point(r.Home.X, r.Home.Z);
+            var sleeping = occupied && brain.GetCurrentIntent(r.Id) is { Gesture: "sleeping", ActionProgress: > .12 and < .94 };
+            if (room.Occupied != occupied || room.Sleeping != sleeping)
+                apartmentState[index] = room with { Occupied = occupied, Sleeping = sleeping, Lit = occupied && !sleeping };
+            result[index] = apartmentState[index];
+        }
+        return result;
+    }
 
     public sealed record ApartmentPose(string PlaceId, int Unit, bool Occupied, bool Sleeping, bool Lit, int ResidentId);
 }

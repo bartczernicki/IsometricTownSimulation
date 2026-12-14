@@ -1,0 +1,91 @@
+namespace Americana.Simulation.Intelligence;
+
+public sealed partial class IntelligenceWorld
+{
+    internal Func<int, int>? FaultPriority { get; set; }
+    internal Func<int, bool>? Inspecting { get; set; }
+
+    // Physical appointments use the usual pedestrian controller. They are transient,
+    // like vehicle boarding, and are rebuilt from the clock after a reload.
+    internal bool CanAttend(int id)
+    {
+        var m = minds[id];
+        return Inspecting?.Invoke(id) != true && !m.OnDuty && m.Partner is null && m.Slot is null && m.Goal?.Activity != "assist" &&
+            m.Stage != "Acquire" && m.Identity.Role is not ("postal" or "mechanic");
+    }
+
+    internal bool CanGoHome(int id, bool missedJourney)
+    {
+        var m = minds[id];
+        if (m.OnDuty || m.Goal?.Activity == "assist" || m.Stage == "Acquire") return false;
+        if (!missedJourney) return m.Playmate is null && m.Partner is null;
+        // A chat or game in the afternoon cannot stay booked through a
+        // jump to midnight. End both sides before the next reservation.
+        if (m.Playmate != null || m.Partner != null)
+            NotifyInterrupted(id, "Said goodnight and went home.");
+        return true;
+    }
+
+    internal void SetClockWhilePaused(double h, string sky)
+    {
+        hour = h;
+        weather = sky;
+        UpdateAvailability();
+        // A weather or clock edit can close a patio or a game before the next
+        // step. Release those reservations without advancing needs or motion.
+        foreach (var m in minds)
+            if (m.Goal is { Available: false } goal && !m.OnDuty)
+                LeaveUnavailableGoal(m, goal.Id, observations.GetValueOrDefault(m.Identity.Id));
+    }
+
+    internal void ResumeFromPavement(int id, double x, double z, string narrative)
+    {
+        var m = minds[id];
+        var observation = observations[id] = new(id, x, z, true, false, false, null, narrative);
+        m.Reason = narrative;
+        m.Intent = Idle(m, observation);
+        m.NextThink = now;
+    }
+
+    internal bool Assigned(int id) => minds[id].OnDuty;
+    internal SemanticAffordance Site(string key) => byAffordance[key];
+
+    internal void Assign(int id, AgentIntent intent)
+    {
+        var m = minds[id];
+        if (!m.OnDuty)
+        {
+            Interrupt(m, intent.Narrative, false);
+            m.OnDuty = true;
+        }
+        m.Intent = intent;
+        m.Reason = intent.Narrative;
+    }
+
+    internal void RecallSaturday(int id, string text, NeedDelta benefit, int? companion = null)
+    {
+        var mind = minds[id];
+        Satisfy(mind, benefit);
+        Remember(mind, "saturday", text, companion, null, .73);
+    }
+
+    internal void ReleaseDuty(int id)
+    {
+        var m = minds[id];
+        if (!m.OnDuty) return;
+        m.OnDuty = false;
+        m.Reason = "Finished a stop and deciding where to go next.";
+        m.Intent = Idle(m, observations.GetValueOrDefault(id));
+        m.NextThink = now;
+    }
+
+    internal string? CurrentGoal(int id) => minds[id].Goal?.Id;
+    internal bool Lunch(int id, string place)
+    {
+        if (!CanAttend(id) || !RequestActivity(id, place, true)) return false;
+        var m = minds[id];
+        m.Lunch = true;
+        m.Reason = "Taking a lunch break at Zofia’s Diner.";
+        return true;
+    }
+}

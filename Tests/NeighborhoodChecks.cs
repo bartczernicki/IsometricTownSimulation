@@ -9,12 +9,21 @@ public static class NeighborhoodChecks
     public static void Run(string? previousMemory = null)
     {
         var town = new TownSimulation(1946, true);
-        Check(town.Layout.PlayableArea == 10_246 && town.Layout.PlayableArea == 12_126 - 94 * 20, "One complete twenty-unit block row is removed");
-        Check(town.Layout.StreetCorners == 80 && town.Layout.RoadZ.SequenceEqual(new double[] { -43, -20, 20, 43, 66 }), "Five road rows and 80 real crossing corners");
+        Check(town.Layout.PlayableArea == 10_246 + 94 * 24, "One complete block row is added beyond the school district");
+        Check(town.Layout.StreetCorners == 96 && town.Layout.RoadZ.SequenceEqual(new double[] { -43, -20, 20, 43, 66, 90 }),
+            "Six road rows and 96 crossing corners");
         town.Configure("people", 300); town.Configure("traffic", 80); town.Configure("eventFrequency", 0.0);
         var initial = town.Advance(0);
         var market = town.Layout.Sites.Single(s => s.Id == "market");
         var school = town.Layout.Sites.Single(s => s.Id == "school");
+        var addresses = initial.Apartments!;
+        Check(addresses.Length == 300 && addresses.Select(a => a.ResidentId).Distinct().Count() == 300 &&
+            addresses.Select(a => (a.PlaceId, a.Unit)).Distinct().Count() == 300, "One window per resident");
+        for (int i = 0; i < 9; i++)
+        {
+            var units = addresses.Where(a => a.PlaceId == $"home-{i}").Select(a => a.Unit).Order();
+            Check(units.SequenceEqual(Enumerable.Range(0, i < 3 ? 4 : 48)), $"Complete set of rooms in home-{i}");
+        }
         Check(initial.Neighbors.Select(n => n.Appearance!.Category).Distinct().Count() == 3, "Children, women and men are composed");
         Check(initial.Neighbors.Select(n => n.Appearance).Distinct().Count() == 300, "Seeded appearance combinations are diverse");
         var second = new TownSimulation(1946, true).Advance(0);
@@ -31,7 +40,7 @@ public static class NeighborhoodChecks
         Check(brain.Residents.Where(r => r.Id >= 12 && r.Role != "postal" && r.Appearance!.Category != "child")
             .All(r => r.Workplace.Id != "hall"), "Former hall employees have a real indoor workplace");
         var oldWorkplaceSlots = brain.Affordances.Where(a => a.ResidentId is null && a.EventId is null &&
-            (a.Indoor || a.Id == "hall") && !a.Id.StartsWith("home-", StringComparison.Ordinal)).ToArray();
+            (a.Indoor || a.Id == "hall") && a.Id is not ("press" or "tavern") && !a.Id.StartsWith("home-", StringComparison.Ordinal)).ToArray();
         foreach (var resident in brain.Residents.Where(r => r.Id >= 12 && r.Role != "postal" && r.Appearance!.Category != "child"))
         {
             var oldSlot = oldWorkplaceSlots[resident.Id % oldWorkplaceSlots.Length];
@@ -101,19 +110,21 @@ public static class NeighborhoodChecks
         Check(enteredSchool && enteredMarket, $"Real doorway journeys enter both new school ({enteredSchool}) and market ({enteredMarket})");
         Check(carried, "Purchased items are carried outdoors by actual autonomous residents");
         Check(occupied && sleeping && awake && departures.Count > 0, "Apartment entry, varied sleep, lights and exit happen physically");
-        Check(rooms.Select(r => r.Place).Distinct().Count() == 6, "All six retained courts receive visitors");
-        Check(fullTraffic, "The compact grid safely supports all 80 vehicles");
+        Check(rooms.Select(r => r.Place).Distinct().Count(p => p is not ("home-0" or "home-1" or "home-2")) == 6,
+            $"All six retained courts receive visitors. Observed {string.Join(", ", rooms.GroupBy(r => r.Place).Select(g => $"{g.Key}: {g.Count()}"))}");
+        Check(fullTraffic, "The extended grid safely supports all 80 vehicles");
         if (previousMemory is not null) CheckPreviousMemory(File.ReadAllText(previousMemory));
-        Console.WriteLine($"Shorter district passed: area {town.Layout.PlayableArea:F0}; one block row removed; 300 residents / 80 vehicles; school/market/crossings; {rooms.Count} occupied rooms, {departures.Count} exits; carrying, hunger, bounds and clearance.");
+        Console.WriteLine($"Extended district passed with area {town.Layout.PlayableArea:F0}, 300 residents, 80 vehicles, {rooms.Count} occupied rooms and {departures.Count} exits.");
     }
 
     private static void VerifyBounds(TownSimulation.Snapshot snapshot)
     {
         Check(snapshot.Neighbors.Count(n => n.Active) == 300, "All 300 residents remain active");
-        var car = snapshot.Cars.FirstOrDefault(c => c.Active && (Math.Abs(c.X) > 53.7 || c.Z is < -49.7 or > 72.7));
-        Check(car is null, $"Vehicle outside compact bounds at {snapshot.Elapsed:F2}s: {car}");
-        var person = snapshot.Neighbors.FirstOrDefault(n => n.Active && (Math.Abs(n.X) > 53.7 || n.Z is < -49.7 or > 79.7));
-        Check(person is null, $"Resident outside compact bounds at {snapshot.Elapsed:F2}s: {person}");
+        var northVerge = snapshot.Layout!.RoadZ[^1] + 6.7;
+        var car = snapshot.Cars.FirstOrDefault(c => c.Active && (Math.Abs(c.X) > 53.7 || c.Z < -49.7 || c.Z > northVerge));
+        Check(car is null, $"Vehicle outside district bounds at {snapshot.Elapsed:F2}s: {car}");
+        var person = snapshot.Neighbors.FirstOrDefault(n => n.Active && (Math.Abs(n.X) > 53.7 || n.Z < -49.7 || n.Z > northVerge));
+        Check(person is null, $"Resident outside district bounds at {snapshot.Elapsed:F2}s: {person}");
     }
 
     private static void CheckPreviousMemory(string raw)
@@ -135,7 +146,8 @@ public static class NeighborhoodChecks
         var after = JsonNode.Parse(town.ExportMemory())!;
         Check(!after["events"]!.AsArray().Single(e => e!["id"]!.GetValue<string>() == currentEvent["id"]!.GetValue<string>())!["resolved"]!.GetValue<bool>(),
             "A current courtyard incident is retained while obsolete northern incidents are archived");
-        var retired = before["events"]!.AsArray().Where(e => !e!["resolved"]!.GetValue<bool>() && e["z"]!.GetValue<double>() > 74.1).ToArray();
+        var retired = before["events"]!.AsArray().Where(e => !e!["resolved"]!.GetValue<bool>() &&
+            e["z"]!.GetValue<double>() > TownLayout.NavigableNorth).ToArray();
         var obsoleteGoals = new HashSet<string>();
         foreach (var e in retired)
         {

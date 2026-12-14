@@ -25,10 +25,18 @@ export async function runNightShadowChecks() {
     state.sun.shadow.map.dispose(); state.sun.shadow.map = null;
     const withoutMap = render(false), restoredMap = render(true);
     check(withoutMap.pixels === restoredMap.pixels, 'Initial night without a shadow map differs');
-    window.__captureFirstLit = true; window.__firstLitExact = null;
+    let firstLitExact = false;
+    const draw = state.composer.render.bind(state.composer);
+    state.composer.render = (...args) => {
+        if (state.sun.intensity <= 0) return draw(...args);
+        state.composer.render = draw;
+        draw(...args);
+        const actual = state.renderer.domElement.toDataURL('image/png');
+        firstLitExact = actual === render(true).pixels;
+    };
     await time(21.4);
     check(state.sun.intensity > 0 && state.sun.shadow.map, 'First lit frame did not restore the shadow map');
-    check(window.__firstLitExact === true, 'First lit frame used a stale shadow');
+    check(firstLitExact, 'First lit frame used a stale shadow');
     await time(18);
     const daytime = render(false), daytimeRefresh = render(true);
     check(daytime.pixels === daytimeRefresh.pixels, 'Daytime shadow was not refreshed');

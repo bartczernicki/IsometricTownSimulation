@@ -11,46 +11,55 @@ namespace Americana;
 public static partial class LifeWorker
 {
     private static TownSimulation? simulation;
+    private static WorkerSnapshots snapshots = null!;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static double helperMilliseconds, advanceMilliseconds, serializationMilliseconds;
     private static int helperSteps, advanceCalls;
 
     [JSExport]
-    public static string Initialize(int seed)
+    public static void Initialize(int seed)
     {
-        simulation = new TownSimulation(seed, true);
+        simulation = new TownSimulation(seed, true) { ThrottleWorkerDebug = true };
+        // Memories and configuration are applied before the first requested snapshot.
+        snapshots = new WorkerSnapshots();
         helperMilliseconds = advanceMilliseconds = serializationMilliseconds = 0;
         helperSteps = advanceCalls = 0;
-        return SnapshotJson.Serialize(simulation.Advance(0));
     }
 
     [JSExport]
-    public static async Task<string> Advance(double seconds)
+    public static async Task<string> Advance(double seconds, bool useHelpers)
     {
         var start = Stopwatch.GetTimestamp();
-        // An empty helper response requests the owner's spatial-query fallback for this fixed step.
-        var result = await Current.AdvanceParallel(seconds, async people =>
-        {
-            var helperStart = Stopwatch.GetTimestamp();
-            var response = await CalculateCrowding(Serialize(Crowding.Pack(people)), people.Length);
-            helperMilliseconds += Stopwatch.GetElapsedTime(helperStart).TotalMilliseconds;
-            helperSteps++;
-            return response.Length == 0 ? null : JsonSerializer.Deserialize<int[]>(response, Json)
-                ?? throw new InvalidOperationException("Life worker returned invalid crowding data.");
-        });
+        // A sole owner already has the spatial index. Skip packing and interop entirely.
+        var result = useHelpers
+            ? await Current.AdvanceParallel(seconds, CalculateCounts)
+            : Current.Advance(seconds);
         advanceMilliseconds += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         advanceCalls++;
         var serializeStart = Stopwatch.GetTimestamp();
-        var json = SnapshotJson.Serialize(result);
+        var json = snapshots.Encode(result);
         serializationMilliseconds += Stopwatch.GetElapsedTime(serializeStart).TotalMilliseconds;
         return json;
+    }
+
+    private static async Task<int[]?> CalculateCounts(AgentObservation[] people)
+    {
+        var helperStart = Stopwatch.GetTimestamp();
+        var response = await CalculateCrowding(Serialize(Crowding.Pack(people)), people.Length);
+        helperMilliseconds += Stopwatch.GetElapsedTime(helperStart).TotalMilliseconds;
+        helperSteps++;
+        // A pool can disappear mid-step. The simulation computes that step locally.
+        return response.Length == 0 ? null : JsonSerializer.Deserialize<int[]>(response, Json)
+            ?? throw new InvalidOperationException("Life worker returned invalid crowding data.");
     }
 
     [JSExport]
     public static string Metrics() => Serialize(new
     {
         advanceCalls, helperSteps, advanceMilliseconds, helperMilliseconds, serializationMilliseconds,
-        simulationMilliseconds = advanceMilliseconds - helperMilliseconds
+        simulationMilliseconds = advanceMilliseconds - helperMilliseconds,
+        snapshots.FirstSnapshotBytes, snapshots.LastSnapshotBytes, snapshots.SnapshotBytes,
+        snapshots.MaxUpdateBytes, snapshots.DebugUpdates
     });
 
     [JSImport("calculateCrowding", "life-crowding")]
@@ -65,16 +74,23 @@ public static partial class LifeWorker
     }
 
     [JSExport]
-    public static string Inspect(string id) => Serialize(Current.Inspect(id));
+    public static string Inspect(string id, bool detailed) => Serialize(Current.Inspect(id, detailed));
 
     [JSExport]
     public static string Incidents() => Serialize(Current.GetIncidents());
 
     [JSExport]
+    public static string PauseForMoment(string id) => Serialize(Current.PauseForMoment(id));
+
+    [JSExport]
     public static string ExportMemory() => Current.ExportMemory();
 
     [JSExport]
-    public static void ImportMemory(string json) => Current.ImportMemory(json);
+    public static void ImportMemory(string json)
+    {
+        Current.ImportMemory(json);
+        Current.InvalidateWorkerDebug();
+    }
 
     [JSExport]
     public static void Focus(double x, double z) => Current.SetFocus(x, z);
@@ -116,6 +132,7 @@ public static partial class LifeWorker
             _ => throw new ArgumentException("Unsupported configuration value.")
         };
         Current.Configure(key, value);
+        if (key is "debug" or "traffic" or "people" or "time" or "weather" or "clearWeather") Current.InvalidateWorkerDebug();
     }
 
     private static TownSimulation Current => simulation ?? throw new InvalidOperationException("Life worker is not initialized.");

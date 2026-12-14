@@ -1,0 +1,154 @@
+// Run in an isolated browser profile. This fixture intentionally exercises local saves.
+export async function runExperienceChecks() {
+    const ui = selector => document.querySelector(selector);
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const check = (ok, message) => { if (!ok) throw new Error(message); };
+    const until = async (test, message, timeout = 8000) => {
+        const end = performance.now() + timeout;
+        while (!test()) {
+            check(performance.now() < end, message);
+            await wait(40);
+        }
+    };
+    const key = key => document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    const state = () => window.__renderState();
+    const narrow = innerWidth <= 700 || innerHeight <= 500;
+    const openSettings = async () => {
+        if (!ui('#people')) ui('.icon-button').click();
+        await until(() => ui('#people'), 'Missing settings');
+    };
+    const change = (id, value, event = 'input') => {
+        const input = ui('#' + id);
+        input.value = value;
+        input.dispatchEvent(new Event(event, { bubbles: true }));
+    };
+    const fit = selector => {
+        const r = ui(selector).getBoundingClientRect();
+        check(r.top >= -1 && r.left >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1,
+            selector + ' is clipped ' + JSON.stringify(r));
+    };
+    const tickCount = async () => (await maplewood.lifeMetrics())?.advanceCalls;
+    check(maplewood.renderQuality().quality === 'auto', 'Auto must be the initial preference');
+    fit('.view-dock');
+    fit('.events-button');
+    fit('.icon-button');
+    if (narrow) {
+        check(!ui('#people'), 'Phone settings should start collapsed');
+        for (const button of document.querySelectorAll('.view-dock button')) {
+            const { width, height } = button.getBoundingClientRect();
+            check(width >= 44 && height >= 44, 'Small touch target');
+        }
+    }
+    await openSettings();
+    key(' ');
+    await until(() => maplewood.agents().paused, 'Keyboard did not pause');
+    await wait(600);
+    const frozen = maplewood.diagnostics(), initialCalls = await tickCount();
+    await wait(600);
+    check(maplewood.diagnostics().frames === frozen.frames && await tickCount() === initialCalls, 'Idle paused scene still working');
+    const zoom = state().camera.zoom;
+    const start = performance.now();
+    key('+');
+    await until(() => state().camera.zoom > zoom, 'Zoom unavailable during pause');
+    const zoomMs = Math.round(performance.now() - start);
+    for (let i = 1; i <= 85; i++) change('people', i);
+    await until(() => maplewood.diagnostics().people === 85, 'Final slider input lost while paused');
+    if (initialCalls != null) check(await tickCount() <= initialCalls + 2, 'Slider sent redundant updates');
+    change('people', 240);
+    await until(() => maplewood.diagnostics().people === 240, 'Density did not restore');
+    const t = maplewood.diagnostics().elapsed;
+    change('time', 14);
+    await until(() => maplewood.diagnostics().time === 14, 'Clock edit lost');
+    check(maplewood.diagnostics().elapsed === t, 'Time progressed during pause');
+    ui('.weather button:last-child').click();
+    key(' ');
+    await until(() => maplewood.diagnostics().weather === 'rain' && Number(ui('.events-button strong').innerText) > 0, 'Missing event count');
+    ui('.events-button').click();
+    await until(() => ui('.event-visit'), 'Missing incident list');
+    if (narrow) check(!ui('#people'), 'Settings cover the event list');
+    fit('.events-sheet');
+    const rain = () => [...document.querySelectorAll('.incident:not(.resolved)')].find(el => el.querySelector('strong').innerText === 'Rain');
+    await until(() => rain()?.innerText.includes('Town-wide'), 'Missing town-wide rain event');
+    const nearby = [...document.querySelectorAll('.incident:not(.resolved)')].find(el => el.querySelector('strong').innerText !== 'Rain');
+    if (nearby) {
+        const incident = (await maplewood.incidents()).find(e => e.title === nearby.querySelector('h4').innerText);
+        nearby.querySelector('button').click();
+        await until(() => !ui('.events-sheet') && state().eventPoint, 'Missing event marker');
+        await until(() => !state().viewTween, 'Event camera failed to settle');
+        const target = state().controls.target;
+        check(Math.hypot(target.x - incident.x, target.z - incident.z) < .01, 'Camera missed event location');
+        ui('.events-button').click();
+        await until(rain, 'Could not reopen event list');
+    }
+    rain().querySelector('button').click();
+    await until(() => !ui('.events-sheet'), 'Visit did not return to town');
+    await until(() => !state().viewTween && !state().eventPoint && state().camera.zoom > 2 && state().snapshot.paused, 'Rain visit did not pause at street level');
+    ui('.resume-moment').click();
+    await until(() => !state().snapshot.paused && !ui('.moment-card'), 'Resume did not release the moment');
+    maplewood.select('person-0');
+    await until(() => ui('.story-now'), 'No live resident summary');
+    fit('.story-card');
+    check(ui('.story-card h2').innerText === maplewood.agents().neighbors[0].name, 'Incorrect story name');
+    const inspector = ui('.intelligence-inspector');
+    check(!inspector.open && !ui('.inspector-section'), 'Closed inspector still built the detailed report');
+    inspector.querySelector('summary').click();
+    await until(() => inspector.open && ui('.inspector-section'), 'Inspector details did not load');
+    inspector.querySelector('summary').click();
+    await until(() => !inspector.open && !ui('.inspector-section'), 'Closed inspector kept rendering detailed rows');
+    ui('.story-bottom button').click();
+    await until(() => maplewood.diagnostics().follow === 'person-0', 'Follow did not start');
+    key('Escape');
+    await until(() => !ui('.story-card') && !maplewood.diagnostics().follow, 'Escape left stale selection');
+    await openSettings();
+    ui('.weather button:first-child').click();
+    await until(() => maplewood.diagnostics().weather === 'clear', 'Failed to clear rain');
+    ui('.events-button').click();
+    await until(() => [...document.querySelectorAll('.incident.resolved')].some(card =>
+        card.querySelector('strong').innerText === 'Rain' && card.innerText.includes('weather cleared')),
+        'The rain outcome did not appear in recent events');
+    key('Escape');
+    await until(() => !ui('.events-sheet'), 'Escape did not close events');
+    await openSettings();
+    const before = state(), appearance = JSON.stringify(maplewood.agents().neighbors[0].appearance);
+    const originalPut = IDBObjectStore.prototype.put;
+    try {
+        IDBObjectStore.prototype.put = function () { throw new DOMException('Test storage failure', 'QuotaExceededError'); };
+        change('seed', 2046, 'change');
+        await until(() => ui('.memory-notice .retry') && !ui('.scene-loading'), 'Failed save did not stop the switch', 20000);
+        check(state() === before && !state().suspended, 'Lost old town after failed save');
+    } finally { IDBObjectStore.prototype.put = originalPut; }
+    ui('.memory-notice .retry').click();
+    await until(() => !ui('.memory-notice'), 'Retry failed');
+    change('seed', 2046, 'change');
+    await until(() => state() !== before && !ui('.scene-loading') && !state().suspended, 'New seed did not commit', 20000);
+    check(JSON.stringify(maplewood.agents().neighbors[0].appearance) !== appearance, 'Old seed appearance retained');
+    check(state().life !== before.life && before.disposed && !state().selected && !state().follow, 'Old renderer retained');
+    change('seed', 1946, 'change');
+    await until(() => state().generation === 2 && !ui('.scene-loading') && !state().suspended, 'Failed to return to saved town', 20000);
+    check(JSON.stringify(maplewood.agents().neighbors[0].appearance) === appearance, 'Seed appearance not reproducible');
+    check(maplewood.diagnostics().elapsed >= t, 'Lost saved clock');
+    Object.defineProperty(document, 'hidden', {configurable: true, value: true});
+    try {
+        document.dispatchEvent(new Event('visibilitychange'));
+        await wait(300);
+        const stopped = maplewood.diagnostics();
+        await wait(550);
+        check(maplewood.diagnostics().frames === stopped.frames && maplewood.diagnostics().elapsed === stopped.elapsed, 'Hidden tab kept running');
+    } finally {
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+    }
+    const resumed = maplewood.diagnostics().elapsed;
+    await until(() => maplewood.diagnostics().elapsed > resumed, 'Hidden tab did not resume');
+    check(maplewood.diagnostics().elapsed - resumed < .35, 'Hidden time caught up');
+    maplewood.select('person-0');
+    await until(() => ui('.story-now'), 'Story missing after seed change');
+    await wait(400);
+    if (narrow) {
+        const point = maplewood.project('person-0');
+        const sheet = ui('.story-card').getBoundingClientRect();
+        check(point.x >= 0 && point.x <= innerWidth && point.y >= 0 && point.y < innerHeight &&
+            (point.y < sheet.top || point.x > sheet.right), 'Story obscures its subject');
+    }
+    return { narrow, zoomMs, seedRecovery: true, pausedIdle: true, eventVisit: true, localEventVisit: !!nearby, hiddenTab: true };
+}

@@ -15,7 +15,8 @@ public sealed record ResidentAppearance(string Category, double Height, double W
 public sealed record InspectorRow(string Label, string Value, double? Fraction = null);
 public sealed record InspectorSection(string Title, IReadOnlyList<InspectorRow> Rows);
 public sealed record InspectorReport(string Id, string Name, string Occupation, string Behavior, string Reasoning,
-    IReadOnlyList<InspectorSection> Sections);
+    IReadOnlyList<InspectorSection> Sections, string? Destination = null, string[]? RecentMemories = null,
+    string? StoryReason = null, string? HomeRoutine = null);
 public sealed record PlannedAction(string Name, string AffordanceId, string Preconditions, string Effects);
 public sealed record AgentIntent(string Activity, string Narrative, double DestinationX, double DestinationZ,
     bool Travelling, bool Inside, bool WantsVehicle, int? VehicleId, int? PartnerId, string? AffordanceId,

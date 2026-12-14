@@ -1,0 +1,136 @@
+using Americana.Simulation.Intelligence;
+
+namespace Americana.Simulation;
+
+public sealed partial class TownSimulation
+{
+    // A booking alone is not an experience. Only remember time spent at
+    // a station or inside the theatre, once per actual visit.
+    private void RememberOuting(IntelligenceWorld brain, Appointment d)
+    {
+        var watching = d.Kind == "moviegoer" && d.Inside && neighbors[d.Actor].VisitStage == "inside";
+        if (!watching && d.Pose.Length == 0) return;
+        var task = watching ? "film" : d.Pose;
+        int? companion = null;
+        if (task is "supper" or "swingdance")
+            foreach (var other in duties.Values)
+                if (other.Site == d.Site && other.Slot == (d.Slot ^ 1) && other.Pose == task &&
+                    other.Actor < population && neighbors[other.Actor].VisitStage == "inside")
+                {
+                    companion = other.Actor;
+                    break;
+                }
+
+        var with = companion is int id ? " with " + brain.Residents[id].Name : "";
+        var text = task switch
+        {
+            "supper" => $"Had a late supper{with} at the Night Owl.",
+            "swingdance" => $"Danced{with} to the piano at the Night Owl.",
+            "toast" => "Raised a glass at the Night Owl.",
+            "piano" => "Played boogie-woogie at the Night Owl.",
+            "bartender" => "Tended the bar at the Night Owl.",
+            "nightmail" => "Sorted the overnight mail from Chicago.",
+            "film" => "Caught the Saturday feature at the Bijou.",
+            "typing" => "Typed up a story at the Daily News.",
+            "printing" => "Ran the printing press at the Daily News.",
+            "bundling" => "Tied bundles of papers for the morning deliveries.",
+            "watering" => "Watered the cabbages at Maple Court.",
+            "harvest" => "Picked tomatoes for Zofia’s Diner.",
+            "drum" or "trombone" or "trumpet" => "Played in the municipal band on the square.",
+            "applause" => "Heard the municipal band play on the square.",
+            _ => null
+        };
+        if (text == null) return;
+        NeedDelta benefit = task switch
+        {
+            "supper" => new(Hunger: -.55, Social: -.3),
+            "swingdance" or "toast" => new(Social: -.4, Stimulation: -.25),
+            "film" or "applause" => new(Stimulation: -.55),
+            _ => new(WorkObligation: -.35, Stimulation: -.15)
+        };
+        brain.RecallSaturday(d.Actor, text, benefit, companion);
+        d.Remembered = true;
+    }
+
+    private string HomeRoutine(int id)
+    {
+        // These are the resident's usual hours. A late shift, an errand or an
+        // unfinished crossing may keep their window dark past the return time.
+        static string About(double hour)
+        {
+            var time = TimeOnly.MinValue.AddMinutes(Math.Round(hour * 4) * 15);
+            return time.ToString(time.Minute == 0 ? "h\u00a0tt" : "h:mm\u00a0tt", System.Globalization.CultureInfo.InvariantCulture);
+        }
+        var resident = intelligence!.Residents[id];
+        var first = resident.Name.Split(' ', 2)[0];
+        var home = homes[id];
+        if (home.Return >= 36)
+            return $"{first} is one of the few neighbors still out when the rest of the block goes dark.";
+        if (resident.Appearance!.Category == "child")
+            return $"{first} is usually home by {About(home.Return)}. Lights out around {About(home.Bed)}, then up again at {About(home.Rise)}.";
+        if (home.Bed >= 24)
+            return $"{first} keeps late hours. Even on a quiet night, the bedside lamp often stays on until {About(home.Bed)}.";
+        var evening = (id % 3) switch
+        {
+            0 => "reads by the window",
+            1 => "listens to the radio",
+            _ => "enjoys a quiet evening at home"
+        };
+        return $"{first} usually {evening} before bed around {About(home.Bed)}. The lamp comes back on around {About(home.Rise)}.";
+    }
+
+    private InspectorReport PersonalStory(int id, InspectorReport report)
+    {
+        var person = neighbors[id];
+        var activity = intelligence!.GetCurrentIntent(id);
+        var heading = activity.Activity switch
+        {
+            "evening" => activity.Gesture switch
+            {
+                "sleeping" => "Asleep",
+                "waking" => "Starting the day",
+                "balcony" => "On the balcony",
+                "settling" => "Just home",
+                "relaxing" => "At home",
+                _ => "Walking home"
+            },
+            "tavern" => activity.Gesture switch
+            {
+                "bartender" => "Behind the bar",
+                "piano" => "At the piano",
+                "toast" => "At the counter",
+                "supper" => "At supper",
+                "swingdance" => "On the dance floor",
+                _ => person.VisitStage == "inside" ? "In the aisle" : "On foot"
+            },
+            "press" => activity.Gesture switch
+            {
+                "typing" => "At the typewriter",
+                "printing" => "At the printing press",
+                "bundling" => "At the packing table",
+                _ => "On foot"
+            },
+            "nightpost" => "Night shift",
+            "usher" => "On the door",
+            "moviegoer" => person.VisitStage == "inside" ? "At the pictures" : "In line for the show",
+            "garden" => "Victory garden",
+            "pupil" => person.VisitStage == "inside" ? "In class" : "School walk",
+            "escort" => "School walk",
+            "leaving" or "pickup" => "School dismissal",
+            "server" => "Lunch service",
+            "opening" => "Opening up",
+            "closing" => "Closing time",
+            "audience" => "In the audience",
+            "band" => "Municipal band",
+            _ => null
+        };
+        if (heading is null) return report;
+        var place = activity.Activity switch
+        {
+            "evening" => intelligence.Residents[id].Home.Name,
+            "garden" => "Maple Court",
+            _ => report.Destination
+        };
+        return report with { Behavior = heading, Destination = place };
+    }
+}

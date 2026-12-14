@@ -1,0 +1,60 @@
+@if (Value is { Home.Length: > 0 } address)
+{
+    <div class="home-address">
+        <div>
+            <span class="directory-light @(address.Lit ? "on" : "")" aria-hidden="true"></span>
+            <strong>@address.Name</strong>
+            <span>@address.Room · @address.Status</span>
+        </div>
+        <div class="address-links">
+            <button @onclick="() => OnWindow.InvokeAsync(address.Resident)">Find window ↗</button>
+            <button @onclick="() => OnStory.InvokeAsync(address.Home)">View residents</button>
+        </div>
+    </div>
+}
+else if (Value?.Entries is { Length: > 0 } entries)
+{
+    <details class="directory">
+        <summary>@Value.Name <span>@entries.Length</span></summary>
+        @if (entries[0].Number > 0)
+        {
+            <p>Up close, tap a window to meet the resident. A lit room means someone is home and awake.</p>
+        }
+        @foreach (var entry in entries)
+        {
+            <button @key="entry.Id" @onclick='() => OnStory.InvokeAsync("person-" + entry.Id)'>
+                @if (entry.Number > 0)
+                {
+                    <span class="door-number"><i class="directory-light @(entry.Lit ? "on" : "")" aria-hidden="true"></i>@entry.Number</span>
+                }
+                <strong>@entry.Name</strong><span>@entry.Status</span>
+            </button>
+        }
+    </details>
+}
+
+@code {
+    [Parameter] public Directory? Value { get; set; }
+    [Parameter] public EventCallback<string> OnStory { get; set; }
+    [Parameter] public EventCallback<int> OnWindow { get; set; }
+
+    public sealed class Directory
+    {
+        public string Home { get; set; } = "";
+        public int Resident { get; set; }
+        public string Name { get; set; } = "";
+        public string Room { get; set; } = "";
+        public string Status { get; set; } = "";
+        public bool Lit { get; set; }
+        public Entry[] Entries { get; set; } = [];
+    }
+
+    public sealed class Entry
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public int Number { get; set; }
+        public string Status { get; set; } = "";
+        public bool Lit { get; set; }
+    }
+}

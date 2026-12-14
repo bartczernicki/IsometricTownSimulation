@@ -78,6 +78,9 @@ async function handle({ id, method, args = [], dotnetUrl }) {
             return;
         }
         if (!exports || typeof exports[method] !== 'function') throw new Error(`Unknown life worker command: ${method}`);
+        // Direct ports can change while a queued advance waits. Otherwise the sender
+        // knows whether fallback postMessage helpers are available.
+        if (method === 'Advance' && directHelpers) args[1] = helperPorts.length > 0;
         const result = await exports[method](...args);
         self.postMessage({ id, result });
     } catch (error) {

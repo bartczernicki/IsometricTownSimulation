@@ -41,10 +41,12 @@ public sealed class LifeHost : IAsyncDisposable
         if (worker is null) local!.Configure(key, value);
         else await worker.InvokeVoidAsync("configure", key, value);
     }
-    public async Task<InspectorReport?> Inspect(string id)
-        => worker is null ? local!.Inspect(id) : await worker.InvokeAsync<InspectorReport?>("inspect", id);
+    public async Task<InspectorReport?> Inspect(string id, bool detailed = true)
+        => worker is null ? local!.Inspect(id, detailed) : await worker.InvokeAsync<InspectorReport?>("inspect", id, detailed);
     public async Task<TownSimulation.SocietyIncident[]> GetIncidents()
         => worker is null ? local!.GetIncidents() : await worker.InvokeAsync<TownSimulation.SocietyIncident[]>("incidents");
+    public async Task<TownSimulation.MomentVisit?> PauseForMoment(string id)
+        => worker is null ? local!.PauseForMoment(id) : await worker.InvokeAsync<TownSimulation.MomentVisit?>("pauseForMoment", id);
     public async Task<string> ExportMemory()
         => worker is null ? local!.ExportMemory() : await worker.InvokeAsync<string>("exportMemory");
     public async Task ImportMemory(string json)

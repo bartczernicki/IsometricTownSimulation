@@ -1,6 +1,29 @@
 using Americana.Simulation;
 
+if (Array.IndexOf(args, "--overnight") is var overnight && overnight >= 0)
+{
+    try { OvernightChecks.Run(overnight + 1 < args.Length ? int.Parse(args[overnight + 1]) : 1946,
+        args.Contains("--incidents")); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+if (args.Contains("--night"))
+{
+    try { NightChecks.Run(); AfterDarkChecks.Run(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+if (args.Contains("--saturday"))
+{
+    try { SaturdayChecks.Run(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
 if (args.Contains("--replay")) { ReplayChecks.Run(); return; }
+if (args.Contains("--traffic")) { TrafficChecks.Run(); return; }
+if (args.Contains("--service")) { ServiceChecks.Run(); return; }
+if (args.Contains("--intelligence")) { IntelligenceChecks.Run(); return; }
+if (args.Contains("--activities")) { ActivityChecks.Run(); return; }
 if (args.Contains("--allocation")) { ReplayChecks.Allocation(); return; }
 if (Array.IndexOf(args, "--engine") is var engine && engine >= 0)
 { EngineChecks.Run(args[engine + 1]); return; }

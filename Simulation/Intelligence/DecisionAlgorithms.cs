@@ -144,12 +144,30 @@ internal sealed class SpatialHash
     public void Rebuild(IEnumerable<AgentObservation> observations)
     {
         foreach (var list in cells.Values) list.Clear();
-        foreach (var observation in observations.Where(o => o.Active && !o.Inside && o.VehicleId is null))
+        foreach (var observation in observations)
         {
+            if (!observation.Active || observation.Inside || observation.VehicleId is not null) continue;
             var key = Key(observation.X, observation.Z);
             if (!cells.TryGetValue(key, out var list)) cells[key] = list = [];
             list.Add(observation);
         }
+    }
+    // The fixed-step needs update only consumes a count, capped at nine. Avoid an
+    // iterator and a LINQ partition per resident while matching the worker query.
+    public int CountCrowd(double x, double z)
+    {
+        var (cx, cz) = Key(x, z);
+        var count = 0;
+        for (var offsetX = -1; offsetX <= 1; offsetX++)
+            for (var offsetZ = -1; offsetZ <= 1; offsetZ++)
+                if (cells.TryGetValue((cx + offsetX, cz + offsetZ), out var list))
+                    foreach (var observation in list)
+                    {
+                        var dx = observation.X - x;
+                        var dz = observation.Z - z;
+                        if (dx * dx + dz * dz <= 16 && ++count == 9) return count;
+                    }
+        return count;
     }
     public IEnumerable<AgentObservation> Nearby(double x, double z, double radius)
     {

@@ -45,7 +45,7 @@ export async function runControlHelpChecks() {
             'Help extended outside the viewport');
         check(popup.contains(document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)),
             'Another panel obscures help');
-        if (matchMedia('(min-width:701px)').matches) {
+        if (matchMedia('(min-width:701px) and (min-height:501px)').matches) {
             check(popup.matches(':popover-open') && bounds.right <= menu.left - 8, 'Desktop help covers the menu');
         } else {
             check(!popup.hasAttribute('popover') && bounds.left >= menu.left && bounds.right <= menu.right,
@@ -63,7 +63,7 @@ export async function runControlHelpChecks() {
         check(popup.hidden, 'A second click did not dismiss help');
         check(values() === before, 'Using help changed a setting');
         return { coveredSettings: helps.length, hover: true, pin: true, escape: true, close: true,
-            outsideDismiss: true, valuesUnchanged: true, layout: matchMedia('(min-width:701px)').matches ? 'floating' : 'inline' };
+            outsideDismiss: true, valuesUnchanged: true, layout: matchMedia('(min-width:701px) and (min-height:501px)').matches ? 'floating' : 'inline' };
     } finally {
         escape();
         society.open = open;

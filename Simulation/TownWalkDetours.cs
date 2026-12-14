@@ -7,16 +7,23 @@ public sealed partial class TownSimulation
         if (n.Crossing) return false;
         if (n.Position.Distance(target) < .01) { n.Detour.Clear(); n.DetourGoal = null; return false; }
         if (n.Detour.Count == 0 && n.DetourGoal is { } cached && cached.Distance(target) <= .2 && elapsed < n.DetourRetry) return false;
-        if (n.DetourGoal is not { } old || old.Distance(target) > .2)
+        // A failed search or a car entering a planned detour clears the path.
+        // Replan once the retry time expires, even if the goal did not change.
+        if (n.Detour.Count == 0 || n.DetourGoal is not { } old || old.Distance(target) > .2)
         {
             n.Detour.Clear(); n.DetourGoal = target;
-            var obstacles = NearbyCars(n.Position, 12).Where(c => c.Parking || c.Broken).Distinct().ToArray();
+            // A driver waiting to pull out can stay beside the curb for an
+            // entire signal cycle. Walk past, still checking every moving pose.
+            var obstacles = NearbyCars(n.Position, 12)
+                .Where(c => c.Parking || c.Broken || c.CurrentBay >= 0 && c.Velocity < .05).ToArray();
             var points = new List<Point> { n.Position, target };
             foreach (var c in obstacles)
             {
                 var hull = VehicleHull(c.Position, c.Yaw, c.Kind);
                 foreach (var along in new[] { -1, 1 }) foreach (var side in new[] { -1, 1 })
-                    points.Add(hull.Center + hull.Forward * (along * (hull.Length + .3)) + hull.Side * (side * (hull.Width + .3)));
+                    // Stay just outside the .15 walking margin. The corner beside
+                    // a perpendicular row of parked cars can be a narrow passage.
+                    points.Add(hull.Center + hull.Forward * (along * (hull.Length + .2)) + hull.Side * (side * (hull.Width + .2)));
             }
             var frontier = new PriorityQueue<int, double>(); frontier.Enqueue(0, 0);
             var costs = new Dictionary<int, double> { [0] = 0 }; var previous = new Dictionary<int, int>();
@@ -39,7 +46,7 @@ public sealed partial class TownSimulation
         }
         if (n.Detour.Count == 0) return false;
         var delta = n.Detour[0] - n.Position;
-        var nextPoint = n.Position + delta.Normalized * Math.Min(delta.Length, n.Pace * dt);
+        var nextPoint = n.Position + delta.Normalized * Math.Min(delta.Length, n.WalkingPace * dt);
         if (!WalkingSegmentClear(n.Position, nextPoint, NearbyCars(nextPoint, 6).ToArray()))
         { n.Detour.Clear(); n.DetourRetry = elapsed + .5; return false; }
         n.Position = nextPoint; n.Yaw = Math.Atan2(delta.X, delta.Z); n.Walking = true;
@@ -49,14 +56,36 @@ public sealed partial class TownSimulation
         return true;
     }
 
-    private bool WalkingSegmentClear(Point a, Point b, IReadOnlyList<Car> cars)
+    // The nearest waypoint by distance can be across the road, particularly
+    // at middle bays on a long block. Enter and leave the graph on this curb
+    // so that the graph's crossing reservations govern every road crossing.
+    private int NearestWalkNode(Point point)
+    {
+        var nearest = -1;
+        var best = double.PositiveInfinity;
+        foreach (var node in walks)
+        {
+            var delta = node.Position - point;
+            var distance = delta.X * delta.X + delta.Z * delta.Z;
+            if (distance >= best || CrossesRoad(point, node.Position)) continue;
+            nearest = node.Id;
+            best = distance;
+        }
+        // A breakdown or a call for help may already be in the roadway.
+        return nearest >= 0 ? nearest : walks.MinBy(w => w.Position.Distance(point))!.Id;
+    }
+
+    private bool WalkingSegmentClear(Point a, Point b, IReadOnlyList<Car> cars) =>
+        !CrossesRoad(a, b) && WalkingBodyClear(a, b, cars);
+
+    private bool CrossesRoad(Point a, Point b)
     {
         var centerZ = (RoadZ[0] + RoadZ[^1]) / 2;
         foreach (var x in RoadX)
-            if (SegmentRectangle(a - new Point(x, centerZ), b - new Point(x, centerZ), 4.3, (RoadZ[^1] - RoadZ[0]) / 2)) return false;
+            if (SegmentRectangle(a - new Point(x, centerZ), b - new Point(x, centerZ), 4.3, (RoadZ[^1] - RoadZ[0]) / 2)) return true;
         foreach (var z in RoadZ)
-            if (SegmentRectangle(a - new Point(0, z), b - new Point(0, z), (RoadX[^1] - RoadX[0]) / 2, 4.3)) return false;
-        return WalkingBodyClear(a, b, cars);
+            if (SegmentRectangle(a - new Point(0, z), b - new Point(0, z), (RoadX[^1] - RoadX[0]) / 2, 4.3)) return true;
+        return false;
     }
 
     private static bool WalkingBodyClear(Point a, Point b, IEnumerable<Car> cars, double padding = .15)
@@ -71,7 +100,11 @@ public sealed partial class TownSimulation
             }
             var start = Local(a); var end = Local(b);
             if (!SegmentRectangle(start, end, hull.Width + padding, hull.Length + padding)) continue;
-            if (padding == .15 && VehicleClearance(a, car) >= 0 && VehicleClearance(b, car) > VehicleClearance(a, car) &&
+            // If a vehicle moved close, permit walking out of its safety margin.
+            // A path beginning outside the margin must also stay outside it,
+            // or its first step can be blocked forever even though the end is clear.
+            var clearance = VehicleClearance(a, car);
+            if (clearance >= 0 && clearance < padding && VehicleClearance(b, car) > clearance &&
                 !SegmentRectangle(start, end, hull.Width, hull.Length)) continue;
             return false;
         }
@@ -81,14 +114,15 @@ public sealed partial class TownSimulation
     private static bool SegmentRectangle(Point a, Point b, double halfX, double halfZ)
     {
         var min = 0.0; var max = 1.0;
-        foreach (var (start, change, half) in new[] { (a.X, b.X - a.X, halfX), (a.Z, b.Z - a.Z, halfZ) })
+        // Clip against both axes without allocating an array per visibility test.
+        bool Clip(double start, double change, double half)
         {
-            if (Math.Abs(change) < 1e-9) { if (Math.Abs(start) >= half) return false; continue; }
+            if (Math.Abs(change) < 1e-9) return Math.Abs(start) < half;
             var enter = (-half - start) / change; var exit = (half - start) / change;
             if (enter > exit) (enter, exit) = (exit, enter);
             min = Math.Max(min, enter); max = Math.Min(max, exit);
-            if (min >= max) return false;
+            return min < max;
         }
-        return true;
+        return Clip(a.X, b.X - a.X, halfX) && Clip(a.Z, b.Z - a.Z, halfZ);
     }
 }
