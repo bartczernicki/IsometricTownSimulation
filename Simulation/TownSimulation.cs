@@ -3,6 +3,7 @@ namespace Americana.Simulation;
 public sealed partial class TownSimulation
 {
     internal const double StartHour = 6;
+    internal const string StartWeather = "windy";
     internal const bool StartDayCycle = true;
 
     // Both browser hosts start the same way. A saved hour or a seed switch
@@ -29,7 +30,7 @@ public sealed partial class TownSimulation
     private int lastTraffic = 16;
     private int lastPopulation = 56;
     private int population = 56;
-    private string weather = "clear";
+    private string weather = StartWeather;
     private const double StopGap = 8;
     private const double PostedStopSeconds = .25;
     private const double PedestrianAdmission = 3;

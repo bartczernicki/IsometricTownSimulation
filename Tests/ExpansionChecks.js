@@ -45,6 +45,17 @@ export async function runExpansionChecks() {
     document.querySelector('.icon-button').click();
     const canvas = town.renderer.domElement;
     const THREE = await import('three');
+    // Both faces of the platform should present the same plaque, reading
+    // left to right from outside the town even after static batching.
+    const plaques = [1, -1].map(side => {
+        const z = world.layout.centerZ + side * (world.layout.depth / 2 + 1);
+        const eye = new THREE.Vector3(9 + 5 * side, -2.5, z);
+        const ray = new THREE.Raycaster(eye, new THREE.Vector3(0, 0, -side), 0, 2);
+        const [hit] = ray.intersectObject(world.staticBatches);
+        assert(hit?.uv.x > .5 && hit.object.material.map, 'Missing or reversed platform plaque');
+        return hit.object.material.map;
+    });
+    assert(plaques[0] === plaques[1], 'Mismatched platform plaques');
     const studio = world.interiors.get('studio');
     assert(studio.glass.transparent && studio.glass.opacity <= .05 && !studio.glass.depthWrite, 'Studio glass is not clear');
     studio.model.updateWorldMatrix(true, true);

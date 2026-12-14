@@ -73,7 +73,7 @@ The workflow installs the SDK in `global.json` and its `wasm-tools` workload, pu
 - On small screens, open Town Controls from the top-right menu. Controls, stories and events take turns using the available space. Hover over a circled **i** for help, or pin it with a tap, click, Enter or Space. Use **Got it** or tap elsewhere to dismiss it.
 - **Cinematic orbit** sits directly below the Town Controls heading. Turn it on to circle the model slowly. Moving the camera yourself stops the orbit.
 - Drag the time slider to change daylight and daily routines. If **Let the day unfold** is on, the clock keeps running from the new time. If it is off, the hour stays fixed. The time presets and **Town Events → Set the clock for…** hold the chosen hour.
-- Choose **Clear**, **Cloudy**, **Windy** or **Rain**. Windy keeps the streets dry while gusts carry leaves and twigs past swaying trees, awnings, flowers and laundry. Rain brings umbrellas, puddles and a bulletin entry. Choosing a dry sky clears the rain immediately, even while paused. Weather changes only when you choose it.
+- The town starts with **Windy** selected. Watch gusts lift small leaves and roll twigs along the dry streets all the way to the tunnel blocks. Switch to **Clear**, **Cloudy** or **Rain** at any time. Rain brings umbrellas, puddles and a bulletin entry. Choosing a dry sky clears the rain immediately, even while paused.
 - Change the pace and population. Under **The artificial society**, adjust the seed, randomness, sociability and event frequency. **Developer lens** shows navigation, traffic, social links, perception, occupancy, intentions or the spread of news.
 
 ### Around town

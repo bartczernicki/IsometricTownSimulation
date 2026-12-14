@@ -5,7 +5,8 @@ import { createWind, gust } from '/js/wind.js';
 // needing a GPU or a moving camera. It uses the town's Three.js import map.
 export function runWindChecks() {
     const check = (ok, message) => { if (!ok) throw new Error(message); };
-    const layout = { roadX: [-47, -20, 20, 47], roadZ: [-43, -20, 20, 43, 66, 90, 110] };
+    const layout = { roadX: [-47, -20, 20, 47], roadZ: [-43, -20, 20, 43, 66, 90, 110],
+        extensions: [-77, 77].flatMap(x => [{ x, z: 43 }, { x, z: 66 }]) };
     const world = { dynamic: new THREE.Group(), layout, seed: 1946 };
     const { update, leaves, twigs } = createWind(world);
     const snapshot = { weather: 'clear', paused: false, elapsed: 5 };
@@ -24,6 +25,9 @@ export function runWindChecks() {
             check(mesh.visible && matrices.every(Number.isFinite), 'Invalid wind transforms');
             for (const z of layout.roadZ)
                 check(matrices.some((n, i) => i % 16 === 14 && Math.abs(n - z) < 5), 'Missing wind on street ' + z);
+            for (const x of [-77, 77])
+                check(matrices.some((n, i) => i % 16 === 12 && Math.abs(n - x) < 5 &&
+                    matrices[i+2] >= 40 && matrices[i+2] <= 69), 'Missing wind on avenue ' + x);
         }
     }
     check(counts.every((row, i) => !i || row.every((n, j) => n > 0 && n < counts[i - 1][j])), 'Auto wind densities');

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 // Two overlapping pulses keep smoke, cloth and tree crowns responding to
 // the same gust. The clock is simulation time, independent of frame rate.
 export function gust(t) {
-    return .5 + .31 * Math.sin(.83 * t) + .19 * Math.sin(1.62 * t + .52);
+    return 1.15 * (.5 + .31 * Math.sin(.83 * t) + .19 * Math.sin(1.62 * t + .52));
 }
 
 function leaf() {
@@ -31,10 +31,21 @@ function branch() {
 
 const leafColors = ['#d2be5f', '#809747', '#b3bf62', '#c28040', '#91a94d'];
 const woodColors = ['#956c42', '#bea16b', '#80583b'];
-const leafCounts = [264, 176, 99, 55], branchCounts = [44, 33, 22, 11];
+const leafCounts = [325, 221, 130, 78], branchCounts = [52, 39, 26, 13];
 
 export function createWind(world) {
-    const { roadX, roadZ } = world.layout;
+    const { roadX, roadZ, extensions = [] } = world.layout;
+    // Follow the two longer roads toward the tunnels and the short avenues
+    // connecting them. Keep the other routes within the original board.
+    const streets = [];
+    function street(east, road, route) {
+        const start = Math.min(...route) - 3;
+        streets.push({ east, road, start, span: Math.max(...route) + 3 - start });
+    }
+    for (const z of roadZ) street(true, z, [...roadX, ...extensions.filter(p => p.z === z).map(p => p.x)]);
+    for (const x of roadX) street(false, x, roadZ);
+    for (const x of new Set(extensions.map(p => p.x)))
+        street(false, x, extensions.filter(p => p.x === x).map(p => p.z));
     const pose = new THREE.Object3D();
     const paint = new THREE.MeshStandardMaterial({ roughness: .94, side: THREE.DoubleSide });
     const leaves = new THREE.InstancedMesh(leaf(), paint, leafCounts[0]);
@@ -51,14 +62,10 @@ export function createWind(world) {
         world.dynamic.add(mesh);
         const tint = new THREE.Color();
         return Array.from({ length: mesh.count }, (_, i) => {
-            const street = i % (roadX.length + roadZ.length);
-            const east = street < roadZ.length;
-            const road = east ? roadZ[street] : roadX[street - roadZ.length];
-            const route = east ? roadX : roadZ;
+            const { east, road, start, span } = streets[i % streets.length];
             mesh.setColorAt(i, tint.set(colors[Math.floor(random() * colors.length)]));
             return {
-                east, road: road + (random() - .5) * 7.4,
-                start: route[0] - 3, span: route.at(-1) - route[0] + 6,
+                east, start, span, road: road + (random() - .5) * 7.4,
                 fraction: random(), phase: random() * 6.28, size: .7 + random() * .76,
                 speed: (.68 + random() * .68) * (east ? 1 : .81)
             };
@@ -75,7 +82,9 @@ export function createWind(world) {
             const curl = Math.sin(d * .85 + p.phase);
             const hop = Math.max(0, Math.sin(d * 1.26 + p.phase));
             const across = p.road + curl * (heavy ? .25 : .87);
-            const rise = heavy ? .085 * hop : (.12 + .72 * strength) * hop + .075 * Math.abs(curl);
+            // Strong gusts loft the smaller leaves while sticks skip along the road.
+            const lift = .12 + strength * (.8 + Math.max(0, 1.1 - p.size) * 1.6);
+            const rise = heavy ? .085 * hop : lift * hop + .075 * Math.abs(curl);
             pose.position.set(p.east ? p.start + along : across, .47 + rise, p.east ? across : p.start + along);
             pose.rotation.set(heavy ? .13 * hop : .86 * curl, p.phase + d * .67, heavy ? .1 * hop : hop * 2.2);
             const edge = Math.min(1, along, p.span - along);
@@ -100,7 +109,7 @@ export function createWind(world) {
         lastTime = t;
         // Integrate the varying wind speed analytically. Multiplying elapsed
         // time by the current gust would make debris jump or reverse course.
-        const drift = t * 2.75 + 1.32 * (1 - Math.cos(.83 * t)) + .42 * (1 - Math.cos(1.62 * t + .52));
+        const drift = t * 3 + 1.52 * (1 - Math.cos(.83 * t)) + .48 * (1 - Math.cos(1.62 * t + .52));
         const strength = gust(t);
         move(leaves, leafData, leafCounts[tier], drift, strength, false);
         move(twigs, twigData, branchCounts[tier], drift, strength, true);

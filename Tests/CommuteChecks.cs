@@ -5,6 +5,7 @@ public sealed partial class TownSimulation
     internal void CheckMorningStart()
     {
         var start = Advance(0);
+        if (start.Weather != "windy") throw new InvalidOperationException("A fresh town should open in windy weather.");
         var waking = homes.Take(population).Count(home => home.Phase == HomePhase.Waking);
         var lit = start.Apartments!.Count(room => room.Lit);
         Console.WriteLine($"Opening at {start.Time:F2} with {waking} waking, {lit} lights on, {start.Apartments!.Count(a => a.Sleeping)} asleep.");

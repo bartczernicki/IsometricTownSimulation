@@ -13,6 +13,9 @@ export async function runMorningChecks() {
     if (!ui('#time')) ui('.icon-button').click();
     await until(() => ui('.cycle-button'), 'clock controls');
     const opening = state.snapshot;
+    if (opening.weather !== 'windy' || !ui('.weather [aria-pressed="true"]')?.textContent.includes('Windy') ||
+        !state.world.wind.leaves.visible || !state.world.wind.twigs.visible)
+        throw new Error('Expected Windy selected and visible at startup');
     const waking = opening.apartments.filter(a => a.lit && a.occupied && !a.sleeping).length;
     if (opening.paused || opening.speed !== 1 || Math.abs((opening.time - 6) * 60 - opening.elapsed) > .001 ||
         ui('.cycle-button').getAttribute('aria-pressed') !== 'true' || waking <= opening.neighbors.filter(n => n.active).length / 2)

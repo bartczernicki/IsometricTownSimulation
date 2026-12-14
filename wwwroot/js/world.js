@@ -190,9 +190,11 @@ export function createWorld(scene, layout) {
     rounded(statics, '#af9c74', 0, -.55, layout.centerZ, 114.1, .5, layout.depth + .1);
     rounded(statics, '#e1ceb1', 0, -.24, layout.centerZ, 113.5, .35, layout.depth - .5);
     box(statics, turf, 0, .01, layout.centerZ, 112.5, .14, layout.depth - 1.5);
-    // A slim brass model-maker's plaque is part of the miniature, not an overlay.
-    const plaque = text(statics, 'MAPLEWOOD • EST. 1872', 9, -2.5, layout.centerZ + layout.depth / 2 + .08, 23, 1.65, '#e6c88d', '#284b40', { serif: true, size: 43 });
+    // Mount matching brass plaques just clear of both faces of the base.
+    const plaqueOffset = layout.depth / 2 + .08;
+    const plaque = text(statics, 'MAPLEWOOD • EST. 1872', 9, -2.5, layout.centerZ + plaqueOffset, 23, 1.65, '#e6c88d', '#284b40', { serif: true, size: 43 });
     plaque.castShadow = false;
+    backOfSign(plaque, layout.centerZ - plaqueOffset);
 
     const extensions = layout.extensions ?? [];
     const outerX = extensions.at(-1)?.x;

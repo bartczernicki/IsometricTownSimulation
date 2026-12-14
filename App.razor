@@ -331,7 +331,7 @@
         (16, "4 PM", "The bandstand and school dismissal"),
         (20, "8 PM", "Evening on the balconies")
     ];
-    private string weather = "clear";
+    private string weather = TownSimulation.StartWeather;
     private string computeStatus = "Checking GPU compute…";
     private string? error;
     private TownStory? selected;
@@ -815,7 +815,7 @@
         public double Elapsed { get; set; }
         public int Generation { get; set; }
         public int ClockRevision { get; set; }
-        public string Weather { get; set; } = "clear";
+        public string Weather { get; set; } = TownSimulation.StartWeather;
         public string SelectedId { get; set; } = "";
         public string SelectedStatus { get; set; } = "";
         public string EmptyLens { get; set; } = "";
