@@ -39,6 +39,7 @@ public static class TrafficChecks
         }
         town.CheckParkingPaths();
         new TownSimulation(1946, true).CheckBlockedParkingTurns();
+        new TownSimulation(2046, true).CheckQueuedParkingTurn();
         new TownSimulation(1946, true).CheckBlockedResponseBay();
         new TownSimulation(1946, true).CheckDetourBeforeDisabledLane();
         new TownSimulation(1946, true).CheckCommutes();
@@ -394,6 +395,51 @@ namespace Americana.Simulation
             if (first.Position != position || first.TargetBay != target || parkingBays[target].CarId != first.Id ||
                 first.Route.Stops.Count < 2 || !HasExitRoom(first, first.Route.Stops[0]) || pair[1].Route.Stops.Count != 1)
                 throw new InvalidOperationException("One truck should take a legal circuit while keeping its reserved bay");
+        }
+
+        internal void CheckQueuedParkingTurn()
+        {
+            // A westbound delivery van needs a deep pullout. Its final turn
+            // reaches the queue behind the breakdown, but not the breakdown.
+            Configure("traffic", 0);
+            traffic = 34;
+            foreach (var c in cars.Take(traffic)) c.Pending = true;
+            var van = cars[33];
+            var inbound = lanes.Single(l => l.From == 9 && l.To == 8);
+            var bay = parkingBays.Single(b => b.Position.Distance(new(-40.4, -5.85)) < .01);
+            van.Position = new(-38.6, 18.35);
+            van.Yaw = -Math.PI / 2;
+            van.Pending = van.Parking = false;
+            van.CurrentBay = -1;
+            van.TripX = bay.Position.X;
+            van.TripZ = bay.Position.Z;
+            van.StopTime = 15;
+            FollowLanes(van, [inbound.Id, bay.LaneId], bay, null);
+            var motor = cars[22];
+            motor.Position = new(-48.65, 4);
+            motor.Yaw = 0;
+            motor.Pending = false;
+            motor.Broken = true;
+            brokenVehicles.Add(motor.Id);
+            var blocked = lanes.Single(l => l.From == 4 && l.To == 8);
+            var onward = lanes.Single(l => l.From == 8 && l.To == 12);
+            var incident = intelligence!.NotifyEvent("breakdown", "Queue by the shops", -48.65, 4, 3600, motor.Id);
+            repairs[motor.Id] = new(motor, incident, 0, blocked, onward) { Stage = Stage.Responding };
+            if (!HasExitRoom(van, van.Route.Stops.Single()))
+                throw new InvalidOperationException("The stalled motor should be clear of the turn");
+            var queued = cars[27];
+            queued.Position = new(-48.65, -.70);
+            queued.Yaw = 0;
+            queued.Pending = queued.Parking = false;
+            queued.Trip = true;
+            RebuildSpatialIndex();
+            if (HasExitRoom(van, van.Route.Stops.Single()))
+                throw new InvalidOperationException("The queue should block the pullout");
+            var position = van.Position;
+            TryAlternateParking(van);
+            if (van.Position != position || van.TargetBay < 0 || van.TargetBay == bay.Id ||
+                bay.CarId != -1 || parkingBays[van.TargetBay].CarId != van.Id)
+                throw new InvalidOperationException("Driver failed to reroute away from the breakdown queue");
         }
 
         internal void CheckDetourBeforeDisabledLane()

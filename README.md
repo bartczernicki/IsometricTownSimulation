@@ -88,7 +88,7 @@ The workflow installs the SDK in `global.json` and its `wasm-tools` workload, pu
 - The **Daily News** runs from 4 AM until 2 PM. Watch the rollers carry the first edition off the press while the staff type and bundle papers.
 - Follow Pepper and the dog walker on the morning trip to the square. Pepper trots ahead, falls behind and occasionally sniffs and marks a tree or hydrant while the owner waits.
 - At 10 AM, watch the children leave Kamila Elementary in small groups. They adjust their strides to the classmates ahead of them and walk back after an hour of play.
-- Drivers keep moving through clear green lights and unmarked intersections. They stop at posted signs and red lights and yield to pedestrians using the crossing.
+- Drivers keep moving through clear green lights and unmarked intersections. At corners without lights, opposing traffic can pass at the same time and drivers pull away as soon as pedestrians clear their lane. Drivers still stop at posted signs and red lights.
 - Try 3:30 PM with clear skies. Give the neighbors time to walk over. At Iza’s Playground, children take turns on the swing and slide, build sandcastles and pair up for hopscotch or catch on the adjoining lawn. Look for a folded Daily News leaving the newsstand and an open paper on a park bench. Residents also read books, wait at the station and stop for a bite at Zofia’s three outdoor tables.
 - Switch to **Rain** and zoom in on Main Street to see water spill off the roofs, ripples along the curbs and spray behind moving cars. Switch to **Windy** to see the flag ripple, laundry flutter and smoke drift downwind.
 - Select a venue for its hours, current status and headcount, including staff. Door signs, window lights and admissions follow the town clock. School runs from 8 AM to 4 PM, the playground from 8 AM to 8 PM, and the diner from 6 AM to 11 PM. Rain closes the playground and the 7 AM to 10 PM patio. The railway station stays open overnight.
@@ -344,6 +344,7 @@ dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot -
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --tablet --local ExperienceChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --storage
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot RenderQualityChecks NightShadowChecks DayNightLightChecks InteractionChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot RearLightingChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot WorkerSnapshotChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --local LocalSnapshotChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot LifeWorkerChannels

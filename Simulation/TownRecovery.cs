@@ -211,7 +211,7 @@ public sealed partial class TownSimulation
 
     // A rescue cannot reuse a cached A* path through the very queue it must
     // clear. Search only on transitions between legs, never every frame.
-    private int[]? ServicePath(Lane start, Lane goal)
+    private int[]? ServicePath(Lane start, Lane goal, bool avoidSecondSignal = false)
     {
         var prior = new int[lanes.Count];
         Array.Fill(prior, -1);
@@ -230,6 +230,7 @@ public sealed partial class TownSimulation
             }
             foreach (var next in laneSuccessors[current.Id])
             {
+                if (avoidSecondSignal && next.To is 9 or 10) continue;
                 if (prior[next.Id] != -1 || repairs.Values.Any(j => j.Stage <= Stage.Hitching && j.Lane == next)) continue;
                 prior[next.Id] = current.Id;
                 pending.Enqueue(next);
@@ -243,6 +244,12 @@ public sealed partial class TownSimulation
         var stand = parkingBays[towBase];
         var path = ServicePath(lanes[stand.LaneId], job.Continuation);
         if (path is not { Length: > 1 }) return;
+        // The stand already feeds into a light. Prefer a short loop around
+        // downtown over waiting through two consecutive signal cycles.
+        if (lanes[path[1]].To is 9 or 10 &&
+            ServicePath(lanes[stand.LaneId], job.Continuation, avoidSecondSignal: true) is { } bypass &&
+            bypass.Length <= path.Length + 4)
+            path = bypass;
         dispatch = job;
         job.Stage = Stage.Responding;
         var driver = neighbors[truck.OwnerId];

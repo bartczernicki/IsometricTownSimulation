@@ -966,6 +966,7 @@ public sealed partial class TownSimulation
         var traits = car.OwnerId >= 0 ? intelligence!.Residents[car.OwnerId].Personality : null;
         var pace = DriverPace(car);
         var acceleration = pace * (1.4 + (traits?.RiskTolerance ?? .5));
+        if (car.Distance < car.Route.AccelerateUntil && car.Kind != "bicycle") acceleration *= 1.25;
         // Take slightly closer gaps at a given speed. Leave the minimum
         // bumper distance and collision checks unchanged.
         var headway = (.8 + (traits?.Patience ?? .5) * .8 + (traits?.Conscientiousness ?? .5) * .3) * (pace > 1 ? .95 : 1);

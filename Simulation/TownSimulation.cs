@@ -31,7 +31,7 @@ public sealed partial class TownSimulation
     private int population = 56;
     private string weather = "clear";
     private const double StopGap = 8;
-    private const double PostedStopSeconds = .4;
+    private const double PostedStopSeconds = .25;
     private const double PedestrianAdmission = 3;
     private static readonly double[] RoadX = [-47, -20, 20, 47];
     private readonly double[] RoadZ;
@@ -243,16 +243,21 @@ public sealed partial class TownSimulation
 
     // Leave the short pedestrian window available to anyone actually waiting.
     // A stale crossing target or a walker facing a red light cannot use it.
-    private bool CrossingInUse(int node, int activePeople, bool pedestrianTurn)
+    private bool CrossingInUse(Car car, Stop stop, int activePeople, bool pedestrianTurn)
     {
+        var node = stop.Node;
         if (!autonomous && pedestrianTurn) return true;
         var nearby = autonomous ? NearbyResidents(streets[node].Position, 12) : neighbors.Take(activePeople);
         foreach (var n in nearby)
         {
             if (n.Node / 4 != node) continue;
-            if (n.Crossing) return true;
-            if (!pedestrianTurn || n.State != "Waiting to cross" || n.Path.Count == 0 || n.WaitingCrossing != n.Path[0]) continue;
-            if (node is not (9 or 10)) return true;
+            if (!n.Crossing && (!pedestrianTurn || n.State != "Waiting to cross" || n.Path.Count == 0 || n.WaitingCrossing != n.Path[0])) continue;
+            if (autonomous && node is not (9 or 10))
+            {
+                if (PedestrianConflict(car, stop, n)) return true;
+                continue;
+            }
+            if (n.Crossing || !autonomous) return true;
             var horizontal = Math.Abs(walks[n.WaitingCrossing].Position.X - walks[n.Node].Position.X) > .5;
             if (TownLayout.SignalPhaseAt(node, elapsed) == (horizontal ? "east-west" : "north-south")) return true;
         }
@@ -279,13 +284,13 @@ public sealed partial class TownSimulation
                 var stopped = autonomous ? !posted || car.StopTime >= PostedStopSeconds
                     : car.StopTime > .8 + car.Id % 4 * .17;
                 var hasSlot = reservations.TryGetValue(node.Node, out var slot);
-                var occupied = hasSlot && OccupiesIntersection(slot.Car, node.Node);
+                var occupied = JunctionBlocked(car, node);
                 var pedestrianTurn = hasSlot && slot.VehiclesUntil <= elapsed && !occupied && slot.PedestriansUntil > elapsed;
                 var green = SignalAllows(node);
-                var crossing = (atLine || stopped) && CrossingInUse(node.Node, activePeople, pedestrianTurn);
+                var crossing = (atLine || stopped) && CrossingInUse(car, node, activePeople, pedestrianTurn);
                 // Look ahead while braking is still comfortable, but claim the
                 // junction only at the line, inside its occupied radius.
-                var clear = stopped && green && (!occupied || slot.Car == car.Id) && !crossing &&
+                var clear = stopped && green && !occupied && !crossing &&
                     (autonomous && car.ManeuverUntil > car.Distance || !OlderLaneWaiter(car, node)) &&
                     HasExitRoom(car, node) && (!autonomous || !ManeuverBlocksJunction(car, node));
                 if (!clear)
@@ -304,6 +309,8 @@ public sealed partial class TownSimulation
                     reservations[node.Node] = (car.Id, elapsed + clearance, vehiclesUntil, Math.Max(elapsed + clearance, vehiclesUntil) + PedestrianAdmission);
                     if (autonomous && (car.TargetBay >= 0 || SpecialArrival(car, node)) && ReferenceEquals(car.Route.Stops[^1], node))
                     { car.ManeuverStart = car.Distance; car.ManeuverUntil = car.Route.Length; }
+                    if (autonomous && node.Node is not (9 or 10) && car.Velocity < car.Cruise * .95)
+                        car.Route.AccelerateUntil = car.Distance + 6;
                     car.Passed.Add(node.Node); car.StopTime = 0;
                 }
             }
@@ -383,7 +390,7 @@ public sealed partial class TownSimulation
             {
                 var other = cars[i];
                 if (other == car || other.Pending || !other.Trip || other.ManeuverUntil <= other.Distance ||
-                    !CorridorHits(other, other.ManeuverStart, other.ManeuverUntil, predicted.Position, predicted.Yaw, car.Kind)) continue;
+                    !CorridorHits(other, other.Distance, other.ManeuverUntil, predicted.Position, predicted.Yaw, car.Kind)) continue;
                 car.BlockedBy = other.Id; car.Velocity = 0; car.Status = "Giving a parking maneuver room";
                 break;
             }
@@ -549,16 +556,27 @@ public sealed partial class TownSimulation
                 n.WaitingCrossing = targetId;
                 n.CrossWaitBegan = elapsed;
             }
-            var origin = streets[n.Node / 4].Position;
-            var hasSlot = reservations.TryGetValue(n.Node / 4, out var slot);
-            var occupiedSlot = hasSlot && OccupiesIntersection(slot.Car, n.Node / 4);
+            var junction = n.Node / 4;
+            var origin = streets[junction].Position;
+            var unsignaled = autonomous && junction is not (9 or 10);
+            // Apply the same geometry in both directions. A car using the far
+            // lane must not take a waiting pedestrian's turn on a parallel walk.
+            bool Conflicts(Car c) => !unsignaled || c.Id == Wrecker && dispatch is { Stage: Stage.Towing } ||
+                LocalTurn(c, junction) is not { } turn || PedestrianSweep(c, turn, n.Position, target);
+            var hasSlot = reservations.TryGetValue(junction, out var slot);
+            var occupiedSlot = unsignaled
+                ? NearbyCars(origin, 18).Any(c => OccupiesIntersection(c.Id, junction) && Conflicts(c))
+                : hasSlot && OccupiesIntersection(slot.Car, junction);
             var pedestrianTurn = hasSlot && slot.VehiclesUntil <= elapsed && !occupiedSlot && slot.PedestriansUntil > elapsed;
-            var carTurn = hasSlot && (slot.VehiclesUntil > elapsed || occupiedSlot);
-            var closeCar = NearbyCars(origin, 12).Any(c => c.Position.Distance(origin) < 12 && c.Velocity > .8 && (!pedestrianTurn || c.Passed.Contains(n.Node / 4)));
-            var longWaiter = NearbyCars(origin, 16).Any(c => !c.Parking && !c.Broken && c.StopTime > 8 &&
+            var carTurn = occupiedSlot || hasSlot && !unsignaled && slot.VehiclesUntil > elapsed;
+            var closeCar = NearbyCars(origin, 12).Any(c => c.Position.Distance(origin) < 12 && c.Velocity > .8 &&
+                (!pedestrianTurn || c.Passed.Contains(junction)) && Conflicts(c));
+            // Give a stopped driver the next gap between groups. People who
+            // already stepped off the curb keep priority until their lane clears.
+            var waitLimit = !unsignaled ? 8 : hasSlot && slot.VehiclesUntil > elapsed ? 0 : 2.5;
+            var longWaiter = NearbyCars(origin, 16).Any(c => !c.Parking && !c.Broken && c.StopTime > waitLimit &&
                 c.Position.Distance(origin) < (c.CurrentBay >= 0 ? 16 : 10) &&
-                c.Route.Stops.FirstOrDefault(s => s.Distance >= c.Distance - 2) is { } stop &&
-                stop.Node == n.Node / 4 && HasExitRoom(c, stop));
+                UpcomingStop(c) is { } stop && stop.Node == junction && Conflicts(c) && HasExitRoom(c, stop));
             var direction = delta.Normalized;
             if (autonomous && n.Node / 4 is 9 or 10)
             {
@@ -682,16 +700,30 @@ public sealed partial class TownSimulation
 
     private bool OlderLaneWaiter(Car car, Stop stop)
     {
+        // A tow needs more space than a single motor. If short cars keep
+        // filling its exit at every green downstream, the pair never fits.
+        // Let that lane drain while the truck waits, leaving other exits free.
+        if (stop.Node is not (9 or 10) && car.Id != Wrecker && dispatch is { Stage: Stage.Towing } &&
+            cars[Wrecker] is { Trip: true, StopTime: > 8 } tow &&
+            tow.StopTime > car.StopTime + .1 && !tow.Passed.Contains(stop.Node) && UpcomingStop(tow) is { } turn &&
+            turn.Node == stop.Node && !SpecialArrival(tow, turn) &&
+            tow.Route.At(JunctionEnd(tow, turn)).Position.Distance(car.Route.At(JunctionEnd(car, stop)).Position) < 1.8 &&
+            !CorridorHits(tow, tow.Distance, JunctionEnd(tow, turn), car.Position, car.Yaw, car.Kind))
+            return true;
         // A car still parked beside this queue cannot leave until the queue
         // moves. Give older drivers already in the lane the next available gap.
         var origin = streets[stop.Node].Position;
         return NearbyCars(origin, 12).Any(other =>
             other != car && other.CurrentBay < 0 && other.StopTime > car.StopTime + .1 &&
+            (!autonomous || other.Trip && !other.Parking && !other.Broken && !other.AwaitingBay) &&
             other.Position.Distance(origin) < 10 && !other.Passed.Contains(stop.Node) &&
             // A legal circuit may visit this junction twice, with different exits.
             // Test the same upcoming turn as MoveCar, never a previous visit.
             UpcomingStop(other) is { } otherStop && otherStop.Node == stop.Node &&
-            SignalAllows(otherStop) && HasExitRoom(other, otherStop));
+            SignalAllows(otherStop) && HasExitRoom(other, otherStop) &&
+            (!autonomous || stop.Node is 9 or 10 ||
+                CorridorsOverlap(car, car.Distance, JunctionEnd(car, stop), other, other.Distance, JunctionEnd(other, otherStop)) &&
+                !CrossingInUse(other, otherStop, population, false) && !ManeuverBlocksJunction(other, otherStop)));
     }
     private bool HasExitRoom(Car car, Stop stop)
     {
@@ -833,6 +865,7 @@ public sealed partial class TownSimulation
         private readonly record struct Sample(Point Point, double Distance, Point Delta, double Yaw, bool Reversing);
         private readonly List<Sample> samples = [];
         public List<Stop> Stops { get; } = [];
+        public double AccelerateUntil;
         public double Length { get; private set; }
         public void Add(Point point, double? yaw = null)
         {

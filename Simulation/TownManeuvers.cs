@@ -2,6 +2,56 @@ namespace Americana.Simulation;
 
 public sealed partial class TownSimulation
 {
+    private static double JunctionEnd(Car car, Stop stop) =>
+        Math.Min(car.Route.Length, stop.ExitDistance ?? stop.Distance + 9);
+
+    // The slot records the latest grant and the pedestrian interval. Several
+    // cars can now hold disjoint paths, so check every live grant in Passed.
+    private bool JunctionBlocked(Car car, Stop stop)
+    {
+        var node = stop.Node;
+        if (!autonomous || node is 9 or 10)
+            return reservations.TryGetValue(node, out var slot) && slot.Car != car.Id && OccupiesIntersection(slot.Car, node);
+        foreach (var other in NearbyCars(streets[node].Position, 18))
+        {
+            if (other == car || !OccupiesIntersection(other.Id, node)) continue;
+            // Keep the entire junction clear for a coupled trailer.
+            if (dispatch is { Stage: Stage.Towing } && (other.Id == Wrecker || car.Id == Wrecker)) return true;
+            var end = JunctionEnd(car, stop);
+            if (CorridorHits(car, car.Distance, end, other.Position, other.Yaw, other.Kind)) return true;
+            if (!other.Trip) continue;
+            // A route can revisit a junction. Match the grant at this location.
+            var grant = LocalTurn(other, node);
+            if (grant != null && CorridorsOverlap(car, car.Distance, end,
+                    other, other.Distance, JunctionEnd(other, grant))) return true;
+        }
+        return false;
+    }
+
+    private static Stop? LocalTurn(Car car, int node) =>
+        car.Route.Stops.FirstOrDefault(s => s.Node == node &&
+            s.Distance < car.Distance + 16 && JunctionEnd(car, s) >= car.Distance);
+
+    private static bool PedestrianSweep(Car car, Stop stop, Point from, Point to)
+    {
+        var pedestrian = new BodyHull(from, new(1, 0), new(0, 1), .35, .35);
+        foreach (var run in car.Route.SweptRuns(car.Distance, JunctionEnd(car, stop)))
+            if (SweepsOverlap(VehicleHull(run.A, run.Yaw, car.Kind), run.B - run.A, pedestrian, to - from))
+                return true;
+        return false;
+    }
+
+    private bool PedestrianConflict(Car car, Stop stop, Neighbor n)
+    {
+        if (car.Id == Wrecker && dispatch is { Stage: Stage.Towing }) return true;
+        if (n.ReturningToCurb) return PedestrianSweep(car, stop, n.Position, walks[n.Node].Position);
+        // Missing or changing destinations must not expose a walker mid-road.
+        if (n.Path.Count == 0 || n.Path[0] / 4 != stop.Node || n.Path[0] == n.Node) return n.Crossing;
+        var target = walks[n.Path[0]].Position;
+        if (n.Activity == "recess") target = RecessCorner(n, target);
+        return PedestrianSweep(car, stop, n.Position, target);
+    }
+
     private bool AdmitManeuver(Car car)
     {
         if (car.ManeuverUntil > car.Distance) return true;
@@ -20,9 +70,9 @@ public sealed partial class TownSimulation
                 TownLayout.HasStopSign(first.Node, first.EastWest) && car.StopTime < PostedStopSeconds) return false;
             end = car.Route.Stops.Count == 1 ? car.Route.Length : Math.Min(car.Route.Length, first.ExitDistance ?? first.Distance + 9);
             var hasSlot = reservations.TryGetValue(first.Node, out var slot);
-            var occupied = hasSlot && OccupiesIntersection(slot.Car, first.Node);
+            var occupied = JunctionBlocked(car, first);
             var pedestrianTurn = hasSlot && slot.VehiclesUntil <= elapsed && !occupied && slot.PedestriansUntil > elapsed;
-            if (occupied && slot.Car != car.Id || CrossingInUse(first.Node, population, pedestrianTurn) ||
+            if (occupied || CrossingInUse(car, first, population, pedestrianTurn) ||
                 !HasExitRoom(car, first) || OlderLaneWaiter(car, first)) return false;
         }
         if (elapsed < car.ManeuverRetry) return false;
@@ -35,7 +85,7 @@ public sealed partial class TownSimulation
             if (!other.Trip) continue;
             if (other.ManeuverUntil > other.Distance)
             {
-                if (CorridorsOverlap(car, car.Distance, end, other, other.ManeuverStart, other.ManeuverUntil))
+                if (CorridorsOverlap(car, car.Distance, end, other, other.Distance, other.ManeuverUntil))
                 { car.BlockedBy = other.Id; return false; }
             }
             else if (!car.Passed.Any(id => car.Position.Distance(streets[id].Position) < 9) &&
@@ -49,6 +99,7 @@ public sealed partial class TownSimulation
         if (sharedDeparture)
         {
             car.Passed.Add(first.Node);
+            if (first.Node is not (9 or 10)) car.Route.AccelerateUntil = car.Distance + 6;
             car.StopTime = 0;
             reservations[first.Node] = (car.Id, elapsed + 12, elapsed + 12, elapsed + 12 + PedestrianAdmission);
         }
@@ -75,7 +126,11 @@ public sealed partial class TownSimulation
     {
         var travelA = a.B - a.A; var travelB = b.B - b.A;
         if ((a.A + travelA * .5).Distance(b.A + travelB * .5) > (travelA.Length + travelB.Length) * .5 + 7) return false;
-        var hullA = VehicleHull(a.A, a.Yaw, kindA); var hullB = VehicleHull(b.A, b.Yaw, kindB);
+        return SweepsOverlap(VehicleHull(a.A, a.Yaw, kindA), travelA, VehicleHull(b.A, b.Yaw, kindB), travelB);
+    }
+
+    private static bool SweepsOverlap(BodyHull hullA, Point travelA, BodyHull hullB, Point travelB)
+    {
         var separation = hullB.Center + travelB * .5 - hullA.Center - travelA * .5;
         static double Dot(Point p, Point q) => p.X * q.X + p.Z * q.Z;
         // Sweeps also need axes perpendicular to both paths. Keep all six
@@ -99,7 +154,7 @@ public sealed partial class TownSimulation
         var end = (car.TargetBay >= 0 || SpecialArrival(car, stop)) && ReferenceEquals(car.Route.Stops[^1], stop)
             ? car.Route.Length : Math.Min(car.Route.Length, stop.ExitDistance ?? stop.Distance + 9);
         foreach (var other in cars.Take(traffic).Where(c => c != car && !c.Pending && c.Trip && c.ManeuverUntil > c.Distance))
-            if (CorridorsOverlap(car, car.Distance, end, other, other.ManeuverStart, other.ManeuverUntil)) return true;
+            if (CorridorsOverlap(car, car.Distance, end, other, other.Distance, other.ManeuverUntil)) return true;
         return false;
     }
 }

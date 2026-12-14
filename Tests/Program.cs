@@ -64,7 +64,12 @@ if (args.Contains("--tow"))
     catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
     return;
 }
-if (args.Contains("--traffic")) { TrafficChecks.Run(); return; }
+if (args.Contains("--traffic"))
+{
+    try { TrafficChecks.Run(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
 if (args.Contains("--service")) { ServiceChecks.Run(); return; }
 if (args.Contains("--intelligence")) { IntelligenceChecks.Run(); return; }
 if (args.Contains("--activities")) { ActivityChecks.Run(); return; }
@@ -77,12 +82,14 @@ if (Array.IndexOf(args, "--neighborhood") is var neighborhood && neighborhood >=
     NeighborhoodChecks.Run(neighborhood + 1 < args.Length ? args[neighborhood + 1] : null);
     return;
 }
-if (args.Contains("--society-alternate")) { SocietyChecks.Run(2046, 14.0, 900); return; }
-if (args.Contains("--society-default")) { SocietyChecks.Run(seconds: 900); return; }
-if (args.Contains("--society"))
+if (args.Contains("--society") || args.Contains("--society-default") || args.Contains("--society-alternate"))
 {
-    SocietyChecks.Run(seconds: 900);
-    SocietyChecks.Run(2046, 14.0, 900);
+    try
+    {
+        if (!args.Contains("--society-alternate")) SocietyChecks.Run(seconds: 900);
+        if (!args.Contains("--society-default")) SocietyChecks.Run(2046, 14.0, 900);
+    }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
     return;
 }
 if (args.Contains("--incidents"))

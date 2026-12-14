@@ -188,8 +188,28 @@ public sealed partial class TownSimulation
                 return;
             }
         }
-        if (!brokenVehicles.Any(id => cars[id] is { Pending: false, Broken: true, Velocity: < .05 } stalled &&
-            CorridorHits(car, car.Distance, car.Route.Length, stalled.Position, stalled.Yaw, stalled.Kind))) return;
+        // The queue behind a breakdown can obstruct a turn into a deep
+        // pullout on the opposite curb. The driver waiting for that turn
+        // may in turn block the tow truck from reaching the stalled motor.
+        bool BlockedByRecovery(Car other)
+        {
+            if (other == car || other.Velocity >= .05 ||
+                !CorridorHits(car, car.Distance, car.Route.Length, other.Position, other.Yaw, other.Kind)) return false;
+            if (other.Broken) return true;
+            if (!other.Trip || other.Parking) return false;
+            foreach (var job in repairs.Values)
+            {
+                if (job.Stage > Stage.Hitching) continue;
+                var gap = job.Motor.Position - other.Position;
+                var dir = job.Lane.Direction;
+                var along = gap.X * dir.X + gap.Z * dir.Z;
+                if (along > 0 && along < job.Lane.Length &&
+                    Math.Abs(gap.X * dir.Z - gap.Z * dir.X) < 1 &&
+                    Math.Sin(other.Yaw) * dir.X + Math.Cos(other.Yaw) * dir.Z > .98) return true;
+            }
+            return false;
+        }
+        if (brokenVehicles.Count == 0 || !ActiveRoadUsers().Any(BlockedByRecovery)) return;
         // Keep the original destination within a single block of the new space.
         var destination = new Point(car.TripX, car.TripZ);
         foreach (var bay in parkingBays.Where(b => b.CarId < 0 && CanUseBay(car, b) && b.Position.Distance(destination) <= 40)

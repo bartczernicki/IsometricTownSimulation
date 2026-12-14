@@ -73,7 +73,7 @@ public sealed partial class TownSimulation
                 if (!posted) Check(car.Velocity > car.Cruise * .95, "Unnecessary braking at a clear crossing");
             }
             Check(car.Passed.Count > 0, "Clear junction never admitted the driver");
-            if (posted) Check(stopped * FixedStep is >= .35 and < .8, "Stop sign needs a brief complete stop");
+            if (posted) Check(stopped * FixedStep is >= .25 and <= .35, "Stop sign needs a quarter-second complete stop");
         }
 
         ApproachJunction(13);
@@ -123,15 +123,36 @@ public sealed partial class TownSimulation
         n.Crossing = false;
         reservations[13] = (0, 0, 0, 3);
         RebuildSpatialIndex();
+        CheckPassage(); // Parallel crosswalk on the opposite side.
+        ApproachJunction(13);
+        population = 1;
+        n.Crossing = true;
+        n.Position = streets[13].Position + new Point(0, -TownLayout.SidewalkOffset);
+        RebuildSpatialIndex();
+        CheckPassage(); // Crossing actively, still outside the driver's path.
+        n.Crossing = false;
+        n.Position = walks[n.Node].Position;
+        ApproachJunction(13);
+        population = 1;
+        n.Path = new ArraySegment<int>([n.Node + 3]);
+        n.WaitingCrossing = n.Path[0];
+        reservations[13] = (0, 0, 0, 3);
+        RebuildSpatialIndex();
         for (var i = 0; i < 48; i++) Tick();
         Check(car.Velocity == 0 && car.Passed.Count == 0, "Ignored a pedestrian's turn");
         FollowWalkingPath(n, FixedStep, true);
         Check(n.Crossing, "Walker failed to claim an available crossing");
         for (var i = 0; i < 30; i++) Tick();
         Check(car.Passed.Count == 0, "Entered before a walker cleared the crossing");
-        n.Crossing = false;
+        // The walker is still crossing, but the remaining steps are beyond the lane.
+        n.Position = streets[13].Position + new Point(-TownLayout.SidewalkOffset, 3.8);
+        RebuildSpatialIndex();
         Tick();
         Check(car.Passed.Contains(13), "Hesitated after a walker cleared the crossing");
+        Check(Math.Abs(car.Velocity - 1.25 * 1.1 * (1.4 + traits.RiskTolerance) * FixedStep) < 1e-8,
+            "Slow restart after a pedestrian crossed");
+        n.Crossing = false;
+        n.Position = walks[n.Node].Position;
 
         ApproachJunction(13);
         var blocker = cars[0];
@@ -152,6 +173,41 @@ public sealed partial class TownSimulation
         RebuildSpatialIndex();
         Tick();
         Check(car.Passed.Contains(13), "Failed to take a newly clear exit");
+
+        // Opposing traffic can be in the junction simultaneously. Both grants
+        // must still protect their owners from a third, crossing driver.
+        ApproachJunction(13);
+        var center = streets[13].Position;
+        blocker.Trip = true;
+        blocker.Pending = blocker.Parking = false;
+        blocker.CurrentBay = blocker.TargetBay = -1;
+        blocker.Position = center + new Point(4, -LaneOffset);
+        blocker.Yaw = -Math.PI / 2;
+        blocker.Distance = blocker.StopTime = 0;
+        blocker.Route = new();
+        blocker.Route.AddLine(blocker.Position, center + new Point(-16, -LaneOffset));
+        blocker.Route.Stops.Add(new(13, 4, true));
+        blocker.Passed.Add(13);
+        reservations[13] = (blocker.Id, 10, 10, 13);
+        RebuildSpatialIndex();
+        CheckPassage();
+        var third = cars[1];
+        third.Distance = 0;
+        third.Route = new();
+        third.Route.AddLine(center + new Point(-LaneOffset, -9), center + new Point(-LaneOffset, 15));
+        var vertical = new Stop(13, 9);
+        car.Passed.Clear();
+        Check(JunctionBlocked(third, vertical), "An older grant was lost when admitting an opposite lane");
+        blocker.Position = blocker.Route.At(10).Position;
+        blocker.Distance = 10;
+        Check(!JunctionBlocked(third, vertical), "Outgoing car held an already clear path");
+        blocker.Passed.Clear();
+        blocker.Trip = false;
+        blocker.StopTime = 10;
+        blocker.Distance = 0;
+        blocker.Position = center + new Point(8, -LaneOffset);
+        RebuildSpatialIndex();
+        Check(!OlderLaneWaiter(car, car.Route.Stops[0]), "Inactive vehicle held a place in the queue");
 
         ApproachJunction(13);
         car.DepartureEnd = line + 1;

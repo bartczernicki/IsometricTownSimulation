@@ -30,18 +30,39 @@ const vector = () => new THREE.Vector3();
 const clamp = THREE.MathUtils.clamp;
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
-// SSAO replaces even transparent materials with an opaque normal pass. A cloud
-// close to the camera can then leave a black silhouette over the street.
+// The normal pass treats every mesh as opaque. Keep drifting effects out of
+// the depth buffer, including chimney smoke between the camera and a facade.
 class TownOcclusionPass extends SSAOPass {
-    constructor(scene, camera, width, height, clouds) {
+    constructor(scene, camera, width, height, effects) {
         super(scene, camera, width, height, 12);
-        this.clouds = clouds;
+        this.effects = effects;
+        this.hiddenEffects = [];
+        // The stock pass assumes perspective and copies projection matrices
+        // only on resize. OrbitControls also changes them when zooming.
+        this.ssaoMaterial.defines.PERSPECTIVE_CAMERA = 0;
+        this.depthRenderMaterial.defines.PERSPECTIVE_CAMERA = 0;
+        this.ssaoMaterial.uniforms.cameraProjectionMatrix.value = camera.projectionMatrix;
+        this.ssaoMaterial.uniforms.cameraInverseProjectionMatrix.value = camera.projectionMatrixInverse;
+        // Orthographic depth is linear. Limit shading to nearby surfaces
+        // so foreground objects cannot darken a wall across the street.
+        this.kernelRadius = .72;
+        this.minDistance = .14 / (camera.far - camera.near);
+        this.maxDistance = 1.9 / (camera.far - camera.near);
+        // Blend a little contact shading into the original image. Preserve
+        // the brightness of unoccluded pixels when automatic detail changes.
+        this.copyMaterial.uniforms.opacity.value = .32;
+        this.copyMaterial.blendDst = this.copyMaterial.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
     }
     render(renderer, writeBuffer, readBuffer) {
-        const visible = this.clouds.visible;
-        this.clouds.visible = false;
+        for (const object of this.effects) if (object.visible) {
+            this.hiddenEffects.push(object);
+            object.visible = false;
+        }
         try { super.render(renderer, writeBuffer, readBuffer); }
-        finally { this.clouds.visible = visible; }
+        finally {
+            for (const object of this.hiddenEffects) object.visible = true;
+            this.hiddenEffects.length = 0;
+        }
     }
 }
 
@@ -276,9 +297,10 @@ export async function initialize(containerId, dotnet, owner, quality = 'auto', l
     selection.rotation.x = -Math.PI / 2; selection.visible = false; scene.add(selection);
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    const ao = new TownOcclusionPass(scene, camera, container.clientWidth, container.clientHeight, world.cloudLayer);
+    const ao = new TownOcclusionPass(scene, camera, container.clientWidth, container.clientHeight,
+        [world.cloudLayer, life.smoke, life.exhaust, glow]);
     ao.normalMaterial.clippingPlanes = life.train.bounds;
-    ao.kernelRadius = 1.1; ao.minDistance = .001; ao.maxDistance = .065; ao.enabled = !mobile; composer.addPass(ao);
+    ao.enabled = !mobile; composer.addPass(ao);
     const bloom = new UnrealBloomPass(new THREE.Vector2(container.clientWidth, container.clientHeight), .17, .35, 1.5);
     composer.addPass(bloom);
     // Render, occlusion and bloom all use the same scene buffer. Keep it for

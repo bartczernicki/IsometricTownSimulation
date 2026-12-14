@@ -900,7 +900,12 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
                 // source anchored to its chimney or moving locomotive.
                 dummy.position.x += drift * age * age;
                 dummy.position.z += drift * age * .24;
-                dummy.rotation.set(age, age, 0); dummy.scale.setScalar(.15 + age * (emitter.kind === 'train' ? 1.15 : .7)); dummy.updateMatrix(); smoke.setMatrixAt(smokeIndex++, dummy.matrix);
+                // Dissipate the puff before recycling it. From a low rear
+                // view a full-size puff can cover several windows at once.
+                const size = (.15 + age * (emitter.kind === 'train' ? 1.15 : .7)) *
+                    THREE.MathUtils.smoothstep(age, 0, .07) * (1 - THREE.MathUtils.smoothstep(age, .7, 1));
+                dummy.rotation.set(age, age, 0); dummy.scale.setScalar(Math.max(.001, size));
+                dummy.updateMatrix(); smoke.setMatrixAt(smokeIndex++, dummy.matrix);
             }
             for (const car of cars) {
                 if (!car.active || !car.smoking || car.kind === 'bicycle') continue;

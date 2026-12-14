@@ -831,9 +831,14 @@ Road nodes 9 and 10 have four-way suspended signals. A 46-second cycle gives
 each axis 18 seconds of green, 3 of amber and 2 of all-red clearance. Node 10
 leads by 11 seconds. A car needs a green for new admission. Vehicles that
 already hold the junction can clear it, and pedestrian protection still applies.
-The east-west approaches at nodes 5 and 6 have posted stops. At other clear
-approaches drivers can enter without stopping. A pedestrian interval holds
-vehicles for eligible waiting walkers, and active crossings remain protected.
+The east-west approaches at nodes 5 and 6 have quarter-second posted stops.
+At other clear approaches drivers can enter without stopping. At unsignaled
+junctions the simulation compares the remaining path of each pedestrian with
+the swept vehicle footprint through the turn. Drivers can share the junction
+when their remaining paths are disjoint. Each vehicle retains its own grant
+until it clears the junction. The most recent grant sets the pedestrian
+interval. Cars accelerating away from a hold get 25% more acceleration for
+the first six units of travel, with the same cruising speed and braking limits.
 
 The navigation lens uses the directed lanes and sidewalk graph. Traffic samples
 the next 28 units of each active route. Activity and occupancy markers refer to
