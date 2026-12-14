@@ -137,7 +137,7 @@ export function directory(state, id) {
     }
     const room = state.world.interiors?.get(id);
     if (room?.stations && id !== 'tavern' && id !== 'press') return indoorDirectory(room);
-    if (id === 'tavern' || id === 'press') {
+    if (id === 'tavern' || id === 'press' || id === 'studio') {
         const entries = neighbors.filter(n => n.active && n.interaction?.id.startsWith(id + '/')).map(n =>
             ({ id: n.id, name: n.name, status: roles[n.interaction.kind] ?? 'Walking inside' }));
         return { name: 'Inside now', entries };

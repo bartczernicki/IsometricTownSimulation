@@ -90,18 +90,18 @@ public sealed partial class TownSimulation
 
         population = 1;
         var walker = neighbors[0];
-        walker.Node = 19 * 4;
+        walker.Node = 31 * 4;
         walker.Position = walks[walker.Node].Position;
         walker.VisitStage = "";
         walker.Crossing = true;
         Check(TrySendDelivery("market"), "Missing crosswalk test truck");
         var waiting = DeliveryTruck("market")!;
         for (var i = 0; i < 160; i++) Tick();
-        Check(waiting.Passed.Count == 0 && waiting.Velocity == 0 && waiting.Position.X >= 55,
+        Check(waiting.Passed.Count == 0 && waiting.Velocity == 0 && waiting.Position.X >= TownLayout.OuterAvenue + StopGap,
             "Delivery failed to stop for an outer crossing");
         walker.Crossing = false;
         for (var i = 0; i < 40; i++) Tick();
-        Check(waiting.Passed.Contains(19), "Delivery failed to resume after the crossing cleared");
+        Check(waiting.Passed.Contains(31), "Delivery failed to resume after the crossing cleared");
         Configure("traffic", 0);
         Check(!ActiveVisitors().Any() && !TrySendDelivery("market") && reservations.Values.All(r => r.Car < FirstVisitor),
             "Disabling traffic must clear visitors and their junction reservations");

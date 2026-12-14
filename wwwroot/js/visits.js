@@ -56,7 +56,9 @@ export function createVisits(state, wake, transition, focusWindow, back) {
         if (!story) return;
         name.textContent = story.name;
         status.textContent = story.status;
-        if (room && story.kind !== 'HOME') {
+        if (hovered === 'firehouse') {
+            activity.textContent = story.visitors;
+        } else if (room && story.kind !== 'HOME') {
             const entries = directory(state, hovered)?.entries ?? [];
             const count = entries.length;
             const tasks = [...new Set(entries.map(e => e.status))].slice(0,2);
@@ -96,7 +98,7 @@ export function createVisits(state, wake, transition, focusWindow, back) {
             hovered = id;
             reveal(world.interiors.get(id));
             summary();
-        }, 250);
+        }, 175);
     }
     function leave(restore = false) {
         const saved = origin;

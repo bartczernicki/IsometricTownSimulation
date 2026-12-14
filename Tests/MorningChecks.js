@@ -14,18 +14,20 @@ export async function runMorningChecks() {
     await until(() => ui('.cycle-button'), 'clock controls');
     const opening = state.snapshot;
     const waking = opening.apartments.filter(a => a.lit && a.occupied && !a.sleeping).length;
-    if (opening.paused || opening.speed !== 1 || Math.abs((opening.time - 7) * 60 - opening.elapsed) > .001 ||
+    if (opening.paused || opening.speed !== 1 || Math.abs((opening.time - 6) * 60 - opening.elapsed) > .001 ||
         ui('.cycle-button').getAttribute('aria-pressed') !== 'true' || waking <= opening.neighbors.filter(n => n.active).length / 2)
-        throw new Error('Expected a running 7 AM start with most residents waking at home');
+        throw new Error('Expected a running 6 AM start with most residents waking at home');
     await until(() => state.snapshot.time > opening.time, 'automatic clock movement');
     ui('.speed button:last-child').click();
     await until(() => state.snapshot.speed === 4, '4× speed');
     const drivers = new Set(), cyclists = new Set();
+    const unloading = new Set();
     let peak = 0, walkingDog = false;
     await until(() => {
         const { time, elapsed, cars, neighbors } = state.snapshot;
+        for (const truck of state.snapshot.visitors ?? []) if (truck.driver) unloading.add(truck.site);
         if (state.snapshot.pepper && state.life.dog.visible && neighbors[10].walking) walkingDog = true;
-        if (Math.abs((time - 7) * 60 - elapsed) > .001) throw new Error('Clock drift during rush hour');
+        if (Math.abs((time - 6) * 60 - elapsed) > .001) throw new Error('Clock drift during rush hour');
         let moving = 0;
         for (const car of cars) {
             if (!car.active || !car.driving || car.velocity <= .2 || !car.occupants.includes(car.ownerId) ||
@@ -43,6 +45,7 @@ export async function runMorningChecks() {
         return time >= 10;
     }, '10 AM', 150000);
     const result = { waking, drivers: drivers.size, cyclists: cyclists.size, peak, walkingDog };
+    if (!unloading.has('market') || !unloading.has('diner')) throw new Error('Missing morning supplies');
     if (!walkingDog) throw new Error('Pepper never joined the morning walk');
     if (drivers.size < 16 || cyclists.size < 4 || peak < 4)
         throw new Error('Sparse morning traffic ' + JSON.stringify(result));

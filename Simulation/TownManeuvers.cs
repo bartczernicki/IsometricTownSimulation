@@ -10,7 +10,7 @@ public sealed partial class TownSimulation
     private bool JunctionBlocked(Car car, Stop stop)
     {
         var node = stop.Node;
-        if (!autonomous || node is 9 or 10)
+        if (!autonomous)
             return reservations.TryGetValue(node, out var slot) && slot.Car != car.Id && OccupiesIntersection(slot.Car, node);
         foreach (var other in NearbyCars(streets[node].Position, 18))
         {
@@ -99,7 +99,7 @@ public sealed partial class TownSimulation
         if (sharedDeparture)
         {
             car.Passed.Add(first.Node);
-            if (first.Node is not (9 or 10)) car.Route.AccelerateUntil = car.Distance + 6;
+            car.Route.AccelerateUntil = car.Distance + 6;
             car.StopTime = 0;
             reservations[first.Node] = (car.Id, elapsed + 12, elapsed + 12, elapsed + 12 + PedestrianAdmission);
         }

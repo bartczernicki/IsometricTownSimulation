@@ -4,7 +4,7 @@ public sealed partial class TownSimulation
 {
     // Neither the truck nor the supplier belongs to a local household.
     public sealed record VisitorPose(int Id, string Kind, int Revision, double X, double Z, double Yaw,
-        double Velocity, string Status, string? Site, int Cargo, SupplierPose? Driver);
+        double Velocity, string Status, string? Site, int Cargo, SupplierPose? Driver, int TotalCargo = 0);
     public sealed record SupplierPose(int Owner, double X, double Z, double Yaw, string Action,
         double Progress, double Phase, double Reception, double DoorX, double DoorZ);
 
@@ -17,7 +17,7 @@ public sealed partial class TownSimulation
         public string Site => Shift.Site;
         public int Owner => Shift.Id;
         public DropStage Stage;
-        public int Cargo = 2;
+        public int Cargo, Total;
         public double Progress, Phase, Reception, Since;
         public Point Position, Door;
         public double Yaw;
@@ -36,6 +36,8 @@ public sealed partial class TownSimulation
         new(TownStaff.Publican, "liquor", 14, "bottles of liquor")
     ];
 
+    private readonly Intelligence.SeededRandom supplyRandom;
+
     private void ResetOutsideTraffic()
     {
         ResetVisitors();
@@ -50,7 +52,7 @@ public sealed partial class TownSimulation
     private string DeliveryDetail(string kind)
     {
         var drop = drops.First(d => d.Kind == kind);
-        return $"Unloading {drop.Goods} for {neighbors[drop.Owner].Name} · {2 - drop.Cargo} of 2 crates received";
+        return $"Unloading {drop.Goods} for {neighbors[drop.Owner].Name} · {drop.Total - drop.Cargo} of {drop.Total} {(drop.Total == 1 ? "crate" : "crates")} received";
     }
 
     private string? ReceivingSupplies(int id)
@@ -72,7 +74,7 @@ public sealed partial class TownSimulation
                 ? new SupplierPose(drop.Owner, drop.Position.X, drop.Position.Z, drop.Yaw, drop.Stage.ToString(),
                     drop.Progress, drop.Phase, drop.Reception, drop.Door.X, drop.Door.Z) : null;
             return new VisitorPose(c.Id, c.Kind, c.Revision, c.Position.X, c.Position.Z, c.Yaw, c.Velocity,
-                c.Status, site, drop?.Cargo ?? 0, driver);
+                c.Status, site, drop?.Cargo ?? 0, driver, drop?.Total ?? 0);
         }).ToArray();
     }
 
@@ -83,7 +85,12 @@ public sealed partial class TownSimulation
         foreach (var d in drops)
         {
             var prep = d.Shift.Start;
-            var scheduled = h >= (dayCycle ? d.DispatchAt : prep) && h < prep + 1;
+            // A fresh town starts at opening time. Let the two morning
+            // suppliers drive in through the tunnel while the owners are
+            // already at work. Later mornings keep the pre-opening runs.
+            var openingRun = openingMorning && d.Owner is TownStaff.Market or TownStaff.Diner;
+            var deadline = openingRun ? StartHour + 1 : prep + 1;
+            var scheduled = h >= (openingRun ? StartHour : dayCycle ? d.DispatchAt : prep) && h < deadline;
             var truck = DeliveryTruck(d.Site);
             if (truck == null)
             {
@@ -95,7 +102,7 @@ public sealed partial class TownSimulation
                 }
                 if (d.Owner >= population || windows.Contains(d.Kind) || !TrySendDelivery(d.Site)) continue;
                 windows.Add(d.Kind);
-                d.Cargo = 2;
+                d.Cargo = d.Total = 1 + (int)(supplyRandom.Next() * 4);
                 d.Reception = d.Phase = 0;
                 var shop = intelligence!.Site(d.Site);
                 d.Door = new(shop.X, shop.Z);
@@ -106,7 +113,7 @@ public sealed partial class TownSimulation
             // A skipped shift, a missing owner or a delayed journey cannot hold the lane indefinitely.
             var ownerReady = d.Owner < population && duties.TryGetValue(d.Owner, out var job) &&
                 job.Site == d.Site && job.Arrived >= 0 && neighbors[d.Owner].VisitStage == "inside";
-            if (!ownerReady && (d.Stage != DropStage.Inbound || elapsed - d.Since > 55 || h >= prep + 1))
+            if (!ownerReady && (d.Stage != DropStage.Inbound || elapsed - d.Since > 55 || h >= deadline))
             {
                 performances.Remove(d.Kind);
                 d.Reception = 0;
@@ -144,9 +151,10 @@ public sealed partial class TownSimulation
                         d.Cargo--;
                         if (d.Cargo == 0)
                         {
-                            intelligence!.RecallSaturday(d.Owner, $"Received two crates of {d.Goods} before opening.", new());
+                            var amount = d.Total == 1 ? "1 crate" : $"{d.Total} crates";
+                            intelligence!.RecallSaturday(d.Owner, $"Received {amount} of {d.Goods}.", new());
                             var show = performances[d.Kind];
-                            performances[d.Kind] = show with { Resolved = true, Expires = elapsed, Resolution = "Both crates delivered." };
+                            performances[d.Kind] = show with { Resolved = true, Expires = elapsed, Resolution = $"{amount} delivered." };
                         }
                     }
                     break;

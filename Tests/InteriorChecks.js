@@ -171,7 +171,7 @@ export async function runInteriorChecks() {
             'Room did not return to street view ' + id);
         seen++;
     }
-    check(seen === 20, 'Incomplete set of furnished rooms');
+    check(seen === 22, 'Incomplete set of furnished rooms');
     const { dwelling } = await import('/js/apartment.js');
     const plans = new Set();
     for (const [id, entries] of world.address.byBuilding) {

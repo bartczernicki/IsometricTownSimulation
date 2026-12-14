@@ -162,6 +162,33 @@ summary { cursor: pointer; }
 }
 .view-dock button[aria-pressed=true] { background: var(--ink); color: var(--paper); }
 .view-dock svg { width: 20px; height: 20px; }
+.view-dock [data-tip] { position: relative; }
+.view-dock [data-tip]::after {
+    content: attr(data-tip);
+    display: none;
+    position: absolute;
+    bottom: calc(100% + 12px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: min(220px, 65vw);
+    padding: 7px 10px;
+    border-radius: 7px;
+    background: var(--ink);
+    color: var(--paper);
+    font: 600 12px/1.35 system-ui, sans-serif;
+    letter-spacing: normal;
+    text-align: center;
+    pointer-events: none;
+}
+@media (hover: hover) {
+    .view-dock [data-tip]:hover::after { display: block; }
+}
+.view-dock:not(:has([data-tip]:hover)) :is(button:focus-visible, .places-control:has(select:focus-visible))::after { display: block; }
+@media (max-width: 700px) {
+    .view-dock button:is(:first-child, :nth-child(3))::after { left: 0; transform: none; }
+    .view-dock button:nth-last-child(-n+2)::after { left: auto; right: 0; transform: none; }
+}
 .places-control {
     position: relative;
     display: grid;

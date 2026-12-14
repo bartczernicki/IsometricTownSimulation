@@ -17,7 +17,7 @@ public sealed partial class TownSimulation
     {
         if (!ThrottleWorkerDebug) return MakeDebugView();
         if (workerDebug?.Mode == debugMode && elapsed >= workerDebugAt && elapsed - workerDebugAt < .5 &&
-            (debugMode != "traffic" || !SignalChanged(9) && !SignalChanged(10)))
+            (debugMode != "traffic" || !Layout.SignalSites.Any(s => SignalChanged(s.Node))))
             return workerDebug;
         workerDebugAt = elapsed;
         return workerDebug = MakeDebugView();
@@ -175,6 +175,11 @@ internal sealed class WorkerSnapshots
         {
             writer.WritePropertyName("pepper");
             JsonSerializer.Serialize(writer, snapshot.Pepper, SnapshotJsonContext.Default.DogPose);
+        }
+        if (snapshot.Fire != null)
+        {
+            writer.WritePropertyName("fire");
+            JsonSerializer.Serialize(writer, snapshot.Fire, SnapshotJsonContext.Default.FirePose);
         }
         if (snapshot.Visitors is { Length: > 0 })
         {

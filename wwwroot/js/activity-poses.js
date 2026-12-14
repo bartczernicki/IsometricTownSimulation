@@ -173,7 +173,7 @@ function makeProp(kind, pages) {
     } else if (kind === 'arranging') {
         box(item, '#ba8b52', 0, 0, 0, .39, .24, .29);
         box(item, '#ead3a4', 0, 0, 0, .063, .246, .294);
-    } else if (kind === 'toast' || kind === 'bartender') {
+    } else if (kind === 'toast' || kind === 'tabletoast' || kind === 'dancetoast' || kind === 'bartender') {
         cylinder(item, '#f3ce70', 0, 0, 0, .094, .218);
         cylinder(item, '#ffeed2', 0, .098, 0, .097, .06);
         cylinder(item, '#b6c1aa', 0, -.11, 0, .098, .026);
@@ -194,11 +194,11 @@ function makeProp(kind, pages) {
 export function createActivityProps(world) {
     const pools = createAdmissionProps(world), pages = [newspaperPage(false), newspaperPage(true)];
     pools.nightmail = [mailCart(world)];
-    pools.sick = [curbDrops(world)];
+    pools.sick = Array.from({ length: 3 }, () => curbDrops(world));
     pools.passedout = sleepingSigns(world);
     pools.knockout = knockoutProps(world);
     for (const [kind, capacity] of Object.entries({ barclean: 1, barsetup: 1, sorting: 1, stocking: 1, arranging: 1,
-        reading: 12, newspaper: 12, eating: 18, drinking: 6, balcony: 12, toast: 4, bartender: 1, sandbox: 2,
+        reading: 12, newspaper: 12, eating: 18, drinking: 6, balcony: 12, toast: 4, tabletoast: 4, dancetoast: 2, bartender: 1, sandbox: 2,
         trumpet: 1, trombone: 1, drum: 1, clarinet: 1, serving: 1, clearing: 1, watering: 1, harvest: 1 })) {
         pools[kind] = Array.from({ length: capacity }, () => {
             const item = makeProp(kind, pages);
@@ -498,6 +498,14 @@ function nightPose(person, p, time) {
             reach(person, 1, x + .09, y, z);
             touch(0, -.245, 1.369, .55);
         }
+    } else if (kind === 'tabletoast' || kind === 'dancetoast') {
+        if (kind === 'tabletoast') sit(person, .97, 1);
+        const sip = smoothstep(p, .14, .39) - smoothstep(p, .66, .93);
+        const y = lerp(1.12, 1.47, sip), z = lerp(.47, .27, sip);
+        head.rotation.x = -.15 * sip;
+        placeProp(person, .06, y, z, -.66 * sip);
+        reach(person, 1, .16, y, z);
+        touch(0, -.2, 1.08, .35);
     } else if (kind === 'supper') {
         sit(person, .97, 1);
         const eat = smoothstep(p, .31, .42) * (1 - smoothstep(p, .53, .66));
@@ -509,7 +517,7 @@ function nightPose(person, p, time) {
     } else if (kind === 'swingdance') {
         // Both dancers share the same step and opposite orientation so their
         // joined hands stay together as they rock to and fro.
-        const side = id.endsWith('/10') ? 1 : -1;
+        const side = Number(id.split('/').at(-1)) % 2 === 0 ? 1 : -1;
         const step = Math.sin(beat * .5), bounce = Math.abs(Math.sin(beat));
         group.position.z += .218 * step;
         group.position.y += .04 + .073 * bounce;
@@ -737,6 +745,22 @@ export function animateActivity(world, person, blend) {
     }
     const { kind, id, progress } = interaction;
     const p = person.displayInteraction = lerp(person.startInteraction, progress, blend);
+    if (id.startsWith('evacuation/')) {
+        const climbing = kind === 'climb' || kind === 'stairs';
+        const wave = Math.sin(time * 6);
+        torso.rotation.x = climbing ? .24 : kind === 'help' ? .15 : -.04;
+        person.head.rotation.x = kind === 'watchfire' ? -.44 : climbing ? .23 : .07;
+        for (let i = 0; i < 2; i++) {
+            const s = i ? 1 : -1, stride = person.walking ? Math.sin(time * 6.2) * s : 0;
+            person.legs[i].rotation.x = .51 * stride;
+            person.shins[i].rotation.x = Math.max(0, -stride) * (climbing ? .88 : .36);
+            person.arms[i].rotation.set(kind === 'help' ? -2.7 + wave * .29 :
+                kind === 'climb' ? -1.65 + stride * .49 : kind === 'watchfire' && i ? -.78 : -.43 * stride,
+                0, kind === 'help' ? s * (.66 + wave * .45) : .18 * s);
+            person.elbows[i].rotation.x = kind === 'watchfire' && i ? -1.55 : -.36;
+        }
+        return;
+    }
     if (id.startsWith('room/')) return animateIndoors(person, interaction, time);
     if (kind === 'speaking' || kind === 'listening') {
         if (kind === 'speaking') {
@@ -752,7 +776,7 @@ export function animateActivity(world, person, blend) {
         }
         return;
     }
-    if (kind === 'fight' || kind === 'knockout' || kind === 'recovering' || kind === 'standingback' || kind === 'spectator')
+    if (kind === 'impact' || kind === 'fight' || kind === 'knockout' || kind === 'recovering' || kind === 'standingback' || kind === 'spectator')
         return fightPose(person, p, time, reach);
     if (kind === 'arrest' || kind === 'detained') {
         const officer = kind === 'arrest';
@@ -765,7 +789,7 @@ export function animateActivity(world, person, blend) {
     }
     if (kind === 'nightmail' || kind === 'mailwatch') return sortMail(person, p, reach);
     if (id.startsWith('nightwalk/')) return animateNightWalk(person, p, time, reach);
-    if (id.startsWith('tavern/') || id.startsWith('press/')) {
+    if (id.startsWith('tavern/') || id.startsWith('press/') || id.startsWith('studio/')) {
         if (nightPose(person, p, time)) return;
     }
     if (dayPose(world, person, p, time)) return;

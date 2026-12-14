@@ -63,17 +63,14 @@ public sealed partial class TownSimulation
             Check(car.Passed.Count > 0 || car.Distance <= line + 1e-6, "A driver overshot a closed crossing");
         }
 
-        void CheckPassage(bool posted = false)
+        void CheckPassage()
         {
-            var stopped = 0;
             for (var i = 0; i < 80 && car.Passed.Count == 0; i++)
             {
                 Tick();
-                if (car.Velocity == 0) stopped++;
-                if (!posted) Check(car.Velocity > car.Cruise * .95, "Unnecessary braking at a clear crossing");
+                Check(car.Velocity > car.Cruise * .95, "Unnecessary braking at a clear crossing");
             }
             Check(car.Passed.Count > 0, "Clear junction never admitted the driver");
-            if (posted) Check(stopped * FixedStep is >= .25 and <= .35, "Stop sign needs a quarter-second complete stop");
         }
 
         ApproachJunction(13);
@@ -86,18 +83,18 @@ public sealed partial class TownSimulation
         Check(DriverPace(cars.First(c => c.Kind == "bicycle")) == 1 && DriverPace(cars[Wrecker]) == 1 &&
             DriverPace(cars[Wagon]) == 1, "Bicycle and service speeds changed");
 
-        var signs = Layout.StopSigns;
-        Check(signs.Length == 4, "Expected two posted shop corners");
-        foreach (var site in signs)
+        Check(Layout.StopSigns.Length == 0 && Layout.SignalSites.Length == 4, "Shop signals must replace stop signs");
+        foreach (var site in Layout.SignalSites)
         {
-            var offset = new Point(site.X, site.Z) - streets[site.Node].Position;
-            Check(site.Node is 5 or 6 && offset.X * site.DirectionX < -4 && offset.Z * site.DirectionX > 3.5,
-                "A stop post is on the wrong approach");
-            ApproachJunction(site.Node, true, site.DirectionX);
-            CheckPassage(posted: true);
-            ApproachJunction(site.Node, false, site.DirectionX);
+            ApproachJunction(site.Node);
+            elapsed = 46 - site.Offset;
+            CheckPassage();
+            ApproachJunction(site.Node, false);
+            elapsed = 69 - site.Offset;
             CheckPassage();
         }
+        foreach (var arm in Layout.RemovedCrossings)
+            Check(!walks[arm.Node * 4 + arm.Edge].Edges.Contains(arm.Node * 4 + (arm.Edge + 1) % 4), "Removed crossing still routed");
 
         ApproachJunction(9); // Green.
         CheckPassage();
@@ -114,6 +111,25 @@ public sealed partial class TownSimulation
         ApproachJunction(13);
         population = 1;
         var n = neighbors[0];
+        n.VisitStage = "";
+        n.Node = 9 * 4;
+        n.Position = walks[n.Node].Position;
+        n.Path = new ArraySegment<int>([n.Node + 1]);
+        n.Crossing = false;
+        elapsed = 21;
+        RebuildSpatialIndex();
+        FollowWalkingPath(n, FixedStep, true);
+        Check(!n.Crossing && n.State == "Waiting to cross", "Started walking on DONT WALK");
+        elapsed = 46;
+        FollowWalkingPath(n, FixedStep, true);
+        Check(n.Crossing, "No admission on WALK");
+        var step = n.Position.Distance(walks[n.Node].Position);
+        var before = n.Position;
+        elapsed = 64;
+        FollowWalkingPath(n, FixedStep, true);
+        Check(n.State == "Running across" && step > 0 && Math.Abs(before.Distance(n.Position) - 1.35 * step) < 1e-7,
+            "A pedestrian caught by the light must run 35% faster");
+        elapsed = 0;
         n.Node = 13 * 4;
         n.VisitStage = "";
         n.Position = walks[n.Node].Position;
@@ -218,13 +234,13 @@ public sealed partial class TownSimulation
             car = vehicle;
             traffic = car.Id + 1;
             ApproachJunction(5);
-            CheckPassage(posted: true);
+            CheckPassage();
             ApproachJunction(6);
             car.DepartureEnd = line + 1;
             car.Velocity = 0;
-            Check(!AdmitManeuver(car), "A posted pullout skipped the stop");
-            car.StopTime = PostedStopSeconds;
-            Check(AdmitManeuver(car), "A posted pullout failed to proceed when clear");
+            Check(!AdmitManeuver(car), "A pullout ran a red signal");
+            elapsed = 23;
+            Check(AdmitManeuver(car), "A pullout missed a clear green");
             ApproachJunction(13);
             car.DepartureEnd = line + 1;
             population = 1;
@@ -232,6 +248,6 @@ public sealed partial class TownSimulation
             RebuildSpatialIndex();
             Check(!AdmitManeuver(car), "A near-corner pullout cut off a pedestrian");
         }
-        Console.WriteLine("Clear crossings, posted stops, lights, pedestrian priority and blocked exits passed.");
+        Console.WriteLine("Clear crossings, shop signals, lights, pedestrian priority and blocked exits passed.");
     }
 }

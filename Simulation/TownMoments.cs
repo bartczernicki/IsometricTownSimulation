@@ -26,6 +26,8 @@ public sealed partial class TownSimulation
             var position = vehicle is int index ? cars[index].Position : new Point(e.X, e.Z);
             items.Add(new(e.Id, e.Kind, EventTitle(e), position.X, position.Z, vehicle));
         }
+        foreach (var scene in localIncidents.Values)
+            if (!scene.Resolved) items.Add(new(scene.Id, scene.Kind, scene.Title, scene.X, scene.Z));
         DayMoments(items);
         BalconyMoments(items);
         if (AtService()) items.Add(new($"pump/{serviceCar}/{fillingSince:R}", "fuel", "Full service at Miller’s",
@@ -125,6 +127,7 @@ public sealed partial class TownSimulation
             detail = string.Join(", ", group.Members.Where(m => m.Arrived).Select(m => neighbors[m.Id].Name));
         if (detail.Length == 0 && intelligence.Events.FirstOrDefault(e => e.Id == id) is { } incident)
             detail = $"{incident.KnownBy} informed · Started {(int)Math.Max(0, elapsed - incident.Started)}s ago";
+        if (item.Kind is "fire" or "accident") detail = item.Title;
         double? height = null;
         paused = true;
         double? facing = item.Person is int subject && item.Partner is null && item.Car is null

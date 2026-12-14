@@ -50,7 +50,7 @@ public static class TrafficChecks
         town.CheckWalkingClearance();
         town.CheckSignalTraffic();
         new TownSimulation(1946, true).CheckClockTraffic();
-        Console.WriteLine($"PASS · {layout.ParkingBays.Length} bays including two pumps, clear entry and exit paths, two working signals.");
+        Console.WriteLine($"PASS · {layout.ParkingBays.Length} bays including two pumps, clear entry and exit paths, four working signals.");
     }
 }
 
@@ -216,9 +216,9 @@ namespace Americana.Simulation
         {
             // All four previous end-of-road intersections now lead to the
             // new street. Check both directions, including every turn back.
-            var lastRow = streets.Count - RoadX.Length;
+            var lastRow = (RoadZ.Length - 1) * RoadX.Length;
             var extension = lanes.Where(l => l.From >= lastRow || l.To >= lastRow).ToArray();
-            if (extension.Length != 2 * (RoadX.Length + RoadX.Length - 1))
+            if (extension.Length != 2 * (RoadX.Length + RoadX.Length - 1 + 6))
                 throw new InvalidOperationException("The new street row needs two-way links at every existing avenue");
             var downtown = lanes.First(l => l.From == 0 && l.To == 1);
             foreach (var lane in extension)
@@ -606,14 +606,14 @@ namespace Americana.Simulation
                         if (!car.Passed.Contains(site.Node)) { admitted.Remove(key); continue; }
                         if (!admitted.Add(key)) continue;
                         var stop = car.Route.Stops.First(s => s.Node == site.Node && s.Distance >= car.Distance - 2);
-                        var phase = snapshot.Signals![site.Node - 9];
+                        var phase = snapshot.Signals![Array.IndexOf(signals, site)];
                         if (phase != (stop.EastWest ? "east-west" : "north-south"))
                             throw new InvalidOperationException($"Car {car.Id} entered junction {site.Node} during {phase}");
                         used.Add(site.Node);
                     }
                 }
             }
-            if (used.Count != 2) throw new InvalidOperationException("Both junctions should serve traffic");
+            if (used.Count != signals.Length) throw new InvalidOperationException("All four junctions should serve traffic");
         }
     }
 }

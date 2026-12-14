@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { paintLettering } from './lettering.js';
 import { updateGarage } from './garage.js';
-import { backOfSign, beam, box, cylinder, rounded, sphere, text } from './world.js';
+import { canvasTexture, mesh, backOfSign, beam, box, cylinder, rounded, sphere, text } from './world.js';
 
 const brass = '#c4a76a', enamel = '#29463e';
 const up = new THREE.Vector3(0, 1, 0);
@@ -78,6 +78,45 @@ export function buildStreetLife(world, snapshot) {
     updateStreetLife(world, snapshot, 0);
 }
 
+// A pair of separate enamel light boxes, readable from the opposite curb.
+function walkLamps(base) {
+    const lenses = [false, true].map(() => [false, true].map(walk => {
+        const map = canvasTexture(160, 160, ctx => {
+            ctx.fillStyle = '#090807';
+            ctx.fillRect(0, 0, 160, 160);
+            ctx.textAlign = 'center';
+            ctx.fillStyle = walk ? '#fffaf3' : '#ff7325';
+            ctx.font = 'bold 76px sans-serif';
+            if (!walk) ctx.fillText('DONT', 80, 70, 143);
+            ctx.fillText('WALK', 80, walk ? 108 : 146, 143);
+        });
+        return new THREE.MeshBasicMaterial({ map, toneMapped: false });
+    }));
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        const pole = new THREE.Group();
+        base.add(pole);
+        pole.position.set(sx * 4.4, 0, sz * 4.4);
+        if (sx === sz) {
+            cylinder(pole, enamel, 0, 2.2, 0, .1, 3.65);
+            cylinder(pole, enamel, 0, .85, 0, .18, .9);
+            sphere(pole, brass, 0, 4.04, 0, .15);
+        }
+        for (let axis = 0; axis < 2; axis++) {
+            const face = new THREE.Group();
+            pole.add(face);
+            face.rotation.y = axis ? -sx * Math.PI / 2 : sz > 0 ? Math.PI : 0;
+            for (let i = 0; i < 2; i++) {
+                const y = 3.36 - i * .97;
+                rounded(face, '#d69721', 0, y, .33, .94, .96, .39);
+                rounded(face, '#221d15', 0, y, .535, .83, .86, .052);
+                mesh(face, 'plane', lenses[axis][i], 0, y, .565, .765, .8);
+                for (const s of [-1, 1]) box(face, '#946123', s * .478, y, .36, .055, .14, .23);
+            }
+        }
+    }
+    return lenses;
+}
+
 function buildSignal(statics, site, visor, paint) {
     const base = new THREE.Group();
     statics.add(base);
@@ -124,7 +163,7 @@ function buildSignal(statics, site, visor, paint) {
             panel.add(hood);
         });
     }
-    return { site, axes };
+    return { site, axes, walk: walkLamps(base) };
 }
 
 function drawSign(texture, open) {
@@ -142,6 +181,7 @@ export function updateStreetLife(world, snapshot, night) {
         signal.axes.forEach((axis, j) => {
             const lit = phase === (j ? 'east-west' : 'north-south') ? 2 :
                 phase === (j ? 'east-amber' : 'north-amber') ? 1 : 0;
+            signal.walk[j].forEach((light, i) => light.color.setScalar((i === 1) === (lit === 2) ? 1.35 : .028));
             axis.forEach((light, index) => { light.emissiveIntensity = index === lit ? 2.95 : .027; });
         });
     });

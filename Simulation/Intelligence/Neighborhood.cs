@@ -71,6 +71,7 @@ public sealed partial class IntelligenceWorld
                 true, null, "A reserved place during opening hours", "A neighborhood visit"));
         }
         Venue("tavern", "Ott’s Bar", "socialize", 12, 17, 2);
+        Venue("studio", "Maplewood Dance Studio", "socialize", 6, 14, 15);
         Venue("press", "Maplewood Daily News", "work", 5, 4, 14);
     }
 

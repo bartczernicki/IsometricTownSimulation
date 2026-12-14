@@ -101,7 +101,7 @@ function unload(car, driver, people, blend, move) {
 
     // Keep the staged boxes on the running board until the driver reaches up.
     if (holding <= 0 && action !== 'Handoff') return;
-    const crate = crates[2 - car.pose.cargo];
+    const crate = crates[car.pose.totalCargo - car.pose.cargo];
     const lift = action === 'Lift' ? smoothstep(t, .29, .97) : 1;
     const pass = action === 'Handoff' ? smoothstep(t, .25, 1) : 0;
     const yaw = body.rotation.y;
@@ -127,7 +127,7 @@ export function createVisitors(world, first, vehicle, character) {
             person.group.add(shadow);
             world.dynamic.add(person.group);
             person.group.visible = false;
-            const crates = [makeCrate(world, i - 2), makeCrate(world, i - 2)];
+            const crates = Array.from({ length: 4 }, () => makeCrate(world, i - 2));
             for (const box of crates) box.visible = false;
             car.driver = { person, crates };
         }
@@ -144,7 +144,7 @@ export function createVisitors(world, first, vehicle, character) {
                 car.group.visible = !!pose;
                 if (driver) {
                     driver.person.group.visible = !!pose?.driver;
-                    driver.crates.forEach((box, index) => box.visible = !!pose && index >= 2 - pose.cargo);
+                    driver.crates.forEach((box, index) => box.visible = !!pose && index < pose.totalCargo && index >= pose.totalCargo - pose.cargo);
                 }
                 car.pose = pose;
                 if (!pose) continue;
@@ -171,7 +171,7 @@ export function createVisitors(world, first, vehicle, character) {
                 if (!car.driver) continue;
                 car.driver.crates.forEach((box, i) => {
                     if (!box.visible) return;
-                    box.position.set(-.49, 1.25, -2.15 + i * .7).applyQuaternion(car.group.quaternion).add(car.group.position);
+                    box.position.set(i < 2 ? -.49 : .49, 1.25, -2.15 + (i % 2) * .7).applyQuaternion(car.group.quaternion).add(car.group.position);
                     box.rotation.y = car.group.rotation.y + Math.PI / 2;
                 });
                 if (car.driver.state) unload(car, car.driver, people, blend, move);

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 const { smoothstep, lerp } = THREE.MathUtils;
 const pulse = (t, a, b, c, d) => smoothstep(t, a, b) * (1 - smoothstep(t, c, d));
 
-// Allocate both sets before batching. The wagon can have one call in
+// Allocate a third set for a crosswalk accident alongside both fight scenes before batching. The wagon can have one call in
 // progress and one queued, each with a resident on the ground.
 export function knockoutProps(world) {
     const star = new THREE.Shape();
@@ -16,7 +16,7 @@ export function knockoutProps(world) {
     star.closePath();
     const shape = new THREE.ExtrudeGeometry(star, { depth: .04, bevelThickness: .012, bevelSize: .009, bevelSegments: 1 });
     const gold = new THREE.MeshStandardMaterial({ color: '#ffdf65', emissive: '#ffc22b', emissiveIntensity: .72 });
-    return Array.from({ length: 2 }, () => {
+    return Array.from({ length: 3 }, () => {
         const orbit = new THREE.Group();
         for (let i = 0; i < 3; i++) orbit.add(new THREE.Mesh(shape, gold));
         orbit.visible = false;
@@ -62,6 +62,11 @@ export function fall(person, amount, rising) {
 
 export function fightPose(person, p, time, reach) {
     const { group, interaction: { id, kind }, torso, head } = person;
+    if (kind === 'impact') {
+        fall(person, smoothstep(p, 0, 1), false);
+        group.position.y += 2.05 * p * (1 - p);
+        return;
+    }
     if (kind === 'knockout' || kind === 'recovering') {
         fall(person, kind === 'knockout' ? 1 : 1 - smoothstep(p, 0, 1), true);
         if (kind === 'knockout') dazed(person, p);

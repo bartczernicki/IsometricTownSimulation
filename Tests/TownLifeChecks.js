@@ -75,11 +75,11 @@ export async function runTownLifeChecks() {
     await until(() => !get('.story-card'), 'Story did not close');
     await change('time', '14', 'input');
     await until(() => school.open && world.venues.get('hall').open, 'Playground failed to reopen');
-    check(world.signals.length === 2 && world.signals.every((signal,i) =>
+    check(world.signals.length === 4 && world.signals.every((signal,i) =>
         signal.phase === town.snapshot.signals[i] &&
         signal.axes.every(axis => axis.filter(m => m.emissiveIntensity > 1).length === 1)), 'Signal lights disagree with simulation');
     const { updateStreetLife } = await import('/js/street-life.js');
-    updateStreetLife(world, { ...town.snapshot, signals: ['east-amber', 'clear'] }, town.night);
+    updateStreetLife(world, { ...town.snapshot, signals: ['east-amber', 'clear', 'east-west', 'north-south'] }, town.night);
     check(world.signals[0].axes[1][1].emissiveIntensity > 1 && world.signals[0].axes[0][0].emissiveIntensity > 1 &&
         world.signals[1].axes.every(axis => axis[0].emissiveIntensity > 1), 'Amber or all-red indication is incorrect');
     const pump = world.pumps[0];

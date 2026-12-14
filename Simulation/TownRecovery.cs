@@ -230,7 +230,7 @@ public sealed partial class TownSimulation
             }
             foreach (var next in laneSuccessors[current.Id])
             {
-                if (avoidSecondSignal && next.To is 9 or 10) continue;
+                if (avoidSecondSignal && TownLayout.HasSignal(next.To)) continue;
                 if (prior[next.Id] != -1 || repairs.Values.Any(j => j.Stage <= Stage.Hitching && j.Lane == next)) continue;
                 prior[next.Id] = current.Id;
                 pending.Enqueue(next);
@@ -246,7 +246,7 @@ public sealed partial class TownSimulation
         if (path is not { Length: > 1 }) return;
         // The stand already feeds into a light. Prefer a short loop around
         // downtown over waiting through two consecutive signal cycles.
-        if (lanes[path[1]].To is 9 or 10 &&
+        if (TownLayout.HasSignal(lanes[path[1]].To) &&
             ServicePath(lanes[stand.LaneId], job.Continuation, avoidSecondSignal: true) is { } bypass &&
             bypass.Length <= path.Length + 4)
             path = bypass;

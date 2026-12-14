@@ -45,6 +45,8 @@ public sealed partial class TownSimulation
             var delta = streets[next].Position - node.Position;
             var lane = new Lane(lanes.Count, node.Id, next, delta.Normalized, delta.Length);
             lanes.Add(lane);
+            // Keep both engine doors and the clear apron between them open.
+            if (lane.From == 16 && lane.To == 30) continue;
             // Keep both side approaches clear for the drive-through workshop.
             // The wrecker has its own painted stand beside the fuel apron.
             if (lane.From == 14 && lane.To == 10)
@@ -78,7 +80,7 @@ public sealed partial class TownSimulation
                 var along = count == 1 ? lane.Length / 2 : margin + i * (lane.Length - 2 * margin) / (count - 1);
                 // A bay opening into a red-light queue cannot merge until
                 // the last queued car has cleared both the lane and the turn.
-                if (lane.To is 9 or 10 && lane.Length - along < SignalQueueLength + BayTransition) continue;
+                if (TownLayout.HasSignal(lane.To) && lane.Length - along < SignalQueueLength + BayTransition) continue;
                 var basePoint = node.Position + lane.Direction * along;
                 if (ReservedForRack(lane, basePoint)) continue;
                 var yaw = Math.Atan2(lane.Direction.X, lane.Direction.Z);
@@ -94,7 +96,8 @@ public sealed partial class TownSimulation
                     if (PropCarPositions.Any(p => p.Distance(position) < 5.5)) continue;
                     var bay = new ParkingBay(parkingBays.Count, lane.Id, position, lane.Direction, offset, false);
                     if (parkingBays.Any(b => VehicleFootprintsOverlap(b.Position, b.Yaw, position, bay.Yaw, "delivery", "delivery"))) continue;
-                    if (!BayClear(bay)) continue;
+                    if (!BayClear(bay) || parkingBays.Any(b => b.Position.Distance(bay.Position) < 14 &&
+                        (BayConflict(b, bay) || BayConflict(bay, b)))) continue;
                     parkingBays.Add(bay);
                     break;
                 }
@@ -237,6 +240,23 @@ public sealed partial class TownSimulation
         if (bay is null) return false;
         PlanTrip(car, destination, bay);
         return car.Trip;
+    }
+
+    // At corners, two recessed parking spaces can fit while their
+    // curved pullouts still sweep over the other vehicle's bumper.
+    private static bool BayConflict(ParkingBay bay, ParkingBay parked)
+    {
+        var path = new Route();
+        path.Add(bay.Approach);
+        AddParkingCurve(path, bay.Approach, bay.Position, bay.Direction, true);
+        AddParkingCurve(path, bay.Position, bay.Exit, bay.Direction, false);
+        var other = (parked.Position, parked.Position, parked.Yaw);
+        foreach (var run in path.SweptRuns(0, path.Length))
+            if (SweptBodiesOverlap(run, "delivery", other, "delivery") ||
+                SweptBodiesOverlap(run, "delivery", other, "sedan") ||
+                SweptBodiesOverlap(run, "sedan", other, "delivery") ||
+                SweptBodiesOverlap(run, "sedan", other, "sedan")) return true;
+        return false;
     }
 
     private static bool BayClear(ParkingBay bay)

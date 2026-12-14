@@ -150,6 +150,9 @@ export const interiorLayout = {
     'place-11': cottage('home-1'),
     'place-12': cottage('home-2'),
     'place-13': stationHall(),
+    // The studio and station keep their own live actors and furnishings.
+    studio: room('studio', 14, 8.5, null, 5.7, 0, .43),
+    firehouse: room('firehouse', 18, 11, null, 7, 0, .43),
     school: classroom(),
     market: market(),
     library: narrowShop('library'),

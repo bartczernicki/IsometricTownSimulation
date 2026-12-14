@@ -17,7 +17,7 @@ const labels = {
     eating: 'Meal', drinking: 'Coffee', slide: 'Slide', sandbox: 'Sand', swing: 'Swing',
     dinner: 'Dinner', recess: 'Recess', fight: 'Fight', arrest: 'Patrol',
     schoolrun: 'School', lunch: 'Lunch', concert: 'Band', dismissal: 'Dismissal',
-    garden: 'Garden', balcony: 'Balcony', nightowl: 'Ott’s Bar', edition: 'Press', strays: 'Strays', bijou: 'Bijou',
+    fire: 'Apartment fire', accident: 'Accident', studio: 'Dance class', garden: 'Garden', balcony: 'Balcony', nightowl: 'Ott’s Bar', edition: 'Press', strays: 'Strays', bijou: 'Bijou',
     opening: 'Opening', closing: 'Closing', escort: 'Walk', serving: 'Service',
     catch: 'Catch', hopscotch: 'Hopscotch', fuel: 'Fuel', stagger: 'Unsteady'
 };
@@ -27,7 +27,7 @@ const symbols = {
     chat: '“', talking: '“', reading: '▤', eating: '♨', drinking: '☕', fuel: '◆',
     schoolrun: '▤', lunch: '♨', concert: '♫', dismissal: '⚑',
     dinner: '♨', recess: '☀', fight: '!', arrest: '★',
-    garden: '❧', balcony: '☕', nightowl: '♫', edition: '▤', strays: '☾', bijou: '★',
+    fire: '♨', accident: '!', studio: '♫', garden: '❧', balcony: '☕', nightowl: '♫', edition: '▤', strays: '☾', bijou: '★',
     opening: '☀', closing: '☾', escort: '⚑', serving: '♨', stagger: '∿',
     catch: '●', hopscotch: '⚄', slide: '↘', sandbox: '⚑', swing: '♢'
 };
@@ -149,7 +149,8 @@ export function createBubbles(state, reportError, visitPlace) {
     // The orthographic camera may be offset by a story sheet. Project the
     // actual selected stage, including the high sign and back corners.
     function reserveStage() {
-        const area = state.selected && state.world.storiesById.get(state.selected)?.momentArea;
+        const area = state.world.storiesById.get(state.world.revealed)?.momentArea ??
+            state.world.storiesById.get(state.selected)?.momentArea;
         if (!area) return null;
         const { left, right, top, bottom, width, height } = bounds;
         const { min, max } = projectedArea.copy(area.box)
@@ -176,7 +177,7 @@ export function createBubbles(state, reportError, visitPlace) {
             if (item.partner != null) pos.lerp(people[item.partner].group.position, .5);
             pos.y += item.car != null ? 2.3 : 1.95;
         } else {
-            const rooftop = item.kind === 'nightowl' || item.kind === 'edition' || item.kind === 'bijou';
+            const rooftop = item.kind === 'studio' || item.kind === 'nightowl' || item.kind === 'edition' || item.kind === 'bijou';
             pos.set(item.x, rooftop ? 5.85 : 2.5, item.z);
         }
         pos.project(state.camera);

@@ -41,7 +41,11 @@ public sealed partial class TownSimulation
                     (InsideVehicle(n.Position, candidate) || n.Position.Distance(candidate.Route.At(Math.Min(candidate.Route.Length, candidate.Distance + .4)).Position) < 3.5))
                 { blocker = candidate; break; }
         if (blocker is null) return false;
-        var dx = RoadX.Min(x => Math.Abs(n.Position.X - x)); var dz = RoadZ.Min(z => Math.Abs(n.Position.Z - z));
+        var x = RoadX.MinBy(x => Math.Abs(n.Position.X - x));
+        var outer = Math.CopySign(TownLayout.OuterAvenue, n.Position.X);
+        if (n.Position.Z is >= 43 and <= 66 && Math.Abs(n.Position.X - outer) < Math.Abs(n.Position.X - x)) x = outer;
+        var dx = Math.Abs(n.Position.X - x);
+        var dz = RoadZ.Min(z => Math.Abs(n.Position.Z - z));
         var along = dx < dz ? new Point(0, 1) : new Point(1, 0);
         var onRoad = OnRoad(n.Position);
         var candidates = new List<Point> { n.Position + along * 2.5, n.Position - along * 2.5 };
@@ -60,7 +64,6 @@ public sealed partial class TownSimulation
         }
         if (onRoad)
         {
-            var x = RoadX.MinBy(x => Math.Abs(n.Position.X - x));
             var z = RoadZ.MinBy(z => Math.Abs(n.Position.Z - z));
             // An off-graph final approach can leave a resident beside a stopped car.
             // Only an already trapped resident may use a body-safe curb refuge.
@@ -85,7 +88,8 @@ public sealed partial class TownSimulation
         {
             // A second retreat must not carry a pedestrian past the outside verge.
             const double verge = TownLayout.SidewalkOffset + 1.5;
-            if (candidate.X < RoadX[0] - verge || candidate.X > RoadX[^1] + verge ||
+            var edge = candidate.Z is >= 32 and <= 83 ? TownLayout.OuterAvenue : RoadX[^1];
+            if (Math.Abs(candidate.X) > edge + verge ||
                 candidate.Z < RoadZ[0] - verge || candidate.Z > RoadZ[^1] + verge) continue;
             if (OnRoad(candidate) || tow.HasValue && PointInsideVehicle(candidate, tow.Value)) continue;
             if (!WalkingBodyClear(n.Position, candidate, ActiveRoadUsers())) continue;
@@ -136,6 +140,7 @@ public sealed partial class TownSimulation
     }
 
     private bool OnRoad(Point p) =>
+        (p.Z is >= 43 and <= 66 && Math.Abs(Math.Abs(p.X) - TownLayout.OuterAvenue) < 4.3) ||
         (p.Z >= RoadZ[0] && p.Z <= RoadZ[^1] && RoadX.Any(x => Math.Abs(p.X - x) < 4.3)) ||
         RoadZ.Any(z => Math.Abs(p.X) <= RoadHalfWidth(z) && Math.Abs(p.Z - z) < 4.3);
 }

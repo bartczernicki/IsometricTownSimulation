@@ -1610,7 +1610,9 @@ public sealed partial class IntelligenceWorld
 
     private (double X, double Z) ResponseStand(TownEvent incident)
     {
-        ReadOnlySpan<double> roadX = [-47, -20, 20, 47];
+        ReadOnlySpan<double> roadX = expanded && incident.Z is >= 39 and <= 70
+            ? [-TownLayout.OuterAvenue, -47, -20, 20, 47, TownLayout.OuterAvenue]
+            : [-47, -20, 20, 47];
         ReadOnlySpan<double> roadZ = expanded ? TownLayout.DistrictRoads : [-43, -20, 20, 43];
         if (incident.Kind is not ("breakdown" or "emergency") || incident.TargetId is not int id ||
             !vehicleObservations.TryGetValue(id, out var vehicle))

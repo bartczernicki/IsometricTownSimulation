@@ -101,8 +101,11 @@ public sealed partial class TownSimulation
     private bool WalkingSegmentClear(Point a, Point b, IReadOnlyList<Car> cars) =>
         !CrossesRoad(a, b) && WalkingBodyClear(a, b, cars);
 
+    private static readonly Point[] OuterStreets = [new(-TownLayout.OuterAvenue, 54.5), new(TownLayout.OuterAvenue, 54.5)];
     private bool CrossesRoad(Point a, Point b)
     {
+        foreach (var extension in OuterStreets)
+            if (SegmentRectangle(a - extension, b - extension, 4.3, 11.5)) return true;
         var centerZ = (RoadZ[0] + RoadZ[^1]) / 2;
         foreach (var x in RoadX)
             if (SegmentRectangle(a - new Point(x, centerZ), b - new Point(x, centerZ), 4.3, (RoadZ[^1] - RoadZ[0]) / 2)) return true;

@@ -34,6 +34,10 @@ public sealed partial class TownSimulation
 
     private void InitializeSociety(int seed)
     {
+        incidentRandom = new(SeededRandom.Derive(seed, 612_000));
+        untilFire = incidentRandom.Between(1, 23);
+        accidentRandom = new(SeededRandom.Derive(seed, 613_000));
+        untilAccident = accidentRandom.Between(1, 23);
         visitorRandom = new(SeededRandom.Derive(seed, 607_000));
         intelligence = new(seed, neighbors.Count, cars.Count, expanded: true)
         {
@@ -219,11 +223,12 @@ public sealed partial class TownSimulation
         }
         return new SocietyIncident(e.Id, e.Kind, e.TargetId, e.Resolved, e.Resolution,
             e.Started, e.Expires, title, position.X, position.Z, e.KnownBy);
-    }).Concat(performances.Values).ToArray() ?? [];
+    }).Concat(performances.Values).Concat(localIncidents.Values).ToArray() ?? [];
     public void ImportMemory(string json)
     {
         if (intelligence is null) return;
         intelligence.ImportMemory(json);
+        ResetIncidents();
         ResetOutsideTraffic();
         gatherings.Clear();
         invitations.Clear();
@@ -256,9 +261,13 @@ public sealed partial class TownSimulation
         // Keep fractional time between calls so physical and cognitive updates always use complete fixed steps.
         motionRemainder += paused ? 0 : Math.Clamp(realSeconds, 0, .35) * speed;
         PrepareActiveAgents(population);
-        // Always place the 7 AM households and commuters before the first
+        // Place households, commuters and the first supplier before the first
         // decision, even if the renderer's first frame already includes time.
-        if (openingMorning && manualTimeChange) RefreshSchedule(brain);
+        if (openingMorning && manualTimeChange)
+        {
+            RefreshSchedule(brain);
+            UpdateDeliveries();
+        }
         return brain;
     }
 
@@ -364,6 +373,7 @@ public sealed partial class TownSimulation
         UpdateDeliveries();
         UpdatePolice(brain, skipShift);
         UpdateGatherings(brain);
+        UpdateIncidents();
         foreach (var n in neighbors.Take(population)) MoveResident(n, FixedStep);
         StepPepper();
         // Vehicles must check clearance against resident positions after their movement.
@@ -415,7 +425,7 @@ public sealed partial class TownSimulation
                 n.Activity is "pupil" or "leaving" or "home" ? "schoolbook" : brain.GetCarriedItem(n.Id), GetActivity(n.Id))).ToArray(),
             SnapshotDebugView(), TrainState(), Layout, Apartments(), GetPlaceHours(),
             Layout.SignalSites.Select(s => TownLayout.SignalPhaseAt(s.Node, elapsed)).ToArray(), FuelServiceSnapshot(), Moments(), NightRounds(), WorkshopSnapshot(),
-            GroundMarks(), PepperPose(), VisitorSnapshot());
+            GroundMarks(), PepperPose(), VisitorSnapshot(), FireSnapshot());
     }
 
     private void MoveResident(Neighbor n, double dt)
@@ -437,6 +447,8 @@ public sealed partial class TownSimulation
         var intent = intelligence!.GetCurrentIntent(n.Id);
         n.Activity = intent.Activity;
         n.Walking = false;
+        if (impact?.Person == n) { MoveImpact(impact); return; }
+        if (fire != null && MoveEvacuee(n)) return;
         if (n.Id == cars[Wrecker].OwnerId && WreckerAvailable)
         {
             n.State = cars[Wrecker].Status;

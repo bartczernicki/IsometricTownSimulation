@@ -1,4 +1,5 @@
 import { updateRoster, interiorPose } from './indoor-life.js';
+import { fireDepartment } from './fire-department.js';
 import * as THREE from 'three';
 import { box, rounded, sphere, cylinder, mesh, beam, material, contactShade, text, between, choose, palette } from './world.js';
 import { createRainEffects } from './rain-effects.js';
@@ -185,8 +186,17 @@ export function createVehicle(world, kind, id, scenery = false, owner = null, vi
             for (const side of [-1, 1]) for (const y of [1.5, 1.8]) box(group, '#bfa272', side * .92, y, -1.55, .09, .17, 2.2);
             for (let i = 0; i < 5; i++) world.helpers.crate(group, (i % 2 - .5) * .75, 1.6 + Math.floor(i / 4) * .8, -1 - Math.floor(i / 2) * .7);
         } else {
-            for (const side of [-1, 1]) {
-                box(group, chrome, side * .86, 2.2, -.9, .08, .08, 3.5);
+            if (visit?.pump) {
+                for (const side of [-1, 1]) {
+                    box(group, '#3f4c48', side * 1.01, 1.13, -1.46, .06, .66, 1.87);
+                    for (const z of [-2, -1.45, -.9]) {
+                        cylinder(group, '#d3b573', side * 1.065, 1.24, z, .16, .085, Math.PI / 2);
+                        cylinder(group, chrome, side * 1.1, 1.24, z, .12, .09, Math.PI / 2);
+                        sphere(group, '#bb4633', side * 1.095, .98, z, .074);
+                    }
+                }
+            } else {
+                for (const side of [-1, 1]) box(group, chrome, side * .86, 2.2, -.9, .08, .08, 3.5);
                 for (let k = 0; k < 10; k++) box(group, chrome, 0, 2.2, .6 - k * .3, 1.8, .07, .07);
             }
             for (let k = 0; k < 3; k++) { const hose = mesh(group, 'torus', '#b4a47d', 0, 1.95 + k * .08, -1.5, .68, .68, .4); hose.rotation.x = Math.PI / 2; }
@@ -236,7 +246,7 @@ export function createCharacter(world, data, register = true) {
     const id = data.id, role = data.role, female = data.female;
     const appearance = data.appearance, uniform = ['mechanic', 'officer', 'postal'].includes(role), dress = female && !uniform;
     const skin = painted(skinColors[id % skinColors.length]), shirt = painted(role === 'officer' || role === 'postal' ? '#627d8b' : shirts[id % shirts.length]);
-    const coat = painted(role === 'officer' ? '#354d61' : role === 'mechanic' ? '#637c79' : coats[id % coats.length]);
+    const coat = painted(role === 'firefighter' ? '#1d3546' : role === 'officer' ? '#354d61' : role === 'mechanic' ? '#637c79' : coats[id % coats.length]);
     const skirt = painted(skirts[id % skirts.length]); const hair = painted(['#66513e', '#473d31', '#aa8855', '#7a6047', '#bca78b'][appearance?.hair ?? id % 5]);
     const torso = new THREE.Group(); torso.position.y = .88; group.add(torso);
     // The skirt covers the hips. A jacket needs a lower hem to meet the
@@ -287,7 +297,13 @@ export function createCharacter(world, data, register = true) {
     sphere(head, hair, 0, .11, -.025, .194, .145, .175);
     if (female) sphere(head, hair, 0, -.045, -.16, .15, .13, .07);
     const hatStart = head.children.length;
-    if (female) {
+    if (role === 'firefighter') {
+        cylinder(head, '#a12e24', 0, .2, -.045, .31, .052);
+        sphere(head, '#be3e2c', 0, .26, 0, .224, .15, .237);
+        box(head, '#eeba4e', 0, .31, .227, .14, .16, .036);
+        box(torso, '#e7bd59', 0, .1, 0, .45, .053, .32);
+        for (const arm of arms) box(arm, '#e7bd59', 0, -.28, 0, .155, .06, .175);
+    } else if (female) {
         if (id % 2) { cylinder(head, '#d4b883', 0, .2, 0, .29, .05); sphere(head, '#d4b883', 0, .27, 0, .2, .12, .19); box(head, '#7c6953', 0, .235, .19, .23, .035, .03); }
     } else {
         const hat = role === 'officer' || role === 'postal' ? '#354e61' : role === 'mechanic' ? '#747e64' : '#9a8b69';
@@ -434,12 +450,12 @@ function createTrain(world) {
 
 const lerp = THREE.MathUtils.lerp;
 const angleDelta = (to, from) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
-const offsetPoses = new Set(['asleep', 'fight', 'knockout', 'recovering', 'standingback',
+const offsetPoses = new Set(['asleep', 'impact', 'fight', 'knockout', 'recovering', 'standingback',
     'collapse', 'passedout', 'sittingup']);
 
 function movementTarget(actor, pose, reset) {
     const group = actor.group;
-    (actor.target ??= new THREE.Vector3()).set(pose.x, .43, pose.z);
+    (actor.target ??= new THREE.Vector3()).set(pose.x, pose.interaction?.height ?? .43, pose.z);
     actor.yaw = pose.yaw;
     actor.revision = pose.revision;
     actor.initialized = true;
@@ -483,15 +499,16 @@ function interpolateMovement(actor, blend) {
 // the helper queues free for crowd counts that the simulation must await.
 function localPose(person) {
     const { phase, walking } = person;
-    const cycle = phase * (person.role === 'chase' ? 8 : 5.5);
+    const run = person.state === 'Running across';
+    const cycle = phase * (run ? 8.7 : person.role === 'chase' ? 8 : 5.5);
     const pose = person.localPose ??= {};
     for (let k = 0; k < 2; k++) {
         const stride = walking ? Math.sin(cycle + k * Math.PI) : 0;
-        pose[k ? 'leg1' : 'leg0'] = walking ? stride * .5 : person.state === 'hopscotch' ?
+        pose[k ? 'leg1' : 'leg0'] = walking ? stride * (run ? .86 : .5) : person.state === 'hopscotch' ?
             Math.sin(phase * 3 + k) * .55 : Math.sin(phase * .6 + k) * .015;
-        pose[k ? 'arm1' : 'arm0'] = walking ? -stride * .4 : -.08 + Math.sin(phase * .7 + k) * .06;
+        pose[k ? 'arm1' : 'arm0'] = walking ? -stride * (run ? .81 : .4) : -.08 + Math.sin(phase * .7 + k) * .06;
     }
-    pose.torsoY = .88 + (walking ? Math.abs(Math.sin(cycle)) * .035 : Math.sin(phase * 1.5) * .008);
+    pose.torsoY = .88 + (walking ? Math.abs(Math.sin(cycle)) * (run ? .094 : .035) : Math.sin(phase * 1.5) * .008);
     pose.headY = Math.sin(phase * .6) * .16;
     pose.headZ = Math.sin(phase * .4) * .025;
     return pose;
@@ -531,7 +548,7 @@ function createFootShadows(world, people) {
             if (!actor.group.visible) continue;
             const { x, y, z } = actor.group.position;
             const pose = actor.interaction;
-            const room = pose?.id.startsWith('tavern/') || pose?.id.startsWith('press/');
+            const room = pose?.id.startsWith('studio/') || pose?.id.startsWith('tavern/') || pose?.id.startsWith('press/');
             if (!room && night < .04) continue;
             const area = actor.group.scale.x * (room ? 1.14 : 1);
             const deck = x >= -44 && x <= -22 && z < -46.4 && z >= -48.6;
@@ -556,6 +573,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
     const rigging = createRigging(world, cars);
     const strays = createStrays(world);
     const groundMarks = createGroundMarks(world);
+    const brigade = world.bayDoors && fireDepartment(world, createVehicle, createCharacter);
     const props = createActivityProps(world);
     const footShadows = createFootShadows(world, people);
     const players = [null, null];
@@ -597,7 +615,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
     emitters.push({ position: train.steam, phase: 0, kind: 'train' });
     for (const particles of [smoke, exhaust, sparkles, droplets]) particles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     rainGeo.attributes.position.setUsage(THREE.DynamicDrawUsage);
-    const life = { cars, visitors, people, parked, train, dog, birds, rain, puddles, spray, ripples, droplets, exhaust, sparkles, smoke, groundMarks, headlight, tailLight, snapshot, interpolation: 1, elapsed: snapshot.elapsed,
+    const life = { cars, visitors, brigade, people, parked, train, dog, birds, rain, puddles, spray, ripples, droplets, exhaust, sparkles, smoke, groundMarks, headlight, tailLight, snapshot, interpolation: 1, elapsed: snapshot.elapsed,
         gpu: { status: 'idle', dispatches: 0 } };
     // Keep stars and sleeping signs legible when circling a paused scene.
     const headSigns = [...props.knockout, ...props.passedout];
@@ -668,6 +686,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         visitors.apply(value.visitors, duration, movementTarget);
         strays.apply(value.strays, duration, movementTarget);
         groundMarks.apply(value.groundMarks);
+        brigade?.apply(value.fire, movementTarget);
         pepper.apply(value.pepper, duration, movementTarget);
         world.concert = value.moments?.some(m => m.kind === 'concert');
         if (world.venues) for (const site of world.venues.values())
@@ -729,8 +748,9 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
             person.carriedItem = pose.carriedItem;
             for (const [item, object] of person.carried) object.visible = (!person.engaged || item === 'schoolbook' && pose.interaction?.kind === 'wave') &&
                 !(item === 'newspaper' && person.role === 'newsboy') && pose.carriedItem === item;
-            person.group.visible = pose.active && pose.vehicleId == null && (!pose.inside || !!person.indoor ||
-                pose.interaction?.kind === 'balcony' || (pose.activity === 'tavern' || pose.activity === 'press') && !!pose.interaction);
+            person.group.visible = pose.active && pose.vehicleId == null && pose.interaction?.kind !== 'awaitingExit' &&
+                (!pose.inside || !!person.indoor ||
+                pose.interaction?.kind === 'balcony' || (pose.activity === 'tavern' || pose.activity === 'press' || pose.activity === 'studio') && !!pose.interaction);
             person.umbrella.visible = !pose.inside && !person.engaged && value.weather === 'rain' && !['mechanic', 'sweeper'].includes(person.role);
             const story = world.storiesById.get(`person-${pose.id}`); if (story) { story.status = pose.state; story.name = pose.name; }
         });
@@ -755,6 +775,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         snapshotChanged = false;
         life.elapsed = t;
         strays.animate(t, blend, interpolateMovement);
+        brigade?.animate(t, motionDelta, blend, interpolateMovement, reduced);
         const smoothing = data.paused ? 1 : 1 - Math.exp(-dt * 16);
         let exhaustCount = 0;
         cars.forEach((car, i) => {
@@ -817,7 +838,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
             }
             const headY = lerp(from.headY, to.headY, u), headZ = lerp(from.headZ, to.headZ, u);
             if (person.head.rotation.y !== headY || person.head.rotation.z !== headZ) person.head.rotation.set(person.head.rotation.x, headY, headZ);
-            person.torso.rotation.x = THREE.MathUtils.lerp(person.torso.rotation.x, !walk && person.state === 'repairing' ? .28 : 0, smoothing);
+            person.torso.rotation.x = THREE.MathUtils.lerp(person.torso.rotation.x, person.state === 'Running across' ? .26 : !walk && person.state === 'repairing' ? .28 : 0, smoothing);
             if (!walk && person.state === 'repairing') person.arms.forEach((arm, k) => { arm.rotation.x = -1.1 + Math.sin(phase * 2.5 + k) * .13; });
             if (!walk && (person.state === 'talking' || person.state === 'greeting')) {
                 person.arms[1].rotation.x = -.65 + Math.sin(phase * 1.2) * .25;

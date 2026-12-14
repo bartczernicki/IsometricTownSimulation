@@ -45,7 +45,7 @@ public sealed partial class TownSimulation
             if (along < 4.4 || along > lane.Length - 4.4 || Math.Abs(across - LaneOffset) > .65) continue;
             // Each car must have waited through a full green. A partial green
             // at arrival, amber or all-red alone cannot trigger a bulletin.
-            var wait = lane.To is 9 or 10
+            var wait = TownLayout.HasSignal(lane.To)
                 ? GreenOpportunity(elapsed, lane.To, direction.X != 0) : 8;
             return new(lane.Id, along, across, wait);
         }

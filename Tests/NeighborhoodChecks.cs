@@ -9,10 +9,10 @@ public static class NeighborhoodChecks
     public static void Run(string? previousMemory = null)
     {
         var town = new TownSimulation(1946, true);
-        Check(town.Layout.PlayableArea == 14_382 && Math.Abs(town.Layout.PlayableArea / 12_502 - 1.15) < .001,
-            "The garden district adds fifteen percent to the playable area");
-        Check(town.Layout.StreetCorners == 112 && town.Layout.RoadZ.SequenceEqual(new double[] { -43, -20, 20, 43, 66, 90, 110 }),
-            "Seven road rows and 112 crossing corners");
+        Check(town.Layout.PlayableArea == 14_382 + 2 * 30 * 23,
+            "One new block on each side of the through road");
+        Check(town.Layout.StreetCorners == 128 && town.Layout.RoadZ.SequenceEqual(new double[] { -43, -20, 20, 43, 66, 90, 110 }),
+            "Seven road rows and two additional outer loops");
         Check(town.Layout.CenterZ == 33.5 && town.Layout.Depth == 179 && TownLayout.NavigableNorth == 115.1,
             "The board and event bounds include the new northern sidewalk");
         town.Configure("people", 300); town.Configure("traffic", 80); town.Configure("eventFrequency", 0.0);
@@ -50,7 +50,7 @@ public static class NeighborhoodChecks
         Check(brain.Residents.Where(r => r.Id >= 12 && r.Role != "postal" && r.Appearance!.Category != "child")
             .All(r => r.Workplace.Id != "hall"), "Former hall employees have a real indoor workplace");
         var oldWorkplaceSlots = brain.Affordances.Where(a => a.ResidentId is null && a.EventId is null &&
-            (a.Indoor || a.Id == "hall") && a.Id is not ("press" or "tavern") && !a.Id.StartsWith("home-", StringComparison.Ordinal)).ToArray();
+            (a.Indoor || a.Id == "hall") && a.Id is not ("press" or "tavern" or "studio") && !a.Id.StartsWith("home-", StringComparison.Ordinal)).ToArray();
         foreach (var resident in brain.Residents.Where(r => r.Id >= 12 && r.Role != "postal" && r.Appearance!.Category != "child"))
         {
             var oldSlot = oldWorkplaceSlots[resident.Id % oldWorkplaceSlots.Length];
@@ -135,9 +135,12 @@ public static class NeighborhoodChecks
     {
         Check(snapshot.Neighbors.Count(n => n.Active) == 300, "All 300 residents remain active");
         var northVerge = snapshot.Layout!.RoadZ[^1] + 6.7;
-        var car = snapshot.Cars.FirstOrDefault(c => c.Active && (Math.Abs(c.X) > 53.7 || c.Z < -49.7 || c.Z > northVerge));
+        bool InBounds(double x, double z) =>
+            Math.Abs(x) <= 53.7 && z >= -49.7 && z <= northVerge ||
+            Math.Abs(x) <= TownLayout.OuterAvenue + 6.7 && z is >= 31.1 and <= 83.9;
+        var car = snapshot.Cars.FirstOrDefault(c => c.Active && !InBounds(c.X, c.Z));
         Check(car is null, $"Vehicle outside district bounds at {snapshot.Elapsed:F2}s: {car}");
-        var person = snapshot.Neighbors.FirstOrDefault(n => n.Active && (Math.Abs(n.X) > 53.7 || n.Z < -49.7 || n.Z > northVerge));
+        var person = snapshot.Neighbors.FirstOrDefault(n => n.Active && !InBounds(n.X, n.Z));
         Check(person is null, $"Resident outside district bounds at {snapshot.Elapsed:F2}s: {person}");
     }
 

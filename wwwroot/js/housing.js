@@ -106,6 +106,15 @@ export function createHousing(world, { box, cylinder, sphere, beam, canvasTextur
         wall.rotation.y = -side * Math.PI / 2;
         p.add(wall);
         const z = width / 2;
+        // Ground flight beneath the lowest landing.
+        for (const offset of [.22, 1.07])
+            beam(wall, iron, [1.1, .43, z + offset], [-1.1, 3.9, z + offset], .055);
+        beam(wall, iron, [1.1, 1.33, z + 1.07], [-1.1, 4.8, z + 1.07], .05);
+        for (let i = 0; i < 14; i++) {
+            const x = 1.1 - i * 2.2 / 14, y = .43 + i * 3.47 / 14;
+            box(wall, iron, x, y, z + .65, .19, .06, .9);
+            if (i % 3 === 0) box(wall, iron, x, y + .45, z + 1.07, .05, .9, .05);
+        }
         for (const x of [-depth * .36, depth * .36])
             box(wall, limestone, x, 8, z + .04, .28, 15.8, .08);
         for (let level = 0; level < 4; level++) {

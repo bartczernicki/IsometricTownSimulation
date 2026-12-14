@@ -3,6 +3,7 @@ namespace Americana.Simulation;
 public sealed record VehicleObstacle(string Id, double MinX, double MinZ, double MaxX, double MaxZ);
 public sealed record SceneryCar(int Id, double X, double Z, double Yaw);
 public sealed record ParkingSite(int Id, double X, double Z, double Yaw, bool IsService);
+public sealed record CrossingArm(int Node, int Edge);
 public sealed record SignalSite(int Node, double X, double Z, double Offset);
 public sealed record StopSignSite(int Node, int DirectionX, double X, double Z);
 
@@ -44,6 +45,8 @@ public sealed partial record TownLayout
         new("anderson", 25.8, -15.25, 37.4, -4.75),
         new("bennett", 25.8, 4.75, 37.4, 15.25),
         new("wilson", 27.75, -37.4, 38.25, -25.8),
+        new("firehouse", -71, 49.9, -53, 60.9),
+        new("studio", -69, 71.1, -55, 79.6),
         new("school", 1, 51.05, 14, 60.9),
         new("market", -14, 50.54, -1, 60.9),
         new("library", -6.4, 71.1, -2.4, 79.46),
@@ -59,10 +62,13 @@ public sealed partial record TownLayout
         new("court-garden", -13.8, 95.95, 13.8, 104.05)
     ];
     internal static readonly SceneryCar[] ParkedScenery = [new(93, 41.15, -33, 0)];
-    private static readonly SignalSite[] Signals = [new(9, -20, 20, 0), new(10, 20, 20, 11)];
-    // Only the east-west approaches at the two shop corners have stop signs.
-    // Keep each post on the curb to its right, clear of the parking curves.
-    private static readonly int[] StopJunctions = [5, 6];
+    private static readonly SignalSite[] Signals =
+        [new(9, -20, 20, 0), new(10, 20, 20, 11), new(5, -20, -20, 12), new(6, 20, -20, 23)];
+    // Edge order follows each junction's four clockwise pavement nodes.
+    private static readonly CrossingArm[] MissingArms = [new(4, 3), new(7, 1), new(8, 3), new(11, 1)];
+    public CrossingArm[] RemovedCrossings => RoadZ.Length > 4 ? MissingArms : [];
+    internal static bool HasCrossing(int node, int edge) => !MissingArms.Any(a => a.Node == node && a.Edge == edge);
+    private static readonly int[] StopJunctions = [];
     internal static bool HasStopSign(int node, bool eastWest) => eastWest && StopJunctions.Contains(node);
     public StopSignSite[] StopSigns =>
         (from node in StopJunctions
@@ -72,7 +78,13 @@ public sealed partial record TownLayout
     public VehicleObstacle[] VehicleObstacles => Obstacles;
     public SceneryCar[] SceneryCars => ParkedScenery;
     public SignalSite[] SignalSites => Signals;
-    internal static SignalSite SignalAt(int node) => Signals[node - 9];
+    internal static bool HasSignal(int node) => SignalIndex(node) >= 0;
+    private static int SignalIndex(int node)
+    {
+        for (int i = 0; i < Signals.Length; i++) if (Signals[i].Node == node) return i;
+        return -1;
+    }
+    internal static SignalSite SignalAt(int node) => Signals[SignalIndex(node)];
     public ParkingSite[] ParkingBays { get; init; } = [];
     public ParkingSite[] ServiceBays { get; init; } = [];
 

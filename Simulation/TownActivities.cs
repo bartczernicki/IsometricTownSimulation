@@ -72,7 +72,7 @@ public sealed partial record TownLayout
 
 public sealed partial class TownSimulation
 {
-    public sealed record ActivityPose(string Id, string Kind, double X, double Z, double Yaw, double Progress);
+    public sealed record ActivityPose(string Id, string Kind, double X, double Z, double Yaw, double Progress, double Height = .43);
     public sealed record PlaceHours(string Id, string PlaceId, double Opens, double Closes, bool Open, int Visitors);
 
     private readonly Dictionary<string, int> activityApproaches = new(StringComparer.Ordinal);
@@ -154,6 +154,9 @@ public sealed partial class TownSimulation
     public ActivityPose? GetActivity(int id)
     {
         if (intelligence is null || id < 0 || id >= population) return null;
+        if (impact?.Person.Id == id) return ImpactPose(impact);
+        if (fire?.Evacuees.TryGetValue(id, out var evacuee) == true) return EvacuationPose(neighbors[id], evacuee);
+        if (neighbors[id].State == "Running across") return null;
         if (PolicePose(neighbors[id]) is { } police) return police;
         if (neighbors[id] is { Activity: "gathering", Walking: false } guest &&
             intelligence.GetCurrentIntent(id) is { Activity: "gathering", Gesture: "speaking" or "listening" } chat)

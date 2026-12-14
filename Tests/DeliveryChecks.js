@@ -30,14 +30,14 @@ export async function runDeliveryChecks() {
         if (!driver.person.group.visible || driver.crates.filter(c => c.visible).length !== truck.cargo)
             throw new Error('Truck manifest does not match crates on the street');
         actions.add(truck.driver.action);
-        if (truck.driver.action !== 'Handoff' || truck.cargo !== 2 || truck.driver.progress < .18) continue;
+        if (truck.driver.action !== 'Handoff' || truck.cargo !== truck.totalCargo || truck.driver.progress < .18) continue;
         const row = () => [...document.querySelectorAll('.day-row:enabled')].find(r => r.textContent.includes('Fresh produce'));
         await until(row, 'Truck at market without delivery event');
         row().click();
         await until(() => state.snapshot.paused && ui('.resume-moment') && !state.viewTween, 'Delivery visit failed');
         const supplier = driver.person.group, owner = state.life.people[truck.driver.owner].group;
         const distance = owner.position.distanceTo(supplier.position);
-        if (distance > 1.6 || distance < .6 || !owner.visible || !ui('.moment-card').textContent.includes('crates received'))
+        if (distance > 1.6 || distance < .6 || !owner.visible || !/crates? received/.test(ui('.moment-card').textContent))
             throw new Error('Handoff missing owner, wrong distance or wrong detail ' + distance);
         if (!actions.has('Carry') || !actions.has('Lift')) throw new Error('Skipped unload animation');
         return { actions: [...actions], distance, worker: state.ownerWorker };

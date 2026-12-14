@@ -1,3 +1,4 @@
+import { buildOutskirts } from './outskirts.js';
 import * as THREE from 'three';
 import { filterLettering, letteringTexture } from './lettering.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -193,6 +194,8 @@ export function createWorld(scene, layout) {
     const plaque = text(statics, 'MAPLEWOOD • EST. 1872', 9, -2.5, layout.centerZ + layout.depth / 2 + .08, 23, 1.65, '#e6c88d', '#284b40', { serif: true, size: 43 });
     plaque.castShadow = false;
 
+    const extensions = layout.extensions ?? [];
+    const outerX = extensions.at(-1)?.x;
     function road(x, z, w, d) {
         box(statics, world.roadMaterial, x, .22, z, w, .32, d);
         const intervals = (length, junctions) => {
@@ -203,7 +206,7 @@ export function createWorld(scene, layout) {
         };
         if (w > d) {
             for (const side of [-1, 1]) {
-                for (const [a, b] of intervals(w, layout.roadX)) {
+                for (const [a, b] of intervals(w, extensions.length && (z === 43 || z === 66) ? [-outerX, ...layout.roadX, outerX] : layout.roadX)) {
                     box(statics, palette.walk, x + (a + b) / 2, .24, z + side * (d / 2 + 1.1), b - a, .35, 2.2);
                     box(statics, '#f4dfb8', x + (a + b) / 2, .25, z + side * (d / 2 + .09), b - a, .32, .18);
                     for (let k = a; k < b; k += 2.4) box(statics, '#b9ad91', x + k, .426, z + side * (d / 2 + 1.1), .025, .006, 2.1);
@@ -212,7 +215,7 @@ export function createWorld(scene, layout) {
             for (let a = -w / 2 + 1; a < w / 2; a += 4) box(statics, '#dbce9a', x + a, .389, z, 1.7, .012, .12);
         } else {
             for (const side of [-1, 1]) {
-                for (const [a, b] of intervals(d, layout.roadZ.map(junction => junction - z))) {
+                for (const [a, b] of intervals(d, (Math.abs(x) === outerX ? [43, 66] : layout.roadZ).map(junction => junction - z))) {
                     box(statics, palette.walk, x + side * (w / 2 + 1.1), .24, z + (a + b) / 2, 2.2, .35, b - a);
                     box(statics, '#f4dfb8', x + side * (w / 2 + .09), .25, z + (a + b) / 2, .18, .32, b - a);
                     for (let k = a; k < b; k += 2.4) box(statics, '#b9ad91', x + side * (w / 2 + 1.1), .426, z + k, 2.1, .006, .025);
@@ -222,14 +225,17 @@ export function createWorld(scene, layout) {
         }
     }
     const gateway = layout.visitorGates?.[0];
-    for (const z of layout.roadZ) road(0, z, z === gateway?.z ? 2 * Math.abs(gateway.x) + 6 : 101, 7);
+    for (const z of layout.roadZ) road(0, z, z === gateway?.z ? 2 * Math.abs(gateway.x) + 6 : z === 43 && outerX ? outerX * 2 + 7 : 101, 7);
     for (const x of layout.roadX) road(x, layout.centerZ, 7, layout.roadZ.at(-1) - layout.roadZ[0] + 7);
-    for (const x of layout.roadX) for (const z of layout.roadZ) {
+    if (outerX) for (const side of [-1, 1]) road(outerX * side, 54.5, 7, 30);
+    const junctions = layout.roadZ.flatMap(z => layout.roadX.map(x => ({ x, z }))).concat(extensions);
+    for (const [node, { x, z }] of junctions.entries()) {
         box(statics, world.roadMaterial, x, .405, z, 7.05, .03, 11.5);
         box(statics, world.roadMaterial, x, .405, z, 11.5, .03, 7.05);
+        const enabled = edge => !layout.removedCrossings?.some(arm => arm.node === node && arm.edge === edge);
         for (const side of [-1, 1]) for (let i = -2.5; i < 3; i += .85) {
-            box(statics, '#e6ddba', x + i, .431, z + side * 4.1, .45, .02, 1.4);
-            box(statics, '#e6ddba', x + side * 4.1, .431, z + i, 1.4, .02, .45);
+            if (enabled(side < 0 ? 0 : 2)) box(statics, '#e6ddba', x + i, .431, z + side * 4.1, .45, .02, 1.4);
+            if (enabled(side < 0 ? 3 : 1)) box(statics, '#e6ddba', x + side * 4.1, .431, z + i, 1.4, .02, .45);
         }
     }
 
@@ -1068,7 +1074,7 @@ export function createWorld(scene, layout) {
         plaque.rotation.y = Math.PI;
         world.register(garden, { id: 'memorial', name: 'Victory Rose Garden', kind: 'GARDEN', description: 'A pocket garden by the school honors neighbors who did not return.', status: 'A place for reflection' }, [7, 1.6, 1.7]);
         for (const side of [-1, 1]) {
-            tree(statics, side * 57.5, 59.6, between(4, 6));
+            tree(statics, side * 84, 53, between(4, 6));
             tree(statics, side * 52, edgeZ + 7, between(4, 6));
         }
         for (const x of [-14.6, 14.6]) lamp(x, 54);
@@ -1088,6 +1094,7 @@ export function createWorld(scene, layout) {
         for (const x of [-40.7, -12, 12, 40.7])
             tree(statics, x, edgeZ + (Math.abs(x) === 12 ? 11.1 : 7), between(4, 5.5));
         buildNightBlock(world, sites, { lamp, fence, tree, flowerBed, crate, door, brick, glassFor, doorLeafOffset });
+        if (outerX) buildOutskirts(world, { turf, brick, tree, bench, lamp, flowerBed, door });
         // Continue the brass-edged base through the hills. Each tunnel is
         // deeper than a truck so a complete vehicle can enter out of sight.
         for (const { x, z } of layout.visitorGates ?? []) {

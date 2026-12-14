@@ -45,6 +45,7 @@
     <details class="event-guide">
         <summary>What can happen?</summary>
         <p>At ten the class walks to Iza’s for an hour of play. Look for the quartet arriving before four and a water display on the hour. Rain keeps pupils inside, moves lunch and dinner indoors and cancels the concert.</p>
+        <p>Look for the white WALK sign at a green light. When the amber DONT WALK sign comes on, people hurry to finish crossing. Follow both trucks from the western firehouse to watch a ladder rescue and a two-hour firefighting effort.</p>
         <p>Arguments can turn into fights. Follow the police wagon to the station or peek inside the holding cells. At 2 AM the night officer may come across unsteady guests leaving Ott’s Bar.</p>
         <p>Miller’s tow truck collects stalled cars for a five-hour repair. Three or four neighbors can gather to catch up for an hour. Choose Everyday Life to spot balcony visits and shopkeepers turning their signs.</p>
         <p>At 1× event frequency, expect a random incident about every 30 town minutes when conditions allow. Scheduled activities, trains, congestion and weather you choose can still appear at 0×.</p>
@@ -95,6 +96,7 @@
     }
     private static string Kind(string kind) => kind switch
     {
+        "fire" => "Apartment fire", "accident" => "Pedestrian accident", "studio" => "Dance class",
         "produce" or "provisions" or "liquor" => "Delivery",
         "bijou" => "Box office", "garden" => "Victory garden", "nightowl" => "Live piano", "strays" => "Strays", "edition" => "Morning papers",
         "schoolrun" => "Summer school", "dismissal" => "Dismissal", "lunch" => "Lunch", "concert" => "Concert",
@@ -105,6 +107,7 @@
     private static string Location(TownSimulation.SocietyIncident e)
     {
         if (TownSimulation.Saturday.FirstOrDefault(s => s.Kind == e.Kind) is { } show) return show.Where;
+        if (e.Kind == "fire") return e.X < 0 ? "Maple Court" : "Elm Court";
         if (e.Kind == "rain") return "Town-wide";
         if (e.Kind is "fight" or "arrest" && e.X is > 2 and < 16 && e.Z is > 27 and < 40) return "Maplewood Police Station";
         if (e.Kind is "fight" or "arrest" && e.Z > 71) return "North End";

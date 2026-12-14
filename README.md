@@ -6,7 +6,7 @@ A living, procedural miniature of Maplewood, USA, on August 17, 1946.
 
 **December 14, 2026**
 
-- A new town starts at **7 AM** with **Let the day unfold** on. Most neighbors are getting ready at home while the earliest commuters board their cars or unlock their bikes. At 1×, one second advances the clock by one town minute. A full day takes 24 minutes.
+- A new town starts at **6 AM** with **Let the day unfold** on. Most neighbors are getting ready at home while the earliest commuters board their cars or unlock their bikes. At 1×, one second advances the clock by one town minute. A full day takes 24 minutes.
 - Look through the windows of Parker’s Fresh Market, Maplewood Station and the three single-story storefronts at Harris Hardware, The Book Nook and Maplewood Post.
 - The market and diner owners start getting ready at 5 AM. The hardware owner starts at 6 AM. The owner of Ott’s Bar arrives for setup at 4 PM, opens at 5 PM and cleans up from 2 to 3:30 AM after the guests leave.
 - Find Alice Bennett sorting letters at Maplewood Post from 9 to 10 AM. Follow her to the three cottages and the mailboxes outside the six apartment buildings. At 4 PM she heads home.
@@ -78,21 +78,21 @@ The workflow installs the SDK in `global.json` and its `wasm-tools` workload, pu
 
 ### Around town
 
-- Rest the pointer on a building for about a quarter of a second. The roof lifts and a card shows who is inside. On a touch screen, tap the building and choose **Take a closer look**. This keeps the room open on any device, even while paused. Use **Back to town** or **Escape** to return. Visiting a live indoor event also opens the room for that visit. A closed shop stays closed when you inspect it.
+- Rest the pointer on a building for just under a fifth of a second. The roof lifts and a card shows who is inside. On a touch screen, tap the building and choose **Take a closer look**. This keeps the room open on any device, even while paused. Use **Back to town** or **Escape** to return. Visiting a live indoor event also opens the room for that visit. A closed shop stays closed when you inspect it.
 - Look through the windows at Ott’s Bar, Daily News, Bijou and diner to see people at work or at play. The roof stays on during ordinary business hours. Only businesses display **OPEN** and **CLOSED** boards. The school, playground, library, post office and railway station still list their hours on their cards.
 - Try **Kamila Elementary School** before 4 PM. Give the pupils time to arrive, then watch them head down the aisles to their desks. Check **Inside now** to see what each visitor is doing. You can also look into the bakery, cinema, diner, station and all three cottages.
-- Follow the streets past the press and Ott’s Bar to the new garden. Maplewood now has 15% more playable land, including four seats on the garden path and more space for the six apartment courts.
+- Follow the streets past the press and Ott’s Bar to the new garden. Find four seats on the garden path and six apartment courts. Follow the through road west to the fire station, newsstand and dance studio, or east to the tree-lined paths. Both tunnels are a block farther out. Hover over the fire station or dance studio to lift the roof, or select either building from **Places** to keep the interior in view.
 - At **8 PM** on a dry evening, visit **Maple Court** or **Elm Court**. Neighbors take turns on the balconies. Open **Residents** to see apartment numbers, bedrooms, lamps and current activity. Select a name or tap a window at close range to open a 3D dollhouse. Drag to orbit and pinch or scroll to zoom. A resident's own card also offers **Find window** and **Look inside**. All 300 addresses stay the same.
 - From **10 PM** look for animals near the wash tubs at Elm Court. All four gather between midnight and 4 AM. Watch for a cat swatting at a dog or a chase out of the wash yard. In the rain they shelter under the laundry roof. A night clerk still works the Chicago mail train when it stops at the station.
-- At **Ott’s Bar**, open 5 PM to 2 AM, use **Inside now** to meet the pianist, dancers, bartender and diners. Let the clock run from 1 AM to see the four regulars finish their drinks and the closing crowd leave in small groups. After three rounds, patrons stumble home on foot. Some stop at the curb to be sick. The splashes fade over the last half hour of their four town hours on the pavement. On about half of nights, one or two patrons pass out on the sidewalk, wake up three to four hours later and stagger home. Choose **Town Events + Everyday Life** to spot an **Unsteady** bubble nearby.
+- At **Ott’s Bar**, open 5 PM to 2 AM, use **Inside now** to meet the pianist, dancers, bartender and diners. Let the clock run from 1 AM to see last call. About three quarters of the closing crowd stagger home. In a group of ten patrons, seven or eight stagger and two or three of those stop at the curb to be sick. The splashes fade over the last half hour of their four town hours on the pavement. On about half of nights, one or two patrons pass out on the sidewalk, wake up three to four hours later and stagger home. Choose **Town Events + Everyday Life** to spot an **Unsteady** bubble nearby.
 - The **Daily News** runs from 4 AM until 2 PM. Watch the rollers carry the first edition off the press while the staff type and bundle papers.
 - Follow Pepper and the dog walker on the morning trip to the square. Pepper trots ahead, falls behind and occasionally sniffs and marks a tree or hydrant while the owner waits.
 - At 10 AM, watch the children leave Kamila Elementary in small groups. They adjust their strides to the classmates ahead of them and walk back after an hour of play.
-- Drivers keep moving through clear green lights and unmarked intersections. At corners without lights, opposing traffic can pass at the same time and drivers pull away as soon as pedestrians clear their lane. Drivers still stop at posted signs and red lights.
+- Drivers keep moving through clear green lights and unmarked intersections. At corners without lights, opposing traffic can pass at the same time and drivers pull away as soon as pedestrians clear their lane. Drivers stop on red and start accelerating on green as soon as their path is clear.
 - Try 3:30 PM with clear skies. Give the neighbors time to walk over. At Iza’s Playground, children take turns on the swing and slide, build sandcastles and pair up for hopscotch or catch on the adjoining lawn. Look for a folded Daily News leaving the newsstand and an open paper on a park bench. Residents also read books, wait at the station and stop for a bite at Zofia’s three outdoor tables.
 - Switch to **Rain** and zoom in on Main Street to see water spill off the roofs, ripples along the curbs and spray behind moving cars. Switch to **Windy** to see the flag ripple, laundry flutter and smoke drift downwind.
 - Select a venue for its hours, current status and headcount, including staff. Door signs, window lights and admissions follow the town clock. School runs from 8 AM to 4 PM, the playground from 8 AM to 8 PM, and the diner from 6 AM to 11 PM. Rain closes the playground and the 7 AM to 10 PM patio. The railway station stays open overnight.
-- Watch the two suspended signals on the south side of the square. The directions alternate through green, amber and a brief all-red interval. Drivers also wait for pedestrians and space beyond the junction.
+- Watch the four signals near the square and the shops. The white WALK and orange DONT WALK panels follow the traffic phases. Anyone still in the crosswalk when the light changes runs 35% faster to clear it. Pedestrians use the marked crossings, including all the school crossings.
 - Miller’s serves fuel from 6 AM to 10 PM. An occupied vehicle pulls up to one of two pumps, the mechanic works the hose, the meter advances and the driver continues the original trip. The town does not track fuel levels. The separate workshop takes tow calls around the clock.
 - Look for the steel bicycle racks by the station, bookshop, Main Street shops, diner, school and playground block, Maple Court, Elm Court and North Elm Court. Each rack holds two bicycles. Owners walk back to the rack where they left their bicycle, ride to a free space near their destination and finish on foot. If the closest rack is full, they try another nearby rack or walk the whole way.
 
@@ -120,19 +120,20 @@ The number beside **Town Events** counts live incidents and scheduled scenes. **
 | --- | --- |
 | Midnight–4 AM | Two cats and two dogs share the Elm Court wash yard. |
 | 4:30–6:30 AM | The first edition rolls off the press at the Maplewood Daily News. |
-| 5–6 AM | Separate trucks bring produce to Parker’s Fresh Market and breakfast supplies to Zofia’s Diner. Watch each driver take two crates to the owner. |
+| 5–6 AM | Separate trucks bring produce to Parker’s Fresh Market and breakfast supplies to Zofia’s Diner. Watch each driver carry one to four crates to the owner, one at a time. |
 | 7–8:30 AM | Pupils walk to Kamila Elementary, alone or with an adult. Summer classes start at 8 AM. |
 | 9:30–11 AM | Gardeners tend the cabbages and harvest tomatoes for Zofia’s, weather permitting. |
 | 10 AM | Pupils walk from Kamila Elementary to Iza’s Playground, play for a full town hour after arrival and return to their classroom. Rain keeps the class indoors. |
 | Noon–1 PM | The lunch rush at Zofia’s. Guests take turns at the patio tables and a server carries a tray. Rain moves service indoors. |
 | 4–4:30 PM | Children leave school in small groups, wave goodbye, then walk home or over to Iza’s Playground. |
 | 4–5 PM | Four musicians leave their homes early to play trumpet, trombone, clarinet and drums at the bandstand. The concert is visual only. Rain cancels the performance. |
-| 4–5 PM | The driver from County Spirits unloads two cases of liquor at Ott’s Bar before the doors open. |
+| 2–3 PM | Couples practice swing dancing in the new studio. |
+| 4–5 PM | The driver from County Spirits unloads one to four cases of liquor at Ott’s Bar before the doors open. |
 | 6–7 PM | The dinner rush brings a fresh crowd to Zofia’s Diner. Like lunch, dinner moves inside in the rain. |
 | 7–8 PM | The usher tears tickets as the line moves into the Bijou Theatre. |
 | 9 PM–2 AM | Piano and dancing at Ott’s Bar. The club keeps all 12 places available until the 2 AM closing. |
 
-The road past Parker’s continues through two hillside tunnels. One or two visiting cars enter every one to two town hours, or every three to four hours from 10 PM to 6 AM. Look for the morning and afternoon supply trucks on this road too. Their arrival times depend on traffic. To catch the morning deliveries from the default 7 AM start, choose **5 AM** and let the trucks drive in. The **On the road** slider sets the local fleet size. Zero clears all traffic, including visitors.
+The road past Parker’s continues through two hillside tunnels. One or two visiting cars enter every one to two town hours, or every three to four hours from 10 PM to 6 AM. Look for the morning and afternoon supply trucks on this road too. Their arrival times depend on traffic. On the first morning the produce truck enters the tunnel approach at 6 AM, followed by the diner truck. On later mornings they deliver during the owners’ usual 5 AM preparation hour. The **On the road** slider sets the local fleet size. Zero clears ordinary traffic, including visitors. The fire department can still respond.
 
 Two officers work from 7 AM to 7 PM and a third covers the night shift. They share one police wagon. A fight takes priority over routine patrols. The daytime beat officer can intervene on foot while the wagon responds. The first officer to reach the scene breaks up the fight and detains both participants. If the fight lasts 30 town minutes, one fighter falls and stays down for another 30 minutes. The officer waits for recovery before transport. Follow the arrest in **Town Events**. Both fighters spend four town hours at the station after booking.
 
@@ -145,6 +146,10 @@ Under **Live Bubbles**, choose **Off**, **Town Events** (the default) or **Town 
 Tap a bubble or choose **Visit** on a live bulletin entry to zoom in and pause. A town-wide shower takes you to Main Street. Explore the frozen town, then choose **Resume**, use the dock or press **Space**. Closing the card leaves the town paused. If an event has already ended, the bulletin shows its outcome and the camera stays put.
 
 Breakdowns, emergencies and gatherings can start at random. At **1× event frequency**, the average interval between eligible random triggers is 30 town minutes, or 30 seconds at normal speed. At **0×**, deliveries, passing traffic and trains still run, backed-up traffic can trigger congestion, and choosing rain still creates a weather event. A gathering appears when three or four neighbors have met. They spend a town hour taking turns telling stories and sharing news.
+
+At **1×**, apartment fires and pedestrian accidents each average about one per town day. Higher frequencies shorten the intervals. At **0×**, neither event starts. A collision needs a car and an adult in its path at a crossing. The driver stops, and the pedestrian recovers after about 30 town minutes.
+
+Fires start in occupied apartment buildings. Watch residents leave by the stairs or fire escape and gather outside. Four firefighters arrive in two trucks. The ladder crew brings callers down from balconies while the engine crew sprays water for two town hours. Both trucks return to the station after the fire is out.
 
 **Traffic** marks at least three drivers backed up on the same lane. They must be stopped for eight seconds on an unsignaled approach or through a full green at a signal. The event clears when the backup breaks up. Parked cars and normal red-light waits do not count.
 
@@ -160,7 +165,7 @@ Repairs take five town hours from delivery, five real minutes at **1×**. The ti
 
 ## Artificial society
 
-The road network covers **94 × 153 world units (14,382 square units)** with 28 intersections and 112 sidewalk corners. The 83 motor vehicle spaces include the two pumps and the tow truck’s stand. Eight shared racks provide 16 separate bicycle spaces, including two at North Elm Court. The residential street at Z = 110 connects the northern courts and garden to the rest of town.
+The road network covers **15,762 square units** with 32 intersections and 128 sidewalk corners. The 92 motor vehicle spaces include the two pumps and the tow truck’s stand. Eight shared racks provide 16 separate bicycle spaces, including two at North Elm Court. The residential street at Z = 110 connects the northern courts and garden to the rest of town.
 
 Residents are composed from independently seeded child/woman/man proportions, four head and body styles, three leg styles and four period footwear styles. Purchases, books, mail, schoolbooks and tools have authoritative carried-item states. A hungry resident who notices an available nearby food store can interrupt an errand, physically enter, spend time purchasing/eating and leave with a bag. Every resident has an address. The three cottages have four rooms each. Six apartment buildings each have 48 rooms and two furnished balconies. The C# simulation controls arrivals, rest, sleep, waking, departures and the light in each room.
 
@@ -192,7 +197,7 @@ On supported GPUs the renderer prepares night lighting shaders in the background
 
 The North End groups static objects with different paint colors into shared draw calls by area. A check against all 10,764 source meshes verified their geometry, transforms, colors and shadow flags. The expanded scene went from 466 static batches to 252. At 1280 × 800 on an RTX 4090, the expanded view used 2,321 draw calls before grouping and 1,674 afterwards. Three uncapped Chrome samples per version measured 56.6–57.0 FPS before grouping and 58.8–66.4 FPS afterwards (medians of 57.0 and 65.4 FPS). Both versions used Auto tier 0 with 4× multisampling, 240 residents, 60 cars and one worker. The 390 × 844 touch viewport averaged 30 FPS at the normal headless frame cap. These short desktop samples do not measure physical phone performance.
 
-`MorningChecks` follows a fresh town from 7 to 10 AM. It checks how many households are waking up, counts moving commuters, verifies that cyclists are visible on their bicycles and compares the clock to elapsed simulation time.
+`MorningChecks` follows a fresh town from 6 to 10 AM. It checks both morning deliveries and how many households are waking up, counts moving commuters, verifies that cyclists are visible on their bicycles and compares the clock to elapsed simulation time.
 
 `MovingNightChecks` runs from 11:36 PM to the first edition using the visible clock controls. It checks that midnight preserves the same piano performance at Ott’s Bar, four animals arrive, the club closes, the streets get quieter, bedroom lights go out, children are inside by 3 AM and the newspaper presses start.
 
@@ -311,9 +316,11 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 | `--activities` | Hours, rain, exclusive seat and equipment use, physical arrivals, meals and save restoration |
 | `--traffic` | Morning commutes, parking at work, return trips, vehicle clearance, signals, bicycle racks and interrupted rides |
 | `--visitors` | Outside routes in both directions, road safety, traffic controls and resetting the clock |
-| `--deliveries` | All three supply trucks, six crate handoffs, owners, departures and held time |
+| `--deliveries` | All three supply trucks, variable crate counts, owners, departures and held time |
+| `--emergencies` | Fire dispatch and rescue at all six courts, pedestrian impacts, recovery and the closing crowd |
+| `--incident-day 1` | One day of collisions, fires and studio classes. Use 0 or 3 to check other frequencies. |
 | `--gatherings` | Group assembly, conversation, news, social connections and dispersal |
-| `--morning` | Default 7 AM start, occupied homes, staggered departures and rush hour at 1× |
+| `--morning` | Default 6 AM start, morning deliveries, occupied homes, staggered departures and rush hour at 1× |
 | `--pepper` | Morning walk, independent strides, safe crossings, sniffing, marking, catch-up and clock changes |
 | `--workdays` | Shop preparation, Ott’s Bar cleanup, postal sorting and nine residential deliveries |
 | `--tow` | Two simultaneous calls, hood checks, towing clearance, garage doors, paused and held clocks, owner collection and density changes |
@@ -355,6 +362,7 @@ dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot -
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot MomentChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile SaturdayChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot DeliveryChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot ExpansionChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot InteriorChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile InteriorChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot RoomLifeChecks

@@ -19,6 +19,12 @@ public sealed partial record TownLayout
         new("supper", .92, -1.12, Math.PI / 2), new("supper", 2.62, -1.12, -Math.PI / 2),
         new("swingdance", 1.08, .98, Math.PI / 2), new("swingdance", 2.04, .98, -Math.PI / 2)
     ];
+    internal static readonly Station[] Studio =
+    [
+        new("swingdance", -3.5, 1, Math.PI/2), new("swingdance", -2.5, 1, -Math.PI/2),
+        new("swingdance", 2.5, 1, Math.PI/2), new("swingdance", 3.5, 1, -Math.PI/2),
+        new("swingdance", -.5, 4, Math.PI/2), new("swingdance", .5, 4, -Math.PI/2)
+    ];
     internal static readonly Station[] Newsroom =
     [
         new("printing", -3.51, .39, Math.PI),
@@ -38,11 +44,11 @@ public sealed partial class TownSimulation
         public readonly string Id = id;
         public readonly TownLayout.Station[] Stations = stations;
         public readonly int Open = open, Close = close;
-        public Point Center => new(entry.X, entry.Z - 2.6);
+        public Point Center => new(entry.X, entry.Z + (Id == "studio" ? 1.1 : -2.6));
         public Point Doorstep => new(entry.X, entry.Z);
         public int Door;
         public bool IsOpen(double hour) => Open < Close ? hour >= Open && hour < Close : hour >= Open || hour < Close;
-        public int StaffAndGuests(double h) => Id == Newsroom
+        public int StaffAndGuests(double h) => Id == "studio" ? (IsOpen(h) ? Stations.Length : 0) : Id == Newsroom
             ? (h is >= 4 and < 7 ? 5 : h is >= 7 and < 14 ? 3 : 0)
             : h switch
             {
@@ -61,6 +67,7 @@ public sealed partial class TownSimulation
             var center = Center;
             var start = center + new Point(0, 1.45);
             var end = center + new Point(station.X, station.Z);
+            if (Id == "studio") return [center, new(end.X, center.Z), end];
             return station.Task switch
             {
                 "bartender" => [start, center + new Point(0, -1.54), end],
@@ -85,11 +92,13 @@ public sealed partial class TownSimulation
         public int Leg;
         public bool Leaving;
         public int Drinks;
+        public bool? Stagger;
+        public bool Sick;
         public double SleepDuration;
         public double ServedAt = -1, FinishedAt = -1, LeaveAt = -1;
     }
 
-    private readonly Venue[] venues = [new(Club, TownLayout.Club, 17, 2), new(Newsroom, TownLayout.Newsroom, 4, 14)];
+    private readonly Venue[] venues = [new(Club, TownLayout.Club, 17, 2), new(Newsroom, TownLayout.Newsroom, 4, 14), new("studio", TownLayout.Studio, 14, 15)];
     private readonly Dictionary<int, double> lastNightOut = [];
 
     private void SetUpVenues()
@@ -159,6 +168,7 @@ public sealed partial class TownSimulation
     private int Demand(Venue place, double hour)
     {
         // The compositor and press operators need time to walk to work.
+        if (dayCycle && place.Id == "studio" && hour is >= 13 and < 14) return place.Stations.Length;
         if (dayCycle && place.Id == Newsroom && hour is >= 3 and < 4) return 5;
         return place.StaffAndGuests(hour);
     }
@@ -166,7 +176,7 @@ public sealed partial class TownSimulation
     private void PlanNightlife(IntelligenceWorld brain, double hour, bool skipped, int firstNewResident)
     {
         if (Enter("last-call", hour is >= 2 and < 2.5) && !skipped && dayCycle)
-            SelectSleepers();
+            PlanClosingCrowd();
         // A small population may have borrowed a bartender. Hand the single
         // counter station back to the owner when the population is restored.
         if (firstNewResident <= TownStaff.Publican && population > TownStaff.Publican &&
@@ -200,7 +210,7 @@ public sealed partial class TownSimulation
             // A large manual jump represents missed travel. Reconstruct the
             // occupied seats, including people who were already en route.
             if (!skipped && firstNewResident >= population || !place.IsOpen(hour) ||
-                hour >= place.Open && hour - place.Open < .25) continue;
+                place.Id != "studio" && hour >= place.Open && hour - place.Open < .25) continue;
             foreach (var d in duties.Values)
             {
                 if (d.Visit is not { Leaving: false } v || v.Building != place || d.Actor >= population ||
@@ -222,6 +232,7 @@ public sealed partial class TownSimulation
         "bartender" => "Polishing the glasses and tending bar.",
         "barsetup" => "Polishing glassware and setting up Ott’s Bar.",
         "barclean" => "Wiping down the counter and closing up Ott’s Bar.",
+        "tabletoast" or "dancetoast" => "Sharing a last round at Ott’s Bar.",
         "toast" => "Raising a glass with the regulars.",
         "supper" => "Sharing a late supper at Ott’s Bar.",
         "swingdance" => "Swing dancing to the piano.",
@@ -239,9 +250,9 @@ public sealed partial class TownSimulation
         var throughDoor = n.Node == place.Door && n.VisitStage == "inside";
         var arrived = throughDoor && v.Leg == v.Route.Length;
         var age = d.Arrived < 0 ? 0 : elapsed - d.Arrived;
-        // Hold all four stools through the last set on a running clock.
+        // Hold patrons through the last set on a running clock.
         // A held clock still lets customers finish and turn over their seats.
-        var lastCall = dayCycle && h is >= 1 and < 2 && v.Station.Task == "toast";
+        var lastCall = dayCycle && h is >= 1 and < 2 && place.Id == Club;
         // Let successive pairs start down the aisle three seconds apart.
         // The two pairs of counter stools are separated by a supper table.
         // Clock jumps bypass the queue in CloseMissedVisits.
@@ -251,7 +262,7 @@ public sealed partial class TownSimulation
         }
         else v.LeaveAt = -1;
         if (elapsed >= v.LeaveAt && ((owner ? !ownerShift.Active(h, dayCycle) : d.Slot >= Demand(place, h)) ||
-            v.Station.Task == "supper" && age >= 92 + d.Slot * 8 + n.Id % 37 ||
+            !lastCall && v.Station.Task == "supper" && age >= 92 + d.Slot * 8 + n.Id % 37 ||
             v.Drinks == 3 && !lastCall && elapsed - v.FinishedAt >= 3 + n.Id % 4))
         {
             if (!throughDoor) return false;
@@ -267,9 +278,12 @@ public sealed partial class TownSimulation
             n.Node == place.Door && (n.VisitStage == "entering" ||
             n.VisitStage == "" && n.Position.Distance(place.Doorstep) < .3);
         d.Pose = arrived && !v.Leaving ? v.Station.Task : "";
+        if (d.Pose is "supper" or "swingdance" && v.ServedAt >= 0)
+            d.Pose = d.Pose == "supper" ? "tabletoast" : "dancetoast";
         if (owner && d.Pose == "bartender" && !place.IsOpen(h))
             d.Pose = h >= ownerShift.Start ? "barsetup" : "barclean";
-        var title = v.Leaving ? place.Id == Club ? "Leaving Ott’s Bar." : "Finishing the morning shift." : d.Pose.Length > 0 ? AtWork(d.Pose) :
+        var title = place.Id == "studio" ? (arrived ? "Practicing swing steps at the dance studio." : "Heading to dance class.") :
+            v.Leaving ? place.Id == Club ? "Leaving Ott’s Bar." : "Finishing the morning shift." : d.Pose.Length > 0 ? AtWork(d.Pose) :
             place.Id == Club ? "Heading to Ott’s Bar." : "Heading to the Daily News.";
         if (d.Pose == "toast") title = v.Drinks == 3 && lastCall ? "Listening to the last songs before closing." :
             v.Drinks == 3 ? "Feeling unsteady after three drinks. Time to walk home." :
@@ -328,7 +342,7 @@ public sealed partial class TownSimulation
         if (n.Node != v.Building.Door || n.VisitStage != "inside" ||
             !v.Building.IsOpen(ClockHour) && v.Building.Id != Club) return null;
         var progress = (elapsed + (v.Station.Task == "swingdance" ? 0 : n.Id * .84)) % 6 / 6;
-        if (d.Pose == "toast") progress = v.ServedAt < 0 ? 0 : Math.Clamp((elapsed - v.ServedAt) / DrinkDuration, 0, 1);
+        if (d.Pose is "toast" or "tabletoast" or "dancetoast") progress = v.ServedAt < 0 ? 0 : Math.Clamp((elapsed - v.ServedAt) / DrinkDuration, 0, 1);
         if (d.Pose == "bartender") progress = pourStarted < 0 ? 0 : Math.Clamp((elapsed - pourStarted) / ServiceDuration, 0, 1);
         return new($"{d.Site}/{d.Slot}", d.Pose.Length == 0 ? "aisle" : d.Pose,
             n.Position.X, n.Position.Z, n.Yaw, progress);

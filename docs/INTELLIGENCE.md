@@ -344,9 +344,13 @@ following coordinates are the positions residents use to approach each site.
 | home-3…8 | ±28.05 at Z 74.3, 54.5 and 100 | Maple Court and Elm Court, shelter / 48 each |
 | tavern | -8,84.9 | Ott’s Bar, 5 PM–2 AM / 12 |
 | press | 6,84.9 | Maplewood Daily News, 4 AM–2 PM / 5 |
+| studio | -62,71.1 | Maplewood Dance Studio, 2–3 PM / 6 |
+| firehouse | -55,60.9 | Two engines and four firefighters |
 
-The outer streets enclose 14,382 square units, up from 12,502. The new street
-at Z 110 brings the network to 112 sidewalk corners and 94 parking bays.
+The outer streets enclose 15,762 square units. The blocks at X ±77 connect
+to Z 43 and 66, bringing the network to 128 sidewalk corners and 92 parking
+bays. The tunnel portals are at X ±100. New junctions follow the original
+28 in the graph, preserving existing junction IDs.
 The garden path and its benches use the coordinates in `TownLayout.Garden`
 for navigation and drawing. An off-network pedestrian can reconnect only
 along a segment clear of the court buildings and garden beds.
@@ -462,8 +466,9 @@ The two gates on the market road feed the existing junction graph. Two
 through cars and three supply trucks share the local drivers’ collision
 and reservation rules. Their separate IDs 80–84 keep the owned fleet and
 saved identities stable. `Snapshot.Visitors` carries the active entries,
-including each supplier’s walk, two crates and the owner’s progress toward
-the door. A missing visitor list clears the previous frame. The delivery
+including each supplier’s walk, remaining cargo and the owner’s progress
+toward the door. A separate random stream assigns one to four crates when
+each truck departs. A handoff reduces the remaining count by one. A missing visitor list clears the previous frame. The delivery
 bulletin follows the real unloading interval. Clock edits and reloads clear
 these temporary trips. Holding a preparation hour allows a single delivery
 per site. The road traffic slider must be above zero.
@@ -475,8 +480,11 @@ brief stop, then resumes walking. The cooldown counts only time spent walking.
 The renderer uses distance traveled for the dog's paw cycle.
 
 Ott’s Bar keeps all 12 places available until 2 AM. On a running clock
-the four counter patrons linger after 1 AM. The closing crowd leaves in
-pairs, starting three seconds apart. On about half the nights, a seeded draw
+the counter patrons linger after 1 AM and diners and dancers join the final
+rounds. The closing crowd leaves in pairs, starting three seconds apart.
+The simulation selects about 75% of guests to stagger home, up to the
+number who finished three drinks. About a third of that group stop to be
+sick. On about half the nights, a seeded draw
 at closing reserves one or two three-drink patrons for a sidewalk collapse.
 These guests are exempt from the closing patrol. They sleep for three to
 four hours of elapsed town time, sit up, regain balance and stagger home.
@@ -827,18 +835,34 @@ to the actual endpoint, not a proximity snap. Blocked doorway exits retreat
 inside before retrying.
 Blazor provides controls and inspectors; local Three.js modules perform picking
 and render the authoritative poses and gestures, not autonomous decisions.
-Road nodes 9 and 10 have four-way suspended signals. A 46-second cycle gives
-each axis 18 seconds of green, 3 of amber and 2 of all-red clearance. Node 10
-leads by 11 seconds. A car needs a green for new admission. Vehicles that
-already hold the junction can clear it, and pedestrian protection still applies.
-The east-west approaches at nodes 5 and 6 have quarter-second posted stops.
-At other clear approaches drivers can enter without stopping. At unsignaled
-junctions the simulation compares the remaining path of each pedestrian with
-the swept vehicle footprint through the turn. Drivers can share the junction
+Road nodes 9, 10, 5 and 6 have suspended signals with phase offsets of
+0, 11, 12 and 23 seconds. A 46-second cycle gives each axis 18 seconds
+of green, 3 of amber and 2 of all-red clearance. WALK permits admission
+parallel to green. Pedestrians still in the road on DONT WALK run at 135%
+of their walking speed. `RemovedCrossings` omits the same four outer arms
+in both the walking graph and the painted stripes. School crossings remain.
+
+A car needs a green for new admission at signals. At other clear approaches
+drivers can enter without stopping. The simulation compares the remaining
+path of each pedestrian with the swept vehicle footprint through the turn. Drivers can share the junction
 when their remaining paths are disjoint. Each vehicle retains its own grant
 until it clears the junction. The most recent grant sets the pedestrian
 interval. Cars accelerating away from a hold get 25% more acceleration for
 the first six units of travel, with the same cruising speed and braking limits.
+
+Two independent clocks in `TownIncidents.cs` schedule apartment fires and
+pedestrian accidents, each averaging one per day at 1×. A due collision
+requires an eligible adult in a moving vehicle’s path. A missed yield only
+affects that pair. Contact stops the vehicle and starts the pedestrian’s
+flight, slide, 30-minute daze and recovery. The walker retains the crossing
+route. At 0× neither clock runs, and active incidents can still finish.
+
+A fire needs an occupied apartment. `TownFire.cs` assigns evacuation
+routes, balcony calls and outdoor gathering spots. The engine and ladder
+truck use IDs 85 and 86 and follow the road graph. The two-hour suppression
+timer starts when both crews reach the scene and water begins flowing.
+`Snapshot.Fire` includes the affected unit, trucks and rescue timing.
+Closing the incident releases tenants, then both trucks drive back.
 
 The navigation lens uses the directed lanes and sidewalk graph. Traffic samples
 the next 28 units of each active route. Activity and occupancy markers refer to

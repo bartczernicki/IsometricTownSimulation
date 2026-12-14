@@ -271,7 +271,10 @@ public sealed partial class TownSimulation
             var phase = HomePhase.Returning;
             if (arrived)
             {
-                if (now >= home.Rise) phase = HomePhase.Waking;
+                // Wake the first hour's households together at startup, leaving
+                // later sleepers and departure times on their usual schedules.
+                var wakingAtStart = openingMorning && home.Rise <= HouseholdHour(id, StartHour) + 1;
+                if (wakingAtStart || now >= home.Rise) phase = HomePhase.Waking;
                 else if (now >= home.Bed)
                 {
                     // Somebody just through the door switches on the light to

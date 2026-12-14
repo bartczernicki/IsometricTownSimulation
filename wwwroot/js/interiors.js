@@ -142,7 +142,7 @@ export function batchFurniture(source, model, paint) {
 
 function illuminate(world, room) {
     const home = world.apartments.get(room.site);
-    const on = home ? home.lit > 0 : !!world.venues?.get(room.site)?.open ||
+    const on = home ? home.lit > 0 : room.site === 'firehouse' || !!world.venues?.get(room.site)?.open ||
         !!room.occupants && Array.from(room.occupants.values()).some(guest => guest.preparing);
     if (!room.display?.visible) return;
     const night = world.lightLevel ?? 0;
@@ -170,11 +170,14 @@ export function prepareInteriors(world, scene) {
         room.windowed = !!envelope.glass;
         if (room.windowed) {
             room.glass = envelope.glass;
-            buildRoom(scene, room);
+            // A furnished shell already has a permanent floor and props
+            // in the static batches. Lift only its exterior around them.
+            if (envelope.furnished) Object.assign(room, envelope.furnished);
+            else buildRoom(scene, room);
             illuminate(world, room);
         }
         const parts = room.parts = [];
-        const extras = [];
+        const extras = [...(envelope.extras ?? [])];
         for (const child of model.children) {
             if (envelope.fixed?.has(child)) continue;
             child.traverse(o => owners.set(o, room));

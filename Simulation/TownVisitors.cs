@@ -4,7 +4,7 @@ namespace Americana.Simulation;
 
 public sealed partial record TownLayout
 {
-    public const double VisitorGateX = 70, VisitorRoadZ = 66;
+    public const double VisitorGateX = 100, VisitorRoadZ = 66;
     private static readonly GardenPoint[] Gates = [new(-VisitorGateX, VisitorRoadZ), new(VisitorGateX, VisitorRoadZ)];
     public IReadOnlyList<GardenPoint> VisitorGates => RoadZ.Length > 4 ? Gates : [];
 }
@@ -25,22 +25,22 @@ public sealed partial class TownSimulation
     private sealed record LoadingStop(string Site, Point Curb, int[] Approach, int[] Departure);
     private static readonly LoadingStop[] LoadingStops =
     [
-        new("market", new(-9, 63.8), [19, 18], [17, 16]),
-        new("diner", new(-2, 40.8), [19, 18, 14], [13, 12, 16]),
-        new("tavern", new(-9.5, 87.8), [19, 18, 22], [21, 20, 16])
+        new("market", new(-9, 63.8), [31, 19, 18], [17, 16, 30]),
+        new("diner", new(-2, 40.8), [31, 19, 18, 14], [13, 12, 16, 30]),
+        new("tavern", new(-9.5, 87.8), [31, 19, 18, 22], [21, 20, 16, 30])
     ];
     private static readonly int[][] ThroughRoutes =
     [
-        [19, 18, 17, 16],
-        [19, 18, 14, 13, 12, 16],
-        [19, 18, 22, 21, 20, 16]
+        [31, 19, 18, 17, 16, 30],
+        [31, 19, 18, 14, 13, 12, 16, 30],
+        [31, 19, 18, 22, 21, 20, 16, 30]
     ];
     private readonly Car[] visitors = Enumerable.Range(0, ThroughSlots + LoadingStops.Length)
         .Select(i => new Car { Id = FirstVisitor + i, Kind = i < ThroughSlots ? "sedan" : "delivery", Pending = true })
         .ToArray();
 
-    private static double RoadHalfWidth(double z) => z == TownLayout.VisitorRoadZ ? TownLayout.VisitorGateX : RoadX[^1];
-    private Car RoadUser(int id) => id < FirstVisitor ? cars[id] : visitors[id - FirstVisitor];
+    private static double RoadHalfWidth(double z) => z == TownLayout.VisitorRoadZ ? TownLayout.VisitorGateX : z == 43 ? TownLayout.OuterAvenue : RoadX[^1];
+    private Car RoadUser(int id) => id < FirstVisitor ? cars[id] : id < FirstEngine ? visitors[id - FirstVisitor] : engines[id - FirstEngine];
     private IEnumerable<Car> ActiveVisitors() => visitors.Where(c => !c.Pending);
     private IEnumerable<Car> ActiveRoadUsers()
     {
@@ -48,6 +48,7 @@ public sealed partial class TownSimulation
             if (!cars[i].Pending) yield return cars[i];
         foreach (var v in visitors)
             if (!v.Pending) yield return v;
+        if (fire != null) foreach (var c in engines) yield return c;
     }
 
     private static string? DeliverySite(int carId)

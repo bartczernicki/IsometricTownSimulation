@@ -8,7 +8,7 @@ public sealed partial class TownSimulation
     private readonly List<(int Id, Point Spot, double Impact)> curbMarks = [];
     private const double MarkLifetime = 4 / TownHoursPerSecond, MarkFade = .5 / TownHoursPerSecond;
     private static readonly double[] CurbOffsets = [-2.8, 2.8, -4.1, 4.1];
-    private static readonly double[] RestOffsets = [-3.1, 3.1, -4.2, 4.2, -5.3, 5.3];
+    private static readonly double[] RestOffsets = [-5.3, 5.3];
     private int nextMark;
 
     private GroundMark[] GroundMarks()
@@ -47,8 +47,18 @@ public sealed partial class TownSimulation
                 d.Arrived < 0 || d.Visit is not { Leaving: false } visit || neighbors[d.Actor].VisitStage != "inside" ||
                 !intelligence!.Assigned(d.Actor)) continue;
             if (visit.Station.Task == "bartender") { bartender = d; continue; }
-            if (visit.Station.Task != "toast" || visit.Drinks >= 3 ||
+            if (visit.Drinks >= 3 ||
                 intelligence.Residents[d.Actor].Appearance!.Category == "child") continue;
+            // Diners and dancers share the last rounds at their tables.
+            // Their sips take the same simulation time as a counter drink.
+            if (visit.Station.Task != "toast")
+            {
+                if (!dayCycle || hour is < 1 or >= 2 || visit.Station.Task is not ("supper" or "swingdance")) continue;
+                if (visit.ServedAt < 0 && elapsed >= visit.FinishedAt + 4 + d.Slot % 3 &&
+                    duties.Values.Any(b => b.Pose == "bartender" && b.Arrived >= 0))
+                    visit.ServedAt = elapsed;
+                if (visit.ServedAt < 0) continue;
+            }
             if (visit.ServedAt >= 0)
             {
                 if (elapsed - visit.ServedAt < DrinkDuration) continue;
@@ -81,19 +91,22 @@ public sealed partial class TownSimulation
     private readonly SeededRandom closingRandom;
     private const double Stumble = 1.35, Fall = 1.1, SitUp = 2.8, Balance = 1.05;
 
-    private void SelectSleepers()
+    private void PlanClosingCrowd()
     {
+        var guests = duties.Values.Where(d => d.Actor < population && d.Site == Club && d.Slot >= 2 &&
+            d.Visit is { Leaving: false } && neighbors[d.Actor].VisitStage == "inside" &&
+            intelligence!.Assigned(d.Actor)).ToArray();
         var roll = closingRandom.Next();
-        if (roll < .5) return;
-        var guests = duties.Values.Where(d => d.Actor < population &&
-            d.Visit is { Drinks: 3, Leaving: false, Station.Task: "toast" } &&
-            neighbors[d.Actor].VisitStage == "inside" && intelligence!.Assigned(d.Actor)).ToList();
-        for (var count = roll < .75 ? 1 : 2; count > 0 && guests.Count > 0; count--)
-        {
-            var index = (int)(closingRandom.Next() * guests.Count);
-            guests[index].Visit!.SleepDuration = closingRandom.Between(3, 4) / TownHoursPerSecond;
-            guests.RemoveAt(index);
-        }
+        // Stochastic rounding gives seven or eight of ten, also for smaller crowds.
+        var target = (int)(guests.Length * .75 + closingRandom.Next());
+        var selected = guests.Where(d => d.Visit!.Drinks == 3).OrderBy(_ => closingRandom.Next()).Take(target).ToArray();
+        foreach (var d in guests) d.Visit!.Stagger = selected.Contains(d);
+        var count = selected.Length;
+        var sleepers = roll < .5 ? 0 : Math.Min(count, roll < .75 ? 1 : 2);
+        var sick = count <= 2 ? 0 : Math.Min(count - sleepers, (int)(count / 3.0 + closingRandom.Next()));
+        for (int i = 0; i < sleepers; i++)
+            selected[i].Visit!.SleepDuration = closingRandom.Between(3, 4) / TownHoursPerSecond;
+        for (int i = sleepers; i < sleepers + sick; i++) selected[i].Visit!.Sick = true;
     }
 
     private sealed class NightWalk(bool unwell, double sleepDuration)
@@ -109,10 +122,10 @@ public sealed partial class TownSimulation
     // The house planner and car controller cannot claim them until they arrive.
     private bool StartWalkHome(IntelligenceWorld brain, Appointment old)
     {
-        if (old.Visit is not { Drinks: 3, Leaving: true, Leg: < 0 } || old.Actor >= population ||
+        if (old.Visit is not { Drinks: 3, Stagger: not false, Leaving: true, Leg: < 0 } || old.Actor >= population ||
             !brain.Assigned(old.Actor)) return false;
         var guest = neighbors[old.Actor];
-        var unwell = old.Visit.SleepDuration == 0 && nightDepartures++ % 5 == 0 &&
+        var unwell = old.Visit.Sick || old.Visit.Stagger == null && nightDepartures++ % 5 == 0 &&
             !duties.Values.Any(d => d.WalkHome is { Unwell: true });
         var walk = Book(guest, "nightwalk", $"bed-{guest.Id}", walks[homes[guest.Id].Door].Position)!;
         walk.WalkHome = new(unwell, old.Visit.SleepDuration);
@@ -136,7 +149,7 @@ public sealed partial class TownSimulation
             // Reserve the approach as well as the resting place. The two
             // departures in a pair may reach the door on the same tick.
             if (duties.Values.Any(d => d.WalkHome?.Curb is { } other &&
-                (other.X - door.X) * dx > 0)) continue;
+                (other.X - door.X) * dx > 0 && (lyingDown || other.Distance(curb) < 2.25))) continue;
             return curb;
         }
         return null;
@@ -146,14 +159,16 @@ public sealed partial class TownSimulation
     {
         var door = homes[n.Id].Door;
         if (n.Node == door && n.VisitStage == "inside") return false;
-        if (n.VisitStage == "" && walk.Outside < 0)
-        {
-            walk.Outside = elapsed;
-            if (walk.Unwell && (walk.Curb = FindCurb(n, false)) == null) walk.Unwell = false;
-        }
+        if (n.VisitStage == "" && walk.Outside < 0) walk.Outside = elapsed;
         var age = walk.Outside < 0 ? 0 : elapsed - walk.Outside;
         d.Progress = 0;
-        d.Pose = walk.Outside < 0 || age >= 24 && !walk.Woke ? "" : "stagger";
+        d.Pose = walk.Outside < 0 ? "" : "stagger";
+        if (walk.Unwell && walk.Outside >= 0 && walk.Curb == null && (walk.Curb = FindCurb(n, false)) == null)
+        {
+            // Keep the turn while another patron finishes on either side.
+            d.Pose = "steady";
+            d.Progress = age % 1.5 / 1.5;
+        }
         // Give the previous pair time to clear the curb. With both sides
         // still occupied, continue home instead of falling in the doorway.
         if (walk.Outside >= 0 && walk.SleepDuration > 0 && walk.Curb == null && !walk.Woke)
@@ -206,7 +221,7 @@ public sealed partial class TownSimulation
                     d.Pose = "stagger";
                 }
             }
-            else if (age > (walk.SleepDuration > 0 ? 19 : 8))
+            else if (!walk.Unwell && age > 19)
             {
                 walk.Curb = null;
                 walk.Unwell = false;

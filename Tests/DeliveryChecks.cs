@@ -2,7 +2,7 @@ namespace Americana.Simulation;
 
 public sealed partial class TownSimulation
 {
-    internal void CheckDeliveries()
+    internal void CheckDeliveries(HashSet<int> sizes)
     {
         Configure("eventFrequency", 0);
         Configure("speed", 4);
@@ -10,7 +10,7 @@ public sealed partial class TownSimulation
         {
             Configure("time", start);
             var expected = drops.Where(d => d.Shift.Start == Math.Ceiling(start + .01)).ToArray();
-            var handoffs = new Dictionary<string, int>();
+            var handoffs = new Dictionary<string, HashSet<int>>();
             var arrivals = new HashSet<string>();
             var exits = new HashSet<string>();
             bool pausedHere = false;
@@ -22,13 +22,15 @@ public sealed partial class TownSimulation
                     var truck = frame.Visitors!.FirstOrDefault(v => v.Site == d.Site);
                     if (truck == null)
                     {
-                        if (handoffs.GetValueOrDefault(d.Site) == 2) exits.Add(d.Site);
+                        if (d.Total > 0 && handoffs.GetValueOrDefault(d.Site)?.Count == d.Total) exits.Add(d.Site);
                         continue;
                     }
                     if (truck.Driver is not { } driver) continue;
                     if (arrivals.Add(d.Site))
                     {
-                        Console.WriteLine($"{d.Site} arrival {frame.Time:F3}");
+                        Console.WriteLine($"{d.Site} arrival {frame.Time:F3} with {truck.TotalCargo} crate(s)");
+                        sizes.Add(truck.TotalCargo);
+                        handoffs.Add(d.Site, []);
                         if (frame.Time < d.Shift.Start || frame.Time >= d.Shift.Start + 1 ||
                             !frame.Neighbors[d.Owner].Inside || frame.Places!.Single(p => p.Id == d.Site).Open)
                             throw new Exception("Delivery missed owner prep");
@@ -47,7 +49,9 @@ public sealed partial class TownSimulation
                     {
                         if (driver.Reception < 1 || new Point(driver.X, driver.Z).Distance(d.Door) > 1.1)
                             throw new Exception("Missing physical handoff");
-                        handoffs[d.Site] = 3 - truck.Cargo;
+                        if (truck.TotalCargo is < 1 or > 4 || truck.TotalCargo != d.Total) throw new Exception("Bad manifest");
+                        if (truck.Cargo <= 0 || truck.Cargo > truck.TotalCargo) throw new Exception("Handoff without a crate");
+                        handoffs[d.Site].Add(truck.Cargo);
                     }
                 }
                 if (exits.Count == expected.Length) break;
@@ -64,6 +68,6 @@ public sealed partial class TownSimulation
             if (truck.Revision != runs[truck.Id - FirstVisitor] + 1) throw new Exception("Held time repeated or missed delivery");
         Configure("traffic", 0);
         if (Advance(.1).Visitors!.Length != 0) throw new Exception("Visitor left in empty town");
-        Console.WriteLine("PASS · three deliveries, six handoffs, owner schedules, departures, pause and clock hold");
+        Console.WriteLine("PASS · three deliveries, one handoff per crate, owner schedules, departures, pause and clock hold");
     }
 }

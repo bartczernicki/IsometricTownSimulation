@@ -8,14 +8,24 @@ public sealed partial class TownSimulation
         var waking = homes.Take(population).Count(home => home.Phase == HomePhase.Waking);
         var lit = start.Apartments!.Count(room => room.Lit);
         Console.WriteLine($"Opening at {start.Time:F2} with {waking} waking, {lit} lights on, {start.Apartments!.Count(a => a.Sleeping)} asleep.");
-        if (start.Time != 7 || !dayCycle || start.Paused || start.Speed != 1 || start.Elapsed != 0)
-            throw new InvalidOperationException("A fresh town must open at 7 AM and advance immediately at 1x.");
+        if (start.Time != 6 || !dayCycle || start.Paused || start.Speed != 1 || start.Elapsed != 0)
+            throw new InvalidOperationException("A fresh town must open at 6 AM and advance immediately at 1x.");
+        if (homes[TownStaff.Publican].Phase != HomePhase.Asleep)
+            throw new InvalidOperationException("The late-shift owner should still be asleep at 6 AM.");
+        if (start.Visitors?.Any(v => v.Site == "market" && v.Velocity > 0) != true)
+            throw new InvalidOperationException("Expected a morning supplier entering through the tunnel at startup.");
+        var delivered = new HashSet<string>();
         var morning = new HashSet<int>();
         var fromHome = new HashSet<int>();
+        var walkedDog = false;
         int peak = 0;
-        for (var tick = 1; tick <= 3 * 60 * 4; tick++)
+        for (var tick = 1; tick <= 4 * 60 * 4; tick++)
         {
             var frame = Advance(.25);
+            walkedDog |= frame.Pepper is not null && frame.Neighbors[DogOwner].Walking;
+            foreach (var v in frame.Visitors!)
+                if (v.Site is "diner" or "market" && v.Driver is { Action: "Handoff" } && v.Cargo == 1)
+                    delivered.Add(v.Site);
             var moving = 0;
             foreach (var car in cars.Take(traffic))
             {
@@ -28,12 +38,14 @@ public sealed partial class TownSimulation
                 morning.Add(car.Id);
             }
             peak = Math.Max(peak, moving);
-            if (tick == 60 && (!morning.Any(id => cars[id].Kind == "sedan") ||
+            if (tick == 300 && (!morning.Any(id => cars[id].Kind == "sedan") ||
                 !morning.Any(id => cars[id].Kind == "bicycle")))
                 throw new InvalidOperationException("Expected drivers and cyclists on the road by 7:15 AM.");
-            if (tick == 240 && frame.Apartments!.Count(a => a.Occupied) >= population / 2)
+            if (tick == 480 && frame.Apartments!.Count(a => a.Occupied) >= population / 2)
                 throw new InvalidOperationException("Most households should have left by 8 AM.");
         }
+        if (!walkedDog) throw new InvalidOperationException("Pepper missed the morning walk.");
+        if (!delivered.SetEquals(["diner", "market"])) throw new InvalidOperationException("Missing a morning handoff.");
         var drivers = morning.Count(id => cars[id].Kind == "sedan");
         var cyclists = morning.Count(id => cars[id].Kind == "bicycle");
         var departures = morning.Intersect(fromHome).Count();

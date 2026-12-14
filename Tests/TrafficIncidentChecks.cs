@@ -67,7 +67,7 @@ public sealed partial class TownSimulation
         Step(64.05);
         Check(!Congestion() && PauseForMoment(moment.Id) == null, "Vehicle motion retires both the queue and its live shortcut");
         // Move the same vehicles to an unsignalled approach.
-        foreach (var car in queue) car.Position = car.Position + new Point(0, -40);
+        foreach (var car in queue) car.Position = car.Position + new Point(0, 23);
         middle.Velocity = 0;
         middle.Yaw = 0;
         Step(75);

@@ -265,7 +265,10 @@ export async function initialize(containerId, dotnet, owner, quality = 'auto', l
     const life = createLife(world, snapshot, status => dotnet.invokeMethodAsync('ComputeStatus', status).catch(reportError));
     world.finishStatics();
     bindAddresses(scene, world, snapshot);
-    const animatedRoots = world.dynamic.children.filter(object => object.isGroup || world.animated.some(animation => animation.type !== 'neon' && animation.object === object));
+    // The fire effect owns its instanced meshes and sprites. Keep that subtree
+    // attached to the scene when articulated models are moved into batches.
+    const animatedRoots = world.dynamic.children.filter(object => object !== life.brigade?.fx.root &&
+        (object.isGroup || world.animated.some(animation => animation.type !== 'neon' && animation.object === object)));
     const dynamicModels = batchAnimatedModels(scene, animatedRoots);
     world.cloudLayer = dynamicModels.group.children.find(mesh => mesh.material === world.clouds[0].material);
     world.cloudLayer.castShadow = world.cloudLayer.receiveShadow = false;
@@ -1055,7 +1058,8 @@ function transition(target, zoom, offset = new THREE.Vector3(65, 74, 80), area =
 function overviewZoom(state) {
     // Project the full board instead of cropping the new northern street.
     const depth = state.world.layout.depth;
-    const diagonal = 126 * .775 + depth * .633;
+    const width = Math.abs(state.world.layout.visitorGates?.[0]?.x ?? 57) * 2 + 12;
+    const diagonal = Math.max(126 * .775 + depth * .633, width * .775 + 58 * .633 + 44);
     return Math.min(146 / (diagonal * .62 + 47), (state.camera.right - state.camera.left) / (diagonal + 21));
 }
 
@@ -1194,7 +1198,13 @@ export function configure(key, value) {
             town.visitingMoment = true;
             town.selected = '';
             town.eventPoint = null;
-            if (value.kind === 'concert') {
+            if (value.kind === 'studio') {
+                const studio = town.world.interiors.get('studio');
+                town.visits.event(studio.id);
+                transition(studio.box.getCenter(new THREE.Vector3()), 10, new THREE.Vector3(11, 90, -110), studio);
+            } else if (value.kind === 'fire') {
+                transition(new THREE.Vector3(value.x, 6, value.z), town.narrow ? 2.9 : 4.8, new THREE.Vector3(-Math.sign(value.x) * 110, 100, 32));
+            } else if (value.kind === 'concert') {
                 // Keep the quartet between the maple canopy and the hourly jets.
                 transition(new THREE.Vector3(value.x, 1.7, value.z + .85), town.narrow ? 8 : 12, new THREE.Vector3(-13, 36, 106));
             } else if (value.kind === 'train' && value.height != null) {
@@ -1233,7 +1243,7 @@ export function configure(key, value) {
             } else {
                 const target = new THREE.Vector3(value.x, value.height ?? 1.4, value.z);
                 if (value.townEvent && !['lunch', 'dinner', 'recess', 'schoolrun', 'dismissal', 'fight', 'arrest'].includes(value.kind)) town.eventPoint = target;
-                const zoom = value.kind === 'train' ? 2.75 : ['breakdown', 'fight', 'arrest'].includes(value.kind) ? 8 :
+                const zoom = value.kind === 'train' ? 2.75 : ['breakdown', 'fight', 'arrest', 'accident'].includes(value.kind) ? 8 :
                     ['lunch', 'dinner', 'recess'].includes(value.kind) ? 7.2 : value.townEvent ? 5 : 8.5;
                 transition(target, zoom, momentAngle(town.world, target, value.facing, value.kind === 'breakdown'));
             }
@@ -1257,6 +1267,8 @@ export function configure(key, value) {
             if (value === 'overview') transition(new THREE.Vector3(0, 1.5, town.world.layout.centerZ), overviewZoom(town), new THREE.Vector3(116, 140, 142));
             else if (value === 'square') transition(new THREE.Vector3(0, 2, 0), 2.65);
             else if (value === 'mainstreet') transition(new THREE.Vector3(-30, 3, 0), 2.75, new THREE.Vector3(70, 62, 65));
+            else if (value === 'firehouse') transition(new THREE.Vector3(-62, 3, 58), town.narrow ? 3.4 : 5.5, new THREE.Vector3(-29, 78, 115));
+            else if (value === 'studio') transition(new THREE.Vector3(-62, 2, 74), town.narrow ? 5 : 8, new THREE.Vector3(11, 90, -110));
             else if (value === 'station') transition(new THREE.Vector3(-28, 3, -43), 2.75, new THREE.Vector3(60, 60, 65));
             else if (value === 'district') {
                 transition(new THREE.Vector3(1, 3.2, 66), town.narrow ? 1.88 : 2.54, new THREE.Vector3(63, 99, 98));

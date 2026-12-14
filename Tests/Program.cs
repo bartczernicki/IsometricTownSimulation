@@ -1,8 +1,31 @@
 using Americana.Simulation;
 
+if (args.Contains("--incident-day"))
+{
+    try { TownSimulation.CreateGame(1946).CheckIncidentDay(int.Parse(args[1]), args.Length > 2 ? int.Parse(args[2]) : 1); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+if (args.Contains("--emergencies"))
+{
+    try
+    {
+        for (int building = 3; building <= 8; building++)
+            TownSimulation.CreateGame(1946).CheckFire(building);
+        TownSimulation.CreateGame(1946).CheckImpact();
+        TownSimulation.CreateGame(1946).CheckClosingCrowd();
+    }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
 if (args.Contains("--deliveries"))
 {
-    try { TownSimulation.CreateGame(1946).CheckDeliveries(); }
+    try
+    {
+        var sizes = new HashSet<int>();
+        foreach (var seed in new[] { 1946, 1947 }) TownSimulation.CreateGame(seed).CheckDeliveries(sizes);
+        if (!sizes.SetEquals([1, 2, 3, 4])) throw new Exception("Missing supply sizes");
+    }
     catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
     return;
 }
@@ -79,7 +102,8 @@ if (Array.IndexOf(args, "--engine") is var engine && engine >= 0)
 if (args.Contains("--workers")) { await WorkerChecks.Run(); return; }
 if (Array.IndexOf(args, "--neighborhood") is var neighborhood && neighborhood >= 0)
 {
-    NeighborhoodChecks.Run(neighborhood + 1 < args.Length ? args[neighborhood + 1] : null);
+    try { NeighborhoodChecks.Run(neighborhood + 1 < args.Length ? args[neighborhood + 1] : null); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
     return;
 }
 if (args.Contains("--society") || args.Contains("--society-default") || args.Contains("--society-alternate"))

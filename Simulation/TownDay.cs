@@ -18,6 +18,7 @@ public sealed partial class TownSimulation
         new("garden", "The victory garden", 9.5, 11, "Maple Court garden"),
         new("recess", "Recess at Iza’s Playground", 10, 11, "Kamila Elementary"),
         new("lunch", "The lunch rush", 12, 13, "Zofia’s Diner"),
+        new("studio", "Swing dance class", 14, 15, "Maplewood Dance Studio"),
         new("dismissal", "School lets out", 16, 16.5, "Kamila Elementary"),
         new("concert", "Maplewood Municipal Band", 16, 17, "The Saturday Bandstand"),
         new("liquor", "Liquor delivery at Ott’s Bar", 16, 17, "Ott’s Bar"),
@@ -422,6 +423,7 @@ public sealed partial class TownSimulation
                     neighbors[d.Actor].VisitStage != "inside" && neighbors[d.Actor].Position.Distance(SchoolGate) < 7),
                 "bijou" when usher?.Pose is "usher" or "doorman" && ticketLine.Count > 0 &&
                     (prior != null || ticketLine[0].Pose == "ticket") => usher,
+                "studio" => duties.Values.FirstOrDefault(d => d.Site == "studio" && d.Pose == "swingdance"),
                 "nightowl" => duties.Values.FirstOrDefault(d => d.Actor < population && d.Pose == "piano"),
                 "edition" => duties.Values.FirstOrDefault(d => d.Actor < population && d.Pose == "printing"),
                 "garden" => duties.Values.FirstOrDefault(d => d.Actor < population && d.Kind == "garden" && d.Pose.Length > 0),
@@ -441,7 +443,7 @@ public sealed partial class TownSimulation
                 "bijou" => (TicketStand + TicketPosition(0)) * .5,
                 "strays" => WashYard,
                 "garden" => (TomatoRow + CabbageRow) * .5,
-                "nightowl" or "edition" when actor?.Visit is { } v => v.Building.Center,
+                "nightowl" or "edition" or "studio" when actor?.Visit is { } v => v.Building.Center,
                 "lunch" or "dinner" => wet ? new Point(-.5, 35.5) : new Point(-8, 36),
                 _ => SchoolGate
             };
@@ -559,6 +561,7 @@ public sealed partial class TownSimulation
 
     private bool Direct(Appointment d, Neighbor n, double h, bool wet)
     {
+        if (d.Kind == "evacuation") return fire?.Evacuees.ContainsKey(n.Id) == true;
         if (d.Visit != null) return DirectVisit(d, n, h);
         if (d.WalkHome != null) return DirectWalkHome(d, n, d.WalkHome);
         if (d.Kind is "shopkeeper" or "daypost") return DirectWorkday(d, n, h);

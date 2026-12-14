@@ -19,6 +19,9 @@ public sealed record GardenLayout(GardenPoint[] Path, GardenBench[] Benches)
 
 public sealed partial record TownLayout(double[] RoadX, double[] RoadZ)
 {
+    public const double OuterAvenue = 77;
+    public GardenPoint[] Extensions => RoadZ.Length > 4 ?
+        [new(-OuterAvenue, 43), new(OuterAvenue, 43), new(-OuterAvenue, 66), new(OuterAvenue, 66)] : [];
     internal const double NightlifeRoad = 90;
     internal const double DistrictNorthRoad = 110;
     internal const double SidewalkOffset = 5.1;
@@ -44,6 +47,7 @@ public sealed partial record TownLayout(double[] RoadX, double[] RoadZ)
     }
     internal static IReadOnlyList<DistrictSite> CompactSites { get; } = Array.AsReadOnly<DistrictSite>(
     [
+        new("firehouse", -55, 60.9), new("studio", -62, 71.1, 0, -1),
         new("school", 7.5, 60.9), new("market", -7.5, 60.9), new("library", -4.4, 71.1, 0, -1),
         new("cooperative", 0, 71.1, 0, -1), new("hall", 4.4, 71.1, 0, -1), new("memorial", 13, 71.1),
         Court(3), Court(4), Court(5), Court(6), Court(7), Court(8),
@@ -58,8 +62,8 @@ public sealed partial record TownLayout(double[] RoadX, double[] RoadZ)
     public IReadOnlyList<MailBank> MailBanks => RoadZ.Length > 4 ? CourtMail : [];
     public double CenterZ => (RoadZ[0] + RoadZ[^1]) / 2;
     public double Depth => RoadZ[^1] - RoadZ[0] + 26;
-    public double PlayableArea => (RoadX[^1] - RoadX[0]) * (RoadZ[^1] - RoadZ[0]);
+    public double PlayableArea => (RoadX[^1] - RoadX[0]) * (RoadZ[^1] - RoadZ[0]) + (RoadZ.Length > 4 ? 2 * (OuterAvenue - RoadX[^1]) * 23 : 0);
     public double OriginalPlayableArea => 94 * 86;
     internal static double NavigableNorth => Math.Max(DistrictNorthRoad + SidewalkOffset, CompactSites.Max(s => s.Z));
-    public int StreetCorners => RoadX.Length * RoadZ.Length * 4;
+    public int StreetCorners => (RoadX.Length * RoadZ.Length + Extensions.Length) * 4;
 }

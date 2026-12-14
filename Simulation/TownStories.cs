@@ -25,6 +25,7 @@ public sealed partial class TownSimulation
         var text = task switch
         {
             "supper" => $"Had a late supper{with} at Ott’s Bar.",
+            "swingdance" when d.Site == "studio" => $"Practiced swing steps{with} at the dance studio.",
             "swingdance" => $"Danced{with} to the piano at Ott’s Bar.",
             "toast" => "Raised a glass at Ott’s Bar.",
             "piano" => "Played boogie-woogie at Ott’s Bar.",

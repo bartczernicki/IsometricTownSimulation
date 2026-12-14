@@ -242,18 +242,18 @@
     <footer class="bottom-bar">
         <div class="scene-meta"><span class="live-dot"></span><strong>@TimeLabel · @(paused ? "Paused" : $"{stats.People} neighbors")</strong><span class="meta-divider">/</span><span>@stats.Outside outside · @stats.Home home · @stats.Sleeping asleep</span></div>
         <nav inert="@(!ready || switchingSeed)" class="view-dock" aria-label="Camera and simulation">
-            <button @onclick="TogglePause" title="Pause or resume simulation" aria-label="Pause or resume simulation" aria-pressed="@Aria(paused)"><DockIcon Name="@(paused ? "play" : "pause")" /></button>
+            <button @onclick="TogglePause" data-tip="Pause or resume simulation" aria-label="Pause or resume simulation" aria-pressed="@Aria(paused)"><DockIcon Name="@(paused ? "play" : "pause")" /></button>
             <span></span>
-            <button @onclick='() => Camera("overview")' title="Town overview" aria-label="Town overview"><DockIcon Name="overview" /></button>
+            <button @onclick='() => Camera("overview")' data-tip="Town overview" aria-label="Town overview"><DockIcon Name="overview" /></button>
             @if (!narrow)
             {
-            <button @onclick='() => Camera("square")' title="Visit the town square" aria-label="Visit the town square"><DockIcon Name="square" /></button>
-            <button @onclick='() => Camera("mainstreet")' title="Visit Main Street" aria-label="Visit Main Street"><DockIcon Name="mainstreet" /></button>
-            <button @onclick='() => Camera("station")' title="Visit the railway station" aria-label="Visit the railway station"><DockIcon Name="station" /></button>
-            <button @onclick='() => Camera("district")' title="Visit the school and playground district" aria-label="Visit the school and playground district"><DockIcon Name="district" /></button>
+            <button @onclick='() => Camera("square")' data-tip="Visit the town square" aria-label="Visit the town square"><DockIcon Name="square" /></button>
+            <button @onclick='() => Camera("mainstreet")' data-tip="Visit Main Street" aria-label="Visit Main Street"><DockIcon Name="mainstreet" /></button>
+            <button @onclick='() => Camera("station")' data-tip="Visit the railway station" aria-label="Visit the railway station"><DockIcon Name="station" /></button>
+            <button @onclick='() => Camera("district")' data-tip="Visit the school and playground district" aria-label="Visit the school and playground district"><DockIcon Name="district" /></button>
             }
-            <button class="names-button" @onclick='() => View("placeNames", placeNames = !placeNames)' title="Show or hide place names" aria-label="Show place names" aria-pressed="@Aria(placeNames)">Aa</button>
-            <label class="places-control">
+            <button class="names-button" @onclick='() => View("placeNames", placeNames = !placeNames)' data-tip="Show or hide place names" aria-label="Show place names" aria-pressed="@Aria(placeNames)">Aa</button>
+            <label class="places-control" data-tip="Visit a place">
                 <span aria-hidden="true">Places ▾</span>
                 <select @key="placeRevision" @onchange="ChoosePlace" aria-label="Visit a place">
                     <option value="" disabled selected>Visit a place</option>
@@ -267,6 +267,8 @@
                         <option value="wash-yard">Elm Court wash yard</option>
                     </optgroup>
                     <optgroup label="Around town">
+                        <option value="firehouse">Maplewood Fire Department</option>
+                        <option value="studio">Maplewood Dance Studio</option>
                         <option value="square">Town square</option>
                         <option value="mainstreet">Main Street</option>
                         <option value="place-6">Maplewood Police Station</option>
@@ -280,8 +282,8 @@
                 </select>
             </label>
             <span></span>
-            <button @onclick="ZoomIn" title="Zoom in" aria-label="Zoom in"><DockIcon Name="plus" /></button>
-            <button @onclick="ZoomOut" title="Zoom out" aria-label="Zoom out"><DockIcon Name="minus" /></button>
+            <button @onclick="ZoomIn" data-tip="Zoom in" aria-label="Zoom in"><DockIcon Name="plus" /></button>
+            <button @onclick="ZoomOut" data-tip="Zoom out" aria-label="Zoom out"><DockIcon Name="minus" /></button>
         </nav>
         <div class="interaction-hint">
             <span>Drag to orbit · Scroll to zoom<br />Click for a story</span>

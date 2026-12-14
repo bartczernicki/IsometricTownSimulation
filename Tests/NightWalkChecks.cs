@@ -34,11 +34,11 @@ public sealed partial class TownSimulation
                 walkers.TryAdd(d.Actor, frame.Elapsed);
             }
         }
-        if (walkers.Count != 4 || walkers.Values.Max() - walkers.Values.Min() < 4)
-            throw new InvalidOperationException($"Expected two pairs of last-call walkers. Saw {walkers.Count} at {string.Join(", ", walkers.Values)}.");
-        if (waiting.Count(id => served.Contains(id)) != 2 || !served.IsSubsetOf(inAisle))
+        if (walkers.Count is < 7 or > 8 || walkers.Values.Max() - walkers.Values.Min() < 4)
+            throw new InvalidOperationException($"Expected 75% of last-call guests to stagger. Saw {walkers.Count} at {string.Join(", ", walkers.Values)}.");
+        if (waiting.Count(id => served.Contains(id)) < 4 || !walkers.Keys.All(inAisle.Contains))
             throw new InvalidOperationException("Lost a last-call drinker while waiting for or walking down the aisle.");
-        Console.WriteLine("All four last-call guests finished three rounds and left in small groups.");
+        Console.WriteLine("Three quarters of closing guests staggered out after three rounds.");
         CheckSidewalkSleep(poses);
     }
 
@@ -47,7 +47,7 @@ public sealed partial class TownSimulation
         var sleepers = duties.Values.Where(d => d.WalkHome?.SleepDuration > 0)
             .ToDictionary(d => d.Actor, d => d.WalkHome!);
         if (sleepers.Count != 2)
-            throw new Exception($"Expected two sleepers among four last-call guests, found {sleepers.Count}.");
+            throw new Exception($"Expected two sleepers among the last-call guests, found {sleepers.Count}.");
         var asleep = new Dictionary<int, double>();
         var woke = new HashSet<int>();
         var home = new HashSet<int>();
@@ -135,7 +135,7 @@ public sealed partial class TownSimulation
         var marks = new Dictionary<int, (GroundMark Mark, double Impact)>();
         string? shortcut = null;
         Configure("paused", false);
-        for (var i = 0; i < 1250; i++)
+        for (var i = 0; i < 1580; i++)
         {
             var s = Advance(.05);
             foreach (var mark in s.GroundMarks!)
@@ -235,7 +235,7 @@ public sealed partial class TownSimulation
             "A skipped evening retained a stale departure");
         Configure("paused", false);
         Configure("dayCycle", true);
-        var first = marks.Values.First();
+        var first = marks[after.GroundMarks![0].Id];
         var fading = false;
         do
         {

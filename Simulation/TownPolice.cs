@@ -262,7 +262,7 @@ public sealed partial class TownSimulation
         foreach (var d in duties.Values)
         {
             // Only a completed three-round visit can create this appointment.
-            if (d.WalkHome is not { Outside: >= 0, SleepDuration: 0 } || d.Pose is not ("stagger" or "steady") ||
+            if (d.WalkHome is not { Outside: >= 0, SleepDuration: 0, Unwell: false } || d.Pose is not ("stagger" or "steady") ||
                 d.Actor >= population || d.Actor == cars[Wrecker].OwnerId) continue;
             var n = neighbors[d.Actor];
             if (n.Crossing || n.State == "Waiting to cross" || n.VisitStage != "" || n.VehicleId.HasValue ||
