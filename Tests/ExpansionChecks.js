@@ -11,7 +11,23 @@ export async function runExpansionChecks() {
     if (!town.snapshot.paused) document.querySelector('.view-dock button').click();
     await waitFor(() => town.snapshot.paused);
     const { updateStreetLife } = await import('/js/street-life.js');
-    assert(world.layout.extensions.length === 4 && world.layout.removedCrossings.length === 4, 'Wrong road layout');
+    assert(world.layout.extensions.length === 4 && world.layout.removedCrossings.length === 14, 'Wrong road layout');
+    const { roadX, roadZ, extensions, sidewalkEnds, removedCrossings } = world.layout;
+    const junctions = roadZ.flatMap(z => roadX.map(x => ({ x, z }))).concat(extensions);
+    const stripes = world.statics.children.filter(o => o.position.y === .431 && o.material?.color.getHex() === 0xe6ddba);
+    const caps = world.statics.children.filter(o => o.position.y === .24 && (o.scale.x === 7.2 || o.scale.z === 7.2));
+    assert(sidewalkEnds.length === 24, 'Missing sidewalk ends');
+    for (const [node, { x, z }] of junctions.entries()) {
+        for (const [edge, [dx,dz]] of [[0,-1],[1,0],[0,1],[-1,0]].entries()) {
+            const matches = arm => arm.node === node && arm.edge === edge;
+            const onArm = ({ position: p }) => Math.abs(p.x - x - dx * 4.1) < 3 && Math.abs(p.z - z - dz * 4.1) < 3;
+            const sidewalk = sidewalkEnds.some(matches);
+            const marked = !sidewalk && !removedCrossings.some(matches);
+            if (x < roadX[0] || x > roadX.at(-1)) assert(!marked, 'Unexpected crossing on a tunnel loop');
+            assert(stripes.filter(onArm).length === (marked ? 7 : 0), 'Wrong stripes at ' + [node, edge]);
+            assert(caps.some(onArm) === sidewalk, 'Wrong pavement at ' + [node, edge]);
+        }
+    }
     assert(world.signals.length === 4, 'Missing signals');
     const phases = ['east-amber', 'clear', 'east-west', 'north-south'];
     updateStreetLife(world, { ...town.snapshot, signals: phases }, town.night);
@@ -38,6 +54,10 @@ export async function runExpansionChecks() {
     assert(brigade.fx.root.parent === world.dynamic, 'The particle effects were detached during batching');
     assert(brigade.fx.root.visible && brigade.fx.ladder.visible && brigade.fx.ladder.scale.y > 9, 'Missing ladder');
     assert(brigade.fx.root.children.filter(o => o.isInstancedMesh && o.count > 0).length === 3, 'Missing fire, smoke or water');
+    town.snapshot = { ...snapshot, fire: { ...fire, balcony: -1, rescue: 0 } };
+    life.applySnapshot(town.snapshot);
+    life.animate(.35, 0, 0);
+    assert(brigade.fx.root.visible && !brigade.fx.ladder.visible, 'Ladder deployed at an empty building');
     town.snapshot = snapshot;
     life.applySnapshot(snapshot);
     life.animate(.35, 0, 0);

@@ -84,6 +84,9 @@ public static partial class LifeWorker
     public static string Incidents() => Serialize(Current.GetIncidents());
 
     [JSExport]
+    public static bool StartApartmentFire(string buildingId) => Current.StartApartmentFire(buildingId);
+
+    [JSExport]
     public static string PauseForMoment(string id) => Serialize(Current.PauseForMoment(id));
 
     [JSExport]

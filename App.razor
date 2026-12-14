@@ -175,6 +175,10 @@
                 <div class="venue-details"><strong>@selected.Hours</strong><span>@selected.Visitors</span></div>
             }
             <AddressBook Value="@selected.Directory" OnWindow="FindWindow" OnStory="RelatedStory" OnApartment="VisitApartment" />
+            @if (TownLayout.CourtNames.ContainsKey(selected.Id))
+            {
+                <FireControl Building="@selected.Id" Status="@FireStatus" OnStart="StartApartmentFire" />
+            }
             <div class="story-bottom"><span class="story-status">@selected.Status</span>
             @if (selected.Followable)
             {
@@ -232,7 +236,8 @@
     }
     @if (eventsOpen)
     {
-        <TownEvents Items="incidents" Hour="time" Paused="paused" OnSetTime="SetClock" Weather="@stats.Weather" Elapsed="stats.Elapsed" OnClose="ToggleEvents" OnVisit="VisitEvent" />
+        <TownEvents Items="incidents" Hour="time" Paused="paused" OnSetTime="SetClock" Weather="@stats.Weather" Elapsed="stats.Elapsed" OnClose="ToggleEvents" OnVisit="VisitEvent"
+                    FireStatus="@FireStatus" OnStartFire="StartApartmentFire" />
     }
     @if (notice is not null)
     {
@@ -459,6 +464,33 @@
     }
 
     private Task VisitEvent(TownSimulation.SocietyIncident incident) => VisitMoment(incident.Id, simulationGeneration);
+
+    private bool startingFire;
+    private string FireStatus => startingFire ? "Dispatching crews…" : stats.FireStatus;
+    private async Task StartApartmentFire(string buildingId)
+    {
+        if (startingFire || visiting || !ready || switchingSeed || simulation is not { } host || module is null) return;
+        startingFire = true;
+        try
+        {
+            if (settingsTask is not null) await settingsTask;
+            if (switchingSeed || host != simulation) return;
+            var started = await host.StartApartmentFire(buildingId);
+            if (switchingSeed || host != simulation) return;
+            await module.InvokeVoidAsync("settingsChanged");
+            if (!started)
+            {
+                notice = "The fire department is still on a call.";
+                return;
+            }
+            eventsOpen = inspectorOpen = cinematic = false;
+            if (narrow) panelOpen = false;
+            if (selected is not null) await ClearSelection();
+            await Camera(buildingId);
+        }
+        catch (JSException ex) { notice = ex.Message; }
+        finally { startingFire = false; }
+    }
 
     [JSInvokable]
     public async Task VisitMoment(string id, int generation)
@@ -816,6 +848,7 @@
         public int Generation { get; set; }
         public int ClockRevision { get; set; }
         public string Weather { get; set; } = TownSimulation.StartWeather;
+        public string FireStatus { get; set; } = "";
         public string SelectedId { get; set; } = "";
         public string SelectedStatus { get; set; } = "";
         public string EmptyLens { get; set; } = "";

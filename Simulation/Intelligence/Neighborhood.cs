@@ -36,13 +36,9 @@ public sealed partial class IntelligenceWorld
             AddPublic(bench.Id, bench.X < 0 ? "Maple Court garden bench" : "Elm Court garden bench", "rest",
                 bench.X, bench.Z + .75 * Math.Cos(bench.Yaw), 2, 24, 6, 21, false,
                 "a rest among the flowers", new(Fatigue: -.35, Comfort: -.25));
-        for (var row = 0; row < 3; row++)
-            for (var side = 0; side < 2; side++)
-            {
-                var id = 3 + row * 2 + side;
-                Site($"home-{id}", $"{(side == 0 ? "Maple" : "Elm")} Court · {row + 1}", "shelter", 48, 18, 0, 24, true,
-                    "a private apartment and porch shelter", new(Safety: -.5));
-            }
+        foreach (var (id, name) in TownLayout.CourtNames)
+            Site(id, name, "shelter", 48, 18, 0, 24, true,
+                "a private apartment and porch shelter", new(Safety: -.5));
     }
 
     // The first four households in each column occupy the three cottages

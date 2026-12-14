@@ -95,6 +95,25 @@ public sealed partial class TownSimulation
         }
         foreach (var arm in Layout.RemovedCrossings)
             Check(!walks[arm.Node * 4 + arm.Edge].Edges.Contains(arm.Node * 4 + (arm.Edge + 1) % 4), "Removed crossing still routed");
+        Check(Layout.SidewalkEnds.Length == 24 && crosswalks.Count(c => c) == 90, "Incorrect number of crossings");
+        foreach (var node in new[] { 28, 29, 30, 31 })
+            Check(Enumerable.Range(node * 4, 4).All(i => !crosswalks[i]), $"Crossing on tunnel loop at node {node}");
+        Check(crosswalks[12 * 4 + 3] && crosswalks[16 * 4 + 3], "Missing town-side crossings by the fire station");
+        Check(crosswalks[15 * 4 + 1] && crosswalks[19 * 4 + 1], "Missing town-side crossings by the east loop");
+        foreach (var arm in Layout.SidewalkEnds)
+        {
+            int a = arm.Node * 4 + arm.Edge, b = arm.Node * 4 + (arm.Edge + 1) % 4;
+            Check(walks[a].Edges.Contains(b) && walks[b].Edges.Contains(a) && !IsCrosswalk(a, b) && !IsCrosswalk(b, a),
+                "Road end must be a continuous sidewalk");
+        }
+        foreach (var node in Layout.SignalSites.Select(s => s.Node).Concat([13, 14, 17, 18]))
+            Check(Enumerable.Range(node * 4, 4).All(i => crosswalks[i]), "Missing signal or school crossing");
+        var seen = new HashSet<int> { 0 };
+        var queue = new Queue<int>(seen);
+        while (queue.TryDequeue(out var current))
+            foreach (var next in walks[current].Edges)
+                if (seen.Add(next)) queue.Enqueue(next);
+        Check(seen.Count == walks.Count, "Unreachable sidewalk or entrance");
 
         ApproachJunction(9); // Green.
         CheckPassage();

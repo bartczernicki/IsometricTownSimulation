@@ -39,20 +39,27 @@ public sealed partial class TownSimulation
         n.Id < population && homes[n.Id].Building == building && n.Node == homes[n.Id].Door &&
         n.VehicleId == null && n.VisitStage is "inside" or "entering" && !IsPoliceDuty(n.Id);
 
+    public bool StartApartmentFire(string buildingId) =>
+        intelligence != null && buildingId != null && TownLayout.CourtNames.ContainsKey(buildingId) &&
+        int.TryParse(buildingId.AsSpan("home-".Length), out var building) && TryStartFire(building);
+
     private bool TryStartFire(int building = -1)
     {
-        if (fire != null || population == 0) return false;
+        if (fire != null) return false;
         var occupied = neighbors.Take(population).Where(n => homes[n.Id].Building >= 3 &&
             (building < 0 || homes[n.Id].Building == building) && AtAffectedHome(n, homes[n.Id].Building)).ToArray();
-        if (occupied.Length == 0) return false;
-        var tenant = occupied[(int)(incidentRandom.Next() * occupied.Length)];
-        building = homes[tenant.Id].Building;
+        // Random alarms need an occupant. A player can also pick a vacant
+        // court, in which case the alarm starts at a street-facing window.
+        if (occupied.Length == 0 && building < 0) return false;
+        var tenant = occupied.Length == 0 ? null : occupied[(int)(incidentRandom.Next() * occupied.Length)];
+        if (tenant != null) building = homes[tenant.Id].Building;
         var site = Layout.Sites.Single(s => s.Id == $"home-{building}");
-        fire = new(site, building, intelligence!.Residents[tenant.Id].HomeUnit, elapsed);
+        var resident = tenant == null ? null : intelligence!.Residents[tenant.Id];
+        fire = new(site, building, resident?.HomeUnit ?? 0, elapsed);
         var residents = occupied.Where(n => homes[n.Id].Building == building).OrderBy(_ => incidentRandom.Next()).ToArray();
         fire.Calls = Math.Min(residents.Length, incidentRandom.Next() < .5 ? 1 : 2);
         foreach (var n in residents) Evacuate(n, fire);
-        SceneEvent("fire", $"Apartment fire at {intelligence.Residents[tenant.Id].Home.Name}", fire.Door, elapsed);
+        SceneEvent("fire", $"Apartment fire at {resident?.Home.Name ?? TownLayout.CourtNames[site.Id]}", fire.Door, elapsed);
         return true;
     }
 
@@ -67,10 +74,11 @@ public sealed partial class TownSimulation
         var count = scene.Evacuees.Count;
         var call = count < scene.Calls ? count : -1;
         var site = scene.Site;
-        // Two staggered files on the building side of the through pavement.
+        // Keep all three rows on the building side of the parking bays.
+        // A turning car's rear corner sweeps beyond its parked footprint.
         var index = count % 16;
         var z = Math.Clamp(site.Z, scene.Building <= 4 ? 77.8 : 54.5, 100);
-        var spot = new Point(-site.FacingX * (25.96 + .74 * (count / 16)), z + (index - 7.5) * (scene.Building >= 7 ? .71 : .82));
+        var spot = new Point(-site.FacingX * (26.65 + .58 * (count / 16)), z + (index - 7.5) * (scene.Building >= 7 ? .71 : .82));
         var unit = intelligence!.Residents[id].HomeUnit;
         // Windows are interleaved by column, floor and facade in housing.js.
         var floor = scene.Building > 4 ? unit / 3 % 4 : unit < 32 ? unit / 4 % 4 :
@@ -127,7 +135,7 @@ public sealed partial class TownSimulation
         {
             e.Outside = true;
             var destination = e.Spot;
-            if ((n.Position.X - s.X) * s.FacingX < .45)
+            if ((n.Position.X - s.X) * s.FacingX < .15)
                 destination = new(s.X + s.FacingX * .6, n.Position.Z);
             var delta = destination - n.Position;
             var next = n.Position + delta.Normalized * Math.Min(delta.Length, FixedStep * 1.65);
@@ -162,10 +170,12 @@ public sealed partial class TownSimulation
         var heading = home ? new Point(0, sign) : new Point(1, 0);
         var route = new List<int>();
         Point finish;
+        c.DepartureEnd = c.ManeuverStart = c.ManeuverUntil = c.ManeuverRetry = 0;
         if (!home)
         {
             var merge = new Point(c.Position.X + 4.1, 66 + LaneOffset);
             AddCurve(path, c.Position, c.Position + new Point(0, 9.7), merge - new Point(2.5, 0), merge);
+            c.DepartureEnd = path.Length;
             for (int j = 16; j <= 16 + column; j++) route.Add(j);
             if (row == 5) route.Add(20 + column);
             finish = new((east ? 20 : -20) - sign * LaneOffset,
@@ -220,6 +230,9 @@ public sealed partial class TownSimulation
             if (home && c.Status == "On scene" && elapsed - f.ClearAt >= 3 + i * 4)
                 EngineRoute(i, true);
             if (!c.Trip) continue;
+            // The bay exit cuts across the westbound tunnel lane before the
+            // engine turns east. Reserve the full curve before entering it.
+            if (c.Distance < c.DepartureEnd && !AdmitManeuver(c)) continue;
             MoveCar(c, FixedStep, population);
             if (c.Trip) continue;
             c.Passed.Clear();
@@ -285,7 +298,7 @@ public sealed partial class TownSimulation
         var lift = f.LadderAt < 0 ? 0 : elapsed - f.LadderAt;
         var index = Math.Min(f.Calls - 1, (int)(lift / 16));
         var water = f.WaterAt < 0 ? -1 : Math.Clamp((elapsed - f.WaterAt) / WaterDuration, -1, 1);
-        return new(f.Site.Id, f.Unit, age, f.ClearAt >= 0 ? 1 : water, index, lift - index * 16,
+        return new(f.Site.Id, f.Unit, age, f.ClearAt >= 0 ? 1 : water, index, index < 0 ? 0 : lift - index * 16,
             engines.Select((c, i) => new EnginePose(c.Position.X, c.Position.Z, c.Yaw, c.Velocity,
                 c.Trip ? f.ClearAt >= 0 ? "Returning" : "Responding" : c.Status,
                 f.ClearAt < 0 ? Math.Clamp(age / 2, 0, 1) : c.Status == "Ready" ? 0 : 1)).ToArray());

@@ -76,10 +76,10 @@ public sealed partial class TownSimulation
         if (a.Along < 9.2 || lane.Length - a.Along < 15.1 ||
             lane.Id == parkingBays[towBase].LaneId || lane.From == 11 && lane.To == 15 ||
             !laneSuccessors[lane.Id].Any(next => next.Direction == lane.Direction)) return false;
-        if (repairs.Values.Any(r => r.Stage <= Stage.Towing &&
-            (r.Lane.Id == lane.Id || r.Continuation.Id == lane.Id || r.Lane.From == lane.To))) return false;
-        // A second stranded driver must not block the first truck's only
-        // route back to the garage or its already-reserved pickup approach.
+        // Both bays can repair cars at once, but only one truck can clear
+        // the road. Defer a new random breakdown until the first drop-off.
+        if (repairs.Values.Any(r => r.Stage <= Stage.Towing)) return false;
+        // Leave the truck a clear route back to its stand.
         var truck = cars[Wrecker];
         if (truck.Trip && CorridorHits(truck, truck.Distance, truck.Route.Length, motor.Position, motor.Yaw, motor.Kind))
             return false;

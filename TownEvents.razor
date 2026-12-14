@@ -12,6 +12,7 @@
         }
     </select>
     @if (Paused) { <p class="day-hint">Resume to let neighbors arrive.</p> }
+    <FireControl Status="@FireStatus" OnStart="OnStartFire" />
     @{
         var live = Items.Where(e => !e.Resolved).OrderByDescending(e => e.Started).ToArray();
         var recent = Items.Where(e => e.Resolved).OrderByDescending(e => e.Started).ToArray();
@@ -69,6 +70,8 @@
     [Parameter] public double Hour { get; set; }
     [Parameter] public string Weather { get; set; } = "";
     [Parameter] public bool Paused { get; set; }
+    [Parameter] public string FireStatus { get; set; } = "";
+    [Parameter] public EventCallback<string> OnStartFire { get; set; }
     [Parameter] public EventCallback<double> OnSetTime { get; set; }
     private Task ChooseScene(string? kind) =>
         TownSimulation.Saturday.FirstOrDefault(scene => scene.Kind == kind) is { } scene

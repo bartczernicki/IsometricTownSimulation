@@ -136,6 +136,7 @@ export async function createLifeWorker(isOwner = true) {
             speed: latest?.speed, paused: latest?.paused }),
         inspect: (id, detailed = true) => json('Inspect', [id, detailed]),
         incidents: () => json('Incidents', []),
+        startApartmentFire: id => call('StartApartmentFire', [id]),
         pauseForMoment: id => json('PauseForMoment', [id]),
         exportMemory: () => call('ExportMemory'),
         importMemory: value => { workloadRevision++; return call('ImportMemory', [value]); },
@@ -492,7 +493,10 @@ function census(state) {
         if (room.sleeping) sleeping++;
     }
     for (const car of snapshot.cars) if (car.active) vehicles++;
-    return { people, outside, home, sleeping, vehicles, generation: state.generation,
+    const fire = snapshot.fire;
+    const fireStatus = !fire ? '' : fire.water >= 1 ? 'Trucks returning to the station' :
+        (fire.water < 0 ? 'Responding to ' : 'Fighting fire at ') + state.world.storiesById.get(fire.site).name;
+    return { people, outside, home, sleeping, vehicles, fireStatus, generation: state.generation,
         time: snapshot.time, elapsed: snapshot.elapsed, weather: snapshot.weather, clockRevision: state.appliedClock };
 }
 
@@ -1166,6 +1170,10 @@ function closerLook(id) {
     } else transition(point.add(new THREE.Vector3(0, 2, 0)), 2.8);
 }
 
+function focusFire({ x, z }) {
+    transition(new THREE.Vector3(x, 6, z), town.narrow ? 2.9 : 4.8, new THREE.Vector3(-Math.sign(x) * 110, 100, 32));
+}
+
 export function configure(key, value) {
     if (!town) throw new Error('The town renderer is not initialized.');
     wake(town);
@@ -1203,7 +1211,7 @@ export function configure(key, value) {
                 town.visits.event(studio.id);
                 transition(studio.box.getCenter(new THREE.Vector3()), 10, new THREE.Vector3(11, 90, -110), studio);
             } else if (value.kind === 'fire') {
-                transition(new THREE.Vector3(value.x, 6, value.z), town.narrow ? 2.9 : 4.8, new THREE.Vector3(-Math.sign(value.x) * 110, 100, 32));
+                focusFire(value);
             } else if (value.kind === 'concert') {
                 // Keep the quartet between the maple canopy and the hourly jets.
                 transition(new THREE.Vector3(value.x, 1.7, value.z + .85), town.narrow ? 8 : 12, new THREE.Vector3(-13, 36, 106));
@@ -1266,6 +1274,7 @@ export function configure(key, value) {
             town.follow = ''; town.cinematic = false; town.controls.autoRotate = false;
             if (value === 'overview') transition(new THREE.Vector3(0, 1.5, town.world.layout.centerZ), overviewZoom(town), new THREE.Vector3(116, 140, 142));
             else if (value === 'square') transition(new THREE.Vector3(0, 2, 0), 2.65);
+            else if (value.startsWith('home-')) focusFire(town.world.layout.sites.find(s => s.id === value));
             else if (value === 'mainstreet') transition(new THREE.Vector3(-30, 3, 0), 2.75, new THREE.Vector3(70, 62, 65));
             else if (value === 'firehouse') transition(new THREE.Vector3(-62, 3, 58), town.narrow ? 3.4 : 5.5, new THREE.Vector3(-29, 78, 115));
             else if (value === 'studio') transition(new THREE.Vector3(-62, 2, 74), town.narrow ? 5 : 8, new THREE.Vector3(11, 90, -110));

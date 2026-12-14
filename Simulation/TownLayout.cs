@@ -54,6 +54,10 @@ public sealed partial record TownLayout(double[] RoadX, double[] RoadZ)
         new("tavern", -8, NightlifeRoad - SidewalkOffset),
         new("press", 6, NightlifeRoad - SidewalkOffset)
     ]);
+    internal static readonly IReadOnlyDictionary<string, string> CourtNames =
+        Enumerable.Range(3, 6).ToDictionary(i => $"home-{i}",
+            i => $"{(i % 2 == 1 ? "Maple" : "Elm")} Court · {(i - 3) / 2 + 1}");
+
     // Apartment banks face the avenue beside the door. Keep the letter slot
     // and the carrier's stance aligned on both sides of the street.
     public sealed record MailBank(string Home, double X, double Z, int Facing);

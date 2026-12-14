@@ -56,6 +56,8 @@ public sealed class LifeHost : IAsyncDisposable
         => worker is null ? local!.Inspect(id, detailed) : await worker.InvokeAsync<InspectorReport?>("inspect", id, detailed);
     public async Task<TownSimulation.SocietyIncident[]> GetIncidents()
         => worker is null ? local!.GetIncidents() : await worker.InvokeAsync<TownSimulation.SocietyIncident[]>("incidents");
+    public async Task<bool> StartApartmentFire(string buildingId)
+        => worker is null ? local!.StartApartmentFire(buildingId) : await worker.InvokeAsync<bool>("startApartmentFire", buildingId);
     public async Task<TownSimulation.MomentVisit?> PauseForMoment(string id)
         => worker is null ? local!.PauseForMoment(id) : await worker.InvokeAsync<TownSimulation.MomentVisit?>("pauseForMoment", id);
     public async Task<string> ExportMemory()

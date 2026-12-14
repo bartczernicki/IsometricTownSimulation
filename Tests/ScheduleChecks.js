@@ -15,9 +15,12 @@ export async function runScheduleChecks() {
     if (ui('.cycle-button').getAttribute('aria-pressed') !== 'true') ui('.cycle-button').click();
     ui('.events-button').click();
     await until(() => ui('.day-clock') && ui('.day-hint'), 'Missing time picker or paused hint');
-    if (ui('.day-clock').options.length !== 15 || !['produce','provisions','liquor'].every(kind =>
-        ui('.day-clock option[value="' + kind + '"]')) || ui('.events-sheet').scrollWidth > ui('.events-sheet').clientWidth + 1)
-        throw new Error('Missing scheduled stops or horizontal overflow');
+    const stops = [...ui('.day-clock').options].filter(option => option.value).map(option => option.value);
+    if (stops.length !== 15 || !['produce','provisions','liquor','studio'].every(kind => stops.includes(kind)))
+        throw new Error('Missing scheduled stops');
+    if (ui('.events-sheet .fire-control select')?.options.length !== 6 ||
+        ui('.events-sheet').scrollWidth > ui('.events-sheet').clientWidth + 1)
+        throw new Error('Missing fire targets or horizontal overflow');
     async function choose(kind, hour) {
         const select = ui('.day-clock');
         select.value = kind;

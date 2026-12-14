@@ -38,14 +38,46 @@ public sealed partial class TownSimulation
             frequency == 0 && incidents.Count > 0) throw new Exception("Missing or unexpected events");
     }
 
-    internal void CheckFire(int building)
+    internal void CheckManualCalls()
+    {
+        Configure("eventFrequency", 0);
+        Configure("speed", 4);
+        Advance(0);
+        foreach (var id in TownLayout.CourtNames.Keys)
+        {
+            if (!StartApartmentFire(id) || fire is not { } scene) throw new Exception($"Dispatch failed at {id}");
+            for (int i = 0; i < 450 && fire != null; i++)
+            {
+                var frame = Advance(.25);
+                if (i % 10 == 0) SocietyChecks.VerifyFootprints(frame);
+                if (frame.Fire is { } active && (active.Site != id || active.Engines.Length != 2))
+                    throw new Exception("Wrong dispatch");
+            }
+            if (fire != null || scene.WaterAt < 0 || Math.Abs(scene.ClearAt - scene.WaterAt - 120) > FixedStep)
+                throw new Exception($"Dispatch stalled at {id} " + string.Join(" / ", engines.Select(c =>
+                    $"{c.Status} {c.Position.X:F2},{c.Position.Z:F2} blocked by {c.BlockedBy}")));
+            Console.WriteLine($"PASS · {id}, both engines returned in {elapsed - scene.Started:F0} minutes with traffic");
+        }
+    }
+
+    internal void CheckFire(int building, bool empty = false)
     {
         Configure("traffic", 0);
         Configure("eventFrequency", 0);
+        if (empty) Configure("people", 0);
         Configure("time", 1);
         Configure("dayCycle", false);
+        Configure("paused", true);
         Advance(0);
-        if (!TryStartFire(building)) throw new Exception($"No tenants in {building}");
+        if (StartApartmentFire("home-0") || StartApartmentFire("firehouse") || empty && TryStartFire())
+            throw new Exception("Invalid target or spontaneous vacant fire");
+        var site = $"home-{building}";
+        if (!StartApartmentFire(site) || StartApartmentFire("home-4")) throw new Exception("Manual dispatch failed or overlapped");
+        var pausedScene = Advance(.25);
+        if (pausedScene.Fire?.Site != site || !pausedScene.Paused || pausedScene.Fire.Age != 0 ||
+            (pausedScene.Fire.Balcony < 0) != empty || pausedScene.Moments!.Count(m => m.Kind == "fire") != 1)
+            throw new Exception("Wrong pause state, target, rescue or event");
+        Configure("paused", false);
         var scene = fire!;
         bool help = false, stairs = false, rescued = false, assembled = false;
         for (int i = 0; i < 6400 && fire != null; i++)
@@ -53,6 +85,8 @@ public sealed partial class TownSimulation
             elapsed += FixedStep;
             RebuildSpatialIndex();
             StepFire();
+            if (fire is { ClearAt: >= 0 } && StartApartmentFire(site))
+                throw new Exception("Accepted call before crews returned");
             foreach (var (id, person) in scene.Evacuees)
             {
                 MoveEvacuee(neighbors[id]);
@@ -64,11 +98,12 @@ public sealed partial class TownSimulation
             if (VehicleFootprintsOverlap(engines[0].Position, engines[0].Yaw, engines[1].Position, engines[1].Yaw, "fire", "fire"))
                 throw new Exception("Engines collided");
         }
-        if (fire != null || !help || !rescued || !assembled || stairs != (building >= 5) ||
+        if (fire != null || help == empty || rescued == empty || assembled == empty || stairs != (!empty && building >= 5) ||
+            scene.WaterAt < 0 ||
             Math.Abs(scene.ClearAt - scene.WaterAt - 120) > FixedStep)
             throw new Exception($"Fire {building} failed at {elapsed} " + string.Join(" / ", engines.Select(c =>
                 $"{c.Status} {c.Position.X:F2},{c.Position.Z:F2} blocked by {c.BlockedBy} at {c.Distance:F2}/{c.Route.Length:F2}")));
-        Console.WriteLine($"PASS · court {building}, ladder rescue, water {scene.ClearAt - scene.WaterAt:F1}s, both engines back at {elapsed:F1}");
+        Console.WriteLine($"PASS · court {building}, {(empty ? "vacant" : "ladder rescue")}, water {scene.ClearAt - scene.WaterAt:F1}s, both engines back at {elapsed:F1}");
     }
 
     internal void CheckImpact()

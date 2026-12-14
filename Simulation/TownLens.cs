@@ -27,7 +27,7 @@ public sealed partial class TownSimulation
                     if (node.Entrance) markers.Add(new(node.Position.X, node.Position.Z, .6, "#fff2c4", "Entrance", "door"));
                     foreach (var next in node.Edges.Where(id => id > node.Id))
                     {
-                        var crossing = next < StreetCornerCount && node.Id / 4 == next / 4;
+                        var crossing = IsCrosswalk(node.Id, next);
                         lines.Add(new(node.Position.X, node.Position.Z, walks[next].Position.X, walks[next].Position.Z,
                             mint, crossing ? "Pedestrian crossing" : "Footpath", crossing ? "crossing" : "walk"));
                     }

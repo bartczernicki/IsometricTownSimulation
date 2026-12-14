@@ -575,12 +575,13 @@ namespace Americana.Simulation
 
         internal void CheckDetourAtCrossing()
         {
-            // A driver almost back at the curb is sent home across the street.
-            var start = walks[16].Position - new Point(0, .06);
+            // The west side of this T is continuous pavement. Exercise the
+            // marked crossing on the east side with the same stale detour.
+            var start = walks[17].Position - new Point(0, .06);
             var n = new Neighbor
             {
-                Node = 16, Position = start, Pace = 1, Path = new ArraySegment<int>([19]),
-                Detour = [walks[16].Position], DetourGoal = walks[16].Position
+                Node = 17, Position = start, Pace = 1, Path = new ArraySegment<int>([18]),
+                Detour = [walks[17].Position], DetourGoal = walks[17].Position
             };
             FollowWalkingPath(n, .05, true);
             if (n.Detour.Count != 0 || n.DetourGoal.HasValue || n.Position != start && !n.Crossing)

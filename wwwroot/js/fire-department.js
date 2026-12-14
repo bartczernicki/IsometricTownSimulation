@@ -167,7 +167,9 @@ export function fireDepartment(world, vehicle, character) {
             // front windows catching, even from the street-side event camera.
             const face = panes.filter(p => Math.abs(p.x) < 28.5);
             for (const [i, pane] of face.slice(0, 4).entries()) {
-                const target = 4 + i * 2;
+                // Include one visible window among the first three, even
+                // when the player starts the incident with time paused.
+                const target = 2 + i * 2;
                 const at = panes.indexOf(pane);
                 if (at > target) panes.splice(target, 0, panes.splice(at, 1)[0]);
             }
@@ -184,7 +186,7 @@ export function fireDepartment(world, vehicle, character) {
         });
         const station = world.storiesById.get('firehouse');
         const ready = trucks.filter(t => t.pose.duty === 'Ready').length;
-        station.status = ready === 2 ? 'Ready for calls' : fire.water >= 1 ? 'Returning to quarters' : 'Responding to a fire';
+        station.status = !fire ? 'Ready for calls' : fire.water >= 1 ? 'Returning to quarters' : 'Responding to a fire';
         station.hours = 'Staffed around the clock';
         station.visitors = ready ? (ready * 2) + ' firefighters · ' + ready + (ready === 1 ? ' truck in the bay' : ' trucks in the bays')
             : 'Both crews out on a call';
@@ -206,7 +208,7 @@ export function fireDepartment(world, vehicle, character) {
         const base = trucks[1].group.position.clone();
         if (rail) base.set(26 * side, .43, rail.z + 1.8);
         const top = rail && vec(rail.x, rail.y, rail.z);
-        ladder.visible = !!rail && trucks[1].pose.duty === 'On scene' && f.rescue < 16;
+        ladder.visible = !!rail && f.balcony >= 0 && trucks[1].pose.duty === 'On scene' && f.rescue < 16;
         const reach = ladder.visible ? Math.min(smoothstep(f.rescue, 0, 5), 1 - smoothstep(f.rescue, 14, 16)) : 0;
         fx.support(trucks[1].group.position, base, top, reach);
         if (ladder.visible) {

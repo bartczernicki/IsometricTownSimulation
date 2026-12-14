@@ -356,6 +356,22 @@ summary { cursor: pointer; }
     color: var(--ink); cursor: pointer; font: 16px Georgia, serif;
 }
 .events-sheet .day-hint { color: var(--quiet); margin: 0 0 10px; font-size: 13px; }
+.fire-control {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
+    padding: 10px 0; border-top: 1px solid var(--rule);
+}
+.fire-control select {
+    flex: 1 1 135px; min-width: 0; min-height: var(--touch); padding: 5px;
+    border: 1px solid var(--rule); border-radius: 8px; background: #f9f7ed;
+    color: var(--ink); font: 16px Georgia, serif; cursor: pointer;
+}
+.fire-control button {
+    background: #913f29; color: #fffbed; border: none; border-radius: 7px;
+    min-height: var(--touch); padding: 6px 12px; font-size: 12px; font-weight: bold;
+}
+.fire-control button:enabled:hover { background: #72301f; }
+.fire-control :disabled { opacity: .65; cursor: default; }
+.fire-control span { flex: 1 1 150px; color: var(--quiet); font-size: 13px; }
 .day-row {
     display: grid; grid-template-columns: 72px 1fr auto; align-items: center; gap: 6px;
     padding: 8px 2px; min-height: 44px; width: 100%; border: 0; border-top: 1px solid var(--rule);

@@ -37,7 +37,16 @@ public sealed partial class TownSimulation
     private static readonly double[] RoadX = [-47, -20, 20, 47];
     private readonly double[] RoadZ;
     private int StreetCornerCount => streets.Count * 4;
-    public TownLayout Layout => new(RoadX, RoadZ) { ParkingBays = parkingSites, ServiceBays = serviceSites, BikeRacks = bikeRacks };
+    private readonly bool[] crosswalks;
+    private readonly CrossingArm[] sidewalkEnds = [];
+    public TownLayout Layout => new(RoadX, RoadZ) { ParkingBays = parkingSites, ServiceBays = serviceSites, BikeRacks = bikeRacks, SidewalkEnds = sidewalkEnds };
+
+    private bool IsCrosswalk(int from, int to)
+    {
+        if (from == to || from >= StreetCornerCount || from / 4 != to / 4) return false;
+        // Edges run clockwise. The last one joins corner 3 to corner 0.
+        return crosswalks[Math.Abs(from - to) == 3 ? Math.Max(from, to) : Math.Min(from, to)];
+    }
     private static readonly string[] Names = ["Arthur", "Eleanor", "Walter", "Dorothy", "Henry", "Margaret", "George", "Ruth", "Edward", "Betty", "Frank", "Alice", "James", "Helen", "William", "Clara", "Robert", "Mary", "Thomas", "Florence", "Charles", "Virginia", "Joseph", "Frances"];
     private static readonly string[] Surnames = ["Miller", "Bennett", "Harris", "Wilson", "Cooper", "Anderson", "Whitman", "Ellis", "Parker", "Sullivan"];
     private static readonly string[] Roles = ["newsboy", "sweeper", "mechanic", "officer", "gardener", "seated", "seated", "hopscotch", "chase", "chase", "dogowner", "postal"];
@@ -66,15 +75,36 @@ public sealed partial class TownSimulation
             Connect(streets, 30, 16); Connect(streets, 19, 31);
             Connect(streets, 28, 30); Connect(streets, 29, 31);
         }
-        // Four sidewalk corners at every intersection, with actual crossing edges.
+        // Only an arm with a road can be a crosswalk. A sidewalk wrapping
+        // around the end of a street needs no pedestrian or car reservation.
+        crosswalks = new bool[StreetCornerCount];
+        var ends = new List<CrossingArm>();
+        var omitted = Layout.RemovedCrossings;
         foreach (var node in streets)
         {
             const double sidewalk = TownLayout.SidewalkOffset;
             foreach (var offset in new[] { new Point(-sidewalk, -sidewalk), new Point(sidewalk, -sidewalk), new Point(sidewalk, sidewalk), new Point(-sidewalk, sidewalk) })
                 walks.Add(new(walks.Count, node.Position + offset));
+            var first = node.Id * 4;
+            foreach (var next in node.Edges)
+            {
+                var delta = streets[next].Position - node.Position;
+                crosswalks[first + (delta.Z < 0 ? 0 : delta.X > 0 ? 1 : delta.Z > 0 ? 2 : 3)] = true;
+            }
+            // The two tunnel roads extend beyond the last navigation node.
+            if (node.Position.Z == TownLayout.VisitorRoadZ && Math.Abs(node.Position.X) == TownLayout.OuterAvenue)
+                crosswalks[first + (node.Position.X > 0 ? 1 : 3)] = true;
             for (var k = 0; k < 4; k++)
-                if (!autonomous || TownLayout.HasCrossing(node.Id, k)) Connect(walks, node.Id * 4 + k, node.Id * 4 + (k + 1) % 4);
+            {
+                var arm = new CrossingArm(node.Id, k);
+                if (omitted.Contains(arm)) { crosswalks[first + k] = false; continue; }
+                // The classic 4×4 simulation still has four crossings per junction.
+                if (!autonomous) crosswalks[first + k] = true;
+                else if (!crosswalks[first + k]) ends.Add(arm);
+                Connect(walks, first + k, first + (k + 1) % 4);
+            }
         }
+        sidewalkEnds = ends.ToArray();
         foreach (var from in streets) foreach (var to in from.Edges)
         {
             int a = from.Id * 4, b = to * 4;
@@ -405,9 +435,11 @@ public sealed partial class TownSimulation
                 car.BlockedBy = other.Id; car.Velocity = 0; car.Status = "Waiting for safe lane clearance";
                 break;
             }
-            for (var i = 0; i < traffic; i++)
+            // Through traffic must also respect the engines' reserved exits.
+            var count = traffic + (fire == null ? 0 : engines.Length);
+            for (var i = 0; i < count; i++)
             {
-                var other = cars[i];
+                var other = i < traffic ? cars[i] : engines[i - traffic];
                 if (other == car || other.Pending || !other.Trip || other.ManeuverUntil <= other.Distance ||
                     !CorridorHits(other, other.Distance, other.ManeuverUntil, predicted.Position, predicted.Yaw, car.Kind)) continue;
                 car.BlockedBy = other.Id; car.Velocity = 0; car.Status = "Giving a parking maneuver room";
@@ -555,7 +587,7 @@ public sealed partial class TownSimulation
         n.ReturningToCurb = false;
         var targetId = n.Path[0]; var target = walks[targetId].Position;
         if (n.Activity == "recess" && targetId < StreetCornerCount) target = RecessCorner(n, target);
-        var crossing = n.Node != targetId && n.Node < StreetCornerCount && targetId < StreetCornerCount && n.Node / 4 == targetId / 4;
+        var crossing = IsCrosswalk(n.Node, targetId);
         // A change of destination can replace a curb detour with a crossing.
         // Discard the old waypoints before testing admission to the road.
         if (crossing)

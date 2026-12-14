@@ -92,7 +92,7 @@ The workflow installs the SDK in `global.json` and its `wasm-tools` workload, pu
 - Try 3:30 PM with clear skies. Give the neighbors time to walk over. At Iza’s Playground, children take turns on the swing and slide, build sandcastles and pair up for hopscotch or catch on the adjoining lawn. Look for a folded Daily News leaving the newsstand and an open paper on a park bench. Residents also read books, wait at the station and stop for a bite at Zofia’s three outdoor tables.
 - Switch to **Rain** and zoom in on Main Street to see water spill off the roofs, ripples along the curbs and spray behind moving cars. Switch to **Windy** to see the flag ripple, laundry flutter and smoke drift downwind.
 - Select a venue for its hours, current status and headcount, including staff. Door signs, window lights and admissions follow the town clock. School runs from 8 AM to 4 PM, the playground from 8 AM to 8 PM, and the diner from 6 AM to 11 PM. Rain closes the playground and the 7 AM to 10 PM patio. The railway station stays open overnight.
-- Watch the four signals near the square and the shops. The white WALK and orange DONT WALK panels follow the traffic phases. Anyone still in the crosswalk when the light changes runs 35% faster to clear it. Pedestrians use the marked crossings, including all the school crossings.
+- Watch the four signals near the square and the shops. The white WALK and orange DONT WALK panels follow the traffic phases. Anyone still in the crosswalk when the light changes runs 35% faster to clear it. Sidewalks wrap around road ends. The outer streets near the station and gardens have fewer crossings, and all the school crossings remain marked.
 - Miller’s serves fuel from 6 AM to 10 PM. An occupied vehicle pulls up to one of two pumps, the mechanic works the hose, the meter advances and the driver continues the original trip. The town does not track fuel levels. The separate workshop takes tow calls around the clock.
 - Look for the steel bicycle racks by the station, bookshop, Main Street shops, diner, school and playground block, Maple Court, Elm Court and North Elm Court. Each rack holds two bicycles. Owners walk back to the rack where they left their bicycle, ride to a free space near their destination and finish on foot. If the closest rack is full, they try another nearby rack or walk the whole way.
 
@@ -147,9 +147,11 @@ Tap a bubble or choose **Visit** on a live bulletin entry to zoom in and pause. 
 
 Breakdowns, emergencies and gatherings can start at random. At **1× event frequency**, the average interval between eligible random triggers is 30 town minutes, or 30 seconds at normal speed. At **0×**, deliveries, passing traffic and trains still run, backed-up traffic can trigger congestion, and choosing rain still creates a weather event. A gathering appears when three or four neighbors have met. They spend a town hour taking turns telling stories and sharing news.
 
-At **1×**, apartment fires and pedestrian accidents each average about one per town day. Higher frequencies shorten the intervals. At **0×**, neither event starts. A collision needs a car and an adult in its path at a crossing. The driver stops, and the pedestrian recovers after about 30 town minutes.
+At **1×**, apartment fires and pedestrian accidents each average about one per town day. Higher frequencies shorten the intervals. At **0×**, neither event starts randomly. A collision needs a car and an adult in its path at a crossing. The driver stops, and the pedestrian recovers after about 30 town minutes.
 
-Fires start in occupied apartment buildings. Watch residents leave by the stairs or fire escape and gather outside. Four firefighters arrive in two trucks. The ladder crew brings callers down from balconies while the engine crew sprays water for two town hours. Both trucks return to the station after the fire is out.
+Select any apartment building and choose **Start Fire**, or pick one of the six courts in **Town Events** and press **Start Fire**. The camera moves to the building and the clock keeps its current setting. If paused, press **Resume** to watch the response. This works at **0×** event frequency and even when nobody is home.
+
+Random fires start only in occupied buildings. Watch residents leave by the stairs or fire escape and gather outside. Four firefighters arrive in two trucks. The ladder crew brings callers down from balconies while the engine crew sprays water for two town hours. The next call can start once both trucks return to the station.
 
 **Traffic** marks at least three drivers backed up on the same lane. They must be stopped for eight seconds on an unsignaled approach or through a full green at a signal. The event clears when the backup breaks up. Parked cars and normal red-light waits do not count.
 
@@ -318,6 +320,7 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 | `--visitors` | Outside routes in both directions, road safety, traffic controls and resetting the clock |
 | `--deliveries` | All three supply trucks, variable crate counts, owners, departures and held time |
 | `--emergencies` | Fire dispatch and rescue at all six courts, pedestrian impacts, recovery and the closing crowd |
+| `--manual-fires` | Six consecutive player-started fires with normal traffic and random events disabled |
 | `--incident-day 1` | One day of collisions, fires and studio classes. Use 0 or 3 to check other frequencies. |
 | `--gatherings` | Group assembly, conversation, news, social connections and dispersal |
 | `--morning` | Default 6 AM start, morning deliveries, occupied homes, staggered departures and rush hour at 1× |
@@ -363,6 +366,7 @@ dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot M
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile SaturdayChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot DeliveryChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot ExpansionChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot FireChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot InteriorChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile InteriorChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot RoomLifeChecks

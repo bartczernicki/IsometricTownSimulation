@@ -232,12 +232,28 @@ export function createWorld(scene, layout) {
     if (outerX) for (const side of [-1, 1]) road(outerX * side, 54.5, 7, 30);
     const junctions = layout.roadZ.flatMap(z => layout.roadX.map(x => ({ x, z }))).concat(extensions);
     for (const [node, { x, z }] of junctions.entries()) {
-        box(statics, world.roadMaterial, x, .405, z, 7.05, .03, 11.5);
-        box(statics, world.roadMaterial, x, .405, z, 11.5, .03, 7.05);
-        const enabled = edge => !layout.removedCrossings?.some(arm => arm.node === node && arm.edge === edge);
-        for (const side of [-1, 1]) for (let i = -2.5; i < 3; i += .85) {
-            if (enabled(side < 0 ? 0 : 2)) box(statics, '#e6ddba', x + i, .431, z + side * 4.1, .45, .02, 1.4);
-            if (enabled(side < 0 ? 3 : 1)) box(statics, '#e6ddba', x + side * 4.1, .431, z + i, 1.4, .02, .45);
+        box(statics, world.roadMaterial, x, .405, z, 7, .03, 7);
+        const sidewalk = edge => layout.sidewalkEnds?.some(a => a.node === node && a.edge === edge);
+        for (let edge = 0; edge < 4; edge++) {
+            const horizontal = edge % 2 === 0;
+            const side = edge === 0 || edge === 3 ? -1 : 1;
+            function strip(color, along, y, offset, width, height, depth) {
+                box(statics, color, x + (horizontal ? along : side * offset), y, z + (horizontal ? side * offset : along),
+                    horizontal ? width : depth, height, horizontal ? depth : width);
+            }
+            if (sidewalk(edge)) {
+                // Carry the paving across a road end. At an outside corner
+                // there is no adjoining street to supply the corner tile.
+                strip(palette.walk, 0, .24, 4.6, 7.2, .35, 2.2);
+                strip('#f4dfb8', 0, .255, 3.59, 7.2, .33, .18);
+                for (const seam of [-1.2, 1.2]) strip('#b9ad91', seam, .426, 4.6, .025, .006, 2.1);
+                if (horizontal) for (const end of [-1, 1])
+                    if (sidewalk(end < 0 ? 3 : 1)) strip(palette.walk, end * 4.65, .24, 4.65, 2.1, .35, 2.1);
+                continue;
+            }
+            strip(world.roadMaterial, 0, .405, 4.625, 7, .03, 2.25);
+            if (layout.removedCrossings?.some(a => a.node === node && a.edge === edge)) continue;
+            for (let i = -2.5; i < 3; i += .85) strip('#e6ddba', i, .431, 4.1, .45, .02, 1.4);
         }
     }
 

@@ -1,0 +1,26 @@
+@using Americana.Simulation
+
+<div class="fire-control">
+    @if (Building is null)
+    {
+        <select @bind="choice" aria-label="Apartment building for fire" disabled="@Busy">
+            @foreach (var (id, name) in TownLayout.CourtNames)
+            {
+                <option value="@id">@name</option>
+            }
+        </select>
+    }
+    <button disabled="@Busy" @onclick="() => OnStart.InvokeAsync(Building ?? choice)">Start Fire</button>
+    @if (Busy)
+    {
+        <span role="status">@Status</span>
+    }
+</div>
+
+@code {
+    [Parameter] public string? Building { get; set; }
+    [Parameter] public string Status { get; set; } = "";
+    [Parameter] public EventCallback<string> OnStart { get; set; }
+    private string choice = "home-3";
+    private bool Busy => Status.Length > 0;
+}

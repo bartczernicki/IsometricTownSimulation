@@ -6,12 +6,21 @@ if (args.Contains("--incident-day"))
     catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
     return;
 }
+if (args.Contains("--manual-fires"))
+{
+    try { TownSimulation.CreateGame(1946).CheckManualCalls(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
 if (args.Contains("--emergencies"))
 {
     try
     {
         for (int building = 3; building <= 8; building++)
+        {
             TownSimulation.CreateGame(1946).CheckFire(building);
+            TownSimulation.CreateGame(1946).CheckFire(building, empty: true);
+        }
         TownSimulation.CreateGame(1946).CheckImpact();
         TownSimulation.CreateGame(1946).CheckClosingCrowd();
     }

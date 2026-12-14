@@ -64,10 +64,16 @@ public sealed partial record TownLayout
     internal static readonly SceneryCar[] ParkedScenery = [new(93, 41.15, -33, 0)];
     private static readonly SignalSite[] Signals =
         [new(9, -20, 20, 0), new(10, 20, 20, 11), new(5, -20, -20, 12), new(6, 20, -20, 23)];
-    // Edge order follows each junction's four clockwise pavement nodes.
-    private static readonly CrossingArm[] MissingArms = [new(4, 3), new(7, 1), new(8, 3), new(11, 1)];
+    private static readonly CrossingArm[] MissingArms =
+    [
+        // Keep the inner crossings at the railway and garden T junctions.
+        new(1, 3), new(2, 1), new(25, 3), new(26, 1),
+        // Cross on the town side of both loops, clear of the bends and tunnel approaches.
+        new(28, 1), new(28, 2), new(30, 0), new(30, 1), new(30, 3),
+        new(29, 3), new(29, 2), new(31, 0), new(31, 1), new(31, 3)
+    ];
     public CrossingArm[] RemovedCrossings => RoadZ.Length > 4 ? MissingArms : [];
-    internal static bool HasCrossing(int node, int edge) => !MissingArms.Any(a => a.Node == node && a.Edge == edge);
+    public CrossingArm[] SidewalkEnds { get; init; } = [];
     private static readonly int[] StopJunctions = [];
     internal static bool HasStopSign(int node, bool eastWest) => eastWest && StopJunctions.Contains(node);
     public StopSignSite[] StopSigns =>

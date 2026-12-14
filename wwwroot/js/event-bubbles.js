@@ -17,7 +17,7 @@ const labels = {
     eating: 'Meal', drinking: 'Coffee', slide: 'Slide', sandbox: 'Sand', swing: 'Swing',
     dinner: 'Dinner', recess: 'Recess', fight: 'Fight', arrest: 'Patrol',
     schoolrun: 'School', lunch: 'Lunch', concert: 'Band', dismissal: 'Dismissal',
-    fire: 'Apartment fire', accident: 'Accident', studio: 'Dance class', garden: 'Garden', balcony: 'Balcony', nightowl: 'Ott’s Bar', edition: 'Press', strays: 'Strays', bijou: 'Bijou',
+    fire: 'Fire', accident: 'Accident', studio: 'Dance class', garden: 'Garden', balcony: 'Balcony', nightowl: 'Ott’s Bar', edition: 'Press', strays: 'Strays', bijou: 'Bijou',
     opening: 'Opening', closing: 'Closing', escort: 'Walk', serving: 'Service',
     catch: 'Catch', hopscotch: 'Hopscotch', fuel: 'Fuel', stagger: 'Unsteady'
 };
