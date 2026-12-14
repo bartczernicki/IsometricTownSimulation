@@ -28,13 +28,21 @@ dotnet run --urls http://localhost:5186
 
 Open **http://localhost:5186**. The first run restores Microsoft's Blazor WebAssembly packages. All runtime graphics modules, fonts (system fonts), signs, and textures are local; nothing is loaded from a CDN.
 
-Use `dotnet run -c Release --urls http://localhost:5186` for local performance checks. A plain `dotnet run` uses the project's Debug configuration.
+Plain `dotnet run` and `dotnet build` use Debug. Use these for quick edits. Release builds, runs and publishes compile the town's C# code ahead of time (AOT) into WebAssembly. The first Release build can take several minutes.
+
+Install the WebAssembly tools once for the .NET 11 SDK selected by `global.json`. A system-wide SDK may require an administrator shell.
 
 ```sh
+dotnet workload install wasm-tools --skip-manifest-update
+
 dotnet build
 dotnet run --project Tests/TownChecks.csproj
 dotnet publish -c Release
 ```
+
+For a local AOT development build, run `dotnet build -c Release`, then `dotnet run -c Release --no-build --urls http://localhost:5186`. Publishing directly skips this separate build.
+
+Release publishing trims unused managed code. Both Release paths strip the IL bodies of eligible AOT-compiled methods while retaining metadata and code needed by the interpreter. To compare with the interpreter, add `-p:RunAOTCompilation=false` to a Release build or publish. Use the published site for deployment measurements.
 
 The published `wwwroot` is a static Blazor WASM application. Serve it over HTTP with a fallback to `index.html` and the proper WebAssembly MIME type.
 
@@ -42,7 +50,7 @@ The published `wwwroot` is a static Blazor WASM application. Serve it over HTTP 
 
 In the repository, open **Settings → Pages**, then set **Build and deployment → Source** to **GitHub Actions**. After these files are on `main`, run **Actions → Deploy town to GitHub Pages → Run workflow**, or push to `main`. The deployment job links to the live site (by default, `https://bartczernicki.github.io/IsometricTownSimulation/`).
 
-The workflow uses the SDK in `global.json` to publish Release and uploads only the published `wwwroot`. It uses the Pages base path and copies an uncompressed worker runtime alias from that publish's static asset manifest. Local `dotnet run` still serves `/` without these changes; town saves stay in the browser origin where they were created and do not transfer from localhost to Pages.
+The workflow installs the SDK in `global.json` and its `wasm-tools` workload, publishes Release with AOT and IL stripping, then uploads only the published `wwwroot`. It uses the Pages base path and copies an uncompressed worker runtime alias from that publish's static asset manifest. Local `dotnet run` still serves `/`. Town saves stay in the browser origin where they were created and do not transfer from localhost to Pages.
 
 ## Explore
 
@@ -147,6 +155,29 @@ The North End groups static objects with different paint colors into shared draw
 
 `MovingNightChecks` runs from 11:36 PM to the first edition using the visible clock controls. It checks that midnight preserves the same piano performance at the Night Owl, four animals arrive, the club closes, the streets get quieter, bedroom lights go out, children are inside by 3 AM and the newspaper presses start.
 
+### Release AOT measurements
+
+The town spent 56% less time per simulation step and 86% less time serializing worker snapshots in the AOT version. The desktop frame rate changed little. Both versions kept up with 1× speed.
+
+| Metric | Interpreted Release | AOT Release |
+|---|---:|---:|
+| Simulation per step | 6.68 ms | 2.97 ms |
+| Serialization per step | 2.18 ms | 0.31 ms |
+| Frames per second | 79.0 | 80.1 |
+| 95th percentile frame gap | 14.3 ms | 14.1 ms |
+| Local page ready | 3.58 s | 3.24 s |
+| WebAssembly files, raw | 7.40 MiB | 22.82 MiB |
+| WebAssembly files, Brotli | 2.32 MiB | 5.02 MiB |
+| Clean publish | 40 s | 3 min 2 s |
+
+Browser figures are medians of three uncapped Chrome runs per version. Each timed sample lasted 10 seconds after a three-second warmup. Tests used a fresh browser profile, 1280 × 800, RTX 4090, Auto tier 0, 4× multisampling, 240 residents, 60 vehicles and one worker. Startup used uncompressed files over localhost. The size rows total the 39 published `_framework/*.wasm` files and their `.br` counterparts. A larger download can slow first visits over a network.
+
+A single 390 × 844 touch viewport check on the same desktop measured 6.55 vs. 3.01 ms per simulation step and 91.8 vs. 91.4 FPS. This measures mobile layout in Chrome emulation. Actual phone performance will vary.
+
+In the separate Efficient graphics stress test at 300 residents, 80 cars, one worker and 4× speed, simulation cost fell from 6.55 to 3.11 ms per step. The town advanced at 3.91× vs. 4.00× while rendering at 82.2 vs. 79.1 FPS. These single 3.5-second samples show that faster simulation does not guarantee higher FPS.
+
+The builds used SDK 11.0.101 on Windows with the same workload and separate artifact directories. The first local Release build took 7 min 26 s to compile 204 assemblies. Publishing directly compiled 39 after trimming.
+
 ### Earlier Release measurements
 
 The table records the earlier performance pass, before the North End expansion, against commit `6f377a0`. The browser comparison used 1280 × 800 headless Chrome on an RTX 4090 at 240 residents, 60 vehicles and 1× speed. Both builds used full visual effects. The previous build used its default four workers. The updated build includes venue visits, signal hardware and lighting, and used one worker with startup tuning disabled.
@@ -217,7 +248,9 @@ dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot -
 
 Pass fixture names from `Tests/` without the `.js` extension. The harness opens a fresh browser context for each invocation, which keeps the `ExperienceChecks` save and seed tests separate from your town. With no fixture name it checks startup. Desktop is the default. The touch viewports are 320 × 568 for `--compact`, 390 × 844 for `--mobile`, 844 × 390 for `--landscape` and 820 × 1180 for `--tablet`. Use `--local` to exercise the main-thread fallback or `--storage` to check save conflicts and recovery in two tabs.
 
-`--benchmark` samples rendering and simulation pace after warmup. `--gpu` permits WebGPU, and `--tune` enables automatic worker selection. Leave both off for repeatable comparisons with `PerformanceChecks`, which varies density, speed and worker count. For a separate throughput test, `--uncapped` asks Chrome to disable the frame rate limit and vertical sync. Native timings and headless emulation cannot predict performance on a physical phone.
+`--benchmark` measures rendering, frame gaps and simulation pace after warmup. It reports simulation and serialization time per step when worker metrics are available for the same workload. `--gpu` permits WebGPU, and `--tune` enables automatic worker selection. Leave both off for repeatable comparisons with `PerformanceChecks`, which varies density, speed and worker count.
+
+To repeat the AOT comparison, publish twice with separate `--artifacts-path` and `-o` directories. Pass `-p:RunAOTCompilation=false` only for the interpreted version. Prepare both with `PreparePages.cs` and the same base path. Run `--uncapped --benchmark` three times per version, then run `--uncapped --mobile --benchmark` and `--uncapped PerformanceChecks` once each. The `--uncapped` flag asks Chrome to disable the frame rate limit and vertical sync.
 
 ## Third-party software
 

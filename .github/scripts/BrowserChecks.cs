@@ -68,13 +68,34 @@ try
             async () => {
                 const wait = ms => new Promise(r => setTimeout(r, ms));
                 await wait(3000);
+                // Worker counters include startup. Compare only the timed window and
+                // normalize by simulation steps, since a frame can advance several.
+                const before = await maplewood.lifeMetrics();
                 const a = maplewood.diagnostics(), start = performance.now();
+                const gaps = [];
+                let previous, frame;
+                const record = timestamp => {
+                    if (previous !== undefined) gaps.push(timestamp - previous);
+                    previous = timestamp;
+                    frame = requestAnimationFrame(record);
+                };
+                frame = requestAnimationFrame(record);
                 await wait(10000);
+                cancelAnimationFrame(frame);
                 const b = maplewood.diagnostics(), duration = (performance.now()-start)/1000;
+                const metrics = await maplewood.lifeMetrics();
+                const steps = Math.round((metrics?.elapsed - before?.elapsed) * 20);
+                const comparable = steps > 0 && metrics.activeWorkers === before.activeWorkers &&
+                    metrics.workloadRevision === before.workloadRevision && metrics.speed === before.speed;
+                const perStep = key => (metrics[key] - before[key]) / steps;
+                gaps.sort((x,y) => x-y);
                 const gl = document.querySelector('canvas').getContext('webgl2');
                 return { gpu: gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL || gl.RENDERER),
                     quality: maplewood.renderQuality(), fps: (b.frames-a.frames)/duration,
-                    pace: (b.elapsed-a.elapsed)/duration, calls:b.drawCalls, metrics:await maplewood.lifeMetrics() };
+                    p95FrameGapMs: gaps[Math.ceil(gaps.length * .95) - 1] ?? null,
+                    msPerStep: comparable ? { simulation: perStep('simulationMilliseconds'),
+                        serialize: perStep('serializationMilliseconds') } : null,
+                    pace: (b.elapsed-a.elapsed)/duration, calls:b.drawCalls, metrics };
             }
             """));
     }

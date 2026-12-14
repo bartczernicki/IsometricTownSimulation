@@ -9,6 +9,19 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
+  <!-- Debug stays fast. Release requires the .NET 11 wasm-tools workload.
+       Pass -p:RunAOTCompilation=false for an interpreted comparison build. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <!-- Compile managed code ahead of time into browser WebAssembly. -->
+    <RunAOTCompilation>true</RunAOTCompilation>
+    <!-- Also compile on a regular Release build, including dotnet run -c Release. -->
+    <RunAOTCompilationAfterBuild>$(RunAOTCompilation)</RunAOTCompilationAfterBuild>
+    <!-- Trim unused managed code before compiling the published application. -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <!-- Strip IL for eligible compiled methods. Keep IL still needed by the interpreter. -->
+    <WasmStripILAfterAOT>$(RunAOTCompilation)</WasmStripILAfterAOT>
+  </PropertyGroup>
+
   <ItemGroup>
     <Compile Remove="Tests/**/*.cs" />
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="11.0.0" />

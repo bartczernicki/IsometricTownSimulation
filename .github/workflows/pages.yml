@@ -21,13 +21,16 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
+      - name: Install WebAssembly AOT tools
+        run: dotnet workload install wasm-tools --skip-manifest-update
       - uses: actions/configure-pages@v5
         id: pages
-      - name: Publish and prepare the static site
+      - name: Publish the AOT site and prepare it for Pages
         env:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
         run: |
-          dotnet publish Americana.csproj -c Release -o "$RUNNER_TEMP/town-publish"
+          dotnet publish Americana.csproj -c Release -o "$RUNNER_TEMP/town-publish" \
+            -p:RunAOTCompilation=true -p:WasmStripILAfterAOT=true
           dotnet run --file .github/scripts/PreparePages.cs -- "$RUNNER_TEMP/town-publish" "$PAGES_BASE_PATH"
       - uses: actions/upload-pages-artifact@v3
         with:
