@@ -170,7 +170,7 @@ public sealed partial class TownSimulation
 
     private static void ResetJourney(Neighbor n)
     {
-        n.Path.Clear();
+        n.Path = ArraySegment<int>.Empty;
         n.Detour.Clear();
         n.DetourGoal = n.CourtesyPoint = n.CachedGoalDestination = null;
         n.WaitingCrossing = -1;

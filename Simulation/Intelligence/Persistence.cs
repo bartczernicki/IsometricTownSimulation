@@ -23,7 +23,7 @@ public sealed partial class IntelligenceWorld
             {
                 Id = m.Identity.Id, RandomState = m.Random.State, Needs = m.Needs.ToRecord(), Emotion = m.Emotion.ToRecord(),
                 Memories = [.. m.Memories], Relationships = [.. m.Relationships.Values], Information = [.. m.Information.Values],
-                Discovered = m.Discovered.Order(StringComparer.Ordinal).ToList(), Preferences = new(m.Preferences), Cooldowns = new(m.Cooldowns),
+                Discovered = [.. m.Discovered.Ordered], Preferences = new(m.Preferences), Cooldowns = new(m.Cooldowns),
                 CommitmentUntil = m.CommitmentUntil, NextThink = m.NextThink, HasTools = m.HasTools, GoalId = m.Goal?.Id,
                 Plan = [.. m.Plan], PlanIndex = m.PlanIndex, Stage = m.Stage, PerformUntil = m.PerformUntil, GoalStarted = m.GoalStarted,
                 PartnerId = m.Partner, LastDecay = m.LastDecay, Reason = m.Reason,
@@ -86,9 +86,7 @@ public sealed partial class IntelligenceWorld
             Require(Text(e.Title) && Text(e.Resolution) && double.IsFinite(e.X) && double.IsFinite(e.Z) &&
                 Math.Abs(e.X) <= 10000 && Math.Abs(e.Z) <= 10000 && Time(e.Started) && e.Started <= d.Elapsed &&
                 Time(e.Expires) && e.Expires > e.Started, "Invalid incident data.");
-            var restoredEvent = EventFromMemory(e);
-            events.Add(restoredEvent);
-            AddEventAffordance(restoredEvent);
+            RegisterEvent(EventFromMemory(e));
         }
         var residentsById = d.Residents!.ToDictionary(r => r.Id);
         string[] stages = ["Idle", "Navigate", "Ready", "Acquire", "Perform", "Greeting", "Conversation", "Walk to vehicle", "Board vehicle",
@@ -175,6 +173,8 @@ public sealed partial class IntelligenceWorld
             byAffordance.Remove(a.Id);
         }
         events.Clear();
+        eventsById.Clear();
+        eventSummary = null;
         now = d.Elapsed;
         hour = d.Hour;
         previousHour = d.PreviousHour;
@@ -200,8 +200,7 @@ public sealed partial class IntelligenceWorld
                 obsoleteResponses.Add("respond-" + e.Id);
                 if (!e.Resolved) { e.Resolved = true; e.Resolution = retiredDistrict; }
             }
-            events.Add(e);
-            AddEventAffordance(e);
+            RegisterEvent(e);
         }
         foreach (var r in d.Residents)
         {

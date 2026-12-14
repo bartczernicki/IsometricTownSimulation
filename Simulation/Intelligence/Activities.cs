@@ -69,7 +69,7 @@ public sealed partial class IntelligenceWorld
     internal TownSimulation.PlaceHours[] PlaceSchedule(double currentHour, string currentWeather, int activeCount)
     {
         var localHour = (currentHour % 24 + 24) % 24;
-        var rain = currentWeather == "rain" || events.Any(e => e is { Kind: "rain", Resolved: false } && e.Expires > now);
+        var rain = currentWeather == "rain" || EventSummary.RainUntil > now;
         visitorCounts.Clear();
         for (var i = 0; i < activeCount; i++)
         {

@@ -27,7 +27,14 @@ export async function runExperienceChecks() {
         check(r.top >= -1 && r.left >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1,
             selector + ' is clipped ' + JSON.stringify(r));
     };
-    const tickCount = async () => (await maplewood.lifeMetrics())?.advanceCalls;
+    // The fallback has no worker metrics. Count its actual renderer requests
+    // so a hidden or paused town cannot keep serializing snapshots unnoticed.
+    let localCalls = 0;
+    if (!state().ownerWorker) {
+        const advance = state().advance;
+        state().advance = seconds => { localCalls++; return advance(seconds); };
+    }
+    const tickCount = async () => (await maplewood.lifeMetrics())?.advanceCalls ?? localCalls;
     check(maplewood.renderQuality().quality === 'auto', 'Auto must be the initial preference');
     fit('.view-dock');
     fit('.events-button');

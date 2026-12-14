@@ -556,19 +556,34 @@ A single owner commits physical and cognitive state in fixed order. With one
 worker it uses the local spatial index and skips helper serialization. With
 helpers, it partitions crowding queries over immutable coordinate and flag
 triples. Both paths count up to nine eligible neighbors within four units,
-including the subject when eligible. Helpers also compute animation poses.
+including the subject when eligible. The renderer computes each visible
+resident's gesture target at most once per snapshot. It interpolates toward
+that target between updates, leaving helper queues available for crowding.
 Direct `MessageChannel` links avoid relaying work through the renderer when
 supported. Pool changes discard stale responses. Failed helpers fall back to
-local crowding and animation. Owner startup failure uses the main thread. A
+local crowding. Owner startup failure uses the main thread. A
 running owner failure stops updates and prompts a reload.
 
-Each owner sends a full first snapshot with static layout, appearance, ownership
+Each owner, including the main-thread fallback, sends a full first snapshot with static layout, appearance, ownership
 and apartment metadata. Subsequent ordered JSON packets contain full-precision
 motion and state for every resident and vehicle, the train and clock, plus room
 flags only when changed. The decoder validates sequence and roster lengths.
 An omitted debug overlay means reuse the last one. Explicit null clears it.
 Worker overlays refresh at half-second simulated intervals or on invalidation.
-The native snapshot API still returns complete data.
+Each seed has a separate encoder and decoder. A failed seed change resumes
+the previous stream at its original sequence. The native snapshot API and
+saved memory format still return complete data.
+
+Route queries use a lower bound on cumulative distance. A look-ahead query
+cannot move a car's current sample. Lane successors preserve construction
+order, and each search observes its own congestion counts. Walkers can
+share a route because each has a separate slice of the nodes left to visit.
+The renderer uses that same slice for the navigation overlay.
+
+Each mind caches its discoveries in ordinal order until membership changes.
+The world reuses numeric storage while scoring a choice and copies the
+probabilities into the decision record. Event changes invalidate the active
+count and rain summary immediately so later residents see the change.
 
 One outstanding request at a time targets roughly ten updates per real second
 independently of rendering. The physical step stays at 50 simulated milliseconds.

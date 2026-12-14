@@ -133,7 +133,7 @@
                     <input @key="seedControlVersion" id="seed" type="number" min="1" max="1000000" value="@seed" disabled="@switchingSeed" @onchange="ChangeSeed" />
                     <div class="control-row density">
                         <label class="control-label" for="workers">LIFE WORKERS <span>@(changingWorkers ? "Testing…" : workerCount.ToString())</span></label>
-                        <ControlHelp Id="workers" Title="Life workers" Text="Background .NET workers, not residents. One runs the simulation; extra workers share nearby-crowd calculations and animation poses. The town starts with one worker and uses the fastest tested setup for this device. You can choose a count here." />
+                        <ControlHelp Id="workers" Title="Life workers" Text="One background worker runs the town. Extra workers count nearby residents while the browser animates them. The town starts with one worker and uses the fastest tested setup for this device. You can choose a count here." />
                     </div>
                     <input id="workers" type="number" min="1" max="8" value="@workerCount" disabled="@(!ready || changingWorkers || simulation?.IsWorker != true)" @onchange="ChangeWorkers" />
                     <div class="control-row density">
@@ -560,7 +560,7 @@
                 foreach (var pair in new (string Key, object Value)[] { ("time", time), ("speed", speed), ("paused", paused), ("dayCycle", dayCycle), ("traffic", traffic), ("people", people), ("weather", weather), ("randomness", randomness), ("sociability", sociability), ("eventFrequency", eventFrequency), ("debug", debugMode) })
                     await next.Configure(pair.Key, pair.Value);
                 if (!await SaveMemories(true)) return;
-                var localSnapshot = next.IsWorker ? null : await next.Advance(0);
+                var localSnapshot = next.IsWorker ? null : next.AdvanceLocalRenderer(0);
                 stats = await module.InvokeAsync<TownStats>("resetSimulation", next.Worker, localSnapshot);
                 lastSave = stats.Elapsed;
                 simulation = next;
@@ -759,6 +759,7 @@
     [JSInvokable] public void SetExploring(bool value) { exploring = value; StateHasChanged(); }
     [JSInvokable] public void SetNarrowScreen(bool value) { narrow = value; if (!panelToggled || value && (eventsOpen || selected is not null)) panelOpen = !value; StateHasChanged(); }
     [JSInvokable] public async Task<TownSimulation.Snapshot> Advance(double delta) => await (simulation ?? throw new InvalidOperationException("Life engine is not initialized.")).Advance(delta);
+    [JSInvokable] public string AdvanceLocalRenderer(double delta) => (simulation ?? throw new InvalidOperationException("Life engine is not initialized.")).AdvanceLocalRenderer(delta);
     [JSInvokable] public void ReportFailure(string message) { error = message; StateHasChanged(); }
     [JSInvokable] public void WorkerFailure(string message) { workerCount = 1; notice = message; Console.WriteLine(message); StateHasChanged(); }
     [JSInvokable] public void ComputeStatus(string status) { computeStatus = status; StateHasChanged(); }

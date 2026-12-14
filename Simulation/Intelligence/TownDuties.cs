@@ -41,7 +41,8 @@ public sealed partial class IntelligenceWorld
     internal void ResumeFromPavement(int id, double x, double z, string narrative)
     {
         var m = minds[id];
-        var observation = observations[id] = new(id, x, z, true, false, false, null, narrative);
+        var observation = new AgentSample(id, x, z, true, false, false, null, narrative);
+        observations.Set(id, observation);
         m.Reason = narrative;
         m.Intent = Idle(m, observation);
         m.NextThink = now;

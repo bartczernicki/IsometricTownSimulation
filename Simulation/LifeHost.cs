@@ -9,6 +9,7 @@ public sealed class LifeHost : IAsyncDisposable
 {
     private readonly TownSimulation? local;
     private readonly IJSObjectReference? worker;
+    private WorkerSnapshots? renderer;
 
     private LifeHost(TownSimulation? local, IJSObjectReference? worker)
         => (this.local, this.worker) = (local, worker);
@@ -36,6 +37,16 @@ public sealed class LifeHost : IAsyncDisposable
     // Both execution modes return the same authoritative snapshot to the renderer.
     public async Task<TownSimulation.Snapshot> Advance(double seconds)
         => worker is null ? local!.Advance(seconds) : await worker.InvokeAsync<TownSimulation.Snapshot>("advance", seconds);
+
+    // When workers are unavailable, Blazor still serializes every call into JS.
+    // Give this town its own compact stream so a new seed starts with a full
+    // snapshot and cannot disturb the previous town if the switch fails.
+    internal string AdvanceLocalRenderer(double seconds)
+    {
+        if (local is null) throw new InvalidOperationException("Only a local simulation can supply this stream.");
+        return (renderer ??= new WorkerSnapshots()).Encode(local.Advance(seconds));
+    }
+
     public async Task Configure(string key, object value)
     {
         if (worker is null) local!.Configure(key, value);

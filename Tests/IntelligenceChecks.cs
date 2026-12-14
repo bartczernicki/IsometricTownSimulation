@@ -36,6 +36,9 @@ public static class IntelligenceChecks
         assertions = 0;
         ReplayAndTraits();
         ObservationActivity();
+        SparseObservations();
+        ChoiceCaching();
+        EventCaching();
         InactiveResidentsAndViews();
         InactiveConversation();
         PlaceCorrespondence();
@@ -69,6 +72,78 @@ public static class IntelligenceChecks
         world.Step(.1, .2, 14, "clear", 3, observations, []);
         Check(world.GetPerceptionRange(1) == 8 && world.GetPerceptionRange(2) == 0,
             "Increasing population reactivates eligible observations without activating inactive actors");
+    }
+
+    private static void SparseObservations()
+    {
+        var w = New(capacity: 4, vehicles: 2);
+        var car = new VehicleObservation(1, 3, 2, 3, 0, true, true, false, "initial");
+        w.Step(0, 0, 12, "clear", 4,
+            [At(1, double.NaN, 3), At(-1, 1, 1), At(3, 3, 3), At(1, 1, 2), At(4, 4, 4),
+             At(3, 5, 5), At(3, 6, double.PositiveInfinity)],
+            [car, car with { Id = -1 }, car with { Id = 2 }, car with { State = "updated" },
+             car with { State = "invalid", Yaw = double.NaN }, car with { Id = 0, Speed = double.PositiveInfinity }]);
+        var points = w.Debug("perception").Points;
+        Check(points is [{ Id: "person-3", X: 5 }, { Id: "person-1", X: 1 }] && w.Metrics.ActiveResidents == 2,
+            "Only valid observations count, in first-seen order with the last valid value per ID");
+        Check(w.InspectVehicle(1, false).Behavior == "updated" && w.InspectVehicle(0, false).Behavior == "Not observed",
+            "Invalid duplicate cars cannot overwrite an earlier valid sample or populate a missing slot");
+        w.Step(.05, .05, 12, "clear", 4, [At(0, 0, 0, vehicle: 99)], []);
+        Check(w.GetPerceptionRange(3) == 0 && w.Metrics.ActiveResidents == 1 &&
+            w.InspectVehicle(1, false).Behavior == "Not observed", "Missing IDs never retain last tick's samples");
+    }
+
+    private static void ChoiceCaching()
+    {
+        var utilities = Enumerable.Range(0, 67).Select(i => 1000d - i % 9).ToArray();
+        var original = utilities.ToArray();
+        var weights = utilities.Select(u => Math.Exp((u - utilities.Max()) / .7)).ToArray();
+        var sum = weights.Sum();
+        var probabilities = DecisionPolicy.Softmax(utilities, .7);
+        Check(probabilities.SequenceEqual(weights.Select(w => w / sum)) && utilities.SequenceEqual(original),
+            "Softmax preserves the original accumulation order, repeated maxima and caller-owned input");
+        utilities[0] = -1;
+        Check(probabilities[0] == weights[0] / sum && DecisionPolicy.Softmax([], 1).Count == 0,
+            "Retained probabilities remain independent, including after an empty evaluation");
+
+        var w = New(capacity: 2);
+        var baseline = w.ExportMemory();
+        var retained = w.EvaluateChoices(0);
+        var before = retained.ToArray();
+        Check(before.All(c => c.AffordanceId != "barber") && w.RequestActivity(0, "barber", true),
+            "Host assignment adds a previously unknown place");
+        var updated = w.EvaluateChoices(0);
+        var ids = updated.Select(c => c.AffordanceId).ToArray();
+        Check(ids.Contains("barber") && ids.SequenceEqual(ids.Order(StringComparer.Ordinal)) &&
+            updated.Select(c => c.Probability).SequenceEqual(DecisionPolicy.Softmax(updated.Select(c => c.Utility).ToArray(), .12 + .75)),
+            "A new discovery updates the ordinal candidate sequence and probabilities");
+        w.EvaluateChoices(1);
+        w.ImportMemory(baseline);
+        Check(retained.SequenceEqual(before) && updated.Any(c => c.AffordanceId == "barber") &&
+            !w.EvaluateChoices(0).Any(c => c.AffordanceId == "barber"),
+            "Further evaluations and imports preserve retained choices and replace the discovery cache");
+    }
+
+    private static void EventCaching()
+    {
+        var w = New(capacity: 1);
+        var clear = w.ExportMemory();
+        Check(w.WeatherOverride is null && w.Metrics.UnresolvedEvents == 0, "Empty event summary");
+        w.NotifyEvent("rain", "Short shower", 0, 0, 1);
+        w.NotifyEvent("rain", "Long shower", 0, 0, 5);
+        Check(w.WeatherOverride == "rain" && w.Metrics.UnresolvedEvents == 2, "Overlapping showers start immediately");
+        w.Step(1, 1, 12, "clear", 0, [], []);
+        var wet = w.ExportMemory();
+        Check(w.WeatherOverride == "rain" && w.Metrics.UnresolvedEvents == 1, "Only the shorter shower has expired");
+        w.ClearShowers();
+        w.SetClockWhilePaused(12, "clear");
+        Check(w.WeatherOverride is null && w.Metrics.UnresolvedEvents == 0 && w.Site("cafe").Available,
+            "Clearing showers while paused reopens dry seating in the same tick");
+        w.ImportMemory(wet);
+        Check(w.WeatherOverride == "rain" && !w.Site("cafe").Available, "Import restores the active shower and closure");
+        w.ImportMemory(clear);
+        Check(w.WeatherOverride is null && w.Metrics.UnresolvedEvents == 0 && w.Site("cafe").Available,
+            "An empty import clears cached event references and weather");
     }
 
     private static void InactiveResidentsAndViews()

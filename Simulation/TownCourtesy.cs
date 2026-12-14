@@ -94,7 +94,7 @@ public sealed partial class TownSimulation
 
             if (!valid) continue;
             n.CourtesyPoint = candidate; n.CourtesyUntil = elapsed + 9;
-            n.Path.Clear(); n.GoalNode = -1;
+            n.Path = ArraySegment<int>.Empty; n.GoalNode = -1;
             n.Detour.Clear(); n.DetourGoal = null;
             n.State = "Giving the driver room"; return true;
         }

@@ -33,7 +33,7 @@ using var playwright = await Playwright.CreateAsync();
 await using var browser = await playwright.Chromium.LaunchAsync(new() {
     Channel = Environment.GetEnvironmentVariable("TOWN_BROWSER") ?? "chrome",
     Headless = true, Args = args.Contains("--uncapped")
-        ? ["--enable-unsafe-swiftshader", "--disable-frame-rate-limit", "--disable-gpu-vsync"]
+        ? ["--enable-unsafe-swiftshader", "--disable-frame-rate-limit", "--disable-gpu-vsync", "--enable-precise-memory-info"]
         : ["--enable-unsafe-swiftshader"]
 });
 var mobile = args.Contains("--compact") || args.Contains("--mobile") || args.Contains("--landscape") || args.Contains("--tablet");
@@ -52,6 +52,8 @@ if (!args.Contains("--gpu"))
     await page.AddInitScriptAsync("Object.defineProperty(navigator,'gpu',{value:undefined})");
 if (!args.Contains("--tune"))
     await page.AddInitScriptAsync("localStorage.setItem('maplewood-worker-tuning','off')");
+if (args.Contains("--one-worker"))
+    await page.AddInitScriptAsync("window.__oneWorker = true");
 if (args.Contains("--local"))
     await page.AddInitScriptAsync("window.Worker=class { constructor(){throw new Error('Worker unavailable for test')} }");
 try
@@ -93,6 +95,7 @@ try
                 return { gpu: gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL || gl.RENDERER),
                     quality: maplewood.renderQuality(), fps: (b.frames-a.frames)/duration,
                     p95FrameGapMs: gaps[Math.ceil(gaps.length * .95) - 1] ?? null,
+                    p99FrameGapMs: gaps[Math.ceil(gaps.length * .99) - 1] ?? null,
                     msPerStep: comparable ? { simulation: perStep('simulationMilliseconds'),
                         serialize: perStep('serializationMilliseconds') } : null,
                     pace: (b.elapsed-a.elapsed)/duration, calls:b.drawCalls, metrics };

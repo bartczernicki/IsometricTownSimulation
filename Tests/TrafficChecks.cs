@@ -11,6 +11,9 @@ public static class TrafficChecks
     {
         var town = new TownSimulation(1946, true);
         var layout = town.Layout;
+        TownSimulation.CheckRouteSamples();
+        TownSimulation.CheckBodyProjections();
+        town.CheckSharedPaths();
         town.CheckDetourAtCrossing();
         foreach (var (seconds, phase) in new[] { (0, "east-west"), (18, "east-amber"), (21, "clear"),
             (23, "north-south"), (41, "north-amber"), (44, "clear"), (46, "east-west") })
@@ -48,6 +51,121 @@ namespace Americana.Simulation
     // simulated curves and admissions without exposing mutable state to the UI.
     public sealed partial class TownSimulation
     {
+        internal static void CheckRouteSamples()
+        {
+            // Keep a linear reference independent of the route's lower bound.
+            // Include duplicated points, a tiny segment and a reversing approach.
+            (Point Point, double? Yaw)[] input =
+            [
+                (new(0, 0), null), (new(0, 0), .3), (new(4, 0), null),
+                (new(4, 0), .9), (new(4, 1e-10), null), (new(4, 3), null),
+                (new(1, 3), Math.PI / 2), (new(1, 3), 0)
+            ];
+            var route = new Route();
+            var lengths = new double[input.Length];
+            for (var i = 0; i < input.Length; i++)
+            {
+                route.Add(input[i].Point, input[i].Yaw);
+                if (i > 0) lengths[i] = lengths[i - 1] + input[i].Point.Distance(input[i - 1].Point);
+            }
+            double[] probes = [route.Length + 1, 0, 6, 4, -1, Math.BitDecrement(4), Math.BitIncrement(4), .. lengths];
+            foreach (var d in probes)
+            {
+                var distance = Math.Clamp(d, 0, lengths[^1]);
+                var i = Math.Max(1, Array.FindIndex(lengths, value => value >= distance));
+                var a = input[i - 1].Point;
+                var b = input[i];
+                var delta = b.Point - a;
+                var t = (distance - lengths[i - 1]) / Math.Max(.00001, lengths[i] - lengths[i - 1]);
+                var reverse = b.Yaw.HasValue && delta.X * Math.Sin(b.Yaw.Value) + delta.Z * Math.Cos(b.Yaw.Value) < 0;
+                if (route.At(d) != (a + delta * t, b.Yaw ?? Math.Atan2(delta.X, delta.Z), reverse))
+                    throw new InvalidOperationException($"Indexed route disagrees with linear scan at {d}");
+            }
+            foreach (var start in probes)
+            foreach (var end in probes)
+            {
+                var expected = new List<(Point, Point, double)>();
+                for (var i = 1; i < lengths.Length; i++)
+                {
+                    var length = lengths[i] - lengths[i - 1];
+                    if (lengths[i] < start || lengths[i - 1] > end || length < 1e-9) continue;
+                    var a = input[i - 1].Point;
+                    var delta = input[i].Point - a;
+                    Point Clip(double d) => a + delta * Math.Clamp((d - lengths[i - 1]) / length, 0, 1);
+                    expected.Add((Clip(start), Clip(end), input[i].Yaw ?? Math.Atan2(delta.X, delta.Z)));
+                }
+                var range = route.SweptRuns(start, end);
+                for (var pass = 0; pass < 2; pass++)
+                {
+                    var index = 0;
+                    foreach (var run in range)
+                        if (index >= expected.Count || run != expected[index++])
+                            throw new InvalidOperationException($"Incorrect swept segment over {start} to {end}");
+                    if (index != expected.Count) throw new InvalidOperationException("Missing swept segment");
+                }
+            }
+        }
+
+        internal static void CheckBodyProjections()
+        {
+            // Compare all body types with the original projections, including
+            // both sides of exact contact and sweeps with a stationary body.
+            string[] kinds = ["delivery", "fire", "bicycle", "sedan"];
+            foreach (var kindA in kinds)
+            foreach (var kindB in kinds)
+            foreach (var yaw in new[] { 0, .19, Math.PI / 2, Math.PI })
+            {
+                var a = VehicleHull(default, 0, kindA);
+                var edge = a.Width + VehicleHull(default, 0, kindB).Width + .05;
+                foreach (var x in new[] { 0, Math.BitDecrement(edge), edge, Math.BitIncrement(edge), 3.5, 8 })
+                {
+                    var p = new Point(x, 0);
+                    var b = VehicleHull(p, yaw, kindB);
+                    if (VehicleFootprintsOverlap(default, 0, p, yaw, kindA, kindB) != Reference(a, b, default, default))
+                        throw new InvalidOperationException("Vehicle overlap changed at a clearance boundary");
+                    foreach (var travel in new[] { default(Point), new Point(1, 2), new Point(-2, 3) })
+                    {
+                        var end = p + travel;
+                        var motion = new Point(3, 1);
+                        if (SweptBodiesOverlap((default, motion, 0), kindA, (p, end, yaw), kindB) != Reference(a, b, motion, end - p))
+                            throw new InvalidOperationException("Swept vehicle overlap disagrees with reference projections");
+                    }
+                }
+            }
+
+            static bool Reference(BodyHull a, BodyHull b, Point travelA, Point travelB)
+            {
+                var separation = b.Center + travelB * .5 - a.Center - travelA * .5;
+                static double Dot(Point u, Point v) => u.X * v.X + u.Z * v.Z;
+                static double Extent(BodyHull h, Point path, Point axis) =>
+                    h.Length * Math.Abs(Dot(h.Forward, axis)) + h.Width * Math.Abs(Dot(h.Side, axis)) + Math.Abs(Dot(path, axis)) * .5;
+                Point[] axes = [a.Forward, a.Side, b.Forward, b.Side,
+                    new Point(-travelA.Z, travelA.X).Normalized, new Point(-travelB.Z, travelB.X).Normalized];
+                return axes.All(axis => axis.Length < .001 ||
+                    Math.Abs(Dot(separation, axis)) < Extent(a, travelA, axis) + Extent(b, travelB, axis) + .05);
+            }
+        }
+
+        internal void CheckSharedPaths()
+        {
+            foreach (var lane in lanes)
+            {
+                var legal = lanes.Where(next => next.From == lane.To && next.To != lane.From);
+                var loop = FindLanePath(lane.Id, lane.Id);
+                if (!legal.SequenceEqual(laneSuccessors[lane.Id]) || loop.Count < 3 || loop[0] != lane.Id ||
+                    loop[1] != legal.First().Id || loop[^1] != lane.Id)
+                    throw new InvalidOperationException("Lane order or legal return circuit changed");
+            }
+            lanePaths.Clear();
+            var route = FindPath(walks, 0, 15);
+            var first = new Neighbor { Path = new ArraySegment<int>(route).Slice(1) };
+            var second = new Neighbor { Path = new ArraySegment<int>(FindPath(walks, 0, 15)).Slice(1) };
+            first.Path = first.Path.Slice(1);
+            if (first.Path.Array != second.Path.Array || !first.Path.SequenceEqual(route.Skip(2)) ||
+                !second.Path.SequenceEqual(route.Skip(1)) || string.Join(",", first.Path) != string.Join(",", route.Skip(2)))
+                throw new InvalidOperationException("Shared routes need independent remaining waypoints and diagnostics");
+        }
+
         internal void CheckWalkingClearance()
         {
             RebuildSpatialIndex();
@@ -261,7 +379,7 @@ namespace Americana.Simulation
             var start = walks[16].Position - new Point(0, .06);
             var n = new Neighbor
             {
-                Node = 16, Position = start, Pace = 1, Path = [19],
+                Node = 16, Position = start, Pace = 1, Path = new ArraySegment<int>([19]),
                 Detour = [walks[16].Position], DetourGoal = walks[16].Position
             };
             FollowWalkingPath(n, .05, true);

@@ -18,6 +18,24 @@ const skirts = ['#b86753', '#759289', '#c6986a', '#536d75', '#d4b07a'];
 const skirtGeometry = new THREE.CylinderGeometry(.19, .35, .59, 12);
 const umbrellaGeometry = new THREE.SphereGeometry(.68, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
 
+// These two finishes have immutable colors and identical shading within each
+// family. Glass, lights, signs and clipped copies retain their own materials.
+const carFinish = { roughness: .38, metalness: .18 };
+const paintFamilies = new WeakMap();
+function painted(color, finish) {
+    const source = material(color, finish);
+    paintFamilies.set(source, finish === carFinish ? 'enamel' : 'matte');
+    return source;
+}
+function animatedPaintFamily(source) {
+    const family = paintFamilies.get(source);
+    if (!family || source.transparent || source.map || source.clippingPlanes || source.emissiveMap ||
+        source.emissive.r || source.emissive.g || source.emissive.b) return null;
+    const enamel = family === 'enamel';
+    return source.roughness === (enamel ? carFinish.roughness : .78) &&
+        source.metalness === (enamel ? carFinish.metalness : 0) ? family : null;
+}
+
 function wheel(parent, x, y, z, radius = .36) {
     const pivot = new THREE.Group(); pivot.position.set(x, y, z); parent.add(pivot);
     cylinder(pivot, rubber, 0, 0, 0, radius, .22, Math.PI / 2);
@@ -30,7 +48,7 @@ function wheel(parent, x, y, z, radius = .36) {
 export function createVehicle(world, kind, id, scenery = false, owner = null) {
     const group = new THREE.Group(); world.dynamic.add(group);
     const wheels = [], color = kind === 'taxi' ? '#dfb844' : kind === 'police' ? '#2d414b' : kind === 'fire' ? '#b74838' : kind === 'delivery' ? '#758b68' : carColors[id % carColors.length];
-    const body = material(color, { roughness: .38, metalness: .18 });
+    const body = painted(color, carFinish);
     if (kind === 'bicycle') {
         for (const z of [-.8, .8]) {
             const pivot = new THREE.Group(); pivot.position.set(0, .63, z); group.add(pivot);
@@ -122,13 +140,38 @@ export function createVehicle(world, kind, id, scenery = false, owner = null) {
     return { group, wheels, kind, radius: .36, hood, motor, driverParts };
 }
 
+// Bake the rigid parts of a face once in head space. Each resident still
+// moves and scales the whole head, and hats and hair remain independent.
+function faceTemplate(parts) {
+    const shape = new THREE.BufferGeometry();
+    const sphere = new THREE.SphereGeometry(1, 16, 12);
+    for (const [name, attribute] of Object.entries(sphere.attributes))
+        shape.setAttribute(name, new THREE.BufferAttribute(new Float32Array(attribute.array.length * parts.length), attribute.itemSize));
+    const index = new Uint16Array(sphere.index.count * parts.length);
+    parts.forEach(([x, y, z, sx, sy = sx, sz = sx], part) => {
+        const transform = new THREE.Matrix4().makeScale(sx, sy, sz).setPosition(x, y, z);
+        const piece = sphere.clone().applyMatrix4(transform);
+        for (const [name, attribute] of Object.entries(piece.attributes))
+            shape.attributes[name].array.set(attribute.array, part * attribute.array.length);
+        const offset = part * sphere.attributes.position.count;
+        for (let i = 0; i < sphere.index.count; i++)
+            index[part * sphere.index.count + i] = offset + sphere.index.array[i];
+    });
+    return shape.setIndex(new THREE.BufferAttribute(index, 1));
+}
+const faceGeometry = faceTemplate([
+    [0, 0, 0, .19, .235, .175], [0, -.025, .18, .047, .044, .063],
+    [-.18, -.015, 0, .038, .065, .045], [.18, -.015, 0, .038, .065, .045]
+]);
+const eyeGeometry = faceTemplate([[-.067, .026, .158, .018], [.067, .026, .158, .018]]);
+
 export function createCharacter(world, data, register = true) {
     const group = new THREE.Group(); if (register) world.dynamic.add(group);
     const id = data.id, role = data.role, female = data.female;
     const appearance = data.appearance, uniform = ['mechanic', 'officer', 'postal'].includes(role), dress = female && !uniform;
-    const skin = material(skinColors[id % skinColors.length]), shirt = material(role === 'officer' || role === 'postal' ? '#627d8b' : shirts[id % shirts.length]);
-    const coat = material(role === 'officer' ? '#354d61' : role === 'mechanic' ? '#637c79' : coats[id % coats.length]);
-    const skirt = material(skirts[id % skirts.length]); const hair = material(['#66513e', '#473d31', '#aa8855', '#7a6047', '#bca78b'][appearance?.hair ?? id % 5]);
+    const skin = painted(skinColors[id % skinColors.length]), shirt = painted(role === 'officer' || role === 'postal' ? '#627d8b' : shirts[id % shirts.length]);
+    const coat = painted(role === 'officer' ? '#354d61' : role === 'mechanic' ? '#637c79' : coats[id % coats.length]);
+    const skirt = painted(skirts[id % skirts.length]); const hair = painted(['#66513e', '#473d31', '#aa8855', '#7a6047', '#bca78b'][appearance?.hair ?? id % 5]);
     const torso = new THREE.Group(); torso.position.y = .88; group.add(torso);
     rounded(torso, female ? shirt : coat, 0, .25, 0, .43, .56, .27);
     torso.scale.x = [ .91, 1, 1.13, 1.24 ][appearance?.body ?? 1];
@@ -170,9 +213,9 @@ export function createCharacter(world, data, register = true) {
     const head = new THREE.Group(); head.position.y = 1.54; group.add(head);
     head.scale.set(...[[1, 1, 1], [.9, 1.13, .95], [1.13, .91, 1.06], [1.04, 1.06, .9]][appearance?.head ?? 0]);
     const neck = cylinder(group, skin, 0, 1.42, 0, .065, .17);
-    sphere(head, skin, 0, 0, 0, .19, .235, .175);
-    sphere(head, skin, 0, -.025, .18, .047, .044, .063);
-    for (const s of [-1, 1]) { sphere(head, '#394137', s * .067, .026, .158, .018); sphere(head, skin, s * .18, -.015, 0, .038, .065, .045); }
+    const face = new THREE.Mesh(faceGeometry, skin), eyes = new THREE.Mesh(eyeGeometry, material('#394137'));
+    face.castShadow = face.receiveShadow = eyes.castShadow = eyes.receiveShadow = true;
+    head.add(face, eyes);
     sphere(head, hair, 0, .11, -.025, .194, .145, .175);
     if (female) sphere(head, hair, 0, -.045, -.16, .15, .13, .07);
     const hatStart = head.children.length;
@@ -344,8 +387,9 @@ function interpolateMovement(actor, blend) {
     if (actor.group.rotation.y !== yaw) actor.group.rotation.y = yaw;
 }
 
-// Same endpoints as LifeWorker.Poses. Calculate a fallback at most once per
-// snapshot if the helper hasn't replied by the first frame that needs it.
+// Compute a visible resident's target once per snapshot, on first use.
+// Reuse it while interpolating every frame. Keeping this work here leaves
+// the helper queues free for crowd counts that the simulation must await.
 function localPose(person) {
     const { phase, walking } = person;
     const cycle = phase * (person.role === 'chase' ? 8 : 5.5);
@@ -373,6 +417,11 @@ function startGesture(person, pose, reset) {
     person.fromProgress = reset || person.state !== pose.state ? pose.actionProgress : person.displayProgress;
     person.phase = pose.phase; person.walking = pose.walking; person.state = pose.state;
     person.actionProgress = pose.actionProgress; person.targetPose = null;
+    // These role and state checks are constant for the entire snapshot.
+    // Keep the gesture phase and its smooth transition on the frame clock.
+    person.selling = person.role === 'newsboy' && !pose.walking && /news|selling/i.test(pose.state);
+    person.directing = person.role === 'officer' && !pose.walking && /directing|work/i.test(pose.state);
+    person.hopping = person.role === 'hopscotch' && !pose.walking && /hopscotch|playing/i.test(pose.state);
 }
 
 // At night the sun's shadow pass is off. One batch of soft contact
@@ -461,7 +510,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
     emitters.push({ position: train.steam, phase: 0, kind: 'train' });
     for (const particles of [smoke, exhaust, sparkles, droplets]) particles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     rainGeo.attributes.position.setUsage(THREE.DynamicDrawUsage);
-    const life = { cars, people, parked, train, dog, birds, rain, puddles, spray, ripples, droplets, exhaust, headlight, tailLight, snapshot, interpolation: 1, elapsed: snapshot.elapsed,
+    const life = { cars, people, parked, train, dog, birds, rain, puddles, spray, ripples, droplets, exhaust, sparkles, smoke, headlight, tailLight, snapshot, interpolation: 1, elapsed: snapshot.elapsed,
         gpu: { status: 'idle', dispatches: 0 } };
     let gpuRain = null, disposed = false;
     function cpuRain(delta) {
@@ -497,7 +546,14 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
     life.dispose = () => { disposed = true; gpuRain?.dispose(); };
 
     let fromTime = snapshot.elapsed, duration = 0, lastRendered = null;
+    let snapshotChanged = true, particleTime = NaN;
+    const trainStory = world.storiesById.get('train');
     life.applySnapshot = value => {
+        snapshotChanged = true;
+        const mail = value.time >= 22 || value.time < 6;
+        trainStory.name = mail ? 'The night mail from Chicago' : 'The 3:15 from Chicago';
+        trainStory.status = value.train?.state === 'AtPlatform' ? (mail ? 'Mail stop at Maplewood' : 'At the platform') :
+            value.train?.state === 'Departing' ? 'Leaving Maplewood' : 'Approaching the station';
         // Interpolate from the displayed state, so a slightly early response
         // cannot jump ahead. Never extrapolate beyond a committed snapshot.
         const interval = (value.elapsed - life.snapshot.elapsed) / value.speed;
@@ -558,18 +614,21 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         rain.visible = value.weather === 'rain';
         wet.visible(rain.visible);
     };
-    life.applyWorkerPoses = results => results.forEach(pose => {
-        const person = people[pose.id];
-        if (person && person.phase === pose.phase) person.targetPose = pose;
-    });
     life.applySnapshot(snapshot);
     life.animate = (dt, wallTime, night, reduced = false) => {
         const data = life.snapshot;
-        if (data.paused && data === lastRendered) return;
+        if (data.paused && !snapshotChanged) return;
+        const previousBlend = life.interpolation;
         lastRendered = data;
         const blend = life.interpolation = duration ? Math.min(1, life.interpolation + dt / duration) : 1;
         const t = lerp(fromTime, data.elapsed, blend);
         const motionDelta = duration ? Math.max(0, t - life.elapsed) : 0;
+        // Animation uses interpolated time. Skip repeated samples only after
+        // movement settles. A same-time edit can still move or hide an emitter.
+        const clockChanged = particleTime !== t;
+        const emittersChanged = clockChanged || snapshotChanged || previousBlend !== blend;
+        particleTime = t;
+        snapshotChanged = false;
         life.elapsed = t;
         strays.animate(t, blend, interpolateMovement);
         const smoothing = data.paused ? 1 : 1 - Math.exp(-dt * 16);
@@ -586,15 +645,17 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
             car.hoodPosition = lerp(car.fromHood, car.hoodTarget, blend);
             car.hood.rotation.x = -1.15 * car.hoodPosition;
             car.motor.visible = car.hoodPosition > .085;
-            if (car.broken || car.hoodPosition > 0) return;
+            if (!emittersChanged || car.broken || car.hoodPosition > 0) return;
             for (let k = 0; k < 3; k++) {
                 const age = (t * 1.1 + k / 3 + i * .07) % 1;
                 offset.set(.3, .24 + age * .4, -2.1 - age * .6).applyAxisAngle(up, car.group.rotation.y);
                 dummy.position.copy(car.group.position).add(offset); dummy.scale.setScalar(.06 + age * .11); dummy.rotation.set(0, 0, 0); dummy.updateMatrix(); exhaust.setMatrixAt(exhaustCount++, dummy.matrix);
             }
         });
-        exhaust.count = exhaustCount;
-        if (exhaustCount) exhaust.instanceMatrix.needsUpdate = true;
+        if (emittersChanged) {
+            exhaust.count = exhaustCount;
+            uploadSlots(exhaust.instanceMatrix, 0, exhaustCount - 1);
+        }
         people.forEach(person => {
             if (!person.group.visible) return;
             interpolateMovement(person, blend);
@@ -629,7 +690,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
                 person.arms[1].rotation.z = -.2 + Math.sin(phase * .8) * .12;
                 person.head.rotation.x = Math.sin(phase * 1.7) * .055;
             } else if (person.head.rotation.x !== 0) person.head.rotation.x = 0;
-            if (person.role === 'newsboy' && !walk && /news|selling/i.test(person.state)) { person.arms[1].rotation.x = -1.2 + Math.sin(phase * 1.2) * .3; person.prop.rotation.z = Math.sin(phase) * .1; }
+            if (person.selling) { person.arms[1].rotation.x = -1.2 + Math.sin(phase * 1.2) * .3; person.prop.rotation.z = Math.sin(phase) * .1; }
             if (person.role === 'sweeper') {
                 const working = person.state === 'sweeping';
                 person.workWeight = THREE.MathUtils.lerp(person.workWeight ?? (working ? 1 : 0), working ? 1 : 0, 1 - Math.exp(-dt * 9));
@@ -642,9 +703,9 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
                 person.torso.rotation.x = THREE.MathUtils.lerp(.05, .3 + Math.sin(phase * 1.6) * .07, person.workWeight);
                 person.arms.forEach((a, k) => { a.rotation.x = THREE.MathUtils.lerp(-.14, -1.15 + Math.sin(phase * 2.5 + k) * .13, person.workWeight); });
             }
-            if (person.role === 'officer') { person.arms[0].rotation.z = !walk && /directing|work/i.test(person.state) ? 1.4 + Math.sin(phase * .8) * .2 : 0; }
+            if (person.role === 'officer') { person.arms[0].rotation.z = person.directing ? 1.4 + Math.sin(phase * .8) * .2 : 0; }
             if (person.role === 'gardener') { person.prop.rotation.z = person.state === 'watering' ? Math.sin(phase * .5) * .1 : 0; person.arms[1].rotation.x = -.7; person.waterStream.visible = person.state === 'watering'; }
-            if (person.role === 'hopscotch' && !walk && /hopscotch|playing/i.test(person.state)) person.group.position.y = person.target.y + Math.max(0, Math.sin(phase * 3)) * .22;
+            if (person.hopping) person.group.position.y = person.target.y + Math.max(0, Math.sin(phase * 3)) * .22;
             if (person.role === 'postal') {
                 const delivering = person.state === 'Delivering a letter', progress = person.displayProgress || 0;
                 person.prop.visible = delivering && progress < .73;
@@ -663,11 +724,6 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         dog.position.copy(owner.group.position).add(offset.set(.65, 0, -.7).applyAxisAngle(up, owner.group.rotation.y)); dog.rotation.y = owner.group.rotation.y;
         dogLegs.forEach((leg, k) => { leg.rotation.x = owner.walking ? Math.sin(t * 8 + k * Math.PI) * .4 : 0; }); tail.rotation.z = Math.sin(t * 7) * .4;
         animateBall(ball, players);
-        const trainStory = world.storiesById.get('train');
-        const mail = data.time >= 22 || data.time < 6;
-        trainStory.name = mail ? 'The night mail from Chicago' : 'The 3:15 from Chicago';
-        trainStory.status = data.train?.state === 'AtPlatform' ? (mail ? 'Mail stop at Maplewood' : 'At the platform') :
-            data.train?.state === 'Departing' ? 'Leaving Maplewood' : 'Approaching the station';
         train.windows.emissiveIntensity = night * .93;
         const trainLoop = t % 120;
         const arrival = Math.min(1, trainLoop / 42), departure = Math.max(0, (trainLoop - 65) / 55);
@@ -678,57 +734,68 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         train.group.position.set(trainX, .6, -50); train.group.visible = data.train?.visible ?? trainX < 88;
         if (!train.reset && trainDistance) train.wheels.forEach(w => w.rotation.z -= trainDistance / .72);
         train.steam.set(trainX + 3.7, 4.4, -50);
-        birds.forEach((bird, i) => {
-            const a = t * .12 + bird.phase, local = (t + bird.phase * 3) % bird.period;
-            const orbit = offset.set(Math.sin(a) * bird.radius, 16 + Math.sin(a * 1.7 + i) * 2 + i * .5, Math.cos(a) * bird.radius);
-            let perchWeight = 0; bird.state = 'flying';
-            if (bird.roof && local >= bird.period - 16) {
-                if (local < bird.period - 12) { perchWeight = THREE.MathUtils.smoothstep(local, bird.period - 16, bird.period - 12); bird.state = 'landing'; }
-                else if (local < bird.period - 4) { perchWeight = 1; bird.state = 'perched'; }
-                else { perchWeight = 1 - THREE.MathUtils.smoothstep(local, bird.period - 4, bird.period); bird.state = 'departing'; }
+        // Orbit and wings depend on presentation time. Yaw still eases toward
+        // the last target between updates, even when interpolation has finished.
+        const turnBlend = 1 - Math.exp(-dt * 6);
+        for (let i = 0; i < birds.length; i++) {
+            const bird = birds[i];
+            if (clockChanged) {
+                const a = t * .12 + bird.phase, local = (t + bird.phase * 3) % bird.period;
+                const sin = Math.sin(a), cos = Math.cos(a);
+                let perchWeight = 0; bird.state = 'flying';
+                if (bird.roof && local >= bird.period - 16) {
+                    if (local < bird.period - 12) { perchWeight = THREE.MathUtils.smoothstep(local, bird.period - 16, bird.period - 12); bird.state = 'landing'; }
+                    else if (local < bird.period - 4) { perchWeight = 1; bird.state = 'perched'; }
+                    else { perchWeight = 1 - THREE.MathUtils.smoothstep(local, bird.period - 4, bird.period); bird.state = 'departing'; }
+                }
+                bird.group.position.set(sin * bird.radius, 16 + Math.sin(a * 1.7 + i) * 2 + i * .5, cos * bird.radius).lerp(bird.perch, perchWeight);
+                const yaw = Math.atan2(cos, -sin);
+                bird.desiredYaw = yaw + angleDelta(.5 + bird.phase, yaw) * perchWeight;
+                const wingAngle = Math.sin(t * 7 + bird.phase) * .65 * (1 - perchWeight) + Math.sin(t * 1.2 + bird.phase) * .025 * perchWeight + perchWeight * .08;
+                bird.wings[0].rotation.z = wingAngle;
+                bird.wings[1].rotation.z = -wingAngle;
             }
-            bird.group.position.copy(orbit).lerp(bird.perch, perchWeight);
-            const yaw = Math.atan2(Math.cos(a), -Math.sin(a)), perchYaw = .5 + bird.phase;
-            const desiredYaw = yaw + Math.atan2(Math.sin(perchYaw - yaw), Math.cos(perchYaw - yaw)) * perchWeight;
-            bird.group.rotation.y += Math.atan2(Math.sin(desiredYaw - bird.group.rotation.y), Math.cos(desiredYaw - bird.group.rotation.y)) * (1 - Math.exp(-dt * 6));
-            const wingAngle = Math.sin(t * 7 + bird.phase) * .65 * (1 - perchWeight) + Math.sin(t * 1.2 + bird.phase) * .025 * perchWeight + perchWeight * .08;
-            bird.wings.forEach((wing, k) => { wing.rotation.z = wingAngle * (k ? -1 : 1); });
-        });
-        let smokeIndex = 0;
-        for (const emitter of emitters) for (let k = 0; k < 8; k++) {
-            const age = ((t * (emitter.kind === 'train' ? .45 : .18) + emitter.phase + k / 8) % 1);
-            dummy.position.copy(emitter.position).add(offset.set(age * 2.1 + Math.sin(age * 6 + k) * .15, age * (emitter.kind === 'grate' ? 2 : 5), age * .6));
-            dummy.rotation.set(age, age, 0); dummy.scale.setScalar(.15 + age * (emitter.kind === 'train' ? 1.15 : .7)); dummy.updateMatrix(); smoke.setMatrixAt(smokeIndex++, dummy.matrix);
+            bird.group.rotation.y += angleDelta(bird.desiredYaw, bird.group.rotation.y) * turnBlend;
         }
-        for (const car of cars) {
-            if (!car.active || !car.broken || car.kind === 'bicycle') continue;
-            for (let k = 0; k < 9; k++) {
-                const age = (t * .52 + k / 9) % 1;
-                dummy.position.set(.16 * Math.sin(t * 4 + k), 1.37 + age * 3.1, 1.67 + .1 * Math.sin(t + k))
-                    .applyQuaternion(car.group.quaternion).add(car.group.position);
-                dummy.position.x += age * age * .94;
-                const puff = (.19 + age * .55) * (1 - THREE.MathUtils.smoothstep(age, .76, 1));
-                dummy.scale.set(puff, puff * 1.29, puff);
-                dummy.updateMatrix();
-                smoke.setMatrixAt(smokeIndex++, dummy.matrix);
+        if (emittersChanged) {
+            let smokeIndex = 0;
+            for (const emitter of emitters) for (let k = 0; k < 8; k++) {
+                const age = ((t * (emitter.kind === 'train' ? .45 : .18) + emitter.phase + k / 8) % 1);
+                dummy.position.copy(emitter.position).add(offset.set(age * 2.1 + Math.sin(age * 6 + k) * .15, age * (emitter.kind === 'grate' ? 2 : 5), age * .6));
+                dummy.rotation.set(age, age, 0); dummy.scale.setScalar(.15 + age * (emitter.kind === 'train' ? 1.15 : .7)); dummy.updateMatrix(); smoke.setMatrixAt(smokeIndex++, dummy.matrix);
             }
+            for (const car of cars) {
+                if (!car.active || !car.broken || car.kind === 'bicycle') continue;
+                for (let k = 0; k < 9; k++) {
+                    const age = (t * .52 + k / 9) % 1;
+                    dummy.position.set(.16 * Math.sin(t * 4 + k), 1.37 + age * 3.1, 1.67 + .1 * Math.sin(t + k))
+                        .applyQuaternion(car.group.quaternion).add(car.group.position);
+                    dummy.position.x += age * age * .94;
+                    const puff = (.19 + age * .55) * (1 - THREE.MathUtils.smoothstep(age, .76, 1));
+                    dummy.scale.set(puff, puff * 1.29, puff);
+                    dummy.updateMatrix();
+                    smoke.setMatrixAt(smokeIndex++, dummy.matrix);
+                }
+            }
+            smoke.count = smokeIndex;
+            uploadSlots(smoke.instanceMatrix, 0, smokeIndex - 1);
+            const gardener = people[4];
+            droplets.count = gardener.group.visible && !gardener.engaged && gardener.state === 'watering' ? 12 : 0;
+            if (droplets.count) gardener.prop.updateWorldMatrix(true, false);
+            for (let k = 0; k < droplets.count; k++) {
+                const age = (t * 2.2 + k / 12) % 1;
+                dummy.position.set(.48 + age * .24, -.13 - age * age * .54, .05 + Math.sin(k * 2.4) * age * .06).applyMatrix4(gardener.prop.matrixWorld);
+                dummy.scale.setScalar(.7 + age * .25); dummy.rotation.set(0, 0, 0); dummy.updateMatrix(); droplets.setMatrixAt(k, dummy.matrix);
+            }
+            uploadSlots(droplets.instanceMatrix, 0, droplets.count - 1);
         }
-        smoke.count = smokeIndex;
-        smoke.instanceMatrix.needsUpdate = true;
-        for (let i = 0; i < 96; i++) {
-            const water = world.water[i % world.water.length], u = (t * .5 + i / 96) % 1;
-            water.curve.getPoint(u, dummy.position).add(fountainOrigin); dummy.scale.setScalar(.5 + Math.sin(i + t * 3) * .3); dummy.rotation.set(0, 0, 0); dummy.updateMatrix(); sparkles.setMatrixAt(i, dummy.matrix);
+        if (clockChanged) {
+            for (let i = 0; i < 96; i++) {
+                const water = world.water[i % world.water.length], u = (t * .5 + i / 96) % 1;
+                water.curve.getPoint(u, dummy.position).add(fountainOrigin); dummy.scale.setScalar(.5 + Math.sin(i + t * 3) * .3); dummy.rotation.set(0, 0, 0); dummy.updateMatrix(); sparkles.setMatrixAt(i, dummy.matrix);
+            }
+            sparkles.instanceMatrix.needsUpdate = true;
         }
-        sparkles.instanceMatrix.needsUpdate = true;
-        const gardener = people[4];
-        droplets.count = gardener.group.visible && !gardener.engaged && gardener.state === 'watering' ? 12 : 0;
-        if (droplets.count) gardener.prop.updateWorldMatrix(true, false);
-        for (let k = 0; k < droplets.count; k++) {
-            const age = (t * 2.2 + k / 12) % 1;
-            dummy.position.set(.48 + age * .24, -.13 - age * age * .54, .05 + Math.sin(k * 2.4) * age * .06).applyMatrix4(gardener.prop.matrixWorld);
-            dummy.scale.setScalar(.7 + age * .25); dummy.rotation.set(0, 0, 0); dummy.updateMatrix(); droplets.setMatrixAt(k, dummy.matrix);
-        }
-        if (droplets.count) droplets.instanceMatrix.needsUpdate = true;
         if (rain.visible) {
             wet.animate(t, night, reduced);
             rain.position.x = .54 * Math.sin(t * .85);
@@ -744,6 +811,20 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
     return life;
 }
 
+// Three.js expects component offsets. Merge pending writes when several
+// updates happen before a draw, including while a batch is hidden.
+function uploadSlots(attribute, first, last) {
+    if (first > last) return;
+    const start = first * attribute.itemSize, end = (last + 1) * attribute.itemSize;
+    const pending = attribute.updateRanges[0];
+    if (pending) {
+        const limit = Math.max(end, pending.start + pending.count);
+        pending.start = Math.min(start, pending.start);
+        pending.count = limit - pending.start;
+    } else attribute.addUpdateRange(start, end - start);
+    attribute.needsUpdate = true;
+}
+
 // Animated model transforms stay articulated while repeated parts draw in shared batches.
 export function batchAnimatedModels(scene, roots) {
     const batches = new Map(), sources = [], nodes = [];
@@ -753,9 +834,12 @@ export function batchAnimatedModels(scene, roots) {
             const node = { object, parent, transform: new Float64Array(10).fill(NaN), autoUpdate: object.matrixAutoUpdate, visible: false, changed: true, slot: -1, batch: null, end: 0 };
             nodes.push(node);
             if (object.isMesh && !object.isInstancedMesh && !Array.isArray(object.material)) {
-                const key = object.geometry.uuid + ':' + object.material.uuid;
+                const family = animatedPaintFamily(object.material);
+                const key = object.geometry.uuid + ':' + (family ?? object.material.uuid);
                 if (!batches.has(key)) batches.set(key, { geometry: object.geometry, material: object.material, capacity: 0 });
-                node.batch = batches.get(key); node.batch.capacity++; sources.push(object);
+                node.batch = batches.get(key);
+                if (object.material !== node.batch.material) node.batch.mixed = true;
+                node.batch.capacity++; sources.push(object);
             }
             for (const child of object.children) collect(child, node);
             node.end = nodes.length;
@@ -765,12 +849,22 @@ export function batchAnimatedModels(scene, roots) {
     }
     const group = new THREE.Group(); scene.add(group);
     for (const batch of batches.values()) {
-        const instance = new THREE.InstancedMesh(batch.geometry, batch.material, batch.capacity);
+        // The shader multiplies instance color by the base in linear space.
+        // Use a white clone only when a batch actually has several colors.
+        const base = batch.mixed ? batch.material.clone() : batch.material;
+        if (batch.mixed) base.color.setRGB(1, 1, 1);
+        const instance = new THREE.InstancedMesh(batch.geometry, base, batch.capacity);
+        if (batch.mixed) instance.instanceColor = new THREE.InstancedBufferAttribute(
+            new Float32Array(batch.capacity * 3), 3).setUsage(THREE.DynamicDrawUsage);
         instance.instanceMatrix.setUsage(THREE.DynamicDrawUsage); instance.frustumCulled = false; instance.castShadow = true; instance.receiveShadow = true;
         group.add(instance); batch.instance = instance;
     }
     const update = () => {
-        for (const batch of batches.values()) { batch.count = 0; batch.dirty = false; }
+        for (const batch of batches.values()) {
+            batch.count = 0;
+            batch.firstMatrix = batch.firstColor = batch.capacity;
+            batch.lastMatrix = batch.lastColor = -1;
+        }
         // Parent-first traversal shares visibility and transform work across every material batch.
         for (let i = 0; i < nodes.length; i++) {
             const node = nodes[i];
@@ -806,14 +900,24 @@ export function batchAnimatedModels(scene, roots) {
             if (batch) {
                 const slot = batch.count++;
                 if (node.changed || node.slot !== slot) {
-                    batch.instance.setMatrixAt(slot, object.matrixWorld); batch.dirty = true;
+                    batch.instance.setMatrixAt(slot, object.matrixWorld);
+                    if (slot < batch.firstMatrix) batch.firstMatrix = slot;
+                    batch.lastMatrix = slot;
+                    // Visibility changes compact the live prefix. Reassign color
+                    // when the slot changes, skipping ordinary motion.
+                    if (batch.mixed && node.slot !== slot) {
+                        batch.instance.setColorAt(slot, object.material.color);
+                        if (slot < batch.firstColor) batch.firstColor = slot;
+                        batch.lastColor = slot;
+                    }
                 }
                 node.slot = slot;
             }
         }
         for (const batch of batches.values()) {
             batch.instance.count = batch.count; batch.instance.visible = batch.count > 0;
-            if (batch.dirty) batch.instance.instanceMatrix.needsUpdate = true;
+            if (batch.lastMatrix >= 0) uploadSlots(batch.instance.instanceMatrix, batch.firstMatrix, batch.lastMatrix);
+            if (batch.lastColor >= 0) uploadSlots(batch.instance.instanceColor, batch.firstColor, batch.lastColor);
         }
     };
     update(); return { update, group, count: batches.size, sources };

@@ -133,7 +133,7 @@ public sealed partial class TownSimulation
             n.Position.Distance(target) > 5.5 || !WalkingBodyClear(n.Position, target, NearbyCars(n.Position, 10)))
             return false;
         var delta = target - n.Position;
-        n.Path.Clear();
+        n.Path = ArraySegment<int>.Empty;
         n.Detour.Clear();
         n.GoalNode = -1;
         n.Walking = true;

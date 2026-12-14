@@ -3,6 +3,7 @@ namespace Americana.Simulation;
 public sealed partial class TownSimulation
 {
     private readonly List<Lane> lanes = [];
+    private Lane[][] laneSuccessors = [];
     private readonly List<ParkingBay> parkingBays = [];
     private readonly Dictionary<(int From, int To, int Epoch), int[]> lanePaths = [];
     private ParkingSite[] parkingSites = [], serviceSites = [];
@@ -74,6 +75,11 @@ public sealed partial class TownSimulation
                 }
             }
         }
+        // Legal turns depend only on the fixed street layout. Keep insertion
+        // order when building the adjacency lists so equal-cost routes enter
+        // the priority queue in the same order as a full scan of the lanes.
+        laneSuccessors = lanes.Select(lane => lanes.Where(next => next.From == lane.To && next.To != lane.From)
+            .ToArray()).ToArray();
         parkingSites = parkingBays.Select(b => new ParkingSite(b.Id, b.Position.X, b.Position.Z, b.Yaw, b.IsService)).ToArray();
         serviceSites = parkingSites.Where(b => b.IsService).ToArray();
         if (parkingSites.Length - serviceSites.Length <= cars.Count)
@@ -200,21 +206,39 @@ public sealed partial class TownSimulation
     }
 
     /// <summary>A* over directed lanes; connections encode legal junction turns and no reversing.</summary>
-    private List<int> FindLanePath(int start, int goal)
+    private IReadOnlyList<int> FindLanePath(int start, int goal)
     {
         var epoch = (int)(elapsed / 30);
         var key = (start, goal, epoch);
-        if (lanePaths.TryGetValue(key, out var cache)) return cache.ToList();
+        if (lanePaths.TryGetValue(key, out var cache)) return cache;
+        // A return to the same lane must make a circuit. Choose the first
+        // legal turn before starting A* to avoid a search with no exit test.
+        if (start == goal)
+            return [start, .. FindLanePath(laneSuccessors[start][0].Id, goal)];
+
+        // Cars stay still during a single search. Count each candidate lane's
+        // queue once, then discard those counts. Another cache miss in the same
+        // 30-second route epoch must still see current traffic.
+        Span<int> congestionByLane = stackalloc int[lanes.Count];
+        congestionByLane.Fill(-1);
         var frontier = new PriorityQueue<int, double>(); frontier.Enqueue(start, 0);
         var from = new Dictionary<int, int>(); var costs = new Dictionary<int, double> { [start] = 0 };
         while (frontier.TryDequeue(out var current, out _))
         {
-            if (current == goal && current != start) break;
+            if (current == goal) break;
             var lane = lanes[current];
-            foreach (var next in lanes.Where(l => l.From == lane.To && l.To != lane.From))
+            foreach (var next in laneSuccessors[current])
             {
-                // Queue observations affect routing; the cache is refreshed every 30 seconds.
-                var congestion = cars.Take(traffic).Count(c => !c.Pending && !c.Parking && c.Velocity < .2 && LaneDistance(next, c.Position) < 2);
+                ref var congestion = ref congestionByLane[next.Id];
+                if (congestion < 0)
+                {
+                    congestion = 0;
+                    for (var id = 0; id < traffic; id++)
+                    {
+                        var c = cars[id];
+                        if (!c.Pending && !c.Parking && c.Velocity < .2 && LaneDistance(next, c.Position) < 2) congestion++;
+                    }
+                }
                 var turn = 1 - (lane.Direction.X * next.Direction.X + lane.Direction.Z * next.Direction.Z);
                 var cost = costs[current] + next.Length + turn * 2 + congestion * 6;
                 if (costs.TryGetValue(next.Id, out var known) && cost >= known) continue;
@@ -222,16 +246,11 @@ public sealed partial class TownSimulation
                 frontier.Enqueue(next.Id, cost + streets[next.To].Position.Distance(streets[lanes[goal].To].Position));
             }
         }
-        if (start == goal)
-        {
-            var alternate = lanes.First(l => l.From == lanes[start].To && l.To != lanes[start].From).Id;
-            return new[] { start }.Concat(FindLanePath(alternate, goal)).ToList();
-        }
         if (!costs.ContainsKey(goal)) throw new InvalidOperationException("The directed lane graph has no legal route.");
         var path = new List<int> { goal };
         while (path[^1] != start) path.Add(from[path[^1]]);
         path.Reverse();
         if (lanePaths.Count > 2048) lanePaths.Clear();
-        lanePaths[key] = path.ToArray(); return path;
+        return lanePaths[key] = path.ToArray();
     }
 }

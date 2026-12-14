@@ -1,4 +1,6 @@
-const cacheKey = 'maplewood-workers-v1';
+// Retest old worker choices because helpers now handle only crowd counts.
+// The separate preference that disables automatic tuning still takes priority.
+const cacheKey = 'maplewood-workers-v2';
 const candidates = [1, 2, 4];
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 

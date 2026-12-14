@@ -6,6 +6,24 @@ namespace Americana.Simulation.Intelligence;
 
 public sealed partial class IntelligenceWorld
 {
+    // Most perception passes rediscover the same places. Only a real change in
+    // membership needs a fresh ordinal sort for the next choice or memory export.
+    private sealed class Discoveries
+    {
+        private readonly HashSet<string> ids = new(StringComparer.Ordinal);
+        private string[]? ordered;
+        public string[] Ordered => ordered ??= ids.Order(StringComparer.Ordinal).ToArray();
+        public int Count => ids.Count;
+        public bool Contains(string id) => ids.Contains(id);
+        public void Add(string id) { if (ids.Add(id)) ordered = null; }
+        public void Remove(string id) { if (ids.Remove(id)) ordered = null; }
+        public void Clear() { ids.Clear(); ordered = null; }
+        public void UnionWith(IEnumerable<string> others)
+        {
+            foreach (var id in others) Add(id);
+        }
+    }
+
     private sealed class Mind(ResidentIdentity identity, SeededRandom random)
     {
         public ResidentIdentity Identity { get; } = identity;
@@ -17,7 +35,7 @@ public sealed partial class IntelligenceWorld
         public Dictionary<int, Relationship> Relationships { get; } = [];
         public List<MemoryEntry> Memories { get; } = [];
         public Dictionary<string, KnownInformation> Information { get; } = [];
-        public HashSet<string> Discovered { get; } = [];
+        public Discoveries Discovered { get; } = new();
         public Dictionary<int, double> Cooldowns { get; } = [];
         public List<ChoiceEstimate> Choices { get; set; } = [];
         public Predicate<ReservationSlot> OwnsSlot { get; } = slot => slot.ResidentId == identity.Id;
@@ -95,13 +113,18 @@ public sealed partial class IntelligenceWorld
     private readonly List<ResidentIdentity> residents = [];
     private readonly List<SemanticAffordance> affordances = [];
     private readonly List<TownEvent> events = [];
+    private readonly Dictionary<string, TownEvent> eventsById = new(StringComparer.Ordinal);
+    private (int Active, double? RainUntil)? eventSummary;
     private readonly List<SemanticAffordance> publicAffordances = [];
     private readonly Dictionary<string, SemanticAffordance> byAffordance = [];
-    private readonly Dictionary<int, AgentSample> observations = [];
-    private readonly Dictionary<int, VehicleSample> vehicleObservations = [];
+    private readonly ObservationIndex<AgentSample> observations;
+    private readonly ObservationIndex<VehicleSample> vehicleObservations;
     private readonly Dictionary<int, double> stopped = [];
     private readonly List<(double X, double Z)> queuedCars = [];
     private readonly SpatialHash spatial = new();
+    private double[] choiceWeights = new double[32];
+    private readonly List<int> decayIds = [];
+    private readonly List<string> informationIds = [];
     private readonly Mind[] minds;
     private readonly record struct CognitionContext(Mind Mind, AgentSample Observation);
     private readonly BehaviorNode<CognitionContext> cognitionTree;
@@ -127,7 +150,7 @@ public sealed partial class IntelligenceWorld
     public IReadOnlyList<TownEvent> Events { get; }
     public double Elapsed => now;
     internal double Hour => hour;
-    public string? WeatherOverride => events.Any(e => e.Kind == "rain" && !e.Resolved) ? "rain" : null;
+    public string? WeatherOverride => EventSummary.RainUntil.HasValue ? "rain" : null;
     public TrainSchedule Train => new(15.25, AtPlatform, trainUntil, NextPlatformTransition());
     public void SetFocus(double x, double z)
     {
@@ -137,7 +160,7 @@ public sealed partial class IntelligenceWorld
     public IntelligenceMetrics Metrics => new(observations.Values.Count(o => o.Active), residents.Count(r => r.VehicleId is not null),
         cognitiveUpdates, plannerExpansions, perceptionCandidates, conversationCount,
         affordances.Sum(a => a.Slots.Count), minds.Sum(m => m.Memories.Count), minds.Sum(m => m.Relationships.Count),
-        minds.Sum(m => m.Information.Count), events.Count(e => !e.Resolved));
+        minds.Sum(m => m.Information.Count), EventSummary.Active);
 
     public IntelligenceWorld(int seed = 1946, int capacity = 300, int vehicleCapacity = 80, bool expanded = false)
     {
@@ -153,6 +176,8 @@ public sealed partial class IntelligenceWorld
         this.seed = seed;
         this.expanded = expanded;
         this.vehicleCapacity = vehicleCapacity;
+        observations = new(capacity);
+        vehicleObservations = new(vehicleCapacity);
         random = new(unchecked((ulong)(long)seed));
         CreatePlaces();
         if (expanded) CreateNeighborhood();
@@ -290,14 +315,14 @@ public sealed partial class IntelligenceWorld
     private void Observe(AgentSample a)
     {
         if (a.Id < 0 || a.Id >= minds.Length || !double.IsFinite(a.X) || !double.IsFinite(a.Z)) return;
-        observations[a.Id] = a.Active && a.Id >= population ? a with { Active = false } : a;
+        observations.Set(a.Id, a.Active && a.Id >= population ? a with { Active = false } : a);
     }
 
     private void Observe(VehicleSample v)
     {
         if (v.Id >= 0 && v.Id < vehicleCapacity && double.IsFinite(v.X) && double.IsFinite(v.Z) &&
             double.IsFinite(v.Speed) && double.IsFinite(v.Yaw))
-            vehicleObservations[v.Id] = v;
+            vehicleObservations.Set(v.Id, v);
     }
 
     // A missing resident id means the host supplied no position. A default
@@ -492,7 +517,7 @@ public sealed partial class IntelligenceWorld
             throw new ArgumentOutOfRangeException(nameof(duration));
         if (duration == 60 && kind == "breakdown") duration = 240;
         if (duration == 60 && kind == "emergency") duration = 180;
-        if (events.Count(e => !e.Resolved) >= 16) throw new InvalidOperationException("At most 16 simultaneous town events.");
+        if (EventSummary.Active >= 16) throw new InvalidOperationException("At most 16 simultaneous town events.");
         while (events.Count >= 48)
             RetireEvent(events.Where(e => e.Resolved).MinBy(e => e.Started)!);
         var e = new TownEvent
@@ -500,8 +525,7 @@ public sealed partial class IntelligenceWorld
             Id = $"event-{eventSequence++}", Kind = kind, Title = title, X = x, Z = z,
             Started = now, Expires = now + duration, TargetId = targetId
         };
-        events.Add(e);
-        AddEventAffordance(e);
+        RegisterEvent(e);
         return e;
     }
 
@@ -796,8 +820,13 @@ public sealed partial class IntelligenceWorld
         return a;
     }
 
-    private void AddEventAffordance(TownEvent e)
+    // Perception still walks the original event list in order. Direct lookups
+    // during availability checks and memory decay use the same objects by ID.
+    private void RegisterEvent(TownEvent e)
     {
+        events.Add(e);
+        eventsById.Add(e.Id, e);
+        eventSummary = null;
         var activity = e.Kind is "breakdown" or "emergency" ? "assist" : e.Kind == "gathering" ? "socialize" : "explore";
         // Road incidents are attended from the nearest sidewalk, never the carriageway center.
         var (x, z) = ResponseStand(e);
@@ -809,11 +838,24 @@ public sealed partial class IntelligenceWorld
         publicAffordances.Add(response);
     }
 
-    private TownEvent? FindIncident(string id)
+    private TownEvent? FindIncident(string id) => eventsById.GetValueOrDefault(id);
+
+    // A resident can resolve an incident before the next resident decides.
+    // Invalidate on each event change, including imports and paused weather
+    // edits. Track the latest expiry so overlapping showers remain independent.
+    private (int Active, double? RainUntil) EventSummary => eventSummary ??= SummarizeEvents();
+
+    private (int, double?) SummarizeEvents()
     {
-        foreach (var incident in events)
-            if (incident.Id == id) return incident;
-        return null;
+        var active = 0;
+        double? rainUntil = null;
+        foreach (var e in events)
+        {
+            if (e.Resolved) continue;
+            active++;
+            if (e.Kind == "rain" && (!rainUntil.HasValue || e.Expires > rainUntil)) rainUntil = e.Expires;
+        }
+        return (active, rainUntil);
     }
 
     private void UpdateAvailability()
@@ -864,7 +906,7 @@ public sealed partial class IntelligenceWorld
         var raining = EffectiveRain;
         // Choose maps one seeded draw onto the cumulative probabilities below.
         // Sorting by site id keeps that mapping stable after a save and reload.
-        foreach (var id in m.Discovered.Order(StringComparer.Ordinal))
+        foreach (var id in m.Discovered.Ordered)
         {
             if (!byAffordance.TryGetValue(id, out var a) || !Eligible(m, a)) continue;
             var distance = Distance(o.X, o.Z, a.X, a.Z);
@@ -885,8 +927,14 @@ public sealed partial class IntelligenceWorld
             if (expanded) utility += ActivityUtility(m, a, distance, raining);
             choices.Add(new(a.Id, a.Activity, utility, 0, $"distance {distance:F1}; schedule {schedule:F2}; learned {m.Discovered.Contains(a.Id)}"));
         }
-        var probabilities = DecisionPolicy.Softmax(choices.Select(c => c.Utility).ToArray(), .12 + .75 * randomness);
-        for (var i = 0; i < choices.Count; i++) choices[i] = choices[i] with { Probability = probabilities[i] };
+        // Decisions run serially within one world. Reuse the numeric work space
+        // and copy each probability into its own immutable choice before it can
+        // be kept by the inspector or a resident's decision history.
+        if (choices.Count > choiceWeights.Length) choiceWeights = new double[choices.Count * 2];
+        var weights = choiceWeights.AsSpan(0, choices.Count);
+        for (var i = 0; i < choices.Count; i++) weights[i] = choices[i].Utility;
+        DecisionPolicy.SoftmaxInPlace(weights, .12 + .75 * randomness);
+        for (var i = 0; i < choices.Count; i++) choices[i] = choices[i] with { Probability = weights[i] };
         return choices;
     }
 
@@ -1169,7 +1217,7 @@ public sealed partial class IntelligenceWorld
         };
         if (carried.Length > 0) { m.CarriedItem = carried; m.CarryUntil = now + 55 + m.Identity.Personality.Habit * 65; }
         if (expanded && a.Id == "hardware") m.HasTools = true;
-        if (a.Activity == "assist" && m.HasTools && events.FirstOrDefault(e => e.Id == a.EventId) is { } e)
+        if (a.Activity == "assist" && m.HasTools && a.EventId is { } incidentId && FindIncident(incidentId) is { } e)
         {
             Resolve(e, $"Assistance completed by {m.Identity.Name} after a GOAP tool check, physical arrival and {m.PerformUntil - m.PerformStarted:0}s of work.");
             if (e.TargetId is int motor && e.Kind == "emergency")
@@ -1309,7 +1357,7 @@ public sealed partial class IntelligenceWorld
             m.NextThink = now + 1;
             m.Intent = Idle(m, ObservationOf(m.Identity.Id));
         }
-        if (!QuietHours && eventFrequency > 0 && events.Count(e => !e.Resolved) < 16 &&
+        if (!QuietHours && eventFrequency > 0 && EventSummary.Active < 16 &&
             observations.TryGetValue(a.Identity.Id, out var observation) && spatial.Nearby(observation.X, observation.Z, 8).Count() >= 4 &&
             cascadeCooldown.GetValueOrDefault("gathering") <= now)
         {
@@ -1387,17 +1435,27 @@ public sealed partial class IntelligenceWorld
         for (var i = 0; i < m.Memories.Count; i++)
             m.Memories[i] = m.Memories[i] with { Salience = m.Memories[i].Salience * retention };
         m.Memories.RemoveAll(e => now - e.At > 1800 || e.Salience * Math.Exp(-(now - e.At) / 600) < .04);
-        foreach (var id in m.Relationships.Keys.ToArray())
+        // All relationships use this resident's elapsed time. Only the memory
+        // cutoff above depends on each individual episode's age. Reuse key
+        // storage so removals preserve dictionary order without fresh arrays.
+        var amount = m.Relationships.Count == 0 ? 1 : Math.Exp(-delta / 7200);
+        decayIds.Clear();
+        decayIds.AddRange(m.Relationships.Keys);
+        foreach (var id in decayIds)
         {
             var r = m.Relationships[id];
-            var amount = Math.Exp(-delta / 7200);
             m.Relationships[id] = r with { Trust = r.Trust * amount, Affinity = r.Affinity * amount };
             if (now - r.LastMet > 14400) m.Relationships.Remove(id);
         }
         while (m.Relationships.Count > 32) m.Relationships.Remove(m.Relationships.Values.MinBy(r => r.Trust + r.LastMet / Math.Max(1, now))!.OtherId);
-        foreach (var id in m.Information.Keys.ToArray())
+        informationIds.Clear();
+        informationIds.AddRange(m.Information.Keys);
+        foreach (var id in informationIds)
             if (now - m.Information[id].Learned > 1200 || FindIncident(id) is null) { Forget(m, id); m.Discovered.Remove("respond-" + id); }
-        foreach (var id in m.Cooldowns.Where(kv => kv.Value < now).Select(kv => kv.Key).ToArray()) m.Cooldowns.Remove(id);
+        decayIds.Clear();
+        foreach (var (id, until) in m.Cooldowns)
+            if (until < now) decayIds.Add(id);
+        foreach (var id in decayIds) m.Cooldowns.Remove(id);
     }
 
     private bool QuietHours => expanded && (hour >= 22 || hour < 6);
@@ -1434,18 +1492,17 @@ public sealed partial class IntelligenceWorld
                 RetireEvent(e);
             }
         }
-        if (this.weather == "rain" && !events.Any(e => e.Kind == "rain" && !e.Resolved) && events.Count(e => !e.Resolved) < 16)
+        if (this.weather == "rain" && WeatherOverride is null && EventSummary.Active < 16)
             NotifyEvent("rain", "Rain sends neighbors looking for shelter", 0, 0, 60, -1);
         if (this.weather != "rain")
             foreach (var e in events.Where(e => e.Kind == "rain" && !e.Resolved && e.TargetId == -1)) Resolve(e, "Weather cleared.");
         var platformArrival = AtPlatform && PhysicalTrainSchedule.Sample(previousElapsed).State != PhysicalTrainSchedule.Phase.AtPlatform;
-        if (platformArrival &&
-            events.Count(e => !e.Resolved) < 16)
+        if (platformArrival && EventSummary.Active < 16)
         {
             trainUntil = PlatformDeparture();
             NotifyEvent("train", QuietHours ? "The night mail from Chicago" : "The Chicago train brings mail and returning families",
                 -33, -47.5, Math.Max(1, trainUntil - now));
-            if (!QuietHours && eventFrequency > 0 && events.Count(e => !e.Resolved) < 16)
+            if (!QuietHours && eventFrequency > 0 && EventSummary.Active < 16)
                 NotifyEvent("gathering", "Families gather at Maplewood Station", -33, -47.5, 60);
         }
         // Resolve faults in id order for deterministic replays, without sorting
@@ -1455,10 +1512,10 @@ public sealed partial class IntelligenceWorld
             if (!vehicleObservations.TryGetValue(id, out var v)) continue;
             if (v.Active && v.Broken && !HasBreakdown(v.Id, includeResolved: true))
             {
-                if (events.Count(e => !e.Resolved) >= 16) break;
+                if (EventSummary.Active >= 16) break;
                 var e = NotifyEvent("breakdown", "A stalled motor needs a neighbor's help", v.X, v.Z, 240, v.Id);
                 if (v.OwnerId >= 0 && v.OwnerId < minds.Length) Learn(minds[v.OwnerId], e, null, 1);
-                if (eventFrequency > 0 && random.Next() < .2 && events.Count(e => !e.Resolved) < 16)
+                if (eventFrequency > 0 && random.Next() < .2 && EventSummary.Active < 16)
                     NotifyEvent("emergency", "A leaking motor needs urgent attention", v.X, v.Z, 180, v.Id);
             }
             stopped[v.Id] = v.Active && !v.Parked && Math.Abs(v.Speed) < .2 ? stopped.GetValueOrDefault(v.Id) + dt : 0;
@@ -1473,7 +1530,7 @@ public sealed partial class IntelligenceWorld
             else if (stopped.GetValueOrDefault(id) >= 8) queuedCars.Add((v.X, v.Z));
         }
         if (queuedCars.Count >= 3 && !events.Any(e => e.Kind == "congestion" && !e.Resolved) &&
-            events.Count(e => !e.Resolved) < 16)
+            EventSummary.Active < 16)
         {
             foreach (var center in queuedCars)
             {
@@ -1484,14 +1541,14 @@ public sealed partial class IntelligenceWorld
         }
         foreach (var e in events.Where(e => e.Kind == "congestion" && !e.Resolved))
             if (!HasQueueNear(e.X, e.Z, 18)) Resolve(e, "Observed traffic started moving again.");
-        if (eventFrequency > 0 && dt > 0 && events.Count(e => !e.Resolved) < 8 && random.Next() < 1 - Math.Exp(-dt * eventFrequency / 100))
+        if (eventFrequency > 0 && dt > 0 && EventSummary.Active < 8 && random.Next() < 1 - Math.Exp(-dt * eventFrequency / 100))
         {
             var a = publicAffordances[randomIndex(publicAffordances.Count)];
             var hazard = random.Next();
             // Late night still has weather and real drivers on the road.
             // Don't summon daytime crowds to closed businesses or make
             // empty parked cars break down outside sleeping households.
-            if (hazard < .22 && !events.Any(e => e.Kind == "rain" && !e.Resolved))
+            if (hazard < .22 && WeatherOverride is null)
                 NotifyEvent("rain", "A passing rain shower rolls across Maplewood", 0, 0, random.Between(25, 60));
             else if (hazard < .60)
             {
@@ -1504,7 +1561,7 @@ public sealed partial class IntelligenceWorld
                     var v = candidates[randomIndex(candidates.Length)];
                     var e = NotifyEvent("breakdown", "A worn fan belt brings a motor to a halt", v.X, v.Z, 240, v.Id);
                     if (v.OwnerId >= 0 && v.OwnerId < minds.Length) Learn(minds[v.OwnerId], e, null, 1);
-                    if (random.Next() < .3 && events.Count(e => !e.Resolved) < 16)
+                    if (random.Next() < .3 && EventSummary.Active < 16)
                         NotifyEvent("emergency", "Smoke from a stalled engine needs immediate attention", v.X, v.Z, 180, v.Id);
                 }
                 else if (!QuietHours) NotifyEvent("gathering", "Neighbors linger outside a local business", a.X, a.Z, 45);
@@ -1572,6 +1629,8 @@ public sealed partial class IntelligenceWorld
     private void RetireEvent(TownEvent e)
     {
         events.Remove(e);
+        eventsById.Remove(e.Id);
+        eventSummary = null;
         if (byAffordance.Remove("respond-" + e.Id, out var a)) { affordances.Remove(a); publicAffordances.Remove(a); }
         foreach (var m in minds)
         {
@@ -1583,6 +1642,7 @@ public sealed partial class IntelligenceWorld
     private void Resolve(TownEvent e, string resolution)
     {
         e.Resolved = true;
+        eventSummary = null;
         e.Resolution = resolution;
         if (byAffordance.TryGetValue("respond-" + e.Id, out var a)) { a.Available = false; a.Slots.Clear(); }
     }

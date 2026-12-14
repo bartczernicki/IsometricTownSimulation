@@ -102,26 +102,6 @@ public static partial class LifeWorker
     [JSExport]
     public static bool Barrier() => true;
 
-    private sealed record PoseInput(int Id, double Phase, bool Walking, string Role, string State);
-    private sealed record PoseResult(int Id, double Phase, double Leg0, double Leg1, double Arm0, double Arm1,
-        double TorsoY, double HeadY, double HeadZ);
-
-    [JSExport]
-    public static string Poses(string json)
-    {
-        var inputs = JsonSerializer.Deserialize<PoseInput[]>(json, Json) ?? throw new ArgumentException("Pose batch is missing.");
-        return Serialize(inputs.Select(p =>
-        {
-            var cycle = p.Phase * (p.Role == "chase" ? 8 : 5.5);
-            double Leg(int k) => p.Walking ? Math.Sin(cycle + k * Math.PI) * .5 :
-                p.State == "hopscotch" ? Math.Sin(p.Phase * 3 + k) * .55 : Math.Sin(p.Phase * .6 + k) * .015;
-            double Arm(int k) => p.Walking ? -Math.Sin(cycle + k * Math.PI) * .4 : -.08 + Math.Sin(p.Phase * .7 + k) * .06;
-            return new PoseResult(p.Id, p.Phase, Leg(0), Leg(1), Arm(0), Arm(1),
-                .88 + (p.Walking ? Math.Abs(Math.Sin(cycle)) * .035 : Math.Sin(p.Phase * 1.5) * .008),
-                Math.Sin(p.Phase * .6) * .16, Math.Sin(p.Phase * .4) * .025);
-        }).ToArray());
-    }
-
     [JSExport]
     public static void Configure(string key, string json)
     {

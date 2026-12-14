@@ -111,12 +111,31 @@ public static class DecisionPolicy
     public static IReadOnlyList<double> Softmax(IReadOnlyList<double> utilities, double temperature)
     {
         if (!double.IsFinite(temperature) || temperature <= 0) throw new ArgumentOutOfRangeException(nameof(temperature));
-        if (utilities.Count == 0) return Array.Empty<double>();
-        if (utilities.Any(u => !double.IsFinite(u))) throw new ArgumentException("Utilities must be finite.", nameof(utilities));
-        var max = utilities.Max();
-        var weights = utilities.Select(u => Math.Exp((u - max) / temperature)).ToArray();
-        var sum = weights.Sum();
-        return weights.Select(w => w / sum).ToArray();
+        // Callers may retain the result or reuse their input. Give them their
+        // own array and use the same calculation as the world's scratch buffer.
+        var result = utilities.ToArray();
+        SoftmaxInPlace(result, temperature);
+        return result;
+    }
+
+    // Accumulate in candidate order. Even a small change in rounding can
+    // shift a probability threshold and redirect a seeded choice.
+    internal static void SoftmaxInPlace(Span<double> utilities, double temperature)
+    {
+        if (utilities.IsEmpty) return;
+        var max = double.NegativeInfinity;
+        foreach (var value in utilities)
+        {
+            if (!double.IsFinite(value)) throw new ArgumentException("Utilities must be finite.", nameof(utilities));
+            if (value > max) max = value;
+        }
+        var sum = 0d;
+        for (var i = 0; i < utilities.Length; i++)
+        {
+            utilities[i] = Math.Exp((utilities[i] - max) / temperature);
+            sum += utilities[i];
+        }
+        for (var i = 0; i < utilities.Length; i++) utilities[i] /= sum;
     }
 }
 

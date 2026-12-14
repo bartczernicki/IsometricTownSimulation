@@ -103,8 +103,8 @@ public sealed partial class TownSimulation
             // If a vehicle moved close, permit walking out of its safety margin.
             // A path beginning outside the margin must also stay outside it,
             // or its first step can be blocked forever even though the end is clear.
-            var clearance = VehicleClearance(a, car);
-            if (clearance >= 0 && clearance < padding && VehicleClearance(b, car) > clearance &&
+            var clearance = VehicleClearance(a, hull);
+            if (clearance >= 0 && clearance < padding && VehicleClearance(b, hull) > clearance &&
                 !SegmentRectangle(start, end, hull.Width, hull.Length)) continue;
             return false;
         }

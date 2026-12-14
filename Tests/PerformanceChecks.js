@@ -25,7 +25,7 @@ export async function runPerformanceChecks() {
     };
     const workers = async count => {
         set('workers', count);
-        await until(() => !find('#workers').disabled && maplewood.diagnostics().poseWorkers + 1 === count,
+        await until(() => !find('#workers').disabled && (maplewood.diagnostics().helperWorkers ?? maplewood.diagnostics().poseWorkers) + 1 === count,
             count + ' life workers', 60000);
     };
     const pace = async speed => {
@@ -41,8 +41,8 @@ export async function runPerformanceChecks() {
     const healthy = () => {
         const state = maplewood.diagnostics();
         check(!document.hidden, 'Keep the benchmark in the foreground');
-        check(!errors.length && !state.errors.length && !state.poseFailure && !find('.scene-error'),
-            [...errors, ...state.errors, state.poseFailure, find('.scene-error')?.textContent].filter(Boolean).join(', '));
+        check(!errors.length && !state.errors.length && !(state.helperFailure ?? state.poseFailure) && !find('.scene-error'),
+            [...errors, ...state.errors, (state.helperFailure ?? state.poseFailure), find('.scene-error')?.textContent].filter(Boolean).join(', '));
     };
     const sample = async (count, people, cars, speed) => {
         const paceResponseMs = await pace(speed);
@@ -79,6 +79,7 @@ export async function runPerformanceChecks() {
             simulatedSeconds: round(simulated), pace: round(simulated / seconds),
             targetPercent: round(100 * simulated / seconds / speed), fps: round((b.frames - a.frames) / seconds),
             p95FrameGapMs: gaps.length ? round(gaps[Math.ceil(gaps.length * .95) - 1]) : null,
+            p99FrameGapMs: gaps.length ? round(gaps[Math.ceil(gaps.length * .99) - 1]) : null,
             frameGaps: gaps.length, paceResponseMs, steps, calls,
             msPerStep: { simulation: perStep('simulationMilliseconds'), helperWait: perStep('helperMilliseconds'),
                 serialize: perStep('serializationMilliseconds'), decode: perStep('decodeMilliseconds') },
@@ -107,7 +108,7 @@ export async function runPerformanceChecks() {
         for (const count of [1, 2, 4]) {
             await workers(count);
             // End the single-worker sweep at the default density, then hold it fixed.
-            const densities = count === 1 ? [[0, 0], [60, 15], [300, 80], [240, 60]] : [[240, 60]];
+            const densities = count === 1 ? [[0, 0], [120, 30], [300, 80], [240, 60]] : [[240, 60]];
             for (const [people, cars] of densities) {
                 set('people', people);
                 set('traffic', cars);

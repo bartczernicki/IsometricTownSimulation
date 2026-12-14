@@ -139,7 +139,7 @@ See [the cognition architecture and algorithms](docs/INTELLIGENCE.md) for the da
 
 The app runs locally in Blazor WebAssembly. C# owns decisions, physical movement and collisions at 20 simulated steps per second. A separate timer requests updates about ten times per second with one request in flight. Three.js interpolates the returned poses between updates. Camera actions go directly to the renderer, and slider changes are batched.
 
-The first worker snapshot includes the layout, resident appearances, vehicle ownership, apartment addresses and posted hours. Subsequent ordered updates carry full-precision motion, activity poses, signal phases, fuel service, changes to live moments, changed venue and room state, and refreshed developer overlays. With one worker, crowding runs on the owner. Extra workers share crowding and animation using messages. Helper failures fall back to the owner. Startup failure allows main-thread simulation. A failed active owner prompts a reload.
+The first snapshot includes the layout, resident appearances, vehicle ownership, apartment addresses and posted hours. Subsequent ordered updates carry full-precision motion, activity poses, signal phases, fuel service, changes to live moments, changed venue and room state, and refreshed developer overlays. The browser caches gesture targets and interpolates motion between snapshots. Extra workers share crowd counts. The owner counts locally when alone or when helpers fail. Startup failure allows main-thread simulation. A failed active owner prompts a reload.
 
 The WebGL scene uses instanced geometry, articulated residents, opening doors, lighting, weather, animated storefronts and moving trains. Unchanged transforms and hidden model parts skip unnecessary work. A paused, stationary view redraws on demand. During the first shower the app compares CPU and WebGPU rain animation. WebGPU needs a usable device and a secure context such as localhost or HTTPS. The CPU handles unavailable or lost devices.
 
@@ -155,7 +155,41 @@ The North End groups static objects with different paint colors into shared draw
 
 `MovingNightChecks` runs from 11:36 PM to the first edition using the visible clock controls. It checks that midnight preserves the same piano performance at the Night Owl, four animals arrive, the club closes, the streets get quieter, bedroom lights go out, children are inside by 3 AM and the newspaper presses start.
 
-### Fixed-step allocation checks
+### Routing, cognition and rendering measurements
+
+The following checks compare the current engine against a fresh run of `a035818`. At 2 PM with seed 2046, each native run warmed up for 400 steps, then measured managed allocation over 1,000 steps with a complete snapshot each time. These are cumulative allocations on the simulation thread. They vary slightly between runs.
+
+| Residents / cars | Before | After | Reduction |
+|---|---:|---:|---:|
+| 300 / 80 | 280.7 MiB | 251.5 MiB | 10.4% |
+| 240 / 60 | 240.8 MiB | 217.8 MiB | 9.6% |
+| 120 / 30 | 142.6 MiB | 130.9 MiB | 8.2% |
+| 0 / 0 | 56.3 MiB | 56.3 MiB | 0.0% |
+
+All eight snapshot and memory hashes matched. The route checks compare indexed lookups and projections against independent reference calculations, including reverse parking, repeated points and boundary contact.
+
+With four workers, caching gestures locally eliminated a median 129 pose jobs per five seconds. In three runs of each path, desktop frame rates were 79.7 and 78.9 FPS, and the touch viewport measured 90.4 and 91.8 FPS. Crowding wait time changed by less than 0.02 ms per step in both views. The main benefit was removing the extra messages and duplicate animation logic.
+
+When workers are unavailable, the main thread now uses the same compact packets as the worker. In three rounds of 30 paired AOT requests per viewport, all decoded results matched a full snapshot at the same instant. Median round averages for a zero-step snapshot, including transfer and decoding, went from 10.36 to 1.53 ms on desktop and from 11.43 to 1.73 ms in touch emulation. The largest regular packet was 33,960 bytes. Starting another town still sends a complete first snapshot.
+
+Limiting matrix uploads to the changed range cut the typical desktop transfer from 1,075 to 597 KiB per frame. Grouping compatible paint colors reduced draw calls from 1,674 to 1,443 but brought transfers up to 619 KiB. Preparing animated batches still cost about 4.6 ms per frame, so the renderer now shares geometry for the rigid parts of faces and eyes. This removes four transforms per head without changing triangle count, head motion or close-up detail.
+
+The first-shower test selected CPU rain in all three Chrome runs. Median CPU time was about 0.008 ms per update, compared with 2.28 ms for WebGPU dispatch and readback. Both paths still upload to WebGL. The town keeps the automatic device check. The measured CPU cost did not justify a new rain shader.
+
+#### End-to-end AOT results
+
+Each entry shows the baseline and final medians from three five-second runs in uncapped headless Chrome after warmup. Both versions used Auto quality, clear weather, 240 residents, 60 cars and 1× speed. The touch viewport used desktop hardware. Compare the two versions within each row because Auto chose different effects tiers across views.
+
+| View and workers | FPS | Frame gap p95 / p99 (ms) | Simulated seconds per second | Simulation ms per step | Draw calls | WebGL updates (KiB/frame) |
+|---|---:|---:|---:|---:|---:|---:|
+| 1280 × 800, 1 | 78.6 → 83.0 | 14.4 / 28.3 → 13.9 / 15.5 | 0.995 → 0.987 | 2.53 → 2.40 | 1,674 → 1,446 | 1,075 → 563 |
+| 1280 × 800, 4 | 79.7 → 85.4 | 14.3 / 16.2 → 13.4 / 14.0 | 0.996 → 0.988 | 2.55 → 2.37 | 1,674 → 1,446 | 1,137 → 586 |
+| 390 × 844 touch, 1 | 90.3 → 95.6 | 13.0 / 14.2 → 12.2 / 13.1 | 0.997 → 0.997 | 2.57 → 2.37 | 1,077 → 925 | 1,084 → 562 |
+| 390 × 844 touch, 4 | 90.4 → 96.7 | 13.0 / 13.8 → 12.0 / 12.6 | 0.996 → 1.007 | 2.60 → 2.41 | 1,077 → 925 | 1,126 → 590 |
+
+The desktop baseline had variable long frames, especially at the 99th percentile. Simulation pace stayed within 1.2% of baseline in all four comparisons. One trade-off was higher short-term JavaScript heap activity. With one worker, positive heap changes summed over five seconds rose from 234 to 262 MiB on desktop and from 221 to 258 MiB in touch emulation. Median heap drops went from seven to eight. These samples include the extra rendered frames and do not measure retained memory.
+
+### Earlier fixed-step allocation checks
 
 The town reuses buffers for resident observations, vehicle observations and worker input. Needs, emotions and reservation expiry times are stored as values. Inactive residents' needs still change, and an errand assigned while inactive is released on the next tick. Walkers check nearby vehicles directly against the street grid. The renderer, external callbacks and saved towns retain independent data.
 
@@ -250,6 +284,12 @@ dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot -
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --storage
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot RenderQualityChecks NightShadowChecks DayNightLightChecks InteractionChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot WorkerSnapshotChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --local LocalSnapshotChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot LifeWorkerChannels
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot AnimatedBatchChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --uncapped FrameCosts
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --uncapped --mobile FrameCosts
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --gpu RainCosts
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot MomentChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile SaturdayChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --landscape --local MomentChecks
@@ -266,6 +306,8 @@ dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot -
 ```
 
 Pass fixture names from `Tests/` without the `.js` extension. The harness opens a fresh browser context for each invocation, which keeps the `ExperienceChecks` save and seed tests separate from your town. With no fixture name it checks startup. Desktop is the default. The touch viewports are 320 × 568 for `--compact`, 390 × 844 for `--mobile`, 844 × 390 for `--landscape` and 820 × 1180 for `--tablet`. Use `--local` to exercise the main-thread fallback or `--storage` to check save conflicts and recovery in two tabs.
+
+`FrameCosts` measures five seconds of ordinary rendering after a 2.5-second warmup with one and four workers. Use `--one-worker` to isolate the renderer. The fixture records actual WebGL array-buffer updates, animation and batching time, and the 95th and 99th percentile frame gaps. Heap growth sums positive changes in Chrome's main-page heap samples. Drops can indicate garbage collection. Neither figure measures total JavaScript allocations or worker memory.
 
 `--benchmark` measures rendering, frame gaps and simulation pace after warmup. It reports simulation and serialization time per step when worker metrics are available for the same workload. `--gpu` permits WebGPU, and `--tune` enables automatic worker selection. Leave both off for repeatable comparisons with `PerformanceChecks`, which varies density, speed and worker count.
 

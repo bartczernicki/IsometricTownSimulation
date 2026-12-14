@@ -63,7 +63,7 @@ public sealed partial class TownSimulation
 
     private static bool CorridorsOverlap(Car a, double startA, double endA, Car b, double startB, double endB)
     {
-        var otherRuns = b.Route.SweptRuns(startB, endB).ToArray();
+        var otherRuns = b.Route.SweptRuns(startB, endB);
         foreach (var run in a.Route.SweptRuns(startA, endA))
             foreach (var other in otherRuns)
                 if (SweptBodiesOverlap(run, a.Kind, other, b.Kind)) return true;
@@ -77,8 +77,11 @@ public sealed partial class TownSimulation
         var hullA = VehicleHull(a.A, a.Yaw, kindA); var hullB = VehicleHull(b.A, b.Yaw, kindB);
         var separation = hullB.Center + travelB * .5 - hullA.Center - travelA * .5;
         static double Dot(Point p, Point q) => p.X * q.X + p.Z * q.Z;
-        foreach (var axis in new[] { hullA.Forward, hullA.Side, hullB.Forward, hullB.Side,
-            new Point(-travelA.Z, travelA.X).Normalized, new Point(-travelB.Z, travelB.X).Normalized })
+        // Sweeps also need axes perpendicular to both paths. Keep all six
+        // on the stack and skip the zero axis of a stationary vehicle.
+        ReadOnlySpan<Point> axes = stackalloc Point[] { hullA.Forward, hullA.Side, hullB.Forward, hullB.Side,
+            new Point(-travelA.Z, travelA.X).Normalized, new Point(-travelB.Z, travelB.X).Normalized };
+        foreach (var axis in axes)
         {
             if (axis.Length < .001) continue;
             var extentA = hullA.Length * Math.Abs(Dot(hullA.Forward, axis)) + hullA.Width * Math.Abs(Dot(hullA.Side, axis)) +

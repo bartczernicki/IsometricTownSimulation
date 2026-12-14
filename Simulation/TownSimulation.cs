@@ -241,24 +241,27 @@ public sealed partial class TownSimulation
                 }
             }
         }
+        // The car's heading stays fixed through the following, merging and
+        // braking checks. Compute it once here, before evaluating a future pose.
+        var forward = new Point(Math.Sin(car.Yaw), Math.Cos(car.Yaw));
         foreach (var other in NearbyCars(car.Position, 6))
         {
             if (other == car) continue;
             if (autonomous && car.ManeuverUntil > car.Distance) continue;
             var offset = other.Position - car.Position;
-            var ahead = offset.X * Math.Sin(car.Yaw) + offset.Z * Math.Cos(car.Yaw);
-            var lateral = Math.Abs(offset.X * Math.Cos(car.Yaw) - offset.Z * Math.Sin(car.Yaw));
+            var ahead = offset.X * forward.X + offset.Z * forward.Z;
+            var lateral = Math.Abs(offset.X * forward.Z - offset.Z * forward.X);
             if (ahead > 0 && ahead < 6 && lateral < 1.5 && Math.Cos(other.Yaw - car.Yaw) > .5) { desired = Math.Min(desired, Math.Max(0, (ahead - 4.5) * 1.8)); car.Status = "Following traffic"; }
         }
         if (autonomous && car.ManeuverUntil <= car.Distance && car.CurrentBay < 0 && !car.Passed.Any(id => car.Position.Distance(streets[id].Position) < 9))
             foreach (var merging in NearbyCars(car.Position, 16).Where(c => c != car && c.Trip && c.CurrentBay >= 0 && c.ManeuverUntil > c.Distance))
             {
                 var bay = parkingBays[merging.CurrentBay];
-                if (Math.Abs(Math.Sin(car.Yaw) * bay.Direction.X + Math.Cos(car.Yaw) * bay.Direction.Z) < .95) continue;
+                if (Math.Abs(forward.X * bay.Direction.X + forward.Z * bay.Direction.Z) < .95) continue;
                 var join = bay.Exit - car.Position;
                 var source = bay.Position - car.Position;
-                var ahead = source.X * Math.Sin(car.Yaw) + source.Z * Math.Cos(car.Yaw);
-                var lateral = Math.Abs(join.X * Math.Cos(car.Yaw) - join.Z * Math.Sin(car.Yaw));
+                var ahead = source.X * forward.X + source.Z * forward.Z;
+                var lateral = Math.Abs(join.X * forward.Z - join.Z * forward.X);
                 if (ahead > 6.5 && ahead < 16 && lateral < 4.5)
                 { desired = 0; car.Status = "Giving a merging driver room"; car.BlockedBy = merging.Id; }
             }
@@ -281,8 +284,8 @@ public sealed partial class TownSimulation
         {
             if (autonomous && car.TargetBay >= 0 && car.Distance >= car.ParkingStart) continue;
             var offset = person.Position - car.Position;
-            var ahead = offset.X * Math.Sin(car.Yaw) + offset.Z * Math.Cos(car.Yaw);
-            var lateral = Math.Abs(offset.X * Math.Cos(car.Yaw) - offset.Z * Math.Sin(car.Yaw));
+            var ahead = offset.X * forward.X + offset.Z * forward.Z;
+            var lateral = Math.Abs(offset.X * forward.Z - offset.Z * forward.X);
             if (ahead > 0 && ahead < 5 && lateral < 1.3) { desired = 0; car.Status = "Yielding to a neighbor"; }
         }
         if (!autonomous && (car.Parking || (car.Kind == "sedan" && car.Id % 4 == 0 && elapsed > car.NextPark && node is null && streets.All(n => n.Position.Distance(car.Position) > 9))))
@@ -294,25 +297,34 @@ public sealed partial class TownSimulation
             if (car.ParkRemaining <= 0) { car.Parking = false; car.NextPark = elapsed + 110 + random.NextDouble() * 60; }
         }
         if (!car.Parking) car.ParkOffset = Approach(car.ParkOffset, 0, dt * .35);
-        car.Velocity = autonomous ? DriverVelocity(car, desired, dt) : Approach(car.Velocity, desired, dt * (desired < car.Velocity ? 5.5 : 1.9));
+        car.Velocity = autonomous ? DriverVelocity(car, forward, desired, dt) : Approach(car.Velocity, desired, dt * (desired < car.Velocity ? 5.5 : 1.9));
         if (autonomous && car.Velocity > 0)
         {
-            // Check the proposed pose against vehicle bodies, claimed parking corridors and pedestrians before moving.
+            // The proposed position may already be turning. Share its own hull
+            // across clearance checks and read other cars' current poses because
+            // earlier drivers may already have moved during this tick.
             var predicted = car.Route.At(Math.Min(car.Route.Length, car.Distance + car.Velocity * dt));
-            var blocker = NearbyCars(predicted.Position, 8).FirstOrDefault(other => other != car && VehicleFootprintsOverlap(predicted.Position, predicted.Yaw, other.Position, other.Yaw, car.Kind, other.Kind));
-            car.BlockedBy = blocker?.Id ?? -1;
-            if (blocker is not null)
-            { car.Velocity = 0; car.Status = "Waiting for safe lane clearance"; }
-            var maneuverBlocker = cars.Take(traffic).FirstOrDefault(other => other != car && !other.Pending && other.Trip &&
-                other.ManeuverUntil > other.Distance &&
-                CorridorHits(other, other.ManeuverStart, other.ManeuverUntil, predicted.Position, predicted.Yaw, car.Kind));
-            if (maneuverBlocker is not null)
-            { car.BlockedBy = maneuverBlocker.Id; car.Velocity = 0; car.Status = "Giving a parking maneuver room"; }
-            if (ReservedForInspection(car, predicted.Position, predicted.Yaw) || NearbyResidents(predicted.Position, 6).Any(n =>
+            var hull = VehicleHull(predicted.Position, predicted.Yaw, car.Kind);
+            car.BlockedBy = -1;
+            foreach (var other in NearbyCars(predicted.Position, 8))
             {
-                return PointInsideVehicle(n.Position, predicted.Position, predicted.Yaw, car.Kind);
-            }))
-            { car.Velocity = 0; car.Status = "Yielding to a neighbor"; }
+                if (other == car || !VehicleFootprintsOverlap(hull, VehicleHull(other.Position, other.Yaw, other.Kind))) continue;
+                car.BlockedBy = other.Id; car.Velocity = 0; car.Status = "Waiting for safe lane clearance";
+                break;
+            }
+            for (var i = 0; i < traffic; i++)
+            {
+                var other = cars[i];
+                if (other == car || other.Pending || !other.Trip || other.ManeuverUntil <= other.Distance ||
+                    !CorridorHits(other, other.ManeuverStart, other.ManeuverUntil, predicted.Position, predicted.Yaw, car.Kind)) continue;
+                car.BlockedBy = other.Id; car.Velocity = 0; car.Status = "Giving a parking maneuver room";
+                break;
+            }
+            var yielding = ReservedForInspection(car, hull);
+            if (!yielding)
+                foreach (var n in NearbyResidents(predicted.Position, 6))
+                    if (PointInsideVehicle(n.Position, hull)) { yielding = true; break; }
+            if (yielding) { car.Velocity = 0; car.Status = "Yielding to a neighbor"; }
         }
         var priorDistance = car.Distance;
         car.Distance += car.Velocity * dt;
@@ -419,7 +431,7 @@ public sealed partial class TownSimulation
         {
             var destination = n.Role == "postal" ? mailboxNodes[n.DeliveryIndex++ % mailboxNodes.Count] : random.Next(walks.Count);
             while (destination == n.Node) destination = n.Role == "postal" ? mailboxNodes[n.DeliveryIndex++ % mailboxNodes.Count] : random.Next(walks.Count);
-            n.Path = FindPath(walks, n.Node, destination).Skip(1).ToList();
+            n.Path = new ArraySegment<int>(FindPath(walks, n.Node, destination)).Slice(1);
         }
         if (n.Path.Count == 0) return;
         FollowWalkingPath(n, dt, false);
@@ -528,7 +540,7 @@ public sealed partial class TownSimulation
         }
         if (delta.Length <= step + .08)
         {
-            n.Position = target; n.Node = targetId; n.Path.RemoveAt(0); n.Crossing = false;
+            n.Position = target; n.Node = targetId; n.Path = n.Path.Slice(1); n.Crossing = false;
             if (n.Path.Count == 0)
             {
                 if (purposeful) { n.Walking = false; return; }
@@ -540,10 +552,10 @@ public sealed partial class TownSimulation
         else n.Position += delta.Normalized * step;
     }
 
-    private List<int> FindPath(List<Node> graph, int start, int goal)
+    private int[] FindPath(List<Node> graph, int start, int goal)
     {
         var key = (ReferenceEquals(graph, streets), start, goal);
-        if (autonomous && pathCache.TryGetValue(key, out var cached)) return cached.ToList();
+        if (autonomous && pathCache.TryGetValue(key, out var cached)) return cached;
         var frontier = new PriorityQueue<int, double>(); frontier.Enqueue(start, 0);
         var from = new Dictionary<int, int>(); var cost = new Dictionary<int, double> { [start] = 0 };
         while (frontier.TryDequeue(out var current, out _))
@@ -561,8 +573,9 @@ public sealed partial class TownSimulation
         var path = new List<int> { goal };
         while (path[^1] != start) path.Add(from[path[^1]]);
         path.Reverse();
-        if (autonomous) pathCache[key] = path.ToArray();
-        return path;
+        var nodes = path.ToArray();
+        if (autonomous) pathCache[key] = nodes;
+        return nodes;
     }
     private static void Connect(List<Node> graph, int a, int b) { graph[a].Edges.Add(b); graph[b].Edges.Add(a); }
     private static double Approach(double value, double target, double amount) => value < target ? Math.Min(value + amount, target) : Math.Max(value - amount, target);
@@ -633,7 +646,7 @@ public sealed partial class TownSimulation
             var corner = walks.Skip(n.Node / 4 * 4).Take(4).OrderBy(p => p.Position.Distance(n.Position)).First(p => !cars.Take(traffic).Where(c => !c.Pending).Any(c => InsideCar(p.Position, c)));
             var destination = n.Path.Count > 0 ? n.Path[^1] : corner.Id;
             n.Node = corner.Id; n.Position = corner.Position; n.Crossing = n.Walking = false; n.State = "Waiting to cross";
-            n.Path = FindPath(walks, n.Node, destination).Skip(1).ToList();
+            n.Path = new ArraySegment<int>(FindPath(walks, n.Node, destination)).Slice(1);
         }
         lastTraffic = traffic; lastPopulation = count;
     }
@@ -686,7 +699,10 @@ public sealed partial class TownSimulation
         public Point Position;
         public double Yaw, Pace, Phase, Wait, ActionProgress, ActionDuration;
         public double WalkingPace => Activity == "evening" ? 1.15 + .44 * Pace : Pace;
-        public List<int> Path = [];
+        // Cached node arrays are shared and must stay unchanged. Each walker
+        // advances its own slice in constant time. The lens and diagnostics
+        // enumerate only that walker's remaining nodes.
+        public ArraySegment<int> Path = ArraySegment<int>.Empty;
         public int GoalNode = -1;
         public Point? CachedGoalDestination;
         public int CachedGoalNode;
@@ -707,39 +723,74 @@ public sealed partial class TownSimulation
         TownLayout.SignalPhaseAt(stop.Node, elapsed) == (stop.EastWest ? "east-west" : "north-south");
     private sealed class Route
     {
-        private readonly List<(Point Point, double Distance, double? Yaw)> samples = [];
+        private readonly record struct Sample(Point Point, double Distance, Point Delta, double Yaw, bool Reversing);
+        private readonly List<Sample> samples = [];
         public List<Stop> Stops { get; } = [];
         public double Length { get; private set; }
         public void Add(Point point, double? yaw = null)
         {
-            if (samples.Count > 0) Length += point.Distance(samples[^1].Point);
-            samples.Add((point, Length, yaw));
+            // Samples are append-only. Store the incoming segment's heading and
+            // direction once for motion, look-ahead and swept clearance queries.
+            // A parking curve can supply a heading opposite to its travel.
+            var delta = samples.Count == 0 ? default : point - samples[^1].Point;
+            Length += delta.Length;
+            var reversing = yaw.HasValue && delta.X * Math.Sin(yaw.Value) + delta.Z * Math.Cos(yaw.Value) < 0;
+            samples.Add(new(point, Length, delta, yaw ?? Math.Atan2(delta.X, delta.Z), reversing));
         }
         public void AddLine(Point a, Point b) { if (samples.Count == 0 || samples[^1].Point.Distance(a) > .01) Add(a); Add(b); }
-        public IEnumerable<(Point A, Point B, double Yaw)> SweptRuns(double start, double end)
+        // Find the first sample at or beyond the query, including duplicate
+        // distances. Independent searches let a look-ahead query run before a
+        // shorter movement query without advancing a shared cursor.
+        private int LowerBound(double distance)
         {
-            for (var i = 1; i < samples.Count; i++)
+            var lo = 0;
+            var hi = samples.Count;
+            while (lo < hi)
             {
-                var a = samples[i - 1]; var b = samples[i];
-                if (b.Distance < start || a.Distance > end) continue;
-                var length = b.Distance - a.Distance;
-                if (length < 1e-9) continue;
-                var delta = b.Point - a.Point;
-                var from = Math.Clamp((start - a.Distance) / length, 0, 1);
-                var to = Math.Clamp((end - a.Distance) / length, 0, 1);
-                yield return (a.Point + delta * from, a.Point + delta * to, b.Yaw ?? Math.Atan2(delta.X, delta.Z));
+                var mid = lo + (hi - lo) / 2;
+                if (samples[mid].Distance < distance) lo = mid + 1;
+                else hi = mid;
+            }
+            return lo;
+        }
+        public RunRange SweptRuns(double start, double end) => new(this, Math.Max(1, LowerBound(start)), start, end);
+
+        // A range is a value that can be traversed repeatedly without copying
+        // segments into an array. Each traversal owns its index, so comparing
+        // two corridors also works when both use the same route.
+        public readonly struct RunRange(Route route, int first, double start, double end)
+        {
+            public Enumerator GetEnumerator() => new(route, first, start, end);
+
+            public struct Enumerator(Route route, int index, double start, double end)
+            {
+                public (Point A, Point B, double Yaw) Current { get; private set; }
+                public bool MoveNext()
+                {
+                    while (index < route.samples.Count)
+                    {
+                        var a = route.samples[index - 1]; var b = route.samples[index++];
+                        // Include runs touching either endpoint. Only a repeated
+                        // sample is skipped, even if clipping gives a point.
+                        if (a.Distance > end) return false;
+                        var length = b.Distance - a.Distance;
+                        if (length < 1e-9) continue;
+                        var from = Math.Clamp((start - a.Distance) / length, 0, 1);
+                        var to = Math.Clamp((end - a.Distance) / length, 0, 1);
+                        Current = (a.Point + b.Delta * from, a.Point + b.Delta * to, b.Yaw);
+                        return true;
+                    }
+                    return false;
+                }
             }
         }
         public (Point Position, double Yaw, bool Reversing) At(double distance)
         {
             distance = Math.Clamp(distance, 0, Length);
-            var index = samples.FindIndex(p => p.Distance >= distance);
-            index = Math.Clamp(index, 1, samples.Count - 1);
+            var index = Math.Clamp(LowerBound(distance), 1, samples.Count - 1);
             var a = samples[index - 1]; var b = samples[index];
             var t = (distance - a.Distance) / Math.Max(.00001, b.Distance - a.Distance);
-            var delta = b.Point - a.Point;
-            return (a.Point + delta * t, b.Yaw ?? Math.Atan2(delta.X, delta.Z),
-                b.Yaw.HasValue && delta.X * Math.Sin(b.Yaw.Value) + delta.Z * Math.Cos(b.Yaw.Value) < 0);
+            return (a.Point + b.Delta * t, b.Yaw, b.Reversing);
         }
     }
     public sealed record CarPose(int Id, string Kind, double X, double Z, double Yaw, double Velocity, string Status, bool Active, double Turn, int OwnerId = -1, int[]? Occupants = null, bool Broken = false, int Revision = 0, double Hood = 0);

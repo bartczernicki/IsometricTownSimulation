@@ -37,7 +37,7 @@ export async function runLifeWorkerChannels() {
         nativeOwner.dispatchEvent(new MessageEvent('message', {
             data: { type: 'crowdFailure', epoch: oldEpoch, error: 'Delayed prior-pool failure' }
         }));
-        check(maplewood.diagnostics().poseWorkers === 3, 'Stale failure killed the replacement pool');
+        check(maplewood.diagnostics().helperWorkers === 3, 'Stale failure killed the replacement pool');
 
         const replacement = await module.createLifeWorker(); owners.push(replacement);
         await replacement.initialize(2047);
@@ -47,7 +47,7 @@ export async function runLifeWorkerChannels() {
         nativeOwner.dispatchEvent(new MessageEvent('message', {
             data: { type: 'crowdFailure', epoch: nativeOwner.epoch, error: 'Disposed seed owner' }
         }));
-        check(maplewood.diagnostics().poseWorkers === 3, 'Disposed owner killed the current pool');
+        check(maplewood.diagnostics().helperWorkers === 3, 'Disposed owner killed the current pool');
         check((await replacement.advance(.05)).elapsed === .05, 'Replacement seed owner does not advance');
         return { parity: true, helperLoss: true, staleEpoch: true, replacedOwner: true };
     } finally {

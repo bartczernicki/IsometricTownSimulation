@@ -8,6 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { loadQuality, changeQuality, sizeRenderer, sampleQuality, resetQualitySample } from './render-settings.js';
 import { updateDebug, refreshLens, inspectLens, hideLensTip } from './developer-lens.js';
 import { tuneWorkers } from './worker-tuning.js';
+import { WorkerSnapshots } from './worker-snapshots.js';
 import { createBubbles, loadBubbles } from './event-bubbles.js';
 export { loadQuality, loadBubbles };
 import { createWorld, palette, pickStory } from './world.js';
@@ -18,7 +19,7 @@ import { buildStreetLife, updateStreetLife } from './street-life.js';
 import { createLife, batchAnimatedModels } from './life.js';
 
 let town;
-let poseWorkers = [], poseGeneration = 0, poseBatches = 0, crowdBatches = 0, directCrowdBatches = 0, poseFailure = '';
+let helperWorkers = [], helperGeneration = 0, crowdBatches = 0, directCrowdBatches = 0, helperFailure = '';
 let helperComputeMilliseconds = 0;
 const lifeOwners = new Set();
 let ownerSequence = 0;
@@ -43,7 +44,6 @@ class TownOcclusionPass extends SSAOPass {
 }
 
 export async function createLifeWorker(isOwner = true) {
-    const { WorkerSnapshots } = await import('./worker-snapshots.js');
     const ownerId = ++ownerSequence;
     const worker = new Worker(new URL('./life-worker.js', import.meta.url), { type: 'module' });
     const pending = new Map();
@@ -57,18 +57,18 @@ export async function createLifeWorker(isOwner = true) {
     worker.addEventListener('messageerror', () => fail('The life worker returned an unreadable message.'));
     worker.addEventListener('message', ({ data }) => {
         if (data.type === 'crowdCompleted') {
-            if (!failed && lifeOwners.has(client) && data.epoch === poseGeneration) {
+            if (!failed && lifeOwners.has(client) && data.epoch === helperGeneration) {
                 crowdBatches += data.count; directCrowdBatches += data.count;
                 helperComputeMilliseconds += data.computeMilliseconds;
             }
             return;
         }
         if (data.type === 'crowdTimeout' || data.type === 'crowdFailure') {
-            if (failed || !lifeOwners.has(client) || data.epoch !== undefined && data.epoch !== poseGeneration) return;
-            const workers = poseWorkers; poseWorkers = []; poseGeneration++; poseFailure = data.error || 'Crowding workers timed out.';
+            if (failed || !lifeOwners.has(client) || data.epoch !== undefined && data.epoch !== helperGeneration) return;
+            const workers = helperWorkers; helperWorkers = []; helperGeneration++; helperFailure = data.error || 'Crowding workers timed out.';
             workers.forEach(helper => helper.terminate());
             reconnectLifeHelpers();
-            if (town) town.dotnet.invokeMethodAsync('WorkerFailure', `Life helper workers stopped; using local crowding and animation: ${poseFailure}`).catch(reportError);
+            if (town) town.dotnet.invokeMethodAsync('WorkerFailure', `Life helper workers stopped; using local crowding: ${helperFailure}`).catch(reportError);
             return;
         }
         if (data.type === 'crowd') {
@@ -104,12 +104,12 @@ export async function createLifeWorker(isOwner = true) {
             workloadRevision++;
         },
         advance: async seconds => {
-            const payload = await call('Advance', [seconds, poseWorkers.length > 0]);
+            const payload = await call('Advance', [seconds, helperWorkers.length > 0]);
             latest = snapshots.decode(payload);
             return latest;
         },
         metrics: async () => ({ ...await json('Metrics', []), decodeMilliseconds: snapshots.decodeMilliseconds,
-            workloadRevision, activeWorkers: poseWorkers.length + 1, elapsed: latest?.elapsed,
+            workloadRevision, activeWorkers: helperWorkers.length + 1, elapsed: latest?.elapsed,
             speed: latest?.speed, paused: latest?.paused }),
         inspect: (id, detailed = true) => json('Inspect', [id, detailed]),
         incidents: () => json('Incidents', []),
@@ -118,22 +118,21 @@ export async function createLifeWorker(isOwner = true) {
         importMemory: value => { workloadRevision++; return call('ImportMemory', [value]); },
         configure: (key, value) => { workloadRevision++; return call('Configure', [key, JSON.stringify(value)]); },
         focus: (x, z) => call('Focus', [x, z]),
-        poses: inputs => json('Poses', [JSON.stringify(inputs)]),
         crowds: (agents, start, end) => json('Crowds', [agents, start, end]),
         drain: () => call('Barrier'),
         connectHelpers: () => {
             if (typeof MessageChannel !== 'function') return;
-            const ports = poseWorkers.map(helper => {
+            const ports = helperWorkers.map(helper => {
                 const channel = new MessageChannel();
                 helper.attachCrowdPort(channel.port2, ownerId);
                 return channel.port1;
             });
-            worker.postMessage({ type: 'helpers', epoch: poseGeneration }, ports);
+            worker.postMessage({ type: 'helpers', epoch: helperGeneration }, ports);
         },
         attachCrowdPort: (port, id) => worker.postMessage({ type: 'crowdPort', ownerId: id }, [port]),
         detachCrowdPort: id => worker.postMessage({ type: 'detachCrowdPort', ownerId: id }),
         terminate: () => {
-            if (lifeOwners.delete(client)) poseWorkers.forEach(helper => helper.detachCrowdPort(ownerId));
+            if (lifeOwners.delete(client)) helperWorkers.forEach(helper => helper.detachCrowdPort(ownerId));
             fail('The life worker was terminated.'); worker.terminate();
         }
     };
@@ -142,20 +141,20 @@ export async function createLifeWorker(isOwner = true) {
 }
 
 async function distributeCrowding(agents, length) {
-    const workers = poseWorkers.slice(), generation = poseGeneration;
+    const workers = helperWorkers.slice(), generation = helperGeneration;
     if (!workers.length) return '';
     try {
         const result = await Promise.all(workers.map((worker, i) =>
             worker.crowds(agents, Math.floor(i * length / workers.length), Math.floor((i + 1) * length / workers.length))));
-        if (generation !== poseGeneration) return '';
+        if (generation !== helperGeneration) return '';
         crowdBatches += workers.length;
         return JSON.stringify(result.flat());
     } catch (error) {
-        if (generation === poseGeneration) {
-            poseFailure = error.message; poseWorkers = []; poseGeneration++;
+        if (generation === helperGeneration) {
+            helperFailure = error.message; helperWorkers = []; helperGeneration++;
             workers.forEach(worker => worker.terminate());
             reconnectLifeHelpers();
-            if (town) town.dotnet.invokeMethodAsync('WorkerFailure', `Life helper workers stopped; using local crowding and animation: ${error.message}`).catch(reportError);
+            if (town) town.dotnet.invokeMethodAsync('WorkerFailure', `Life helper workers stopped; using local crowding: ${error.message}`).catch(reportError);
         }
         return '';
     }
@@ -176,43 +175,27 @@ export async function configureLifeWorkers(count, cancelled = () => false) {
         staged.forEach(worker => worker.terminate());
         throw error;
     }
-    const old = poseWorkers;
-    poseWorkers = staged; poseGeneration++; poseFailure = '';
+    const old = helperWorkers;
+    helperWorkers = staged; helperGeneration++; helperFailure = '';
     old.forEach(worker => worker.terminate());
     reconnectLifeHelpers();
-}
-
-function computeResidentPoses(state, snapshot) {
-    if (!poseWorkers.length) return;
-    const generation = poseGeneration, workers = poseWorkers.slice();
-    const inputs = snapshot.neighbors.filter(person => person.active && !person.inside)
-        .map(person => ({ id: person.id, phase: person.phase, walking: person.walking, role: person.role, state: person.state }));
-    const batches = workers.map(() => []);
-    inputs.forEach((input, i) => batches[i % batches.length].push(input));
-    Promise.all(workers.map((worker, i) => worker.poses(batches[i]))).then(results => {
-        // Poses are presentation-only: never apply results from an old snapshot or worker pool.
-        if (state.disposed || generation !== poseGeneration || state.snapshot !== snapshot) return;
-        state.life.applyWorkerPoses(results.flat()); poseBatches += workers.length;
-    }).catch(error => {
-        if (generation !== poseGeneration || state.disposed) return;
-        poseFailure = error.message; poseWorkers = []; poseGeneration++;
-        workers.forEach(worker => worker.terminate());
-        reconnectLifeHelpers();
-        state.dotnet.invokeMethodAsync('WorkerFailure', `Life helper workers stopped; using local crowding and animation: ${error.message}`).catch(reportError);
-    });
 }
 
 export async function chooseWorkers(owner) {
     const state = town;
     const cancelled = () => town !== state || state.disposed || state.suspended;
     const count = await tuneWorkers(owner, configureLifeWorkers, cancelled);
-    return count ?? (poseWorkers.length + 1);
+    return count ?? (helperWorkers.length + 1);
 }
 
 export async function initialize(containerId, dotnet, owner, quality = 'auto', localSnapshot = null) {
     const previous = town;
-    const advance = owner ? seconds => owner.advance(seconds) : seconds => dotnet.invokeMethodAsync('Advance', seconds);
-    const snapshot = localSnapshot ?? await advance(0);
+    // A seed switch supplies the first packet from the staged host. Its decoder
+    // stays with this renderer so rollback can resume the old packet sequence.
+    const local = owner ? null : new WorkerSnapshots();
+    const advance = owner ? seconds => owner.advance(seconds)
+        : async seconds => local.decode(await dotnet.invokeMethodAsync('AdvanceLocalRenderer', seconds));
+    const snapshot = localSnapshot == null ? await advance(0) : local.decode(localSnapshot);
     const loading = async (text, step) => {
         await dotnet.invokeMethodAsync('Loading', text, step);
         await new Promise(resolve => setTimeout(resolve, 0));
@@ -405,7 +388,9 @@ export async function initialize(containerId, dotnet, owner, quality = 'auto', l
         if (state === town && !state.disposed) reportError(new Error('WebGL context was lost. Reload the miniature to restore the renderer.'));
     }, { signal: state.listeners.signal });
     window.maplewood = {
-        diagnostics: () => ({ sdk: '.NET 11', renderer: THREE.REVISION, fps: town?.fps, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, staticBatches: world.drawBatches, dynamicBatches: dynamicModels.count, buildings: world.envelopes.size, landmarks: world.selectable.filter(s => !s.followable && s.kind !== 'MAILBOX').length, stories: world.selectable.length, people: life.snapshot.neighbors.filter(n => n.active).length, vehicles: life.snapshot.cars.filter(c => c.active).length, time: life.snapshot.time, weather: life.snapshot.weather, paused: life.snapshot.paused, follow: town.follow, selected: town.selected, errors: town.errors.slice(), elapsed: life.snapshot.elapsed, frames: town.frames, ownerWorker: town.ownerWorker, poseWorkers: poseWorkers.length, poseBatches, crowdBatches, directCrowdBatches, poseFailure, gpu: { ...life.gpu }, ready: true }),
+        diagnostics: () => ({ sdk: '.NET 11', renderer: THREE.REVISION, fps: town?.fps, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, staticBatches: world.drawBatches, dynamicBatches: dynamicModels.count, buildings: world.envelopes.size, landmarks: world.selectable.filter(s => !s.followable && s.kind !== 'MAILBOX').length, stories: world.selectable.length, people: life.snapshot.neighbors.filter(n => n.active).length, vehicles: life.snapshot.cars.filter(c => c.active).length, time: life.snapshot.time, weather: life.snapshot.weather, paused: life.snapshot.paused, follow: town.follow, selected: town.selected, errors: town.errors.slice(), elapsed: life.snapshot.elapsed, frames: town.frames, ownerWorker: town.ownerWorker, helperWorkers: helperWorkers.length, helperFailure, crowdBatches, directCrowdBatches,
+            // Existing diagnostics clients can keep reading the original names.
+            poseWorkers: helperWorkers.length, poseFailure: helperFailure, poseBatches: 0, gpu: { ...life.gpu }, ready: true }),
         agents: () => life.snapshot,
         intelligence: id => dotnet.invokeMethodAsync('GetIntelligence', id),
         incidents: () => dotnet.invokeMethodAsync('GetIncidents'),
@@ -745,7 +730,6 @@ function queueAdvance(state) {
             state.life.applySnapshot(snapshot);
             state.snapshot = snapshot;
             if (refresh || snapshot.paused) state.forceStats = true;
-            if (!snapshot.paused) computeResidentPoses(state, snapshot);
             updateDebug(state, snapshot.debug);
             wake(state);
         }).catch(error => {
@@ -1187,9 +1171,9 @@ export function dispose() {
     if (town) disposeRenderer(town);
     town = null;
     delete window.maplewood;
-    poseGeneration++;
-    poseWorkers.forEach(worker => worker.terminate());
-    poseWorkers = [];
+    helperGeneration++;
+    helperWorkers.forEach(worker => worker.terminate());
+    helperWorkers = [];
 }
 
 function disposeRenderer(town) {

@@ -20,7 +20,7 @@ function fixture() {
         train: { x: -20, velocity: 2, visible: true } });
     snapshot.neighbors.forEach((n, i) => Object.assign(n, { active: true, inside: false, vehicleId: null, interaction: null,
         walking: true, x: i * 2, z: 5, yaw: Math.PI - .1, state: 'walking', phase: 0, actionProgress: 0 }));
-    snapshot.cars.forEach((c, i) => Object.assign(c, { x: i * 5, z: -3, velocity: 1, active: i < 6 }));
+    snapshot.cars.forEach((c, i) => Object.assign(c, { x: i * 5, z: -3, velocity: 1, active: i < 6, broken: false, hood: 0 }));
     // The smallest adult still has to reach a nozzle at a fixed world height.
     snapshot.neighbors[2].appearance = { ...snapshot.neighbors[2].appearance, height: .91, width: .79, body: 0 };
     Object.assign(snapshot.neighbors[7], { state: 'hopscotch', walking: false, phase: Math.PI / 6 });
@@ -52,10 +52,10 @@ export async function runLifeAnimationChecks() {
         next.cars[0].x += 1;
         next.train.x += 2;
         life.applySnapshot(next);
-        // A deliberately distinct endpoint proves the helper contributes.
-        life.applyWorkerPoses([{ id: 12, phase: next.elapsed, leg0: .4, leg1: -.4,
-            arm0: -.2, arm1: .2, torsoY: .89, headY: .03, headZ: -.01 },
-            { id: 12, phase: -1, leg0: 3 }]);
+        // Interpolate between the two stride endpoints. Applying sine to the
+        // interpolated phase instead would change motion at intermediate frames.
+        const cycle = next.neighbors[12].phase * (person.role === 'chase' ? 8 : 5.5);
+        const targetLeg = Math.sin(cycle) * .5;
         const count = fps / 5;
         for (let i = 1; i <= count + 2; i++) {
             life.animate(1 / fps, i / fps, .25);
@@ -66,11 +66,24 @@ export async function runLifeAnimationChecks() {
             near(life.train.group.position.x, -20 + 2 * progress, 'Train movement');
             near(life.elapsed, next.elapsed * progress, 'Presentation clock');
             near(life.birds[0].group.position.x, Math.sin(life.elapsed * .12) * life.birds[0].radius, 'Bird orbit');
-            near(person.legs[0].rotation.x, .4 * progress, 'Interpolated worker pose');
+            near(person.legs[0].rotation.x, targetLeg * progress, 'Interpolated local pose');
             near(life.people[7].group.position.y, .65, 'Hop height must not accumulate');
             frames++;
         }
         check(life.exhaust.count === 3 * next.cars.filter(c => c.active && c.kind !== 'bicycle').length, 'Inactive exhaust');
+        // A slow snapshot can leave several settled frames in a running town.
+        // Changing a car at the same time still has to invalidate both emitters.
+        const particles = [life.exhaust, life.smoke, life.sparkles, life.droplets];
+        const versions = particles.map(p => p.instanceMatrix.version);
+        life.animate(1 / fps, 1, .25);
+        check(particles.every((p, i) => p.instanceMatrix.version === versions[i]), 'Settled particle upload');
+        const stalled = structuredClone(next);
+        const engine = stalled.cars.find(c => c.active && c.kind !== 'bicycle');
+        const smoke = life.smoke.count, exhaust = life.exhaust.count;
+        engine.broken = true;
+        life.applySnapshot(stalled); life.animate(0, 1, .25);
+        check(life.smoke.count === smoke + 9 && life.exhaust.count === exhaust - 3, 'Same-time breakdown');
+        check(life.sparkles.instanceMatrix.version === versions[2], 'Stationary fountain was uploaded');
         next = structuredClone(next);
         next.elapsed += .1 * speed;
         next.neighbors[12].revision = (next.neighbors[12].revision ?? 0) + 1;
@@ -96,7 +109,7 @@ export async function runLifeAnimationChecks() {
     near(rain[1], 28, 'Rain resets at ground level');
     near(rain[7], 1.75, 'Rain advances');
     life.dispose();
-    return { frames, fps: [30, 60, 120], speeds: [1, 4], workerPose: true, rain: true };
+    return { frames, fps: [30, 60, 120], speeds: [1, 4], localPose: true, particles: true, rain: true };
 }
 
 // C# tests the walls. Include individual rendered details here, down to lamp

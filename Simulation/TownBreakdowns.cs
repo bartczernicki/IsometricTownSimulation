@@ -49,7 +49,7 @@ public sealed partial class TownSimulation
         c.Occupants.Remove(driver.Id);
         driver.VehicleId = null;
         driver.Position = door;
-        driver.Path.Clear();
+        driver.Path = ArraySegment<int>.Empty;
         driver.Detour.Clear();
         driver.GoalNode = -1;
         driver.Revision++;
@@ -58,15 +58,14 @@ public sealed partial class TownSimulation
         driver.Walking = false;
     }
 
-    private bool ReservedForInspection(Car moving, Point point, double yaw)
+    private bool ReservedForInspection(Car moving, in BodyHull hull)
     {
         if (inspections.Count == 0) return false;
         foreach (var stop in inspections.Values)
         {
             if (moving == stop.Car) continue;
-            if (PointInsideVehicle(stop.Door, point, yaw, moving.Kind) ||
-                PointInsideVehicle(stop.Engine, point, yaw, moving.Kind) ||
-                PointInsideVehicle((stop.Door + stop.Engine) * .5, point, yaw, moving.Kind)) return true;
+            if (PointInsideVehicle(stop.Door, hull) || PointInsideVehicle(stop.Engine, hull) ||
+                PointInsideVehicle((stop.Door + stop.Engine) * .5, hull)) return true;
         }
         return false;
     }

@@ -379,7 +379,7 @@ public sealed partial class TownSimulation
                 if (VehicleBlocksStep(exit, exit, vehicle)) return;
                 vehicle.Occupants.Remove(n.Id); n.VehicleId = null; n.Position = exit;
                 n.Node = NearestWalkNode(exit);
-                n.GoalNode = -1; n.Path.Clear(); n.State = "Leaving the vehicle";
+                n.GoalNode = -1; n.Path = ArraySegment<int>.Empty; n.State = "Leaving the vehicle";
             }
             return;
         }
@@ -400,7 +400,7 @@ public sealed partial class TownSimulation
                 {
                     car.Boarding = 0; car.Occupants.Add(n.Id); n.VehicleId = car.Id;
                     StartJourney(car, new Point(intent.DestinationX, intent.DestinationZ));
-                    n.Position = car.Position; n.Path.Clear(); n.GoalNode = -1;
+                    n.Position = car.Position; n.Path = ArraySegment<int>.Empty; n.GoalNode = -1;
                 }
                 return;
             }
@@ -452,7 +452,7 @@ public sealed partial class TownSimulation
             // back to the same goal must still use the remaining crosswalks.
             if (n.Path.Count > 0)
             {
-                n.Path.Clear();
+                n.Path = ArraySegment<int>.Empty;
                 n.Detour.Clear();
                 n.DetourGoal = null;
                 n.GoalNode = -1;
@@ -512,8 +512,10 @@ public sealed partial class TownSimulation
         {
             n.GoalNode = goal;
             if (n.Path.Count == 0) n.Node = NearestWalkNode(n.Position);
-            var path = FindPath(walks, n.Node, goal);
-            n.Path = (n.Position.Distance(walks[n.Node].Position) > .12 ? path : path.Skip(1)).ToList();
+            // A walker between nodes must return to the start of the path.
+            // Skip that first node only when already standing on it.
+            var path = new ArraySegment<int>(FindPath(walks, n.Node, goal));
+            n.Path = n.Position.Distance(walks[n.Node].Position) > .12 ? path : path.Slice(1);
         }
         if (n.Path.Count > 0) { FollowWalkingPath(n, dt, true); return; }
         if (n.Detour.Count > 0 && WalkDetour(n, destination, dt)) return;
@@ -610,7 +612,7 @@ public sealed partial class TownSimulation
                 var corner = walks.Take(StreetCornerCount).OrderBy(w => w.Position.Distance(car.Position))
                     .First(w => cars.Take(traffic).Where(c => c != car && !c.Pending).All(c => !InsideVehicle(w.Position, c)));
                 n.VehicleId = null; n.Position = corner.Position; n.Node = corner.Id;
-                n.Path.Clear(); n.GoalNode = -1; n.Crossing = n.Walking = false;
+                n.Path = ArraySegment<int>.Empty; n.GoalNode = -1; n.Crossing = n.Walking = false;
                 n.State = "Trip interrupted · safely on the sidewalk"; n.Revision++;
             }
             car.Occupants.Clear(); car.Trip = false; car.Velocity = 0; car.Pending = true; car.Revision++;
@@ -640,7 +642,7 @@ public sealed partial class TownSimulation
             if (!cars.Take(traffic).Where(c => !c.Pending).Any(c => InsideVehicle(n.Position, c))) continue;
             var corner = walks.Skip(n.Node / 4 * 4).Take(4).First(w => cars.Take(traffic).Where(c => !c.Pending).All(c => !InsideVehicle(w.Position, c)));
             n.Node = corner.Id; n.Position = corner.Position; n.Crossing = n.Walking = false;
-            n.Path.Clear(); n.GoalNode = -1; n.Revision++;
+            n.Path = ArraySegment<int>.Empty; n.GoalNode = -1; n.Revision++;
         }
         lastPopulation = population; lastTraffic = traffic;
     }
@@ -726,17 +728,21 @@ public sealed partial class TownSimulation
         return car.Position + outward * (car.CurrentBay >= 0 && parkingBays[car.CurrentBay].Offset < 5.1 ? 1.7 : -1.7);
     }
 
-    private static (Point Center, Point Forward, Point Side, double Length, double Width) VehicleHull(Point position, double yaw, string kind)
+    private readonly record struct BodyHull(Point Center, Point Forward, Point Side, double Length, double Width);
+
+    private static BodyHull VehicleHull(Point position, double yaw, string kind)
     {
         var forward = new Point(Math.Sin(yaw), Math.Cos(yaw)); var side = new Point(forward.Z, -forward.X);
         var shift = kind == "delivery" ? -.33 : kind == "fire" ? -.22 : 0;
-        return (position + forward * shift, forward, side, kind == "delivery" ? 2.54 : kind == "fire" ? 2.44 : kind == "bicycle" ? 1.45 : 2.25, kind == "bicycle" ? .6 : 1.21);
+        return new(position + forward * shift, forward, side, kind == "delivery" ? 2.54 : kind == "fire" ? 2.44 : kind == "bicycle" ? 1.45 : 2.25, kind == "bicycle" ? .6 : 1.21);
     }
 
     private static bool InsideVehicle(Point point, Car car) => PointInsideVehicle(point, car.Position, car.Yaw, car.Kind);
-    private static double VehicleClearance(Point point, Car car)
+    private static double VehicleClearance(Point point, Car car) =>
+        VehicleClearance(point, VehicleHull(car.Position, car.Yaw, car.Kind));
+    private static double VehicleClearance(Point point, in BodyHull hull)
     {
-        var hull = VehicleHull(car.Position, car.Yaw, car.Kind); var delta = point - hull.Center;
+        var delta = point - hull.Center;
         return Math.Max(Math.Abs(delta.X * hull.Forward.X + delta.Z * hull.Forward.Z) - hull.Length,
             Math.Abs(delta.X * hull.Side.X + delta.Z * hull.Side.Z) - hull.Width);
     }
@@ -745,17 +751,26 @@ public sealed partial class TownSimulation
         // Even the delivery van's furthest padded corner is within 3.4 units
         // of its pivot. Only nearby points need the rotated footprint test.
         if (Math.Abs(point.X - position.X) > 4 || Math.Abs(point.Z - position.Z) > 4) return false;
-        var hull = VehicleHull(position, yaw, kind); var delta = point - hull.Center;
+        return PointInsideVehicle(point, VehicleHull(position, yaw, kind));
+    }
+    private static bool PointInsideVehicle(Point point, in BodyHull hull)
+    {
+        var delta = point - hull.Center;
         return Math.Abs(delta.X * hull.Forward.X + delta.Z * hull.Forward.Z) < hull.Length + .15 &&
             Math.Abs(delta.X * hull.Side.X + delta.Z * hull.Side.Z) < hull.Width + .15;
     }
 
-    private static bool VehicleFootprintsOverlap(Point a, double yawA, Point b, double yawB, string kindA = "sedan", string kindB = "sedan")
+    private static bool VehicleFootprintsOverlap(Point a, double yawA, Point b, double yawB, string kindA = "sedan", string kindB = "sedan") =>
+        VehicleFootprintsOverlap(VehicleHull(a, yawA, kindA), VehicleHull(b, yawB, kindB));
+
+    private static bool VehicleFootprintsOverlap(in BodyHull hullA, in BodyHull hullB)
     {
-        var hullA = VehicleHull(a, yawA, kindA); var hullB = VehicleHull(b, yawB, kindB);
         var delta = hullB.Center - hullA.Center;
         static double Dot(Point p, Point q) => p.X * q.X + p.Z * q.Z;
-        foreach (var axis in new[] { hullA.Forward, hullA.Side, hullB.Forward, hullB.Side })
+        // Both bodies contribute two axes. Stack storage avoids a heap array
+        // per pair while preserving the exact projection and clearance limits.
+        ReadOnlySpan<Point> axes = stackalloc Point[] { hullA.Forward, hullA.Side, hullB.Forward, hullB.Side };
+        foreach (var axis in axes)
         {
             var extentA = hullA.Length * Math.Abs(Dot(hullA.Forward, axis)) + hullA.Width * Math.Abs(Dot(hullA.Side, axis));
             var extentB = hullB.Length * Math.Abs(Dot(hullB.Forward, axis)) + hullB.Width * Math.Abs(Dot(hullB.Side, axis));
@@ -765,22 +780,26 @@ public sealed partial class TownSimulation
     }
 
     /// <summary>IDM: desired speed, personality headway, relative velocity and net bumper gap.</summary>
-    private double DriverVelocity(Car car, double desired, double dt)
+    private double DriverVelocity(Car car, Point forward, double desired, double dt)
     {
         if (desired < .02) return Math.Max(0, car.Velocity - 5.5 * dt);
         var traits = intelligence!.Residents[car.OwnerId].Personality;
         var acceleration = 1.4 + traits.RiskTolerance;
         var headway = .8 + traits.Patience * .8 + traits.Conscientiousness * .3;
+        // Only relative speed and gap depend on the other driver. Keep the
+        // original division order near braking thresholds for replay stability.
+        var speedHeadway = car.Velocity * headway;
+        var brakingDivisor = 2 * Math.Sqrt(acceleration * 2.5);
         var term = 0.0;
         foreach (var other in NearbyCars(car.Position, 18))
         {
             if (other == car) continue;
             var offset = other.Position - car.Position;
-            var ahead = offset.X * Math.Sin(car.Yaw) + offset.Z * Math.Cos(car.Yaw);
-            var lateral = Math.Abs(offset.X * Math.Cos(car.Yaw) - offset.Z * Math.Sin(car.Yaw));
+            var ahead = offset.X * forward.X + offset.Z * forward.Z;
+            var lateral = Math.Abs(offset.X * forward.Z - offset.Z * forward.X);
             if (ahead <= 0 || lateral >= 1.6 || Math.Cos(other.Yaw - car.Yaw) < .5) continue;
             var gap = Math.Max(.05, ahead - 4.1);
-            var wanted = .6 + Math.Max(0, car.Velocity * headway + car.Velocity * (car.Velocity - other.Velocity) / (2 * Math.Sqrt(acceleration * 2.5)));
+            var wanted = .6 + Math.Max(0, speedHeadway + car.Velocity * (car.Velocity - other.Velocity) / brakingDivisor);
             term = Math.Max(term, Math.Pow(wanted / gap, 2));
         }
         var change = acceleration * (1 - Math.Pow(car.Velocity / Math.Max(.1, desired), 4) - term);
