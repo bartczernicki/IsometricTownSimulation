@@ -16,6 +16,12 @@ export async function runSaturdayChecks() {
     clock.dispatchEvent(new Event('input', { bubbles: true }));
     await until(() => state.snapshot.moments.some(m => m.kind === 'schoolrun') &&
         state.snapshot.neighbors.some(n => n.activity === 'escort'), 'Backwards clock change missed the school walk');
+    for (const [hour, kind] of [[10, 'recess'], [18, 'dinner']]) {
+        clock.value = String(hour);
+        clock.dispatchEvent(new Event('input', { bubbles: true }));
+        await until(() => state.snapshot.time === hour &&
+            state.snapshot.moments.filter(m => m.kind === kind).length === 1, 'Missing live scene for ' + kind);
+    }
     clock.value = '12';
     clock.dispatchEvent(new Event('input', { bubbles: true }));
     ui('.icon-button').click();
@@ -31,7 +37,9 @@ export async function runSaturdayChecks() {
     await until(() => ui('.day-row:enabled'), 'No live row after expiry');
     const rows = document.querySelectorAll('.day-row');
     const rush = [...rows].find(row => row.innerText.includes('The lunch rush'));
-    if (rows.length !== 9 || !rush || rush.disabled || !rush.innerText.includes('12–1 PM') ||
+    if (rows.length !== 11 || !rush || rush.disabled || !rush.innerText.includes('12–1 PM') ||
+        ![...rows].some(row => row.innerText.includes('Recess') && row.innerText.includes('10 AM')) ||
+        ![...rows].some(row => row.innerText.includes('The dinner rush') && row.innerText.includes('6–7 PM')) ||
         [...rows].some(row => row.scrollWidth > row.clientWidth + 1 || row.getBoundingClientRect().right > innerWidth + 1))
         throw new Error('Today schedule layout, time or active row');
     rush.click();

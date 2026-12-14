@@ -15,8 +15,12 @@ public sealed partial class IntelligenceWorld
             RandomState = random.State, EventSequence = eventSequence, Hour = hour, PreviousHour = previousHour,
             Weather = weather, Randomness = randomness, Sociability = sociability, EventFrequency = eventFrequency,
             TrainUntil = trainUntil, ConversationCount = conversationCount, Stopped = new(stopped), CascadeCooldown = new(cascadeCooldown),
+            Custody = new(Custody),
+            // Saturday appointments are rebuilt from the clock. A playground
+            // place held for recess must not reappear as a separate errand.
             Affordances = affordances.Where(a => a.Slots.Count > 0).OrderBy(a => a.Id, StringComparer.Ordinal)
-                .Select(a => new AffordanceMemory { Id = a.Id, Reservations = a.Slots.ConvertAll(static slot => slot.Snapshot()) }).ToList(),
+                .Select(a => new AffordanceMemory { Id = a.Id, Reservations = a.Slots.Where(slot => !minds[slot.ResidentId].OnDuty)
+                    .Select(static slot => slot.Snapshot()).ToList() }).Where(a => a.Reservations.Count > 0).ToList(),
             Events = events.Select(e => new EventMemory { Id = e.Id, Kind = e.Kind, Title = e.Title, X = e.X, Z = e.Z,
                 Started = e.Started, Expires = e.Expires, TargetId = e.TargetId, Resolved = e.Resolved, Resolution = e.Resolution }).ToList(),
             Residents = minds.Select(m => new ResidentMemory
@@ -24,8 +28,9 @@ public sealed partial class IntelligenceWorld
                 Id = m.Identity.Id, RandomState = m.Random.State, Needs = m.Needs.ToRecord(), Emotion = m.Emotion.ToRecord(),
                 Memories = [.. m.Memories], Relationships = [.. m.Relationships.Values], Information = [.. m.Information.Values],
                 Discovered = [.. m.Discovered.Ordered], Preferences = new(m.Preferences), Cooldowns = new(m.Cooldowns),
-                CommitmentUntil = m.CommitmentUntil, NextThink = m.NextThink, HasTools = m.HasTools, GoalId = m.Goal?.Id,
-                Plan = [.. m.Plan], PlanIndex = m.PlanIndex, Stage = m.Stage, PerformUntil = m.PerformUntil, GoalStarted = m.GoalStarted,
+                CommitmentUntil = m.CommitmentUntil, NextThink = m.NextThink, HasTools = m.HasTools,
+                GoalId = m.OnDuty ? null : m.Goal?.Id, Plan = m.OnDuty ? [] : [.. m.Plan], PlanIndex = m.OnDuty ? 0 : m.PlanIndex,
+                Stage = m.OnDuty ? "Idle" : m.Stage, PerformUntil = m.OnDuty ? 0 : m.PerformUntil, GoalStarted = m.OnDuty ? 0 : m.GoalStarted,
                 PartnerId = m.Partner, LastDecay = m.LastDecay, Reason = m.Reason,
                 CarriedItem = m.CarriedItem, CarryUntil = m.CarryUntil
             }).ToList()
@@ -44,6 +49,20 @@ public sealed partial class IntelligenceWorld
                 throw new InvalidDataException("Memory JSON must contain an object.");
         }
         catch (JsonException e) { throw new InvalidDataException("Malformed or unsupported memory JSON.", e); }
+        // Earlier v2 towns knew the general store. Keep their histories, but
+        // cancel shopping trips and reservations before validating the new map.
+        if (data.Residents != null)
+            foreach (var r in data.Residents)
+            {
+                if (r?.Discovered?.Remove("general") == true && !r.Discovered.Contains("police")) r.Discovered.Add("police");
+                if (r?.GoalId != "general") continue;
+                r.GoalId = null;
+                r.Plan = [];
+                r.PlanIndex = 0;
+                r.Stage = "Idle";
+                r.Reason = "The general store has closed.";
+            }
+        data.Affordances?.RemoveAll(a => a?.Id == "general");
         // Validate against an isolated same-seed registry first. A bad import cannot partially mutate the live world.
         var candidate = new IntelligenceWorld(seed, minds.Length, vehicleCapacity, expanded);
         candidate.ValidateMemory(data);
@@ -82,7 +101,7 @@ public sealed partial class IntelligenceWorld
             Require(Text(e.Id) && e.Id.StartsWith("event-", StringComparison.Ordinal) &&
                 int.TryParse(e.Id.AsSpan(6), out var sequence) && sequence >= 0 && sequence < d.EventSequence,
                 "Invalid event identifier/sequence.");
-            Require(e.Kind is "breakdown" or "congestion" or "gathering" or "rain" or "train" or "emergency", "Invalid event kind.");
+            Require(e.Kind is "breakdown" or "congestion" or "gathering" or "rain" or "train" or "emergency" or "fight" or "arrest", "Invalid event kind.");
             Require(Text(e.Title) && Text(e.Resolution) && double.IsFinite(e.X) && double.IsFinite(e.Z) &&
                 Math.Abs(e.X) <= 10000 && Math.Abs(e.Z) <= 10000 && Time(e.Started) && e.Started <= d.Elapsed &&
                 Time(e.Expires) && e.Expires > e.Started, "Invalid incident data.");
@@ -139,6 +158,10 @@ public sealed partial class IntelligenceWorld
                 residentsById[r.PartnerId.Value].PartnerId == r.Id && r.Stage is "Greeting" or "Conversation" && r.GoalId is null,
                 "Saved conversation is not reciprocal.");
         }
+        Require(d.Custody is not null && d.Custody.Count <= 4 &&
+            d.Custody.All(kv => kv.Key >= 0 && kv.Key < minds.Length && residents[kv.Key].Appearance?.Category != "child" &&
+                residents[kv.Key].Role != "officer" && Time(kv.Value) &&
+                kv.Value <= d.Elapsed + 4 / TownSimulation.TownHoursPerSecond + .05), "Invalid jail register.");
         Require(d.Stopped is not null && d.Stopped.Count <= vehicleCapacity &&
             d.Stopped.All(kv => kv.Key >= 0 && kv.Key < vehicleCapacity && Time(kv.Value)), "Invalid stopped traffic timers.");
         Require(d.CascadeCooldown is not null && d.CascadeCooldown.Count <= 16 &&
@@ -178,7 +201,6 @@ public sealed partial class IntelligenceWorld
         now = d.Elapsed;
         hour = d.Hour;
         previousHour = d.PreviousHour;
-        weather = d.Weather;
         randomness = d.Randomness;
         sociability = d.Sociability;
         eventFrequency = d.EventFrequency;
@@ -187,18 +209,33 @@ public sealed partial class IntelligenceWorld
         random.State = d.RandomState;
         eventSequence = d.EventSequence;
         stopped.Clear();
+        dispute = null;
+        Custody.Clear();
+        foreach (var item in d.Custody) Custody.Add(item.Key, item.Value);
         foreach (var item in d.Stopped) stopped.Add(item.Key, item.Value);
         cascadeCooldown.Clear();
         foreach (var item in d.CascadeCooldown) cascadeCooldown.Add(item.Key, item.Value);
         const string retiredDistrict = "The incident site is outside the current town boundary.";
-        var obsoleteResponses = new HashSet<string>(StringComparer.Ordinal);
+        var obsoleteResponses = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var saved in d.Events)
         {
             var e = EventFromMemory(saved);
+            if (!e.Resolved && e.Kind is "fight" or "arrest")
+            {
+                e.Resolved = true;
+                e.Resolution = "The street incident ended when the town was reloaded.";
+            }
             if (expanded && e.Z > TownLayout.NavigableNorth)
             {
-                obsoleteResponses.Add("respond-" + e.Id);
+                obsoleteResponses.Add("respond-" + e.Id, retiredDistrict);
                 if (!e.Resolved) { e.Resolved = true; e.Resolution = retiredDistrict; }
+            }
+            // Retain old showers as history. The selected weather belongs
+            // to the live controls and cannot change on a seed or memory load.
+            else if (e.Kind == "rain")
+            {
+                obsoleteResponses.Add("respond-" + e.Id, "Weather cleared.");
+                if (!e.Resolved) { e.Resolved = true; e.Resolution = "Weather cleared."; }
             }
             RegisterEvent(e);
         }
@@ -223,7 +260,7 @@ public sealed partial class IntelligenceWorld
             m.HasTools = r.HasTools;
             m.HasRidden = false;
             m.RideMoved = false;
-            var retiredGoal = r.GoalId is not null && obsoleteResponses.Contains(r.GoalId);
+            var retiredGoal = r.GoalId is not null && obsoleteResponses.ContainsKey(r.GoalId);
             m.Goal = r.GoalId is not null && !retiredGoal ? byAffordance[r.GoalId] : null;
             m.Slot = null;
             m.SlotGesture = null;
@@ -237,7 +274,7 @@ public sealed partial class IntelligenceWorld
             m.OnDuty = m.Lunch = false;
             m.GreetingUntil = 0;
             m.LastDecay = r.LastDecay;
-            m.Reason = retiredGoal ? retiredDistrict : r.Reason;
+            m.Reason = retiredGoal ? obsoleteResponses[r.GoalId!] : r.Reason;
             m.Choices.Clear();
             var observation = ObservationOf(r.Id);
             m.Intent = Idle(m, observation);

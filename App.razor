@@ -43,12 +43,18 @@
         @if (panelOpen)
         {
             <div class="panel-body">
+                <div class="control-row orbit-row">
+                    <button aria-pressed="@Aria(cinematic)" class="cinema-button @(cinematic ? "active" : "")" @onclick="ToggleCinematic"><span>◎</span> Cinematic orbit <span class="toggle"><i></i></span></button>
+                    <ControlHelp Id="cinematic" Title="Cinematic orbit" Text="Let the camera circle the town slowly. Switch this off, or move the camera yourself, to explore at your own pace." />
+                </div>
                 <div class="control-row">
                     <div class="time-heading"><span>@Period</span><strong>@TimeLabel</strong></div>
-                    <ControlHelp Id="time" Title="Time of day" Text="Set the town's clock. This changes daylight and daily routines. Moving the slider turns off the automatic day cycle." />
+                    <ControlHelp Id="time" Title="Time of day" Text="Drag to change the hour without changing Let the day unfold. Choose a preset or a scheduled activity to hold its time." />
                 </div>
                 <label class="sr-only" for="time">Time of day</label>
-                <input id="time" type="range" min="0" max="24" step="0.1" value="@Number(time)" @oninput="ChangeTime" />
+                <input id="time" type="range" min="0" max="24" step="0.1" value="@Number(time)" @oninput="ChangeTime"
+                       @onpointerdown="() => draggingClock = true" @onpointerup="EndClockDrag" @onpointercancel="EndClockDrag"
+                       @onchange="EndClockDrag" @onblur="EndClockDrag" />
                 <div class="clock-presets" role="group" aria-label="Set the town clock">
                     @foreach (var choice in ClockStops)
                     {
@@ -61,12 +67,13 @@
                 </div>
                 <div class="divider"></div>
                 <div class="control-row">
-                    <div class="control-label">WEATHER <span>@(weather != "rain" && stats.Weather == "rain" ? "Passing shower" : weather == "rain" ? "A summer shower" : weather == "cloudy" ? "Clouds drifting by" : "Blue skies ahead")</span></div>
-                    <ControlHelp Id="weather" Title="Weather" Text="Choose clear skies, drifting clouds, or a summer shower. Rain adds falling drops and wet streets and can take more graphics power." />
+                    <div class="control-label">WEATHER <span>@(weather == "windy" ? "Gusts in the trees" : weather == "rain" ? "A summer shower" : weather == "cloudy" ? "Clouds drifting by" : "Blue skies ahead")</span></div>
+                    <ControlHelp Id="weather" Title="Weather" Text="The weather stays as you choose it. Windy sends leaves and twigs down dry streets. Rain adds umbrellas and puddles and moves outdoor activities indoors." />
                 </div>
                 <div class="segmented weather">
                     <button aria-pressed="@Aria(weather == "clear")" class="@(weather == "clear" ? "active" : "")" @onclick='() => SetWeather("clear")'>☀ <span>Clear</span></button>
                     <button aria-pressed="@Aria(weather == "cloudy")" class="@(weather == "cloudy" ? "active" : "")" @onclick='() => SetWeather("cloudy")'>☁ <span>Cloudy</span></button>
+                    <button aria-pressed="@Aria(weather == "windy")" class="@(weather == "windy" ? "active" : "")" @onclick='() => SetWeather("windy")'>≋ <span>Windy</span></button>
                     <button aria-pressed="@Aria(weather == "rain")" class="@(weather == "rain" ? "active" : "")" @onclick='() => SetWeather("rain")'>☂ <span>Rain</span></button>
                 </div>
                 <div class="divider"></div>
@@ -148,11 +155,6 @@
                     </select>
                     <p class="simulation-note">C# cognition · fixed 20 Hz motion.<br />@computeStatus<br />Memories saved locally every 30 simulated seconds.</p>
                 </details>
-                <div class="divider"></div>
-                <div class="control-row">
-                    <button aria-pressed="@Aria(cinematic)" class="cinema-button @(cinematic ? "active" : "")" @onclick="ToggleCinematic"><span>◎</span> Cinematic orbit <span class="toggle"><i></i></span></button>
-                    <ControlHelp Id="cinematic" Title="Cinematic orbit" Text="Let the camera circle the town slowly. Switch this off, or move the camera yourself, to explore at your own pace." />
-                </div>
             </div>
         }
     </aside>
@@ -172,7 +174,7 @@
             {
                 <div class="venue-details"><strong>@selected.Hours</strong><span>@selected.Visitors</span></div>
             }
-            <AddressBook Value="@selected.Directory" OnWindow="FindWindow" OnStory="RelatedStory" />
+            <AddressBook Value="@selected.Directory" OnWindow="FindWindow" OnStory="RelatedStory" OnApartment="VisitApartment" />
             <div class="story-bottom"><span class="story-status">@selected.Status</span>
             @if (selected.Followable)
             {
@@ -267,9 +269,12 @@
                     <optgroup label="Around town">
                         <option value="square">Town square</option>
                         <option value="mainstreet">Main Street</option>
+                        <option value="place-6">Maplewood Police Station</option>
+                        <option value="place-8">Zofia’s Diner</option>
                         <option value="place-7">The Bijou Theatre</option>
                         <option value="station">Railway station</option>
                         <option value="district">School and playground</option>
+                        <option value="school">Kamila Elementary</option>
                         <option value="place-10">The Anderson home</option>
                     </optgroup>
                 </select>
@@ -302,6 +307,8 @@
     private static string Aria(bool value) => value ? "true" : "false";
     private int seedControlVersion;
     private int simulationGeneration;
+    private bool draggingClock;
+    private int clockRevision;
     private readonly Dictionary<string, object> pendingSettings = new();
     private Task? settingsTask;
     private readonly SemaphoreSlim saveLock = new(1, 1);
@@ -360,7 +367,7 @@
             Loading("Restoring saved memories…", 2);
             memoryWritable = await RestoreMemories(simulation, seed);
             reference = DotNetObjectReference.Create(this);
-            stats = await module.InvokeAsync<TownStats>("initialize", "town-canvas", reference, simulation.Worker, quality);
+            stats = await module.InvokeAsync<TownStats>("initialize", "town-canvas", reference, simulation.Worker, quality, null, seed);
             lastSave = stats.Elapsed;
             time = stats.Time;
             ready = true;
@@ -393,9 +400,10 @@
                 await Task.Delay(85);
                 if (simulation is null || module is null) break;
                 var settings = pendingSettings.ToArray();
+                var requestedClock = pendingSettings.ContainsKey("time") ? clockRevision : 0;
                 pendingSettings.Clear();
                 foreach (var entry in settings) await simulation.Configure(entry.Key, entry.Value);
-                await module.InvokeVoidAsync("settingsChanged");
+                await module.InvokeVoidAsync("settingsChanged", requestedClock);
             }
         }
         catch (JSException ex) { error = ex.Message; }
@@ -494,16 +502,27 @@
             await View("bubbles", bubbles = value);
     }
 
-    private async Task ChangeTime(ChangeEventArgs e)
+    private void EndClockDrag() => draggingClock = false;
+
+    // Scrubbing preserves the running clock. Presets and scheduled visits
+    // intentionally hold the selected time so the scene can be watched.
+    private Task ChangeTime(ChangeEventArgs e)
     {
-        if (double.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var value)) await SetClock(value);
+        return double.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var value)
+            ? ChangeClock(value, false) : Task.CompletedTask;
     }
-    private async Task SetClock(double value)
+    private Task SetClock(double value) => ChangeClock(value, true);
+    private async Task ChangeClock(double value, bool hold)
     {
+        if (hold && dayCycle)
+        {
+            dayCycle = false;
+            pendingSettings["dayCycle"] = false;
+        }
+        clockRevision++;
+        var setting = QueueSetting("time", time = value);
         if (moment is not null) await CloseMoment();
-        if (dayCycle) pendingSettings["dayCycle"] = false;
-        dayCycle = false;
-        await QueueSetting("time", time = value);
+        await setting;
     }
     private Task ChangeTraffic(ChangeEventArgs e) => int.TryParse(e.Value?.ToString(), out var value) ? QueueSetting("traffic", traffic = value) : Task.CompletedTask;
     private Task ChangePeople(ChangeEventArgs e) => int.TryParse(e.Value?.ToString(), out var value) ? QueueSetting("people", people = value) : Task.CompletedTask;
@@ -561,11 +580,13 @@
                     await next.Configure(pair.Key, pair.Value);
                 if (!await SaveMemories(true)) return;
                 var localSnapshot = next.IsWorker ? null : next.AdvanceLocalRenderer(0);
-                stats = await module.InvokeAsync<TownStats>("resetSimulation", next.Worker, localSnapshot);
+                stats = await module.InvokeAsync<TownStats>("resetSimulation", next.Worker, localSnapshot, value);
                 lastSave = stats.Elapsed;
                 simulation = next;
                 seed = value;
                 simulationGeneration++;
+                clockRevision = 0;
+                draggingClock = false;
                 memoryWritable = true;
                 selected = null; inspector = null; moment = null; incidents = [];
                 following = cinematic = eventsOpen = false;
@@ -647,7 +668,7 @@
     private async Task SetWeather(string value)
     {
         weather = value;
-        if (value != "rain" && moment?.Kind == "rain" || value == "rain" && moment?.Kind is "concert" or "garden" or "balcony") await CloseMoment();
+        if (value != "rain" && moment?.Kind == "rain" || value == "rain" && moment?.Kind is "concert" or "garden" or "recess" or "balcony") await CloseMoment();
         await Apply(value == "clear" ? "clearWeather" : "weather", weather);
     }
     private async Task SetSpeed(double value) { speed = value; await Apply("speed", speed); }
@@ -678,6 +699,7 @@
     private async Task ZoomIn() => await View("zoom", 1.25);
     private async Task ZoomOut() => await View("zoom", 0.8);
     private async Task FindWindow(int id) { following = cinematic = false; await View("window", id); }
+    private async Task VisitApartment(int id) { following = cinematic = false; await View("apartment", id); }
     private async Task RelatedStory(string id) { following = cinematic = false; await View("story", id); }
     private async Task VisitSelected() { if (selected is not null) await View("visit", selected.Id); }
     private async Task FollowSelected() { following = !following; cinematic = false; await View("follow", following ? selected?.Id ?? "" : ""); }
@@ -718,7 +740,9 @@
         try
         {
             stats = value;
-            if (dayCycle) time = value.Time;
+            // Worker replies can arrive after a newer edit has already moved
+            // the thumb. Only accept a frame that includes our latest edit.
+            if (dayCycle && !draggingClock && value.ClockRevision == clockRevision) time = value.Time;
             if (selected is { } story && story.Id == value.SelectedId)
             {
                 story.Status = value.SelectedStatus;
@@ -787,6 +811,7 @@
         public double Time { get; set; } = 15.5;
         public double Elapsed { get; set; }
         public int Generation { get; set; }
+        public int ClockRevision { get; set; }
         public string Weather { get; set; } = "clear";
         public string SelectedId { get; set; } = "";
         public string SelectedStatus { get; set; } = "";

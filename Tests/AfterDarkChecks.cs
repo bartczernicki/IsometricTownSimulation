@@ -234,6 +234,7 @@ internal static class AfterDarkChecks
         CrossingAtBedtime();
         ClockAndPopulation();
         VisitAndRemember();
+        Town().CheckNightWalks();
         BoxOffice();
         PausedStaffing();
         Console.WriteLine("After-dark checks passed.");

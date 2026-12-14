@@ -93,6 +93,7 @@ export function createRainEffects(world, cars) {
             }
         }
         for (let i = 0; i < outlets.length; i++) {
+            if (outlets[i].hidden) continue;
             const { x, y, z } = outlets[i];
             const duration = Math.sqrt((y - .44) * 2 / 9.81);
             const count = reduced ? 3 : 6;

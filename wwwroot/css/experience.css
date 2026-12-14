@@ -224,7 +224,9 @@ summary { cursor: pointer; }
 .cycle-button small, .range-labels { font-size: 9px; opacity: 1; color: var(--quiet); }
 .cycle-button.active { color: var(--accent); }
 .segmented button:not(.active) { color: #475544; }
-.weather button span { font-size: 11px; }
+.control-row.orbit-row { margin-bottom: 10px; padding-bottom: 7px; border-bottom: 1px solid #253e361c; }
+.segmented.weather button { display: grid; place-content: center; justify-items: center; min-width: 0; gap: 2px; font-size: 16px; line-height: 1.1; }
+.segmented.weather button span { margin-left: 0; font-size: 11px; }
 .panel-body input[type=range] {
     height: var(--touch);
     background-repeat: no-repeat;
@@ -629,3 +631,39 @@ summary { cursor: pointer; }
 .map-name[data-open=true] { color: #fff9e9; background: #244c3b; border-color: #ffffdaba; }
 .map-name[data-open=true]::after { border-color: #ffffdaba; }
 .map-name:focus-visible, .map-name:hover { outline: 3px solid #eabf68; }
+
+/* The visit controls occupy the gap between the clock and the story.
+   Keep preview text transparent to hit testing while the roof retracts. */
+.building-tip, .town-return, .dollhouse {
+    font: 600 12px/1.45 system-ui, sans-serif;
+    position: absolute;
+    color: #25443e;
+    background: #fffae9f7;
+    box-shadow: 0 7px 24px #172e3038;
+    border: 1px solid #996b394a;
+    border-radius: 10px;
+    z-index: 6;
+}
+.building-tip { max-width: min(285px,85vw); padding: 11px 15px; pointer-events: none }
+.building-tip strong, .building-tip span, .dollhouse strong, .dollhouse span { display:block }
+.building-tip strong { font: bold 16px/1.4 Georgia,serif }
+.building-tip small { font-size: 11px; color: #8a4c2c }
+.town-return {
+    top: max(82px, calc(env(safe-area-inset-top) + 60px)); left: 50%; transform: translateX(-50%);
+    padding: 9px 15px; min-height: 38px; white-space: nowrap;
+}
+.town-return:hover { background: #fff; color: #893729 }
+.dollhouse {
+    left: 50%; transform: translateX(-50%); bottom: max(16px,env(safe-area-inset-bottom));
+    padding: 12px 20px; width: max-content; max-width: 94vw; text-align:center; pointer-events:none
+}
+.dollhouse strong { font: bold 20px/1.25 Georgia,serif }
+.dollhouse small { color: #865336; text-transform: uppercase; font-size: 10px; letter-spacing: 1.2px }
+.museum:has(.dollhouse) > :not(#town-canvas,.scene-error,.scene-loading,.notice) { visibility:hidden }
+#town-canvas:has(.dollhouse) .moment-layer { visibility:hidden }
+#town-canvas:has(.dollhouse) .town-return { top: max(16px,env(safe-area-inset-top)) }
+@media (max-width:700px), (max-height:500px) {
+    .town-return { top:max(60px,calc(env(safe-area-inset-top) + 48px)); padding: 7px 12px }
+    .dollhouse { bottom: max(6px,env(safe-area-inset-bottom)); padding:6px 13px }
+    .dollhouse strong { font-size:17px }
+}

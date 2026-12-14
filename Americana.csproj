@@ -22,6 +22,9 @@
     <WasmStripILAfterAOT>$(RunAOTCompilation)</WasmStripILAfterAOT>
   </PropertyGroup>
 
+  <!-- Prevent overlapping Windows AOT builds from rewriting ILStrip's token files. -->
+  <Import Project="WindowsAot.targets" Condition="'$(OS)' == 'Windows_NT' and '$(RunAOTCompilationAfterBuild)' == 'true'" />
+
   <ItemGroup>
     <Compile Remove="Tests/**/*.cs" />
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="11.0.0" />

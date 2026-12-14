@@ -34,10 +34,10 @@
     private (string Name, string Color)[] Keys => Mode switch
     {
         "navigation" => [("Footpath", Mint), ("Lane →", Gold), ("Entrance", Ivory)],
-        "traffic" => [("Go", Mint), ("Stop", Red), ("Free bay", Sky), ("Held bay", Gold)],
+        "traffic" => [("Go", Mint), ("Stop", Red), ("Free space", Sky), ("Held space", Gold), ("Reserved bike slot", "#d7a4ff")],
         "social" => [("Friendly", "#f5a2dc"), ("Strained", Red)],
         "perception" => [("Sensing range", Sky), ("Selection", Ivory)],
-        "occupancy" => [("Open", Mint), ("Occupied", Gold), ("Closed", Red)],
+        "occupancy" => [("Open", Mint), ("Occupied", Gold), ("Closed", Red), ("Reserved bike slot", "#d7a4ff")],
         "intentions" => [("Route", Gold), ("Goal", Ivory)],
         _ => [("Incident", Gold), ("News →", "#d7a4ff")]
     };

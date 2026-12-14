@@ -7,11 +7,11 @@ public sealed partial class IntelligenceWorld
 
     // Physical appointments use the usual pedestrian controller. They are transient,
     // like vehicle boarding, and are rebuilt from the clock after a reload.
-    internal bool CanAttend(int id)
+    internal bool CanAttend(int id, bool scheduled = false)
     {
         var m = minds[id];
-        return Inspecting?.Invoke(id) != true && !m.OnDuty && m.Partner is null && m.Slot is null && m.Goal?.Activity != "assist" &&
-            m.Stage != "Acquire" && m.Identity.Role is not ("postal" or "mechanic");
+        return Inspecting?.Invoke(id) != true && !m.OnDuty && (scheduled || m.Partner is null && m.Slot is null) && m.Goal?.Activity != "assist" &&
+            m.Stage != "Acquire" && m.Identity.Role is not ("postal" or "mechanic" or "officer");
     }
 
     internal bool CanGoHome(int id, bool missedJourney)
@@ -29,7 +29,7 @@ public sealed partial class IntelligenceWorld
     internal void SetClockWhilePaused(double h, string sky)
     {
         hour = h;
-        weather = sky;
+        SetWeather(sky);
         UpdateAvailability();
         // A weather or clock edit can close a patio or a game before the next
         // step. Release those reservations without advancing needs or motion.
@@ -74,19 +74,29 @@ public sealed partial class IntelligenceWorld
     {
         var m = minds[id];
         if (!m.OnDuty) return;
+        EndRecess(id);
         m.OnDuty = false;
         m.Reason = "Finished a stop and deciding where to go next.";
         m.Intent = Idle(m, ObservationOf(id));
         m.NextThink = now;
     }
 
+    internal void CompleteGarageRepair(TownEvent incident, int owner, int mechanic)
+    {
+        if (incident.Resolved) return;
+        Resolve(incident, $"Assistance completed by {minds[mechanic].Identity.Name} at Miller’s Service Station.");
+        Remember(minds[mechanic], "activity", "Completed assist at the garage after a tow.", owner, incident.Id, .85);
+        Remember(minds[owner], "help", "Collected my repaired car from Miller’s.", mechanic, incident.Id, .9);
+        UpdateRelationship(minds[owner], minds[mechanic], .2);
+    }
+
     internal string? CurrentGoal(int id) => minds[id].Goal?.Id;
-    internal bool Lunch(int id, string place)
+    internal bool Meal(int id, string place, bool dinner)
     {
         if (!CanAttend(id) || !RequestActivity(id, place, true)) return false;
         var m = minds[id];
         m.Lunch = true;
-        m.Reason = "Taking a lunch break at Zofia’s Diner.";
+        m.Reason = dinner ? "Going for dinner at Zofia’s Diner." : "Taking a lunch break at Zofia’s Diner.";
         return true;
     }
 }

@@ -20,6 +20,24 @@ if (args.Contains("--saturday"))
     return;
 }
 if (args.Contains("--replay")) { ReplayChecks.Run(); return; }
+if (args.Contains("--disputes"))
+{
+    try { DisputeChecks.Run(); }
+    catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+    return;
+}
+if (args.Contains("--police"))
+{
+    try { new TownSimulation(1946, true).CheckPolice(); }
+    catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+    return;
+}
+if (args.Contains("--tow"))
+{
+    try { new TownSimulation(2046, true).CheckRecovery(); }
+    catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+    return;
+}
 if (args.Contains("--traffic")) { TrafficChecks.Run(); return; }
 if (args.Contains("--service")) { ServiceChecks.Run(); return; }
 if (args.Contains("--intelligence")) { IntelligenceChecks.Run(); return; }
@@ -44,7 +62,9 @@ if (args.Contains("--society"))
 if (args.Contains("--incidents"))
 {
     var output = Array.IndexOf(args, "--memory-output");
-    SocietyChecks.RunIncidents(output >= 0 && output + 1 < args.Length ? args[output + 1] : null); return;
+    try { SocietyChecks.RunIncidents(output >= 0 && output + 1 < args.Length ? args[output + 1] : null); }
+    catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+    return;
 }
 
 static void Check(bool condition, string message)

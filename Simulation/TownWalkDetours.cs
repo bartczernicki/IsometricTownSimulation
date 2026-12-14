@@ -61,18 +61,41 @@ public sealed partial class TownSimulation
     // so that the graph's crossing reservations govern every road crossing.
     private int NearestWalkNode(Point point)
     {
+        if (bikeApproaches.TryGetValue(point, out var approach)) return approach;
         var nearest = -1;
         var best = double.PositiveInfinity;
         foreach (var node in walks)
         {
             var delta = node.Position - point;
             var distance = delta.X * delta.X + delta.Z * delta.Z;
-            if (distance >= best || CrossesRoad(point, node.Position)) continue;
+            if (distance >= best || CrossesRoad(point, node.Position) || CutsThroughLot(point, node.Position)) continue;
             nearest = node.Id;
             best = distance;
         }
         // A breakdown or a call for help may already be in the roadway.
         return nearest >= 0 ? nearest : walks.MinBy(w => w.Position.Distance(point))!.Id;
+    }
+
+    // A door can be closer than either corner from the sidewalk behind a
+    // building. Join via a corner instead of taking a diagonal through a
+    // courtyard or the garden beds. Exact doors and points already inside
+    // the garden can still use their normal graph connections.
+    private static readonly VehicleObstacle[] residentialLots = TownLayout.Obstacles
+        .Where(lot => lot.Id.StartsWith("home-", StringComparison.Ordinal) || lot.Id == "court-garden").ToArray();
+
+    private static bool CutsThroughLot(Point from, Point to)
+    {
+        if (from == to) return false;
+        foreach (var lot in residentialLots)
+        {
+            if (Math.Max(from.Z, to.Z) <= lot.MinZ || Math.Min(from.Z, to.Z) >= lot.MaxZ ||
+                Math.Max(from.X, to.X) <= lot.MinX || Math.Min(from.X, to.X) >= lot.MaxX) continue;
+            if (from.X >= lot.MinX && from.X <= lot.MaxX && from.Z >= lot.MinZ && from.Z <= lot.MaxZ) continue;
+            var center = new Point((lot.MinX + lot.MaxX) / 2, (lot.MinZ + lot.MaxZ) / 2);
+            if (SegmentRectangle(from - center, to - center, (lot.MaxX - lot.MinX) / 2, (lot.MaxZ - lot.MinZ) / 2))
+                return true;
+        }
+        return false;
     }
 
     private bool WalkingSegmentClear(Point a, Point b, IReadOnlyList<Car> cars) =>

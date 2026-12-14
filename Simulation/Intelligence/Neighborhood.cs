@@ -32,6 +32,10 @@ public sealed partial class IntelligenceWorld
             "wait on a sheltered bench for the train", new(Fatigue: -.3, Comfort: -.3));
         Site("memorial", "Victory Rose Garden", "explore", 12, 20, 0, 24, false,
             "quiet reflection among the roses", new(Stimulation: -.35, Comfort: -.3));
+        foreach (var bench in GardenLayout.North.Benches)
+            AddPublic(bench.Id, bench.X < 0 ? "Maple Court garden bench" : "Elm Court garden bench", "rest",
+                bench.X, bench.Z + .75 * Math.Cos(bench.Yaw), 2, 24, 6, 21, false,
+                "a rest among the flowers", new(Fatigue: -.35, Comfort: -.25));
         for (var row = 0; row < 3; row++)
             for (var side = 0; side < 2; side++)
             {

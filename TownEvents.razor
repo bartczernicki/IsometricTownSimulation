@@ -31,10 +31,10 @@
         <summary>Today · Summer Saturday</summary>
         @foreach (var scene in TownSimulation.Saturday)
         {
-            var item = scene.Includes(Hour % 24) ? Items.FirstOrDefault(i => i.Kind == scene.Kind) : null;
+            var item = scene.Includes(Hour % 24) || scene.Kind == "recess" ? Items.FirstOrDefault(i => i.Kind == scene.Kind) : null;
             var now = item is { Resolved: false };
             var status = now ? "Visit ↗" : item?.Resolution ?? (scene.Includes(Hour % 24)
-                ? scene.Kind is "concert" or "garden" && Weather == "rain" ? "Rain" : "Scheduled"
+                ? scene.Kind is "concert" or "garden" or "recess" && Weather == "rain" ? "Rain" : "Scheduled"
                 : Hour % 24 < scene.Start ? "Later" : "Ended");
             <button class="day-row" disabled="@(!now)" @onclick="() => OnVisit.InvokeAsync(item!)" title="@scene.Where">
                 <time>@Range(scene)</time>
@@ -44,7 +44,9 @@
     </details>
     <details class="event-guide">
         <summary>What can happen?</summary>
-        <p>Neighbors can gather, help with a stalled car or answer an emergency. Showers change the weather. Stopped cars can cause a traffic jam, and the train arrives on a timetable. In the rain, lunch moves indoors and the concert is cancelled. At seven the Bijou usher takes tickets under the marquee. After dark, follow a pianist at the Night Owl, visit the strays in Elm Court’s wash yard or watch the morning papers roll off the press. Choose Everyday Life to spot balcony visits and shopkeepers turning their signs.</p>
+        <p>At ten the class walks to Iza’s for an hour of play. Look for the quartet arriving before four and a water display on the hour. Rain keeps pupils inside, moves lunch and dinner indoors and cancels the concert.</p>
+        <p>Arguments can turn into fights. Follow the police wagon to the station or peek inside the holding cells. At 2 AM the night officer may come across unsteady guests leaving the Night Owl.</p>
+        <p>Miller’s tow truck collects stalled cars for a five-hour repair. Neighbors gather or answer emergencies. Choose Everyday Life to spot balcony visits and shopkeepers turning their signs.</p>
         <p>Event frequency controls random incidents. At 1×, expect one about every 100 simulated seconds. Scheduled activities, trains, congestion and weather you choose can still appear at 0×.</p>
     </details>
     @if (recent.Length > 0)
@@ -79,6 +81,7 @@
 
     private static string Range(TownSimulation.DailyScene scene)
     {
+        if (scene.Kind == "recess") return StartTime(scene);
         var first = (scene.Start < 12) == (scene.End < 12) ? "" : scene.Start < 12 ? " AM" : " PM";
         return $"{Clock(scene.Start)}{first}–{Clock(scene.End)} {(scene.End < 12 ? "AM" : "PM")}";
     }
@@ -94,6 +97,7 @@
     {
         "bijou" => "Box office", "garden" => "Victory garden", "nightowl" => "Live piano", "strays" => "Strays", "edition" => "Morning papers",
         "schoolrun" => "Summer school", "dismissal" => "Dismissal", "lunch" => "Lunch", "concert" => "Concert",
+        "recess" => "Recess", "dinner" => "Dinner", "fight" => "Street fight", "arrest" => "Night patrol",
         "breakdown" => "Breakdown", "congestion" => "Traffic jam", "emergency" => "Emergency",
         "train" => "Train arrival", "gathering" => "Gathering", "rain" => "Rain", _ => kind
     };
@@ -101,6 +105,8 @@
     {
         if (TownSimulation.Saturday.FirstOrDefault(s => s.Kind == e.Kind) is { } show) return show.Where;
         if (e.Kind == "rain") return "Town-wide";
+        if (e.Kind is "fight" or "arrest" && e.X is > 2 and < 16 && e.Z is > 27 and < 40) return "Maplewood Police Station";
+        if (e.Kind is "fight" or "arrest" && e.Z > 71) return "North End";
         if (e.Kind == "train" || e.Z < -43) return "Maplewood Station";
         if (e.Z > 43) return "School district";
         if (Math.Abs(e.X) < 20 && Math.Abs(e.Z) < 15) return "Town square";
@@ -111,7 +117,7 @@
     internal static string Outcome(TownSimulation.SocietyIncident item)
     {
         var text = item.Resolution;
-        if (item.Id.StartsWith("event-day-")) return text;
+        if (item.Id.StartsWith("event-day-") || item.Kind is "fight" or "arrest") return text;
         if (text.StartsWith("Expired:")) return "Roadside service cleared the breakdown.";
         const string assisted = "Assistance completed by ";
         const string repaired = "Cascaded engine emergency repaired by ";

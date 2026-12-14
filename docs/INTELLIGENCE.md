@@ -300,7 +300,7 @@ fixed-role timer. Time only completes **performance after observed arrival**.
 ## Places, discovery and reservations
 
 The original downtown includes 18 building, home and landmark destinations,
-six mailboxes, six resting stands and separate diner patio and platform activities.
+six mailboxes, eight resting stands and separate diner patio and platform activities.
 The expanded society adds the school district and six apartment courts. The
 following coordinates are the positions residents use to approach each site.
 
@@ -312,7 +312,7 @@ following coordinates are the positions residents use to approach each site.
 | hardware | -6.933,-26.9 | Harris Hardware: shop and tool acquisition / 5 |
 | books | 3.067,-26.9 | read / 3 |
 | post | 13.067,-26.9 | Maplewood Post: post a letter / 4 |
-| general | 13,37.1 | Whitman's General: shop / 5 |
+| police | 13,37.1 | Maplewood Police Station, public desk / 2 |
 | diner | -.5,34.9 | Zofia's Diner, indoor meals / 8 |
 | cafe | -9,35.65 | Zofia's patio, meals and drinks / 6 |
 | theater | -33,37.85 | cultural stimulation / 16 |
@@ -332,21 +332,39 @@ following coordinates are the positions residents use to approach each site.
 | hall | 4.4,71.1 | Iza’s Playground, outdoor socializing / 12 |
 | play | 4.4,71.1 | Children’s swing, slide and sandbox / 4 |
 | memorial | 13,71.1 | Victory Rose Garden, explore / 12 |
-| home-3…8 | ±28.05 at Z 74.1, 51.2 and 57.8 | Maple Court and Elm Court, shelter / 48 each |
+| bench-6, bench-7 | -6.5,97.7 and 6.5,102.3 | North garden, rest / 2 each |
+| home-3…8 | ±28.05 at Z 74.3, 54.5 and 100 | Maple Court and Elm Court, shelter / 48 each |
 | tavern | -8,84.9 | The Night Owl, 5 PM–2 AM / 12 |
 | press | 6,84.9 | Maplewood Daily News, 4 AM–2 PM / 5 |
 
+The outer streets enclose 14,382 square units, up from 12,502. The new street
+at Z 110 brings the network to 112 sidewalk corners and 94 parking bays.
+The garden path and its benches use the coordinates in `TownLayout.Garden`
+for navigation and drawing. An off-network pedestrian can reconnect only
+along a segment clear of the court buildings and garden beds.
+
 The playground retains the former hall's `hall` ID so existing social goals
-remain valid. Residents whose seeded workplace previously used the hall now work
-at the school. Other workplace assignments keep their previous indices.
+remain valid. Kamila Elementary reserves 24 desks for pupils and has two teaching
+positions. The former general store's employees work at the market. Imports
+retire obsolete `general` appointments and reservations, and retain knowledge
+of the site under its new `police` ID.
 
 Downtown `PlaceId` values use the rendered `place-N` IDs. Added sites retain their
 district IDs. Private beds point to the home building, and
 `ResidentIdentity.Home.Id` identifies the apartment unit.
 Render correspondence is exactly: `place-0` barber, 1 pharmacy, 2 bakery,
-3 hardware, 4 books, 5 post, 6 general, 7 theater, 8 diner (also patio café),
+3 hardware, 4 books, 5 post, 6 police station and jail, 7 theater, 8 diner (also patio café),
 9 gas, 10 Anderson home, 11 Bennett home, 12 Wilson home, 13 station (also
 platform), 14 fountain, 15 clock, 16 gazebo, 17 newsstand, 18–23 mailboxes.
+The physical host tracks each indoor visit at its actual entrance and advances
+a reversible aisle progress value. The renderer maps `room/<place ID>` and
+the worker or visitor role to a local path and furniture position. Opening a
+cutaway only changes visibility. The Night Owl and press retain their own
+station and service rules. The three cottages use four individual room slots
+each. The other six buildings each use 32 one-bedroom and 16 two-bedroom
+apartments. Layout variations derive from seed, building and unit, leaving
+resident IDs and saved addresses intact.
+
 The six park benches retain semantic `bench-N` IDs. Their mesh centers are
 (-6,5), (7,6), (7,-6), (-8,10), (10,2) and (-10,2). Each reservation selects
 an individual stand or seat from `TownLayout.ActivitySlots`. The walker uses
@@ -423,7 +441,7 @@ story again cannot inflate that count, and forgetting it reduces the count.
 nullable `TargetId`, `Resolved`, `KnownBy`, and explicit `Resolution`.
 Kinds are `breakdown`, `congestion`, `gathering`, `rain`, `train`, `emergency`.
 
-`TownSimulation.Saturday` adds nine scheduled scenes to the bulletin. The scheduler
+`TownSimulation.Saturday` adds eleven scheduled scenes to the bulletin. The scheduler
 in `TownDay.cs` tracks one occurrence per time window. The club wraps
 past midnight. Seated guests can turn over under a held clock. The press,
 ticket queue, night clerk and band use the same residents and walk network
@@ -431,6 +449,26 @@ as ordinary errands. An appointment reserves the resident. Only time spent
 at the destination can generate a memory of that activity. The mail clerk
 follows the train's existing platform phase. The four animals follow separate
 paths in `Snapshot.Strays` and use the laundry shelter during rain.
+
+The 10 AM outing in `TownRecess.cs` starts at the classroom. Each pupil gets
+one town hour of play after reaching the playground. The bulletin follows the
+group back past 11 AM. Rain ends outdoor play. `TownBand.cs` uses each musician’s
+route and walking pace to schedule departures for the 4–5 PM performance.
+Lunch at noon and dinner at 6 PM each have an hour of guest turnover.
+
+`Disputes.cs` tracks declined greetings between stressed adults with little
+mutual goodwill. A grievance can escalate while both are still nearby. The
+town-wide cooldown lasts 120 simulation seconds and the pair’s cooldown lasts
+one town day. `TownPolice.cs` assigns officers 3 and 12 from 7 AM to 7 PM and
+officer 14 overnight. The department reserves vehicle 1 for dispatch and
+closing patrols. Its historical ownership index is retained for saved towns.
+At 2–2:30 AM the patrol can arrest nearby walkers with three completed drinks.
+Clock changes alone cannot produce this evidence.
+
+Custody starts when the officer and passengers enter the station. The optional
+save register stores release times in elapsed simulation seconds. Fighters
+serve four town hours and intoxicated walkers serve two, then leave on foot.
+Reloading restores booked residents and retires unfinished physical calls.
 
 The **Town Events** bulletin reads `TownSimulation.GetIncidents()`. Each
 `SocietyIncident` contains `Id`, `Kind`, `TargetId`, `Resolved`, `Resolution`,
@@ -451,12 +489,25 @@ between sources and recipients.
 The random trigger probability per step is
 `1 - exp(-dt * eventFrequency / 100)` while fewer than eight incidents are active.
 At 1× this yields a mean interval of about 100 simulated seconds under that
-condition. Random triggers generate passing showers, breakdowns, emergencies or
-gatherings. A breakdown can lead to a smoke emergency. Frequency zero stops
+condition. Random triggers generate breakdowns, emergencies or
+gatherings. The standalone planner can also escalate a breakdown to a smoke emergency. Frequency zero stops
 random triggers and optional cascades. It still allows scheduled train arrivals,
 observed congestion, configured rain and newly observed vehicle faults.
 
-The host derives physical vehicle failures and repairs from incident outcomes.
+With the physical town attached, `FaultPriority` admits a breakdown only on a
+recoverable road segment with room for the driver to step out, a staffed
+wrecker and a free bay. `TownRecovery` reserves that bay through collection.
+The driver checks the hood and continues on foot. One truck serves the two
+bays in turn. The disabled car follows the truck’s route at a fixed tow
+distance, and both footprints must clear the next move. After delivery,
+five hours of fixed simulation steps advance the repair even at a held hour.
+Only the owner can collect the car. The incident follows the vehicle until
+it clears the door, when `CompleteGarageRepair` records the mechanic’s help.
+The ordinary roadside action and smoke escalation are disabled for these
+jobs so a bystander cannot end the tow early.
+
+The following roadside rules apply to the standalone planner and generic
+emergencies.
 An active `Broken` observation may also introduce a previously unknown breakdown.
 
 `VehicleObservation.Yaw` uses the physical host's heading (forward
@@ -466,7 +517,7 @@ same-side **sidewalk stand outside the body**. Horizontal/vertical lane offsets
 of 1.65 and parked offsets of 6.6 map to sidewalk offsets of 5.1 from the nearest
 road center. Thus a car at z=49.6 beside road z=43 is attended from z=48.1, not
 from inside the car. Intersection corners and footprint clearance are respected.
-Normal breakdowns last 240 seconds and emergencies 180 seconds, allowing tools
+Standalone breakdowns last 240 seconds and emergencies 180 seconds, allowing tools
 and actual walking; the default 60-second notification duration expands to these
 values for motor assistance. Explicit custom durations remain bounded by 3600
 seconds. Assistance still requires observed arrival and sampled performance.
@@ -479,11 +530,19 @@ clears the physical motor fault; `NotifyVehicleRepaired` allows the reverse conf
 Breakdown expiry explicitly reports a roadside-service fallback and never
 silently changes a physical car.
 
-Congestion derives from at least three vehicles stopped for eight seconds near
-one another, excluding parked cars. Observed renewed traffic resolves it.
-Rain events supply `WeatherOverride == "rain"` while active. Pass **configured**
-weather to `Step`, not the previous frame's engine override, to avoid a feedback
-loop; use the override for rendering and effective host conditions.
+Congestion requires a middle car with a leader and follower, each two to nine
+units away on the same directed lane. All three need a driver and an active
+trip. Each must wait at least eight seconds on an unsignaled lane, or through
+a complete green on a signal approach. The camera targets the middle car.
+When the chain breaks the host retires the event, including during population
+changes. Parking maneuvers and parking bays are excluded from random faults.
+The control panel supplies `clear`, `cloudy`, `windy` or `rain` to `Step`.
+Windy keeps outdoor activities open. Gusts and street debris use the same
+simulation clock as the residents. Quality settings change the number of
+leaves and branches drawn. Selecting Rain creates one live bulletin entry
+and sets `WeatherOverride` to `"rain"`. A dry choice resolves that event
+immediately, even during a pause. Restoring memory keeps old showers in
+the history and leaves the live weather under the user's control.
 
 Train arrival emits only when the shared
 `Americana.Simulation.TrainSchedule.Sample(elapsed).State` transitions into
@@ -678,11 +737,16 @@ block fresh news, that evicted information updates informed counts, and that
 an inactive resident can return without a duplicate reservation.
 
 `--incidents` runs seed 2046 at 240 residents, 60 vehicles and frequency 3 for
-1,000 simulated seconds. On a direct breakdown repair it checks the vehicle
-state and a matching `Completed assist` memory for that incident before expiry.
+1,000 simulated seconds, then stops new calls and allows up to 800 more seconds
+for collection. It checks every breakdown against the vehicle state and
+a matching `Completed assist` memory for that incident before expiry.
 It verifies the memory at resolution because a long run may later evict it.
 It also checks for an actual owner outside a stationary vehicle during a
 hood inspection and a subsequent return to the same vehicle.
+
+`--tow` checks two booked bays through dispatch, hook-up and owner collection.
+It verifies road and building clearance, door timing, the five-hour repair
+at a fixed hour, paused time changes and recovery from a density change.
 
 `--workers` checks serial and parallel parity, owner fallback, packet sizes,
 precision and overlay reuse. `--allocation` measures 1,000 physical steps.

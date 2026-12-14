@@ -1,3 +1,4 @@
+import { createVisits } from './visits.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -13,6 +14,7 @@ import { createBubbles, loadBubbles } from './event-bubbles.js';
 export { loadQuality, loadBubbles };
 import { createWorld, palette, pickStory } from './world.js';
 import { createFireflies } from './fireflies.js';
+import { createWind, gust } from './wind.js';
 import { bindAddresses, directory, markRoom, residentAtWindow, roomView } from './address-book.js';
 import { updateNightBlock } from './night-block.js';
 import { buildStreetLife, updateStreetLife } from './street-life.js';
@@ -188,7 +190,7 @@ export async function chooseWorkers(owner) {
     return count ?? (helperWorkers.length + 1);
 }
 
-export async function initialize(containerId, dotnet, owner, quality = 'auto', localSnapshot = null) {
+export async function initialize(containerId, dotnet, owner, quality = 'auto', localSnapshot = null, seed = 1946) {
     const previous = town;
     // A seed switch supplies the first packet from the staged host. Its decoder
     // stays with this renderer so rollback can resume the old packet sequence.
@@ -229,7 +231,9 @@ export async function initialize(containerId, dotnet, owner, quality = 'auto', l
     sun.shadow.bias = -.0003; sun.shadow.normalBias = .09; sun.shadow.radius = 3; scene.add(sun);
     const moon = new THREE.DirectionalLight('#9cbed5', 0); moon.position.set(40, 90, -35); scene.add(moon);
     const world = createWorld(scene, snapshot.layout);
+    world.seed = seed;
     world.fireflies = createFireflies(world);
+    world.wind = createWind(world);
     buildStreetLife(world, snapshot);
     controls.target.z = snapshot.layout.centerZ; controls.cursor.z = snapshot.layout.centerZ;
     camera.position.z += snapshot.layout.centerZ;
@@ -297,7 +301,8 @@ export async function initialize(containerId, dotnet, owner, quality = 'auto', l
     Object.assign(state, {
         quality, autoTier: mobile ? 1 : 0, tracking: vector(), reducedMotion: matchMedia('(prefers-reduced-motion: reduce)'),
         lastFrameCount: 0, lastFocus: performance.now(), generation: previous ? previous.generation + 1 : 0,
-        forceStats: true, suspended: !!previous, eventPoint: null
+        forceStats: true, suspended: !!previous, eventPoint: null,
+        requestedClock: 0, appliedClock: 0
     });
     resetQualitySample(state);
     state.resize = () => {
@@ -349,20 +354,30 @@ export async function initialize(containerId, dotnet, owner, quality = 'auto', l
     state.sheetObserver.observe(container.parentElement, { childList: true });
     state.resize();
     setListeners(state);
+    state.visits = createVisits(state, () => wake(state), transition, focusWindow,
+        () => state.dotnet.invokeMethodAsync('Shortcut', 'Escape').catch(reportError));
     let pointerDown;
     const activePointers = new Set();
     town.onPointerDown = event => {
+        if (state.visits.apartment) return;
         hideLensTip(state);
         activePointers.add(event.pointerId);
         pointerDown = activePointers.size === 1 && event.isPrimary && event.button === 0
             ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
     };
     renderer.domElement.addEventListener('pointerleave', event => {
+        state.visits.clearPreview();
         if (event.pointerType === 'mouse') hideLensTip(state);
     }, { signal: state.listeners.signal });
     town.onPointerMove = event => {
-        if (!activePointers.size && event.pointerType === 'mouse') inspectLens(state, event);
-        if (pointerDown?.id === event.pointerId && Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) > 6) pointerDown = null;
+        if (!activePointers.size && event.pointerType !== 'touch') {
+            inspectLens(state, event);
+            state.visits.move(event);
+        }
+        if (pointerDown?.id === event.pointerId && Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) > 6) {
+            pointerDown = null;
+            state.visits.hide();
+        }
     };
     town.onPointerCancel = event => { activePointers.delete(event.pointerId); pointerDown = null; };
     town.onPointerUp = event => {
@@ -376,11 +391,12 @@ export async function initialize(containerId, dotnet, owner, quality = 'auto', l
         const resident = residentAtWindow(state, id);
         if (resident != null) {
             showStory('person-' + resident);
-            focusWindow(resident);
+            if (state.world.address.byResident[resident].bedrooms) state.visits.open(resident);
+            else focusWindow(resident);
         } else if (id) showStory(id);
         else inspectLens(state, event);
     };
-    town.onControlsStart = () => { wake(town); town.visitFrame = null; town.follow = ''; town.cinematic = false; controls.autoRotate = false; town.viewTween = null; dotnet.invokeMethodAsync('CameraChanged').catch(reportError); };
+    town.onControlsStart = () => { state.visits.hide(); wake(town); town.visitFrame = null; town.follow = ''; town.cinematic = false; controls.autoRotate = false; town.viewTween = null; dotnet.invokeMethodAsync('CameraChanged').catch(reportError); };
     renderer.domElement.addEventListener('pointerdown', town.onPointerDown); renderer.domElement.addEventListener('pointermove', town.onPointerMove);
     renderer.domElement.addEventListener('pointercancel', town.onPointerCancel); renderer.domElement.addEventListener('pointerup', town.onPointerUp); controls.addEventListener('start', town.onControlsStart);
     renderer.domElement.addEventListener('webglcontextlost', event => {
@@ -452,13 +468,15 @@ function census(state) {
     }
     for (const car of snapshot.cars) if (car.active) vehicles++;
     return { people, outside, home, sleeping, vehicles, generation: state.generation,
-        time: snapshot.time, elapsed: snapshot.elapsed, weather: snapshot.weather };
+        time: snapshot.time, elapsed: snapshot.elapsed, weather: snapshot.weather, clockRevision: state.appliedClock };
 }
 
 function showStory(id) {
     const record = town.world.storiesById.get(id);
     if (!record) throw new Error(`No town story exists for ${id}.`);
     id = record.id;
+    const room = id.startsWith('person-') ? town.world.visits?.get(Number(id.slice(7)))?.id : null;
+    if (town.visits.pinned && town.visits.pinned !== room && town.visits.pinned !== id) town.visits.leave();
     town.windowId = town.followedHome = null;
     town.selected = id; town.follow = ''; town.clicks++;
     if (town.visitFrame) { town.visitFrame = null; town.resize(); }
@@ -594,7 +612,7 @@ function updateLighting(state, hour, weather) {
     state.litHour = hour;
     state.litWeather = weather;
     const { world, scene, sun, moon, hemi, lampLights, glowMat, bloom, renderer } = state;
-    const rain = weather === 'rain', cloudy = weather !== 'clear';
+    const rain = weather === 'rain', cloudy = rain || weather === 'cloudy';
     const daylight = smooth(5, 8, hour) * (1 - smooth(18, 21.5, hour));
     const golden = Math.max(0, 1 - Math.abs(hour - 18) / 2);
     const night = 1 - daylight; state.night = night;
@@ -634,13 +652,18 @@ function updateEnvironment(state, dt) {
         state.environmentSnapshot = life.snapshot;
     }
     const night = state.night;
-    const wind = weather === 'rain' ? 2.1 + Math.sin(t * .85) * .55 : weather === 'cloudy' ? 1.4 : 1;
+    // A gust bends the town in one direction, with a little local flutter.
+    // Retain the ordinary light breeze when a different sky is selected.
+    const windy = weather === 'windy' && !state.reducedMotion.matches;
+    const push = windy ? gust(t) : 0;
+    const wind = windy ? 2.1 + push * 3.15 :
+        weather === 'rain' ? 2.1 + Math.sin(t * .85) * .55 : weather === 'cloudy' ? 1.4 : 1;
     if (snapshotChanged) for (const animation of world.animated) {
         const object = animation.object, phase = animation.phase || 0;
         switch (animation.type) {
-            case 'awning': object.rotation.x = Math.sin(t * 1.4 + phase) * .018 * wind; break;
-            case 'flower': object.rotation.z = Math.sin(t * 1.5 + phase) * .07 * wind; object.rotation.x = Math.sin(t * 1.1 + phase) * .04; break;
-            case 'laundry': object.rotation.x = Math.sin(t * 1.4 + phase) * .13 * wind; object.rotation.z = Math.sin(t + phase) * .07; break;
+            case 'awning': object.rotation.x = Math.sin(t * 1.4 + phase) * .018 * wind - .083 * push; break;
+            case 'flower': object.rotation.z = Math.sin(t * 1.5 + phase) * .07 * wind - .33 * push; object.rotation.x = Math.sin(t * 1.1 + phase) * .04 + .17 * push; break;
+            case 'laundry': object.rotation.x = Math.sin(t * 1.4 + phase) * .13 * wind - .28 * push; object.rotation.z = Math.sin(t + phase) * .07 + .32 * push; break;
             case 'fan': object.rotation.y = t * 4; break;
             case 'pole': object.rotation.y = t * 1.7; break;
             case 'ripple': object.scale.setScalar(1 + Math.sin(t * 1.8 + phase) * .13); break;
@@ -650,12 +673,19 @@ function updateEnvironment(state, dt) {
             case 'hour': object.quaternion.copy(animation.base); object.rotateZ(-(hour % 12) / 12 * Math.PI * 2); break;
             case 'flag': {
                 const positions = object.geometry.attributes.position, base = animation.base;
-                for (let i = 0; i < positions.count; i++) positions.setZ(i, Math.sin(base[i * 3] * 2.5 - t * 2.2) * .12 * wind * (base[i * 3] / 2.6 + .5));
+                for (let i = 0; i < positions.count; i++) positions.setZ(i, Math.sin(base[i * 3] * 2.5 - t * (windy ? 5.1 : 2.2)) * .12 * wind * (base[i * 3] / 2.6 + .5));
                 positions.needsUpdate = true; object.geometry.computeVertexNormals(); break;
             }
         }
     }
-    if (snapshotChanged) world.trees.forEach(tree => { tree.object.rotation.z = Math.sin(t * .9 + tree.phase) * .016; tree.object.rotation.x = Math.sin(t * .7 + tree.phase) * .008; });
+    if (snapshotChanged) world.trees.forEach(tree => {
+        const crown = tree.object;
+        tree.restX ??= crown.position.x;
+        const bend = push * (.22 + .095 * Math.sin(t * 2.1 + tree.phase));
+        crown.position.x = tree.restX + bend;
+        crown.rotation.z = Math.sin(t * .9 + tree.phase) * .016 - bend * .45;
+        crown.rotation.x = Math.sin(t * .7 + tree.phase) * .008 + push * .048;
+    });
     world.doors.forEach(door => {
         const phase = (t + door.phase) % 24;
         const ambient = phase > 17 && phase < 22 ? Math.sin((phase - 17) / 5 * Math.PI) * .75 : 0;
@@ -721,6 +751,9 @@ function queueAdvance(state) {
         const seconds = state.snapshot.paused ? 0 : clamp((now - state.lastTick) / 1000, 0, .35);
         state.refresh = false;
         state.lastTick = now;
+        // A clock command queued behind this advance belongs to the next
+        // frame. Keep the acknowledgement tied to the snapshot it changed.
+        const clockRevision = state.requestedClock;
         state.pendingTick = state.advance(seconds).then(snapshot => {
             if (state.disposed) return;
             if (snapshot.moments !== state.snapshot.moments) {
@@ -729,6 +762,7 @@ function queueAdvance(state) {
             }
             state.life.applySnapshot(snapshot);
             state.snapshot = snapshot;
+            state.appliedClock = clockRevision;
             if (refresh || snapshot.paused) state.forceStats = true;
             updateDebug(state, snapshot.debug);
             wake(state);
@@ -743,8 +777,9 @@ function queueAdvance(state) {
     }, delay);
 }
 
-export function settingsChanged() {
+export function settingsChanged(clockRevision = 0) {
     if (!town) return;
+    if (clockRevision) town.requestedClock = clockRevision;
     town.refresh = true;
     queueAdvance(town);
 }
@@ -767,12 +802,16 @@ function renderFrame(now) {
     state.frames++;
     state.renderer.info.reset();
     sampleQuality(state, now);
-    const animate = !state.snapshot.paused || state.environmentSnapshot !== state.snapshot;
+    const changedRoom = state.visits.update(dt);
+    const animate = !state.snapshot.paused || state.environmentSnapshot !== state.snapshot || changedRoom;
     if (animate) {
         updateEnvironment(state, dt);
         state.life.animate(dt, now / 1000, state.night,
             state.quality === 'efficient' || (state.quality === 'auto' && state.autoTier >= 2));
-        state.dynamicModels.update();
+        state.world.fountain.update(state.life.snapshot, state.life.elapsed, state.appliedClock, state.reducedMotion.matches);
+        // The dollhouse has a dedicated camera and short draw list. Keep
+        // time and poses current but defer town instance uploads until Back.
+        if (!state.visits.apartment) state.dynamicModels.update();
     }
     if (state.follow) {
         const record = subject(state, state.follow);
@@ -815,6 +854,7 @@ function renderFrame(now) {
     clouds.material.opacity = (state.litWeather === 'rain' ? .35 : .48) * (1 - smooth(1.2, 3.6, state.camera.zoom));
     clouds.visible = clouds.count > 0 && clouds.material.opacity > .001;
     state.world.fireflies.update(state);
+    state.world.wind.update(state);
     const exploring = !!state.destination || state.camera.zoom > (state.narrow ? .8 : 1.4);
     if (exploring !== state.exploring) {
         state.exploring = exploring;
@@ -837,8 +877,11 @@ function renderFrame(now) {
     state.renderer.shadowMap.needsUpdate = state.sun.intensity > 0 &&
         (animate || state.renderer.shadowMap.needsUpdate || !state.sun.shadow.map);
     refreshLens(state);
-    state.composer.render();
-    state.bubbles.draw();
+    if (state.visits.apartment) state.visits.apartment.draw();
+    else {
+        state.composer.render();
+        state.bubbles.draw();
+    }
     if (state.forceStats || now - state.lastStats >= 1200) {
         if (now - state.lastStats > 400) {
             state.fps = Math.round((state.frames - state.lastFrameCount) * 1000 / (now - state.lastStats));
@@ -949,12 +992,12 @@ export function resumeSimulation() {
     wake(town);
 }
 
-export async function resetSimulation(owner, localSnapshot) {
+export async function resetSimulation(owner, localSnapshot, seed = 1946) {
     const previous = town, previousApi = window.maplewood;
     try {
         // Build the new seed offscreen. The old renderer remains intact until
         // the replacement has a complete scene, callback set and first pose.
-        const initial = await initialize(previous.container.id, previous.dotnet, owner, previous.quality, localSnapshot);
+        const initial = await initialize(previous.container.id, previous.dotnet, owner, previous.quality, localSnapshot, seed);
         town.destination = previous.destination;
         town.camera.position.copy(previous.camera.position);
         town.camera.zoom = previous.camera.zoom;
@@ -986,8 +1029,10 @@ function transition(target, zoom, offset = new THREE.Vector3(65, 74, 80), area =
     if (area || previous) state.resize();
 }
 function overviewZoom(state) {
-    // The expanded town spans about 200 units along the overview's diagonal.
-    return Math.min(.77, (state.camera.right - state.camera.left) / 230);
+    // Project the full board instead of cropping the new northern street.
+    const depth = state.world.layout.depth;
+    const diagonal = 126 * .775 + depth * .633;
+    return Math.min(146 / (diagonal * .62 + 47), (state.camera.right - state.camera.left) / (diagonal + 21));
 }
 
 // A room or courtyard can fit above a story card on a tablet, beside it
@@ -1065,6 +1110,7 @@ function closerLook(id) {
     if (!record) return;
     const point = record.object.getWorldPosition(vector());
     const width = town.camera.right - town.camera.left;
+    if (town.visits.pin(id)) return;
     if (town.world.address.byBuilding.has(id)) {
         const court = record.kind === 'APARTMENTS';
         const offset = new THREE.Vector3(34, 45, 103).applyQuaternion(record.object.quaternion);
@@ -1078,6 +1124,8 @@ function closerLook(id) {
     } else if (id.startsWith('person-')) {
         const index = Number(id.slice(7));
         const n = town.snapshot.neighbors[index];
+        const inside = town.world.visits?.get(index);
+        if (inside && town.visits.pin(inside.id)) return;
         if (n.interaction?.kind === 'balcony') {
             point.y += 1;
             transition(point, 10, momentAngle(town.world, point, n.interaction.yaw, false, 45));
@@ -1096,6 +1144,8 @@ export function configure(key, value) {
     if (['cinematic', 'follow', 'clearSelection', 'event', 'view', 'visit'].includes(key)) {
         town.windowId = town.followedHome = null;
     }
+    if (['cinematic','event','view','window'].includes(key) || key === 'follow' && value)
+        town.visits.leave();
     switch (key) {
         case 'quality':
             changeQuality(town, value); break;
@@ -1104,26 +1154,43 @@ export function configure(key, value) {
             town.viewTween = null; town.follow = value; town.controls.autoRotate = false; town.cinematic = false;
             if (value) { town.camera.zoom = Math.max(2.7, town.camera.zoom); town.camera.updateProjectionMatrix(); }
             break;
-        case 'clearSelection': town.visitFrame = null; town.selected = ''; town.selection.visible = false; break;
+        case 'clearSelection':
+            town.visitFrame = null; town.selected = ''; town.selection.visible = false;
+            town.visits.leave(true); break;
+        case 'apartment':
+            showStory('person-' + value);
+            town.visits.open(value); break;
         case 'bubbles': town.bubbles.set(value); break;
         case 'placeNames': town.bubbles.setNames(town.placeNames = !!value); break;
-        case 'endMoment': town.visitFrame = null; town.visitingMoment = false; town.eventPoint = null; break;
+        case 'endMoment':
+            town.visits.event(null);
+            town.visitFrame = null; town.visitingMoment = false; town.eventPoint = null; break;
         case 'event': {
             town.bubbles.close();
             town.visitingMoment = true;
             town.selected = '';
             town.eventPoint = null;
             if (value.kind === 'concert') {
-                transition(new THREE.Vector3(value.x, 1.7, value.z + .85), town.narrow ? 8 : 11.5, new THREE.Vector3(-42, 39, 106));
+                // Keep the quartet between the maple canopy and the hourly jets.
+                transition(new THREE.Vector3(value.x, 1.7, value.z + .85), town.narrow ? 8 : 12, new THREE.Vector3(-13, 36, 106));
             } else if (value.kind === 'train' && value.height != null) {
                 const span = town.camera.right - town.camera.left;
                 transition(new THREE.Vector3(value.x, value.height, value.z), Math.min(11.6, span / 10.6), new THREE.Vector3(26, 104, 105));
             } else if (value.kind === 'bijou') {
                 const width = town.camera.right - town.camera.left;
                 transition(new THREE.Vector3(value.x + 1.26, 2.78, value.z), Math.min(12, width / 10), new THREE.Vector3(90, 57, 100));
+            } else if (['fight', 'arrest'].includes(value.kind) && value.x >= 3 && value.x <= 15 && value.z >= 27 && value.z <= 37.2) {
+                const station = town.world.interiors.get('place-6');
+                town.visits.event(station.id);
+                transition(station.box.getCenter(new THREE.Vector3()), 11, new THREE.Vector3(18, 85, 103), station);
+            } else if (value.kind === 'breakdown' && value.x >= 27 && value.x <= 39 && value.z >= 24.5 && value.z <= 31.4) {
+                const garage = town.world.interiors.get('place-9');
+                town.visits.event(garage.id);
+                transition(garage.box.getCenter(new THREE.Vector3()), 12, new THREE.Vector3(31, 109, 91), garage);
             } else if (value.kind === 'nightowl' || value.kind === 'edition' || value.kind === 'strays') {
                 const yard = value.kind === 'strays';
                 const site = yard ? 'wash-yard' : value.kind === 'nightowl' ? 'tavern' : 'press';
+                if (!yard) town.visits.event(site);
                 const target = new THREE.Vector3(value.x, yard ? .86 : 1.98, value.z);
                 transition(target, 12, new THREE.Vector3(yard ? -7 : 10, yard ? 55 : 51, 103),
                     town.world.storiesById.get(site).momentArea);
@@ -1138,13 +1205,21 @@ export function configure(key, value) {
                 transition(new THREE.Vector3(-26, 3, 0), 2.65);
             } else {
                 const target = new THREE.Vector3(value.x, value.height ?? 1.4, value.z);
-                if (value.townEvent && !['lunch', 'schoolrun', 'dismissal'].includes(value.kind)) town.eventPoint = target;
-                const zoom = value.kind === 'train' ? 2.75 : value.kind === 'breakdown' ? 8 : value.kind === 'lunch' ? 7.2 : value.townEvent ? 5 : 8.5;
+                if (value.townEvent && !['lunch', 'dinner', 'recess', 'schoolrun', 'dismissal', 'fight', 'arrest'].includes(value.kind)) town.eventPoint = target;
+                const zoom = value.kind === 'train' ? 2.75 : ['breakdown', 'fight', 'arrest'].includes(value.kind) ? 8 :
+                    ['lunch', 'dinner', 'recess'].includes(value.kind) ? 7.2 : value.townEvent ? 5 : 8.5;
                 transition(target, zoom, momentAngle(town.world, target, value.facing, value.kind === 'breakdown'));
             }
             break;
         }
-        case 'zoom': town.viewTween = town.visitFrame = null; town.camera.zoom = clamp(town.camera.zoom * value, town.controls.minZoom, town.controls.maxZoom); town.camera.updateProjectionMatrix(); break;
+        case 'zoom':
+            if (town.visits.apartment) {
+                const camera = town.visits.apartment.camera;
+                camera.zoom = clamp(camera.zoom * value,.65,3.5);
+                camera.updateProjectionMatrix();
+                break;
+            }
+            town.viewTween = town.visitFrame = null; town.camera.zoom = clamp(town.camera.zoom * value, town.controls.minZoom, town.controls.maxZoom); town.camera.updateProjectionMatrix(); break;
         case 'visit': closerLook(value); break;
         case 'story': showStory(value); closerLook(value); break;
         case 'window': focusWindow(value); break;
@@ -1161,7 +1236,7 @@ export function configure(key, value) {
             } else if (value === 'northend') {
                 const span = town.camera.right - town.camera.left;
                 // Portrait screens have room for the streets leading up to the block.
-                const center = Math.min(80, Math.max(61, 80 * town.container.clientWidth / town.container.clientHeight));
+                const center = Math.min(86, Math.max(73, 86 * town.container.clientWidth / town.container.clientHeight));
                 transition(new THREE.Vector3(0, 3.5, center), Math.min(3.25, span / 87), new THREE.Vector3(12, 88, 106));
             }
             break;
@@ -1180,6 +1255,7 @@ function disposeRenderer(town) {
     town.disposed = true;
     updateDebug(town, null);
     clearTimeout(town.timer);
+    town.visits?.dispose();
     town.bubbles?.dispose();
     town.listeners?.abort();
     town.controls.removeEventListener('change', town.onMove);

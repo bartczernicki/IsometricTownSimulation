@@ -12,9 +12,9 @@ function joint(parent) {
 }
 
 export function buildMarquee(theater, title, bill) {
-    // The price is painted between two door frames, clear of both leaf arcs.
-    box(theater, brass, -1.75, 1.79, 5.055, 1.52, 1.42, .096);
-    const price = text(theater, 'BALCONY\n35¢', -1.75, 1.79, 5.11, 1.41, 1.31,
+    // The price sits over the transom, leaving the lobby window clear.
+    box(theater, brass, -1.75, 2.91, 5.142, 1.52, .426, .08);
+    const price = text(theater, 'BALCONY 35¢', -1.75, 2.91, 5.19, 1.46, .376,
         '#ffdfa0', '#7e2e2b', { serif: true });
     const panels = [title.material, bill.material, price.material];
     for (const panel of panels) {

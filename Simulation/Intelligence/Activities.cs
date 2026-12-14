@@ -5,15 +5,60 @@ public sealed partial class IntelligenceWorld
     internal TownLayout.ActivitySlot? ReservedSlot(int id) => minds[id].Slot;
     internal TownLayout.ActivitySlot? ActiveSlot(int id) => minds[id].Stage == "Perform" ? minds[id].Slot : null;
 
-    private static bool NeedsDryWeather(string id) => id is "cafe" or "hall" or "play" or "catch" or "hopscotch";
+    private static bool NeedsDryWeather(string id) =>
+        id is "cafe" or "hall" or "play" or "catch" or "hopscotch" or "bench-6" or "bench-7";
 
     internal int? PlayPartner(int id) => minds[id].Playmate;
 
-    internal void ClearShowers()
+    // A teacher-led outing uses the same equipment and approach paths as
+    // independent visits. The school holds each claim until the walk back.
+    internal TownLayout.ActivitySlot? ReserveRecess(int id, string activity)
     {
-        weather = "clear";
-        foreach (var e in events)
-            if (e is { Kind: "rain", Resolved: false }) Resolve(e, "Weather cleared.");
+        var m = minds[id];
+        var site = byAffordance[activity];
+        if (!m.OnDuty || !Eligible(m, site)) return null;
+        m.Goal = site;
+        Reserve(m, site, double.MaxValue);
+        return m.Slot;
+    }
+
+    internal (string Pose, double X, double Z) RecessPose(int id, double progress)
+    {
+        var m = minds[id];
+        var site = m.Goal!;
+        m.Stage = "Perform";
+        var (x, z) = Destination(m, site, progress);
+        return (site.Id switch
+        {
+            "play" => SlotActivity(m, site),
+            "hall" => "skipping",
+            _ => site.Id
+        }, x, z);
+    }
+
+    internal void EndRecess(int id)
+    {
+        var m = minds[id];
+        if (m.OnDuty && m.Slot != null)
+            Interrupt(m, "Putting the playground equipment away.", false);
+    }
+
+    // Weather is a manual control. Publish a single bulletin as soon as
+    // rain is selected, including when the simulation is paused. A dry
+    // choice retires any older rain event before exposing outdoor activities.
+    internal void SetWeather(string sky)
+    {
+        weather = sky;
+        if (sky == "rain") AnnounceRain();
+        else if (WeatherOverride != null)
+            foreach (var e in events)
+                if (e is { Kind: "rain", Resolved: false }) Resolve(e, "Weather cleared.");
+    }
+
+    private void AnnounceRain()
+    {
+        if (WeatherOverride == null && EventSummary.Active < 16)
+            NotifyEvent("rain", "Rain sends neighbors looking for shelter", 0, 0, 60, -1);
     }
 
     // Run after everyone has navigated. Neither player earns effects for waiting,
@@ -75,7 +120,8 @@ public sealed partial class IntelligenceWorld
         {
             var m = minds[i];
             if (m.Intent.AffordanceId is not { } id ||
-                (m.OnDuty ? !m.Intent.Inside : m.Stage is not ("Perform" or "Acquire"))) continue;
+                (m.OnDuty ? !m.Intent.Inside && !(m.Intent.Activity == "recess" && m.Intent.Gesture.Length > 0) :
+                    m.Stage is not ("Perform" or "Acquire"))) continue;
             // Include staff working in the actual building and people using its outdoor amenities.
             var key = id switch
             {

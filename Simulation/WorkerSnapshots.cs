@@ -99,6 +99,7 @@ internal sealed class WorkerSnapshots
             writer.WriteEndArray();
             writer.WriteBooleanValue(car.Broken);
             writer.WriteNumberValue(car.Revision);
+            writer.WriteNumberValue((car.Driving ? 1 : 0) | (car.Responding ? 2 : 0) | (car.Boarding ? 4 : 0));
             if (car.Hood != 0) writer.WriteNumberValue(car.Hood);
             writer.WriteEndArray();
         }
@@ -154,6 +155,11 @@ internal sealed class WorkerSnapshots
         {
             writer.WritePropertyName("service");
             JsonSerializer.Serialize(writer, snapshot.Service, SnapshotJsonContext.Default.ServicePose);
+        }
+        if (snapshot.Repairs is { Length: > 0 })
+        {
+            writer.WritePropertyName("repairs");
+            JsonSerializer.Serialize(writer, snapshot.Repairs, SnapshotJsonContext.Default.RecoveryPoseArray);
         }
         if (snapshot.Strays is { Length: > 0 })
         {

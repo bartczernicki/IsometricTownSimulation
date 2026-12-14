@@ -31,6 +31,8 @@ public sealed partial record TownLayout
             var (x, z, yaw) = benches[i];
             slots[$"bench-{i}"] = Bench($"bench-{i}", x, z, yaw);
         }
+        foreach (var seat in GardenLayout.North.Benches)
+            slots[seat.Id] = Bench(seat.Id, seat.X, seat.Z, seat.Yaw);
         slots["station-wait"] = [.. Bench("station-bench-0", -39, -47.1, Math.PI), .. Bench("station-bench-1", -27, -47.1, Math.PI)];
         slots["cafe"] = Enumerable.Range(0, 6).Select(i =>
         {
@@ -86,7 +88,7 @@ public sealed partial class TownSimulation
             return id;
         }
 
-        // Maple Court's plot opens onto the last sidewalk. Only the paved
+        // Maple Court's plot opens onto the Night Owl street. Only the paved
         // center aisle is walkable between the raised vegetable beds.
         var gardens = Branch(Existing(-25.1, 84.9), -33.25, 84.9);
         Connect(walks, Existing(-41.9, 84.9), gardens);
@@ -105,6 +107,28 @@ public sealed partial class TownSimulation
             ["bench-1"] = Existing(12, 12), ["bench-2"] = Branch(Existing(12, -12), 10.8, -7),
             ["bench-3"] = Existing(-12, 12), ["bench-4"] = Existing(12, 4), ["bench-5"] = Existing(-12, 4)
         };
+
+        // Connect the garden to both apartment blocks and both cross streets.
+        // Each seat branches off the bend immediately in front of its bench.
+        var garden = GardenLayout.North;
+        var south = TownLayout.NightlifeRoad + TownLayout.SidewalkOffset;
+        var north = TownLayout.DistrictNorthRoad - TownLayout.SidewalkOffset;
+        var west = garden.Path[0].X;
+        var east = garden.Path[^1].X;
+        var path = Branch(Existing(west, south), west, garden.Path[0].Z);
+        Connect(walks, path, Existing(west, north));
+        foreach (var bend in garden.Path.Skip(1)) path = Branch(path, bend.X, bend.Z);
+        Connect(walks, path, Existing(east, south));
+        Connect(walks, path, Existing(east, north));
+        foreach (var z in new[] { south, north })
+        {
+            var entrance = Branch(Existing(west, z), 0, z);
+            Connect(walks, entrance, Existing(east, z));
+            Connect(walks, entrance, Existing(0, 100));
+        }
+        foreach (var bench in garden.Benches)
+            parkAisles[bench.Id] = Existing(bench.X, bench.Z + Math.Cos(bench.Yaw));
+
         foreach (var (goal, slots) in TownLayout.ActivitySlots)
         foreach (var slot in slots)
         {
@@ -126,8 +150,15 @@ public sealed partial class TownSimulation
     public ActivityPose? GetActivity(int id)
     {
         if (intelligence is null || id < 0 || id >= population) return null;
+        if (PolicePose(neighbors[id]) is { } police) return police;
         if (duties.TryGetValue(id, out var d) && d.Visit is { } visit)
             return VenuePose(neighbors[id], d, visit);
+        if (d?.WalkHome != null)
+        {
+            var walker = neighbors[id];
+            return d.Pose.Length == 0 || walker.VisitStage.Length > 0 ? null :
+                new(d.Key, d.Pose, walker.Position.X, walker.Position.Z, walker.Yaw, d.Progress);
+        }
         if (homes[id].Rail >= 0) return BalconyPose(neighbors[id]);
         if (inspections.TryGetValue(id, out var stop) && stop.Stage is "stepping out" or "lifting" or "inspecting" or "closing")
         {
@@ -140,6 +171,7 @@ public sealed partial class TownSimulation
                     _ => stop.Hood
                 });
         }
+        if (IndoorPose(neighbors[id]) is { } indoors) return indoors;
         if (intelligence.ActiveSlot(id) is not { } slot) return AppointmentPose(neighbors[id]);
         var n = neighbors[id];
         if (n.VehicleId.HasValue || n.VisitStage.Length > 0 || n.Walking) return null;

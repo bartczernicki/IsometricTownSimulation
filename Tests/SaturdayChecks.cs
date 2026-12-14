@@ -17,6 +17,9 @@ internal static class SaturdayChecks
         var poses = new HashSet<string>();
         var guests = new HashSet<int>();
         var pupils = new HashSet<int>();
+        var recess = new Dictionary<int, (double First, double Last)>();
+        var bandWalk = new HashSet<int>();
+        var bandDoors = new HashSet<int>();
         var staff = new HashSet<string>();
         var actions = new HashSet<string>();
         var visited = false;
@@ -27,7 +30,7 @@ internal static class SaturdayChecks
         {
             town.Configure("time", hour);
             var step = town.Advance(.25);
-            if (hour == 12) guests.Clear();
+            if (hour is 12 or 18) guests.Clear();
             poses.Clear();
             actions.Clear();
             for (int i = 0; i < seconds; i++)
@@ -40,8 +43,15 @@ internal static class SaturdayChecks
                         together |= step.Neighbors.Any(p => p.Activity == "pupil" && p.Walking &&
                             Math.Abs(n.X - p.X) + Math.Abs(n.Z - p.Z) < 3);
                     if (n.Activity == "pupil" && n.Inside) pupils.Add(n.Id);
+                    if (n.Activity == "band" && n.State == "Leaving home") bandDoors.Add(n.Id);
+                    if (n.Activity == "band" && n.Walking && !n.Inside) bandWalk.Add(n.Id);
                     if (n.Interaction is not { } pose) continue;
                     poses.Add(pose.Kind);
+                    if (n.Activity == "recess" && pose.Kind is "catch" or "hopscotch" or "swing" or "sandbox" or "slide" or "skipping")
+                    {
+                        Check(n.Z > 70 && n.Appearance?.Category == "child", "Only children at the playground can start playing");
+                        recess[n.Id] = (recess.TryGetValue(n.Id, out var prior) ? prior.First : step.Elapsed, step.Elapsed);
+                    }
                     if (pose.Kind == "eating" && pose.Id.StartsWith("cafe-")) guests.Add(n.Id);
                     if (pose.Kind is "opening" or "closing") staff.Add(pose.Id);
                 }
@@ -69,7 +79,13 @@ internal static class SaturdayChecks
         Watch(7.25, 28);
         Check(announcements.ContainsKey("schoolrun") && actions.Contains("escort"), "School walk missing");
         Watch(8, 165);
-        Check(together && pupils.Count >= 3 && poses.Contains("opening"), "Class attendance or shop opening missing");
+        Check(together && pupils.Count >= 16 && poses.Contains("opening"), $"Class attendance ({pupils.Count}) or shop opening missing");
+        var after = Watch(10, 151);
+        Check(announcements.ContainsKey("recess") && recess.Count >= 16, $"Only {recess.Count} pupils made it to recess");
+        Check(recess.Values.All(t => t.Last - t.First is >= 27 and <= 29), "Recess includes travel time");
+        Check(recess.Keys.All(id => pupils.Contains(id) && after.Neighbors[id] is { Inside: true, Activity: "pupil" }),
+            "Pupils must return to the same class after playing");
+        Check(!after.Moments!.Any(m => m.Kind == "recess"), "Held clock started a second recess");
         Watch(12, 205);
         Check(announcements.ContainsKey("lunch") && guests.Count > 6 && poses.Contains("serving"), "Lunch turnover or service missing");
         town.Configure("weather", "rain");
@@ -78,8 +94,10 @@ internal static class SaturdayChecks
         town.Configure("clearWeather", true);
         var end = Watch(16.25, 175);
         Check(announcements.ContainsKey("dismissal") && visited && actions.Contains("home"), "Dismissal and concert");
-        Check(new[] { "drum", "trumpet", "trombone", "applause" }.All(k =>
+        Check(new[] { "drum", "trumpet", "trombone", "clarinet", "applause" }.All(k =>
             end.Neighbors.Any(n => n.Interaction?.Kind == k)), "Band stopped while clock held");
+        Check(end.Neighbors.Count(n => n.Activity == "band" && bandDoors.Contains(n.Id) && bandWalk.Contains(n.Id)) == 4,
+            "All four musicians must walk out of their own residences");
         Check(!end.Moments!.Any(m => m.Kind == "dismissal"), "Repeated dismissal");
         town.Configure("paused", true);
         town.Configure("weather", "rain");
@@ -90,7 +108,12 @@ internal static class SaturdayChecks
         Check(!Watch(16.25, 2).Moments!.Any(m => m.Kind == "concert"), "Rain cancellation");
         town.Configure("clearWeather", true);
         Watch(18, 160);
-        Check(poses.Contains("closing"), "Evening closing missing");
+        Check(poses.Contains("closing") && announcements.ContainsKey("dinner") && guests.Count > 6 && poses.Contains("serving"),
+            $"Evening closing or dinner rush missing ({guests.Count} customers)");
+        town.Configure("weather", "rain");
+        Watch(18.25, 15);
+        Check(!poses.Contains("serving") && !poses.Contains("clearing"), "Dinner must move indoors when it rains");
+        town.Configure("clearWeather", true);
         var midnight = Watch(0, 10).Moments!;
         Check(midnight.Any(m => m.Kind == "nightowl") && !midnight.Any(m => m.Id.StartsWith("event-day-") &&
             m.Kind is not ("nightowl" or "strays")), "Wrong schedule at midnight");
@@ -119,6 +142,115 @@ internal static class SaturdayChecks
             shutdown |= step.Time > 17 && !step.Moments!.Any(m => m.Kind == "concert");
         }
         Check(sameClass && shows.Count == 2 && live.Count == 2 && shutdown, $"Moving clock missed dismissal or concert. Observed {string.Join(',', shows)}, {live.Count} occurrences, shutdown {shutdown}");
+        MovingDay();
+        AfternoonStart();
+        RecessClockChanges();
         Console.WriteLine($"Saturday checks passed with {staff.Count} door visits.");
+    }
+
+    private static void MovingDay()
+    {
+        var day = new TownSimulation(1946, true);
+        day.Configure("time", 6.5);
+        day.Configure("eventFrequency", 0);
+        day.Configure("speed", 4);
+        day.Configure("dayCycle", true);
+        var pupils = new HashSet<int>();
+        var playing = new HashSet<int>();
+        var returned = new HashSet<int>();
+        var coming = new HashSet<int>();
+        var quartet = new HashSet<int>();
+        var dinner = false;
+        var fullBand = 0;
+        for (int i = 0; i < 372; i++)
+        {
+            var step = day.Advance(.25);
+            if (step.Time is >= 16 and < 17 &&
+                step.Neighbors.Count(n => n.Activity == "band" && n.Interaction?.Id.StartsWith("day/gazebo/") == true) == 4)
+                fullBand++;
+            if (step.Time >= 18 && step.Moments!.Any(m => m.Kind == "dinner")) dinner = true;
+            foreach (var n in step.Neighbors.Where(n => n.Active))
+            {
+                if (n is { Activity: "pupil", Inside: true })
+                {
+                    if (step.Time < 10) pupils.Add(n.Id);
+                    if (playing.Contains(n.Id)) returned.Add(n.Id);
+                }
+                if (n.Activity == "recess" && n.Interaction != null && !n.Inside && n.Z > 70) playing.Add(n.Id);
+                if (n.Activity != "band") continue;
+                if (n.State == "Leaving home") coming.Add(n.Id);
+                if (n.Interaction?.Id.StartsWith("day/gazebo/") != true) continue;
+                Check(step.Time is >= 16 and < 17, "A musician played outside the concert");
+                quartet.Add(n.Id);
+            }
+        }
+        Console.WriteLine($"Moving day · {pupils.Count} at school, {playing.Count} at recess, {returned.Count} returned, {coming.Count} musicians left home, {quartet.Count} performed, {fullBand} seconds together");
+        Check(playing.Count > 7 && playing.IsSubsetOf(pupils) && returned.SetEquals(playing), "School trip did not return its pupils");
+        Check(fullBand >= 28 && quartet.SetEquals(coming), "Musicians missed their performance on the moving clock");
+        Check(dinner, "Dinner missing on the moving clock");
+    }
+
+    private static void AfternoonStart()
+    {
+        var day = new TownSimulation(1946, true);
+        day.Configure("speed", 4);
+        day.Advance(.25); // Let the first held 3:30 PM frame start the walk.
+        day.Configure("dayCycle", true);
+        var samples = 0;
+        for (int i = 0; i < 44; i++)
+        {
+            var frame = day.Advance(.25);
+            if (frame.Time is < 16 or >= 17) continue;
+            samples++;
+            Check(frame.Neighbors.Count(n => n.Activity == "band" &&
+                n.Interaction?.Id.StartsWith("day/gazebo/") == true) == 4, "Quartet late after a 3:30 PM start");
+        }
+        Check(samples >= 28, "Afternoon clock did not cover the concert");
+    }
+
+    private static void RecessClockChanges()
+    {
+        var town = new TownSimulation(2046, true);
+        town.Configure("eventFrequency", 0);
+        town.Configure("people", 300);
+        town.Configure("traffic", 0);
+        town.Configure("speed", 4);
+        town.Configure("paused", true);
+        town.Configure("time", 10);
+        var frozen = town.Advance(0);
+        Check(frozen.Neighbors.Count(n => n.Activity == "recess") == 24,
+            "Jump to 10 AM did not start with a full classroom");
+        Check(town.Advance(.25).Neighbors.SequenceEqual(frozen.Neighbors), "Pupils moved while paused");
+        town.Configure("paused", false);
+        for (var i = 0; i < 43; i++) town.Advance(.25);
+        var outing = town.Advance(0);
+        Check(outing.Moments!.Count(m => m.Kind == "recess") == 1 &&
+            outing.Neighbors.Count(n => n.Activity == "recess" && n.Interaction != null) >= 16,
+            "Recess needs one live event and a class at play");
+        var save = town.ExportMemory();
+        var loaded = new TownSimulation(2046, true);
+        loaded.ImportMemory(save);
+        Check(loaded.Advance(0).Neighbors.Any(n => n.Activity == "recess"), "Saved recess was not reconstructed");
+        town.Configure("paused", true);
+        town.Configure("weather", "rain");
+        var rainy = town.Advance(0);
+        Check(!rainy.Moments!.Any(m => m.Kind == "recess") && !rainy.Neighbors.Any(n => n.Activity == "recess" && n.Interaction != null),
+            "Recess equipment retained after rain");
+        town.Configure("time", 16);
+        var concert = town.Advance(0);
+        Check(!concert.Neighbors.Any(n => n.Activity == "recess" || n.Activity == "band"), "Stale outing or rainy band");
+        town.Configure("people", 0);
+        Check(!town.Advance(0).Moments!.Any(m => m.Kind is "recess" or "concert"), "Activity left without people");
+        town.Configure("people", 300);
+        town.Configure("clearWeather", true);
+        town.Configure("time", 15.5);
+        town.Configure("paused", false);
+        for (var i = 0; i < 100; i++)
+        {
+            var frame = town.Advance(.25);
+            var room = frame.Neighbors.Where(n => n.Interaction?.Id == "room/school").ToArray();
+            Check(room.Count(n => n.Interaction?.Kind == "visitor") <= 24 &&
+                room.Count(n => n.Interaction?.Kind == "worker") <= 2, "Classroom overflow");
+        }
     }
 }

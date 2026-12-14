@@ -13,7 +13,7 @@ public sealed partial class TownSimulation
     private const double SignalQueueLength = StopGap + 3;
 
     private sealed record Lane(int Id, int From, int To, Point Direction, double Length);
-    private sealed class ParkingBay(int id, int laneId, Point position, Point direction, double offset, bool service)
+    private sealed class ParkingBay(int id, int laneId, Point position, Point direction, double offset, bool service, int rackId = -1)
     {
         public int Id { get; } = id;
         public int LaneId { get; } = laneId;
@@ -21,12 +21,22 @@ public sealed partial class TownSimulation
         public Point Direction { get; } = direction;
         public double Offset { get; } = offset;
         public bool IsService { get; } = service;
+        public int RackId { get; } = rackId;
+        public bool IsBicycle => RackId >= 0;
         public Point LanePoint => Position - new Point(-Direction.Z, Direction.X) * (Offset - LaneOffset);
-        public Point Approach => LanePoint - Direction * BayTransition;
-        public Point Exit => LanePoint + Direction * BayTransition;
+        private double Transition => IsBicycle ? 2.95 : BayTransition;
+        public Point Approach => LanePoint - Direction * Transition;
+        public Point Exit => LanePoint + Direction * (IsTowStand ? 3.6 : Transition);
+        public bool IsTowStand { get; init; }
         public double Yaw => Math.Atan2(Direction.X, Direction.Z);
         public int CarId = -1;
     }
+
+    // Spawn, reactivation, trips and diversions must agree on who can claim a
+    // space. Fuel stops and the wrecker's return have their own reservations.
+    private bool CanUseBay(Car car, ParkingBay bay) => !bay.IsService &&
+        (car.Id == Wagon) == (bay.Id == policeBase) &&
+        (car.Id == Wrecker) == (bay.Id == towBase) && bay.IsBicycle == (car.Kind == "bicycle");
 
     private void BuildParkingAndLanes()
     {
@@ -35,6 +45,15 @@ public sealed partial class TownSimulation
             var delta = streets[next].Position - node.Position;
             var lane = new Lane(lanes.Count, node.Id, next, delta.Normalized, delta.Length);
             lanes.Add(lane);
+            // Keep both side approaches clear for the drive-through workshop.
+            // The wrecker has its own painted stand beside the fuel apron.
+            if (lane.From == 14 && lane.To == 10)
+            {
+                towBase = parkingBays.Count;
+                parkingBays.Add(new(towBase, lane.Id, new(24.4, 34.7), lane.Direction, 4.4, false) { IsTowStand = true });
+                continue;
+            }
+            if (lane.From == 11 && lane.To == 15) continue;
             if (lane.From == 15 && lane.To == 14)
             {
                 foreach (var x in new[] { 29.8, 36.2 })
@@ -47,15 +66,21 @@ public sealed partial class TownSimulation
             // setback on these rows so a truck can turn out beside either neighbor.
             var centralSquare = lane.From is 5 or 6 or 9 or 10 && lane.To is 5 or 6 or 9 or 10;
             double[] offsets = centralSquare ? [4.4] : [6.6, 4.4];
-            var count = delta.Length > 30 ? 5 : 2;
-            var margin = delta.Length > 30 ? 8.3 : (delta.Length - 6.4) / 2;
+            // Each parking curve must begin after the turn ends, 4.4 m from
+            // the junction. The short links to the garden fit one midpoint
+            // bay in each direction. Two would turn the route back on itself.
+            const double turnClearance = 4.4 + BayTransition;
+            if (lane.Length < 2 * turnClearance) continue;
+            var count = lane.Length > 30 ? 5 : lane.Length >= 2 * turnClearance + 6.4 ? 2 : 1;
+            var margin = count == 5 ? 8.3 : (lane.Length - 6.4) / 2;
             for (var i = 0; i < count; i++)
             {
-                var along = margin + i * (delta.Length - 2 * margin) / (count - 1);
+                var along = count == 1 ? lane.Length / 2 : margin + i * (lane.Length - 2 * margin) / (count - 1);
                 // A bay opening into a red-light queue cannot merge until
                 // the last queued car has cleared both the lane and the turn.
                 if (lane.To is 9 or 10 && lane.Length - along < SignalQueueLength + BayTransition) continue;
                 var basePoint = node.Position + lane.Direction * along;
+                if (ReservedForRack(lane, basePoint)) continue;
                 var yaw = Math.Atan2(lane.Direction.X, lane.Direction.Z);
                 foreach (var offset in offsets)
                 {
@@ -84,13 +109,16 @@ public sealed partial class TownSimulation
         serviceSites = parkingSites.Where(b => b.IsService).ToArray();
         if (parkingSites.Length - serviceSites.Length <= cars.Count)
             throw new InvalidOperationException($"Only {parkingSites.Length - serviceSites.Length} regular bays for {cars.Count} cars.");
+        // Append bike spaces last. ParkingBays on the wire is the truck-sized
+        // curb layout. The smaller spaces travel with their shared rack.
+        BuildBikeRacks();
     }
 
     private void WaitForManeuver(Car car)
     {
         car.Velocity = 0;
         car.Status = "Waiting for a clear parking maneuver";
-        if (car.CurrentBay < 0 || car.TargetBay < 0 || car.Distance != 0 ||
+        if (car.Id == Wagon || car.CurrentBay < 0 || car.TargetBay < 0 || car.Distance != 0 ||
             parkingBays[car.CurrentBay].IsService || parkingBays[car.TargetBay].IsService) return;
 
         // After two full signal cycles without a gap, a driver still parked
@@ -124,7 +152,7 @@ public sealed partial class TownSimulation
         if (inbound is null) return;
         // Keep the original destination within a single block of the new space.
         var destination = new Point(car.TripX, car.TripZ);
-        foreach (var bay in parkingBays.Where(b => b.CarId < 0 && !b.IsService && b.Position.Distance(destination) <= 40)
+        foreach (var bay in parkingBays.Where(b => b.CarId < 0 && CanUseBay(car, b) && b.Position.Distance(destination) <= 40)
             .OrderBy(b => b.Position.Distance(destination)))
         {
             var path = FindLanePath(inbound.Id, bay.LaneId);
@@ -164,10 +192,14 @@ public sealed partial class TownSimulation
         return true;
     }
 
-    private static void AddParkingCurve(Route path, Point from, Point to, Point direction, bool arriving)
+    private static void AddParkingCurve(Route path, Point from, Point to, Point direction, bool arriving, bool bicycle = false)
     {
-        var lead = arriving ? 3.35 : 1.0;
-        var tail = arriving ? 1.0 : 3.35;
+        // A bicycle runs parallel to the rail before stopping so its front
+        // wheel clears the steelwork and the next locked bicycle.
+        var laneTangent = bicycle ? .35 : 3.35;
+        var bayTangent = bicycle ? 1.8 : 1.0;
+        var lead = arriving ? laneTangent : bayTangent;
+        var tail = arriving ? bayTangent : laneTangent;
         AddCurve(path, from, from + direction * lead, to - direction * tail, to);
     }
 

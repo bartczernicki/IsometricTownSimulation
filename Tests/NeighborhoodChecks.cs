@@ -9,9 +9,12 @@ public static class NeighborhoodChecks
     public static void Run(string? previousMemory = null)
     {
         var town = new TownSimulation(1946, true);
-        Check(town.Layout.PlayableArea == 10_246 + 94 * 24, "One complete block row is added beyond the school district");
-        Check(town.Layout.StreetCorners == 96 && town.Layout.RoadZ.SequenceEqual(new double[] { -43, -20, 20, 43, 66, 90 }),
-            "Six road rows and 96 crossing corners");
+        Check(town.Layout.PlayableArea == 14_382 && Math.Abs(town.Layout.PlayableArea / 12_502 - 1.15) < .001,
+            "The garden district adds fifteen percent to the playable area");
+        Check(town.Layout.StreetCorners == 112 && town.Layout.RoadZ.SequenceEqual(new double[] { -43, -20, 20, 43, 66, 90, 110 }),
+            "Seven road rows and 112 crossing corners");
+        Check(town.Layout.CenterZ == 33.5 && town.Layout.Depth == 179 && TownLayout.NavigableNorth == 115.1,
+            "The board and event bounds include the new northern sidewalk");
         town.Configure("people", 300); town.Configure("traffic", 80); town.Configure("eventFrequency", 0.0);
         var initial = town.Advance(0);
         var market = town.Layout.Sites.Single(s => s.Id == "market");
@@ -23,6 +26,13 @@ public static class NeighborhoodChecks
         {
             var units = addresses.Where(a => a.PlaceId == $"home-{i}").Select(a => a.Unit).Order();
             Check(units.SequenceEqual(Enumerable.Range(0, i < 3 ? 4 : 48)), $"Complete set of rooms in home-{i}");
+            if (i < 3) continue;
+            var site = town.Layout.Sites.Single(s => s.Id == $"home-{i}");
+            Check(site.Width > 5.5 && site.Depth > 10 && site.FacingX * site.X < 0,
+                $"Court {i} expands inward from its own avenue");
+            var lot = town.Layout.VehicleObstacles.Single(o => o.Id == site.Id);
+            Check(town.Layout.VehicleObstacles.All(o => o == lot || o.MinX >= lot.MaxX || o.MaxX <= lot.MinX ||
+                o.MinZ >= lot.MaxZ || o.MaxZ <= lot.MinZ), $"No overlapping court or yard at {site.Id}");
         }
         Check(initial.Neighbors.Select(n => n.Appearance!.Category).Distinct().Count() == 3, "Children, women and men are composed");
         Check(initial.Neighbors.Select(n => n.Appearance).Distinct().Count() == 300, "Seeded appearance combinations are diverse");
@@ -44,9 +54,12 @@ public static class NeighborhoodChecks
         foreach (var resident in brain.Residents.Where(r => r.Id >= 12 && r.Role != "postal" && r.Appearance!.Category != "child"))
         {
             var oldSlot = oldWorkplaceSlots[resident.Id % oldWorkplaceSlots.Length];
-            var expected = oldSlot.Id == "hall" ? schoolPlace : oldSlot;
+            var expected = resident.Role == "officer" ? brain.Site("police") : oldSlot.Id switch
+            {
+                "hall" => schoolPlace, "police" => brain.Site("market"), _ => oldSlot
+            };
             Check(resident.Workplace.Id == expected.PlaceId && resident.Workplace.X == expected.X && resident.Workplace.Z == expected.Z,
-                $"Resident {resident.Id} keeps the original seeded workplace slot, with only hall reassigned");
+                $"Resident {resident.Id} has the correct workplace after converting the hall and store");
         }
         var visit = new IntelligenceWorld(1946, 1, 0, true);
         visit.Configure("eventFrequency", 0);

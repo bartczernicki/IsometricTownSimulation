@@ -20,16 +20,50 @@ export async function runTownLifeChecks() {
     if (!town.snapshot.paused) get('.view-dock button').click();
     await until(() => town.snapshot.paused, 'Cannot pause');
     const before = town.snapshot.elapsed;
+    const THREE = await import('three');
+    const { createFountainDisplay } = await import('/js/fountain.js');
+    const display = createFountainDisplay(new THREE.Group(), new THREE.Vector3(), {status:'Idle'});
+    const clock = (time, elapsed, revision = 0) => display.update({time,elapsed}, elapsed, revision);
+    const { spray } = display;
+    clock(23.99, 20);
+    check(!spray.visible, 'Fountain show started between hours');
+    clock(.01, 20.57);
+    check(spray.visible, 'Fountain missed midnight');
+    clock(.08, 22.57);
+    const frame = spray.instanceMatrix.version;
+    const top = () => Math.max(...spray.instanceMatrix.array.filter((_,i) => i % 16 === 13));
+    check(top() > 5 && spray.instanceMatrix.array.every(Number.isFinite), 'No crown of jets over the square');
+    clock(.08, 22.57);
+    check(spray.instanceMatrix.version === frame, 'Paused fountain moved');
+    clock(.115, 23.57);
+    check(spray.instanceMatrix.version > frame, 'Fountain did not animate');
+    clock(10, 23.57, 1);
+    clock(10, 28.56, 1);
+    check(spray.visible, 'Water display cut short on a held hour');
+    clock(10, 28.57, 1);
+    clock(10, 32, 1);
+    check(!spray.visible, 'Held hour restarted a five-second display');
+    clock(8, 32, 2);
+    check(spray.visible, 'Clock preset missed the display');
+    clock(8.5, 32, 3);
+    check(!spray.visible, 'Clock jump kept the old display');
+    spray.geometry.dispose();
+    spray.material.dispose();
+    spray.dispose();
     const signs = {};
     for (const [id, venue] of world.venues) signs[id] = venue.signs.length;
-    check(Object.keys(signs).length >= 15 && Object.values(signs).every(n => n > 0), 'Missing venue signs ' + JSON.stringify(signs));
-    const school = world.venues.get('school');
+    const publicPlaces = ['school','hall','library','post','station','police'];
+    check(Object.keys(signs).length >= 15 && publicPlaces.every(id => signs[id] === 0 &&
+        world.venues.get(id).boards.length === 0) && Object.entries(signs).every(([id,n]) => publicPlaces.includes(id) || n > 0),
+        'Unexpected venue signs ' + JSON.stringify(signs));
+    const school = world.venues.get('school'), pharmacy = world.venues.get('pharmacy');
     await change('time', '11', 'input');
-    await until(() => school.open, 'School is closed at 11');
-    const version = school.signs[0].version;
+    await until(() => school.open && pharmacy.open, 'School or pharmacy is closed at 11');
+    const version = pharmacy.signs[0].version;
     await change('time', '0', 'input');
     await until(() => !school.open, 'School is open at midnight');
-    check(school.signs[0].version > version && school.doors.every(d => d.closed) &&
+    check(world.fountain.spray.visible, 'Town clock did not start the midnight display');
+    check(!pharmacy.open && pharmacy.signs[0].version > version && school.doors.every(d => d.closed) &&
         !world.venues.get('hall').open && school.glass.emissiveIntensity < .08, 'Lights or signs ignored closing');
     maplewood.select('school');
     await until(() => get('.venue-details') && get('.story-status').textContent.includes('Closed'), 'Missing school story');

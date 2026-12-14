@@ -120,7 +120,6 @@ public sealed partial class IntelligenceWorld
     private readonly ObservationIndex<AgentSample> observations;
     private readonly ObservationIndex<VehicleSample> vehicleObservations;
     private readonly Dictionary<int, double> stopped = [];
-    private readonly List<(double X, double Z)> queuedCars = [];
     private readonly SpatialHash spatial = new();
     private double[] choiceWeights = new double[32];
     private readonly List<int> decayIds = [];
@@ -197,7 +196,14 @@ public sealed partial class IntelligenceWorld
         var ownerCount = Math.Min(vehicleCapacity, capacity - ownerStart);
         // Keep the former hall's workplace slot so unrelated seeded jobs stay stable.
         var workplaces = publicAffordances.Where(a => (a.Indoor || a.Id == "hall") && !a.Id.StartsWith("home-", StringComparison.Ordinal))
-            .Select(a => a.Id == "hall" ? byAffordance["school"] : a).ToArray();
+            .Select(a => a.Id switch
+            {
+                "hall" => byAffordance["school"],
+                // Keep the old store's position in the seeded job list. Only the
+                // three rostered officers work at the police station.
+                "police" => byAffordance[expanded ? "market" : "hardware"],
+                _ => a
+            }).ToArray();
         for (var id = 0; id < capacity; id++)
         {
             var rng = new SeededRandom(SeededRandom.Derive(seed, id));
@@ -207,19 +213,21 @@ public sealed partial class IntelligenceWorld
             var homeStand = byAffordance["home-" + building];
             var label = expanded && building < 3 ? "room" : "apartment";
             var home = new SemanticAddress("apartment-" + id, $"{homeStand.Name}, {label} {unit + 1}", homeStand.X, homeStand.Z);
-            var role = id < 12 ? roles[id] : id % 15 == 0 ? "postal" : "walker";
+            var role = id < 12 ? roles[id] : expanded && id is 12 or 14 ? "officer" : id % 15 == 0 ? "postal" : "walker";
             int? vehicleId = id >= ownerStart && id < ownerStart + ownerCount ? id - ownerStart : null;
             var appearance = ComposeAppearance(seed, id, role, vehicleId.HasValue);
             var student = expanded && appearance.Category == "child" && id > 12;
             var workplace = student ? byAffordance["school"] : role == "postal" ? byAffordance["post"] : workplaces[id % workplaces.Length];
             if (expanded && role == "mechanic") workplace = byAffordance["gas"];
-            var work = role == "postal" || expanded && role == "mechanic"
+            if (expanded && role == "officer") workplace = byAffordance["police"];
+            var work = role == "postal" || expanded && role is "mechanic" or "officer"
                 ? new SemanticAddress(workplace.PlaceId, workplace.Name, workplace.X, workplace.Z)
                 : id < 12
                 ? new SemanticAddress("work-" + id, occupations[id] + " rounds", legacyWork[id].X, legacyWork[id].Z)
                 : new SemanticAddress(workplace.PlaceId, workplace.Name, workplace.X, workplace.Z);
             var identity = new ResidentIdentity(id, $"{names[id % names.Length]} {surnames[id / 7 % surnames.Length]}",
-                id < 12 ? occupations[id] : student ? "Student" : role == "postal" ? "Postal carrier" : $"{workplace.Name} employee", home, work, p, vehicleId, role,
+                id < 12 ? occupations[id] : student ? "Student" : role == "postal" ? "Postal carrier" :
+                    role == "officer" ? "Police officer" : $"{workplace.Name} employee", home, work, p, vehicleId, role,
                 expanded ? homeStand.Id : homeStand.PlaceId, unit, appearance);
             residents.Add(identity);
             var mind = minds[id] = new(identity, rng)
@@ -237,7 +245,7 @@ public sealed partial class IntelligenceWorld
             var job = Add($"shift-{id}", role == "postal" ? work.Name + " · sorting letters" : work.Name, work.Id, "work",
                 work.X, work.Z, 1, 18, shift.StartHour, shift.EndHour, id >= 12 || role == "postal", id,
                 "Own workplace; personal shift opening hours", "purpose");
-            mind.Discovered.UnionWith([bed.Id, job.Id, "general", "hardware", "fountain", "clock", "bench-0", "diner", "cafe"]);
+            mind.Discovered.UnionWith([bed.Id, job.Id, "police", "hardware", "fountain", "clock", "bench-0", "diner", "cafe"]);
             if (expanded)
             {
                 mind.Discovered.Add($"bench-{id % 6}");
@@ -348,7 +356,18 @@ public sealed partial class IntelligenceWorld
                 SetInactive(mind, present ? observation : null);
                 continue;
             }
-            if (Inspecting?.Invoke(mind.Identity.Id) == true) continue;
+            if (Inspecting?.Invoke(mind.Identity.Id) == true)
+            {
+                // A physical controller owns the assignment. Officers and
+                // passengers can still hear town news while on duty.
+                if (now >= mind.NextThink)
+                {
+                    mind.NextThink = now + 1;
+                    Perceive(mind, observation);
+                    Decay(mind);
+                }
+                continue;
+            }
             if (mind.OnDuty)
             {
                 if (now >= mind.NextThink)
@@ -356,7 +375,8 @@ public sealed partial class IntelligenceWorld
                     mind.NextThink = now + 1;
                     Perceive(mind, observation);
                     Decay(mind);
-                    if (!observation.Inside && TryEmergency(mind, observation)) mind.OnDuty = false;
+                    if (mind.Intent.Activity is not ("nightwalk" or "pupil" or "recess" or "band" or "police" or "custody") &&
+                        !observation.Inside && TryEmergency(mind, observation)) mind.OnDuty = false;
                 }
                 continue;
             }
@@ -486,6 +506,7 @@ public sealed partial class IntelligenceWorld
         {
             a.Cooldowns[recipientId] = b.Cooldowns[initiatorId] = now + 6;
             Remember(a, "social", $"Invitation to {b.Identity.Name} was declined.", recipientId, null, .2);
+            if (expanded) ConsiderGrievance(a, b);
             return false;
         }
         Interrupt(a, "Mutually accepted conversation.", false);
@@ -511,7 +532,7 @@ public sealed partial class IntelligenceWorld
 
     public TownEvent NotifyEvent(string kind, string title, double x, double z, double duration = 60, int? targetId = null)
     {
-        if (kind is not ("breakdown" or "congestion" or "gathering" or "rain" or "train" or "emergency"))
+        if (kind is not ("breakdown" or "congestion" or "gathering" or "rain" or "train" or "emergency" or "fight" or "arrest"))
             throw new ArgumentException("Unknown town event kind.", nameof(kind));
         if (!double.IsFinite(x) || !double.IsFinite(z) || !double.IsFinite(duration) || duration <= 0 || duration > 3600)
             throw new ArgumentOutOfRangeException(nameof(duration));
@@ -523,7 +544,9 @@ public sealed partial class IntelligenceWorld
         var e = new TownEvent
         {
             Id = $"event-{eventSequence++}", Kind = kind, Title = title, X = x, Z = z,
-            Started = now, Expires = now + duration, TargetId = targetId
+            // A manually selected shower lasts until the next dry choice.
+            // Keep one event id so its bubble cannot return every minute.
+            Started = now, Expires = kind == "rain" && targetId == -1 ? double.MaxValue : now + duration, TargetId = targetId
         };
         RegisterEvent(e);
         return e;
@@ -555,7 +578,8 @@ public sealed partial class IntelligenceWorld
         return story with { Sections =
         [
             new("Identity", [new("Home", m.Identity.Home.Name), new("Workplace", m.Identity.Workplace.Name),
-                new("Render role (not a policy)", m.Identity.Role), new("Vehicle", m.Identity.VehicleId?.ToString(CultureInfo.InvariantCulture) ?? "None")]),
+                new("Render role (not a policy)", m.Identity.Role),
+                new("Vehicle", expanded && m.Identity.VehicleId == TownSimulation.Wagon ? "None" : m.Identity.VehicleId?.ToString(CultureInfo.InvariantCulture) ?? "None")]),
             new("Personality", personality),
             new("Needs", [Row("Hunger", m.Needs.Hunger), Row("Fatigue", m.Needs.Fatigue), Row("Social", m.Needs.Social),
                 Row("Stimulation", m.Needs.Stimulation), Row("Safety", m.Needs.Safety),
@@ -632,7 +656,7 @@ public sealed partial class IntelligenceWorld
                     entry.OtherId is int source ? $"{incident.Title}. Heard from {residents[source].Name}." : $"{incident.Title}.",
                 "social" when entry.OtherId is int friend && entry.Text.StartsWith("Conversation completed") =>
                     $"Grew closer to {residents[friend].Name} after a chat.",
-                "social" or "saturday" => entry.Text,
+                "social" or "saturday" or "grievance" => entry.Text,
                 "greeting" when entry.OtherId is int other => $"Greeted {residents[other].Name}.",
                 "help" when entry.OtherId is int helper => helper == m.Identity.Id
                     ? "Fixed my vehicle." : $"{residents[helper].Name} fixed my vehicle.",
@@ -729,7 +753,6 @@ public sealed partial class IntelligenceWorld
                 "books" => (9.5, 18),
                 "school" => (8.5, 14.5),
                 "post" => (7.5, 15.5),
-                "general" => (7, 15.5),
                 "diner" => evening ? (14, 22) : (6, 14),
                 "gas" => evening ? (14, 21) : (7, 15),
                 "station" => evening ? (15, 23.5) : (7, 15),
@@ -747,6 +770,7 @@ public sealed partial class IntelligenceWorld
         start = Math.Clamp(Math.Round((start + jitter) * 4) / 4, opens, closes - 2);
         end = Math.Min(closes, Math.Round((start + length) * 4) / 4);
         if (expanded && identity.Role == "mechanic") (start, end) = (workplace.Opens, workplace.Closes);
+        if (expanded && identity.Role == "officer") (start, end) = identity.Id == 14 ? (19, 7) : (7, 19);
         var work = new ScheduleEntry(start, end, "work", identity.Role == "seated" ? .3 : .75);
         var breakfast = start >= 12 ? mind.Random.Between(7.2, 9.2) : Math.Clamp(start - 1.1 + mind.Random.Between(-.25, .25), 5, 10);
         var social = start >= 12 ? Math.Clamp(start - 2.4, 10, 17.5) : Math.Clamp(end + .75, 16, 21.75);
@@ -766,7 +790,7 @@ public sealed partial class IntelligenceWorld
         AddPublic("hardware", "Harris Hardware", "shop", -6.933, -26.9, 5, 10, 7, 20, true, "tools and supplies");
         AddPublic("books", "The Book Nook", "read", 3.067, -26.9, 3, 22, 9, 19, true, "reading", new(Stimulation: -.55));
         AddPublic("post", "Maplewood Post", "post", 13.067, -26.9, 4, 8, 7, 18, true, "letter posted; purpose");
-        AddPublic("general", "Whitman’s General", "shop", 13, 37.1, 5, 10, 7, 20, true, "groceries and supplies");
+        AddPublic("police", "Maplewood Police Station", "explore", 13, 37.1, 2, 10, 0, 24, true, "ask at the front desk");
         AddPublic("diner", "Zofia’s Diner", "eat", -.5, expanded ? 34.9 : 37.5, 8, 24, 6, 23, true, "blue-plate meal", new(Hunger: -.6));
         AddPublic("cafe", "Zofia’s outdoor café tables", "socialize", -9, expanded ? 35.65 : 37.6, 6, 26, 7, 22, false,
             "company at the tables and a meal or drink in dry weather", new(Social: -.35));
@@ -793,7 +817,7 @@ public sealed partial class IntelligenceWorld
         var index = id switch
         {
             "barber" => 0, "pharmacy" => 1, "bakery" => 2, "hardware" => 3, "books" => 4, "post" => 5,
-            "general" => 6, "theater" => 7, "diner" or "cafe" => 8, "gas" => 9,
+            "police" => 6, "theater" => 7, "diner" or "cafe" => 8, "gas" => 9,
             "home-0" => 10, "home-1" => 11, "home-2" => 12, "station" or "platform" or "station-wait" => 13,
             "fountain" => 14, "clock" => 15, "gazebo" => 16, "newsstand" => 17,
             _ => id.StartsWith("mailbox-", StringComparison.Ordinal) && int.TryParse(id.AsSpan(8), out var mailbox) ? 18 + mailbox : -1
@@ -834,7 +858,10 @@ public sealed partial class IntelligenceWorld
             e.Kind == "breakdown" ? 24 : 16, 0, 24, false, null,
             activity == "assist" ? "Known active incident; tools on hand or acquired via GOAP; free capacity" : "Known active incident; free capacity",
             activity == "assist" ? "incident resolved; trust grows" : "information; social satisfaction", e.Id);
-        response.Available = !e.Resolved;
+        // In the physical town, the garage owns a breakdown through delivery
+        // and collection. A volunteer must not release the car mid-tow.
+        if (e.Kind is "fight" or "arrest" || e.Kind == "breakdown" && FaultPriority != null) response.Enabled = false;
+        response.Available = response.Enabled && !e.Resolved;
         publicAffordances.Add(response);
     }
 
@@ -879,8 +906,28 @@ public sealed partial class IntelligenceWorld
         }
     }
 
+    // The school planner owns all 24 desks. Ordinary work goals share the
+    // two teaching stations, including time in the aisle on the way out.
+    private bool TeachingStationFree(Mind teacher, SemanticAffordance job)
+    {
+        if (job.Activity != "work" || teacher.Identity.Appearance?.Category == "child") return false;
+        if (teacher.Goal == job) return true;
+        var taken = 0;
+        foreach (var other in minds)
+        {
+            if (other == teacher || other.Identity.Workplace.Id != "school" ||
+                other.Identity.Appearance?.Category == "child") continue;
+            if (other.Goal is { Activity: "work", PlaceId: "school" } ||
+                ObservationOf(other.Identity.Id) is { Active: true, Inside: true } o && Distance(o.X, o.Z, job.X, job.Z) < .5)
+                if (++taken == 2) return false;
+        }
+        return true;
+    }
+
     private bool Eligible(Mind m, SemanticAffordance a) => a.Available &&
+        !(expanded && a.Activity == "work" && m.Identity.Role == "officer") &&
         InHours(hour, a.Opens, a.Closes) && (a.ResidentId is null || a.ResidentId == m.Identity.Id) &&
+        (a.PlaceId != "school" || TeachingStationFree(m, a)) &&
         (a.Id is not ("play" or "catch" or "hopscotch") || m.Identity.Appearance?.Category == "child") &&
         (a.Id != "platform" || AtPlatform) &&
         (a.Activity != "deliver" || m.Identity.Role == "postal") &&
@@ -1116,6 +1163,8 @@ public sealed partial class IntelligenceWorld
         }
     }
 
+    internal Func<int, double, double, bool>? BicycleUnhelpful { get; set; }
+
     private bool Navigate(Mind m, AgentSample o, SemanticAffordance target)
     {
         // A slide rider moves with the action. Validate the previous physical pose before
@@ -1158,7 +1207,8 @@ public sealed partial class IntelligenceWorld
         }
         if (m.HasRidden || m.Stage is "Exit vehicle" or "Walk last leg" || distance <= 35 ||
             m.Identity.VehicleId is not int vehicleId || !vehicleObservations.TryGetValue(vehicleId, out var vehicle) ||
-            !vehicle.Active || vehicle.Broken || vehicle.OwnerId != m.Identity.Id)
+            !vehicle.Active || vehicle.Broken || vehicle.OwnerId != m.Identity.Id || expanded && vehicleId == TownSimulation.Wagon ||
+            BicycleUnhelpful?.Invoke(vehicleId, x, z) == true)
         {
             m.Stage = m.HasRidden || m.Stage is "Exit vehicle" or "Walk last leg" ? "Walk last leg" : "Navigate";
             m.Intent = Intent(m, target, true, false, false, null, "walking");
@@ -1212,7 +1262,7 @@ public sealed partial class IntelligenceWorld
         Satisfy(m, d);
         var carried = a.Id switch
         {
-            "market" or "cooperative" or "general" => "shopping-bag",
+            "market" or "cooperative" => "shopping-bag",
             "newsstand" => "newspaper", "bakery" => "bread", "library" or "books" => "book", _ => ""
         };
         if (carried.Length > 0) { m.CarriedItem = carried; m.CarryUntil = now + 55 + m.Identity.Personality.Habit * 65; }
@@ -1366,12 +1416,12 @@ public sealed partial class IntelligenceWorld
         }
     }
 
-    private void UpdateRelationship(Mind a, Mind b, double amount)
+    private void UpdateRelationship(Mind a, Mind b, double amount, bool conversation = true)
     {
         if (a.Identity.Id == b.Identity.Id) return;
         var old = a.Relationships.GetValueOrDefault(b.Identity.Id) ?? new(b.Identity.Id, .15, .1, 0, now);
         a.Relationships[b.Identity.Id] = old with { Trust = Clamp(old.Trust + amount), Affinity = Clamp(old.Affinity + amount),
-            Conversations = old.Conversations + 1, LastMet = now };
+            Conversations = old.Conversations + (conversation ? 1 : 0), LastMet = now };
         while (a.Relationships.Count > 32) a.Relationships.Remove(a.Relationships.Values.MinBy(r => r.Trust + r.LastMet / Math.Max(1, now))!.OtherId);
     }
 
@@ -1469,16 +1519,6 @@ public sealed partial class IntelligenceWorld
         return false;
     }
 
-    // Three stopped cars are enough to establish congestion. Stop counting
-    // there and include the candidate car when testing its own position.
-    private bool HasQueueNear(double x, double z, double radius)
-    {
-        var count = 0;
-        foreach (var car in queuedCars)
-            if (Distance(x, z, car.X, car.Z) < radius && ++count == 3) return true;
-        return false;
-    }
-
     private void UpdateEvents(double dt, double previousElapsed)
     {
         foreach (var e in events.Where(e => !e.Resolved && now >= e.Expires))
@@ -1492,9 +1532,8 @@ public sealed partial class IntelligenceWorld
                 RetireEvent(e);
             }
         }
-        if (this.weather == "rain" && WeatherOverride is null && EventSummary.Active < 16)
-            NotifyEvent("rain", "Rain sends neighbors looking for shelter", 0, 0, 60, -1);
-        if (this.weather != "rain")
+        if (weather == "rain") AnnounceRain();
+        else if (WeatherOverride != null)
             foreach (var e in events.Where(e => e.Kind == "rain" && !e.Resolved && e.TargetId == -1)) Resolve(e, "Weather cleared.");
         var platformArrival = AtPlatform && PhysicalTrainSchedule.Sample(previousElapsed).State != PhysicalTrainSchedule.Phase.AtPlatform;
         if (platformArrival && EventSummary.Active < 16)
@@ -1518,56 +1557,33 @@ public sealed partial class IntelligenceWorld
                 if (eventFrequency > 0 && random.Next() < .2 && EventSummary.Active < 16)
                     NotifyEvent("emergency", "A leaking motor needs urgent attention", v.X, v.Z, 180, v.Id);
             }
-            stopped[v.Id] = v.Active && !v.Parked && Math.Abs(v.Speed) < .2 ? stopped.GetValueOrDefault(v.Id) + dt : 0;
         }
-        // Refill the same position list in vehicle ID order. The first matching
-        // car sets the incident location, so ordering matters for replays.
-        // This pass still runs if the incident limit stopped fault processing.
-        queuedCars.Clear();
-        for (var id = 0; id < vehicleCapacity; id++)
-        {
-            if (!vehicleObservations.TryGetValue(id, out var v)) stopped.Remove(id);
-            else if (stopped.GetValueOrDefault(id) >= 8) queuedCars.Add((v.X, v.Z));
-        }
-        if (queuedCars.Count >= 3 && !events.Any(e => e.Kind == "congestion" && !e.Resolved) &&
-            EventSummary.Active < 16)
-        {
-            foreach (var center in queuedCars)
-            {
-                if (!HasQueueNear(center.X, center.Z, 14)) continue;
-                NotifyEvent("congestion", "Stopped traffic backs up near the crossing", center.X, center.Z, 35);
-                break;
-            }
-        }
-        foreach (var e in events.Where(e => e.Kind == "congestion" && !e.Resolved))
-            if (!HasQueueNear(e.X, e.Z, 18)) Resolve(e, "Observed traffic started moving again.");
+        UpdateTrafficQueue(dt);
         if (eventFrequency > 0 && dt > 0 && EventSummary.Active < 8 && random.Next() < 1 - Math.Exp(-dt * eventFrequency / 100))
         {
             var a = publicAffordances[randomIndex(publicAffordances.Count)];
             var hazard = random.Next();
-            // Late night still has weather and real drivers on the road.
-            // Don't summon daytime crowds to closed businesses or make
-            // empty parked cars break down outside sleeping households.
-            if (hazard < .22 && WeatherOverride is null)
-                NotifyEvent("rain", "A passing rain shower rolls across Maplewood", 0, 0, random.Between(25, 60));
-            else if (hazard < .60)
+            // Weather changes only through the controls. Preserve the old
+            // breakdown probability and share the remaining daytime starts
+            // between calls for help and gatherings.
+            if (hazard < .38)
             {
-                var candidates = vehicleObservations.Values.Where(v => v.Active && !v.Broken && (!QuietHours || !v.Parked) &&
+                var candidates = vehicleObservations.Values.Where(v => HasDriver(v) && !v.Broken &&
                     !HasBreakdown(v.Id, includeResolved: false))
                     .GroupBy(v => FaultPriority?.Invoke(v.Id) ?? 1)
                     .Where(group => group.Key > 0).MaxBy(group => group.Key)?.OrderBy(v => v.Id).ToArray() ?? [];
                 if (candidates.Length > 0)
                 {
                     var v = candidates[randomIndex(candidates.Length)];
-                    var e = NotifyEvent("breakdown", "A worn fan belt brings a motor to a halt", v.X, v.Z, 240, v.Id);
+                    var e = NotifyEvent("breakdown", "A worn fan belt brings a motor to a halt", v.X, v.Z, FaultPriority == null ? 240 : 3600, v.Id);
                     if (v.OwnerId >= 0 && v.OwnerId < minds.Length) Learn(minds[v.OwnerId], e, null, 1);
-                    if (random.Next() < .3 && EventSummary.Active < 16)
+                    if (random.Next() < .3 && FaultPriority == null && EventSummary.Active < 16)
                         NotifyEvent("emergency", "Smoke from a stalled engine needs immediate attention", v.X, v.Z, 180, v.Id);
                 }
                 else if (!QuietHours) NotifyEvent("gathering", "Neighbors linger outside a local business", a.X, a.Z, 45);
             }
             else if (QuietHours) return;
-            else if (hazard < .78)
+            else if (hazard < .66)
                 NotifyEvent("emergency", "A neighbor calls for help with fallen cargo", a.X, a.Z, 180);
             else NotifyEvent("gathering", "An impromptu neighborhood gathering", a.X, a.Z, random.Between(35, 80));
         }

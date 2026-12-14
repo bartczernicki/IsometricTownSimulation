@@ -73,7 +73,8 @@ public sealed partial class TownSimulation
                     candidates.Add(new Point(x + side, z + otherSide));
             }
         }
-        var ordered = onRoad ? candidates.OrderBy(p => p.Distance(n.Position)) : candidates.OrderByDescending(p => p.Distance(blocker.Position));
+        IEnumerable<Point> ordered = onRoad ? candidates.OrderBy(p => p.Distance(n.Position)) :
+            candidates.OrderByDescending(p => p.Distance(blocker.Position)).Concat(ShortRefuges(n.Position, along, blocker));
         foreach (var candidate in ordered)
         {
             // A second retreat must not carry a pedestrian past the outside verge.
@@ -99,6 +100,29 @@ public sealed partial class TownSimulation
             n.State = "Giving the driver room"; return true;
         }
         return false;
+    }
+
+    // At an outside verge a second parked car can cut the available curb
+    // short. At a crossing only the strip between the corner and the road
+    // may remain. Try those shorter moves after the full retreats fail.
+    private static IEnumerable<Point> ShortRefuges(Point start, Point along, Car driver)
+    {
+        // At a sharp turn a bumper can sweep across the corner and be
+        // clear again by the normal look-ahead distance.
+        var next = driver.Route.At(Math.Min(driver.Route.Length, driver.Distance + .05));
+        var turning = VehicleHull(next.Position, next.Yaw, driver.Kind);
+        if (!PointInsideVehicle(start, turning)) yield break;
+        foreach (var side in new[] { -1, 1 })
+        {
+            var curb = start + along * (1.8 * side);
+            if (!PointInsideVehicle(curb, turning)) yield return curb;
+        }
+        for (var x = -1; x <= 1; x++)
+        for (var z = -1; z <= 1; z++)
+        {
+            var step = start + new Point(.65 * x, .65 * z);
+            if (!PointInsideVehicle(step, turning)) yield return step;
+        }
     }
 
     private bool OnRoad(Point p) =>

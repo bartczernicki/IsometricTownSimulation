@@ -206,6 +206,11 @@ public static class ActivityChecks
         var maxSlideZ = 0d;
         var newspaper = false;
         var gameVisit = false;
+        var rooms = town.GetPlaceHours().Where(p => p.Id is "barber" or "pharmacy" or "bakery" or "hardware" or
+            "books" or "post" or "police" or "theater" or "diner" or "gas" or "station" or "school" or
+            "market" or "library" or "cooperative").Select(p => "room/" + p.PlaceId).ToHashSet();
+        var indoorRoles = new HashSet<string>();
+        var walkedAisle = false;
         for (var i = 0; i < 900; i++)
         {
             var frame = town.Advance(.3);
@@ -213,6 +218,19 @@ public static class ActivityChecks
             foreach (var person in frame.Neighbors)
             {
                 if (person.Interaction is not { } pose) continue;
+                // A room contains several real visitors. Its ID identifies
+                // the building while an outdoor slot identifies a single seat.
+                if (pose.Id.StartsWith("room/", StringComparison.Ordinal))
+                {
+                    Check(person.Active && person.Inside && person.VehicleId == null && rooms.Contains(pose.Id),
+                        $"Indoor visitor {person.Id} must be inside a known room: {pose.Id}");
+                    Check((pose.Kind is "visitor" or "worker" || pose.Id == "room/place-6" && pose.Kind == "prisoner") && pose.Progress is >= 0 and <= 1 &&
+                        person.X == pose.X && person.Z == pose.Z && person.Yaw == pose.Yaw,
+                        "Indoor progress must follow the resident's physical entry point");
+                    indoorRoles.Add(pose.Kind);
+                    walkedAisle |= pose.Progress is > 0 and < 1;
+                    continue;
+                }
                 Check(occupied.Add(pose.Id), "Physical slot cannot be occupied twice");
                 Check(!person.Inside && !person.Walking && person.X == pose.X && person.Z == pose.Z && person.Yaw == pose.Yaw,
                     "Pose follows a stationary visitor at the physical anchor");
@@ -238,6 +256,9 @@ public static class ActivityChecks
         }
         Console.WriteLine($"Activities observed: {string.Join(", ", gestures)}. Locations: {string.Join(", ", used.Order())}");
         Check(gameVisit && gestures.Contains("hopscotch") && gestures.Contains("catch"), "Both games start autonomously");
+        Check(walkedAisle && indoorRoles.SetEquals(["worker", "visitor"]), "Workers and visitors use the indoor aisles");
+        Check(GardenLayout.North.Benches.All(b => used.Any(id => id.StartsWith(b.Id + "-", StringComparison.Ordinal))),
+            "Neighbors reach the seats on both sides of the new court garden");
         Check(newspaper, "At least one actual newspaper reader visits a bench");
         Check(maxSlideZ >= 76.25, "A child reaches the foot of the slide");
         Check(gestures.IsSupersetOf(["swing", "sandbox", "waiting", "reading", "eating", "drinking", "sitting", "talking"]),

@@ -2,8 +2,8 @@ namespace Americana.Simulation;
 
 public sealed partial class TownSimulation
 {
-    // An inspection keeps the original trip and parking reservation. Only the
-    // actual driver leaves the car. The door-to-fender strip stays reserved.
+    // Only the actual driver leaves the car. Reserve the door-to-fender strip
+    // while the hood is up, then release the owner to continue on foot.
     private sealed class Inspection(Car car, Point door, Point engine, double yaw)
     {
         public readonly Car Car = car;
@@ -15,15 +15,70 @@ public sealed partial class TownSimulation
 
     private readonly Dictionary<int, Inspection> inspections = [];
 
+    private bool TripInProgress(int id)
+    {
+        if (id < 0 || id >= traffic) return false;
+        var c = cars[id];
+        return c.Trip && !c.Pending && c.OwnerId >= 0 && c.OwnerId < population &&
+            (c.Occupants.Contains(c.OwnerId) && neighbors[c.OwnerId].VehicleId == id ||
+             inspections.TryGetValue(c.OwnerId, out var inspection) && inspection.Car == c);
+    }
+
+    // Only count the straight road portion of an occupied trip. Leaving a
+    // bay or waiting for the attendant is part of a stop, not a traffic queue.
+    private bool Driving(Car c) => TripInProgress(c.Id) && !c.Broken && !c.Parking && !c.AwaitingBay &&
+        !c.Reversing && c.Boarding <= 0 && c.Id != serviceCar && !inspections.ContainsKey(c.OwnerId) &&
+        c.ManeuverUntil <= c.Distance && c.Distance >= c.DepartureEnd && c.Distance < c.ParkingStart;
+
+    private Intelligence.IntelligenceWorld.Approach? QueueApproach(int id)
+    {
+        var car = cars[id];
+        if (!Driving(car)) return null;
+        var forward = new Point(Math.Sin(car.Yaw), Math.Cos(car.Yaw));
+        foreach (var lane in lanes)
+        {
+            var direction = lane.Direction;
+            if (forward.X * direction.X + forward.Z * direction.Z < .98) continue;
+            var offset = car.Position - streets[lane.From].Position;
+            var along = offset.X * direction.X + offset.Z * direction.Z;
+            var across = offset.Z * direction.X - offset.X * direction.Z;
+            if (along < 4.4 || along > lane.Length - 4.4 || Math.Abs(across - LaneOffset) > .65) continue;
+            // Each car must have waited through a full green. A partial green
+            // at arrival, amber or all-red alone cannot trigger a bulletin.
+            var wait = lane.To is 9 or 10
+                ? GreenOpportunity(elapsed, lane.To, direction.X != 0) : 8;
+            return new(lane.Id, along, across, wait);
+        }
+        return null;
+    }
+
+    private static double GreenOpportunity(double elapsed, int node, bool eastWest)
+    {
+        var site = TownLayout.SignalAt(node);
+        var clock = elapsed + site.Offset - (eastWest ? 0 : 23);
+        var lastFullGreenStart = 46 * Math.Floor((clock + 1e-8 - 18) / 46);
+        return clock - lastFullGreenStart;
+    }
+
     private int FaultPriority(int id)
     {
         var c = cars[id];
-        if (id == serviceCar || c.Kind == "bicycle" || c.ManeuverUntil > c.Distance || c.Reversing ||
-            c.Boarding > 0 || c.AwaitingBay || inspections.ContainsKey(c.OwnerId)) return 0;
-        if (!c.Trip) return c.Occupants.Count == 0 && ClockHour is >= 6 and < 22 ? 1 : 0;
-        if (c.Occupants.Count == 0 || c.Distance < c.DepartureEnd || c.Distance >= c.ParkingStart ||
-            streets.Any(s => s.Position.Distance(c.Position) < 8)) return 0;
+        if (repairs.Count >= 2 || id is Wrecker or Wagon || !WreckerAvailable || !Driving(c) ||
+            c.Kind == "bicycle" || !CanRecover(c) || repairs.ContainsKey(id)) return 0;
         return 2;
+    }
+
+    private bool InspectionClear(Car c, Point door, Point forward)
+    {
+        for (var i = 0; i <= 6; i++)
+        {
+            var p = door + forward * (.31 * i);
+            if (TownLayout.Obstacles.Any(b => p.X > b.MinX - .35 && p.X < b.MaxX + .35 &&
+                p.Z > b.MinZ - .35 && p.Z < b.MaxZ + .35) ||
+                NearbyCars(p, 6).Any(other => other != c && VehicleClearance(p, other) < .8) ||
+                NearbyResidents(p, 2).Any(n => n.Position.Distance(p) < .8)) return false;
+        }
+        return true;
     }
 
     private void TryInspect(Car c)
@@ -36,14 +91,7 @@ public sealed partial class TownSimulation
         var curb = hull.Side * -1;
         var door = c.Position + curb * 1.64 - hull.Forward * .42;
         var engine = door + hull.Forward * 1.86;
-        for (var i = 0; i <= 6; i++)
-        {
-            var p = door + hull.Forward * (.31 * i);
-            if (TownLayout.Obstacles.Any(b => p.X > b.MinX - .35 && p.X < b.MaxX + .35 &&
-                p.Z > b.MinZ - .35 && p.Z < b.MaxZ + .35) ||
-                NearbyCars(p, 6).Any(other => other != c && VehicleClearance(p, other) < .8) ||
-                NearbyResidents(p, 2).Any(n => n.Position.Distance(p) < .8)) return;
-        }
+        if (!InspectionClear(c, door, hull.Forward)) return;
         var driver = neighbors[c.OwnerId];
         inspections.Add(driver.Id, new(c, door, engine, c.Yaw + Math.PI / 2));
         c.Occupants.Remove(driver.Id);
@@ -76,11 +124,18 @@ public sealed partial class TownSimulation
         stop.Age += dt;
         n.Activity = "Roadside inspection";
         if (car.Broken && stop.Age < 1) return;
-        if (!car.Broken && stop.Hood > 0)
+        var leaving = repairs.TryGetValue(car.Id, out var job) && stop.Age >= 10;
+        if ((!car.Broken || leaving) && stop.Hood > 0)
         {
             n.State = "Closing the hood";
             stop.Stage = "closing";
             stop.Hood = Math.Max(0, stop.Hood - dt / 1.35);
+            return;
+        }
+        if (leaving)
+        {
+            inspections.Remove(n.Id);
+            ReleaseDriver(job!, n);
             return;
         }
         var target = car.Broken ? stop.Engine : stop.Door;

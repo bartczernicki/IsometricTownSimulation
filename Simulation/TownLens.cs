@@ -56,6 +56,7 @@ public sealed partial class TownSimulation
                 }
                 foreach (var bay in parkingBays)
                 {
+                    if (bay.IsBicycle) continue;
                     var horizontal = Math.Abs(bay.Direction.X) > .5;
                     var car = bay.CarId >= 0 ? cars[bay.CarId] : null;
                     var label = car is null ? (bay.IsService ? "Free pump" : "Free parking") :
@@ -162,6 +163,23 @@ public sealed partial class TownSimulation
                     }
                 }
                 break;
+        }
+        if (debugMode is "traffic" or "occupancy")
+        {
+            var available = debugMode == "traffic" ? sky : mint;
+            foreach (var rack in bikeRacks)
+            foreach (var space in rack.Spaces)
+            {
+                var bay = parkingBays[space.Id];
+                var horizontal = Math.Abs(bay.Direction.X) > .5;
+                var bike = bay.CarId >= 0 ? cars[bay.CarId] : null;
+                var reserved = bike?.TargetBay == bay.Id;
+                var state = bike is null ? "Free" : reserved ? "Reserved" : "Occupied";
+                var rider = bike is null ? "" : " · " + neighbors[bike.OwnerId].Name;
+                markers.Add(new(space.X, space.Z, .7, bike is null ? available : reserved ? "#d7a4ff" : gold,
+                    $"{rack.Name} bicycle rack · {state}{rider}", "bike-space", bike is null ? "" : $"car-{bike.Id}",
+                    horizontal ? 3.25 : 1.55, horizontal ? 1.55 : 3.25));
+            }
         }
         var view = new DebugView(debugMode, lines.ToArray(), markers.ToArray());
         if (debugMode == "navigation") navigationView = view;

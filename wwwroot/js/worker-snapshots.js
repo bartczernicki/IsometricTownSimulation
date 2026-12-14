@@ -24,8 +24,9 @@ export class WorkerSnapshots {
             throw new Error('Life snapshot does not match the current worker stream.');
         const cars = packet.cars.map((row, i) => {
             const { id, kind, ownerId } = initial.cars[i];
-            const [x, z, yaw, velocity, status, active, turn, occupants, broken, revision, hood = 0] = row;
-            return { id, kind, x, z, yaw, velocity, status, active, turn, ownerId, occupants, broken, revision, hood };
+            const [x, z, yaw, velocity, status, active, turn, occupants, broken, revision, lights, hood = 0] = row;
+            return { id, kind, x, z, yaw, velocity, status, active, turn, ownerId, occupants, broken, revision, hood,
+                driving: !!(lights & 1), responding: !!(lights & 2), boarding: !!(lights & 4) };
         });
         const neighbors = packet.neighbors.map((row, i) => {
             const { id, name, role, female, appearance } = initial.neighbors[i];
@@ -50,6 +51,6 @@ export class WorkerSnapshots {
         const { time, elapsed, weather, paused, speed, train } = packet;
         return { time, elapsed, weather, paused, speed, cars, neighbors, debug: this.debug, train, layout: initial.layout,
             apartments: this.apartments, places: this.places, signals: packet.signals, service: packet.service ?? null,
-            moments: this.moments, strays: packet.strays ?? [] };
+            moments: this.moments, strays: packet.strays ?? [], repairs: packet.repairs ?? [] };
     }
 }

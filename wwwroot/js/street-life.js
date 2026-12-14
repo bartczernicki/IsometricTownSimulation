@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import { paintLettering } from './lettering.js';
+import { updateGarage } from './garage.js';
 import { backOfSign, beam, box, cylinder, rounded, sphere, text } from './world.js';
 
 const brass = '#c4a76a', enamel = '#29463e';
 const up = new THREE.Vector3(0, 1, 0);
+// Public buildings keep their names and hours. Only stores hang reversible
+// OPEN/CLOSED boards and the little chains supporting them on the door.
+const noShopBoard = new Set(['school', 'hall', 'library', 'post', 'station', 'police']);
 
 // Build static hardware before batching. Only the lamp materials, sign lettering,
 // meter textures and articulated hose sections change during the day.
@@ -35,9 +39,11 @@ export function buildStreetLife(world, snapshot) {
         const signs = [], boards = [];
         if (doors.length) {
             const door = doors[Math.floor(doors.length / 2)];
-            story.entrance = door.position.clone().add(new THREE.Vector3(0, 0, .94).applyQuaternion(door.baseRotation));
+            const step = place.id === 'gas' || place.id === 'police' ? .52 : .94;
+            story.entrance = door.position.clone().add(new THREE.Vector3(0, 0, step).applyQuaternion(door.baseRotation));
         }
         for (const door of doors) {
+            if (noShopBoard.has(place.id)) continue;
             const board = new THREE.Group();
             board.position.set(.68, 1.88, .21);
             door.leaf.add(board);
@@ -65,11 +71,6 @@ export function buildStreetLife(world, snapshot) {
         }
         if (place.id === 'hall') {
             story.entrance = new THREE.Vector3(building.position.x, .5, building.position.z - 4);
-            for (const x of [-.7, .7]) beam(building, '#604a2d', [x, 2.7, -3.2], [x, 2.9, -3.2], .018);
-            box(building, '#604a2d', 0, 2.55, -3.2, 1.74, .48, .1);
-            const panel = text(building, '', 0, 2.55, -3.14, 1.74, .48);
-            backOfSign(panel, -3.26);
-            signs.push(panel.material.map);
         }
         world.venues.set(place.id, { story, doors, signs, boards, building, glass: world.facades.get(building) });
     }
@@ -103,8 +104,11 @@ function buildSignal(statics, site, visor, paint) {
         rounded(base, enamel, 0, y, 0, 1.35, .16, 1.35);
         rounded(base, brass, 0, y + .07, 0, 1.29, .045, 1.29);
     }
-    const axes = [false, true].map(() => ['#fa4c36','#ffc043','#5df5a6'].map(color =>
-        new THREE.MeshStandardMaterial({ color: '#272d26', emissive: color, emissiveIntensity: 0, roughness: .28 })));
+    // Keep the stop lens a saturated ruby. The green channel in the old
+    // warm red clipped towards amber under bright sunlight and bloom.
+    const axes = [false, true].map(() => ['#ff0010','#ffc043','#5df5a6'].map((color, i) =>
+        new THREE.MeshStandardMaterial({ color: i ? '#272d26' : '#240002', emissive: color,
+            emissiveIntensity: 0, roughness: i ? .28 : .61, toneMapped: i !== 0 })));
     for (let face = 0; face < 4; face++) {
         const panel = new THREE.Group();
         panel.rotation.y = face * Math.PI / 2;
@@ -129,6 +133,7 @@ function drawSign(texture, open) {
 
 const clock = hour => ((hour % 12) || 12) + (hour % 24 < 12 ? ' AM' : ' PM');
 export function updateStreetLife(world, snapshot, night) {
+    updateGarage(world, snapshot.repairs);
     if (!world.venues) return;
     world.signals.forEach((signal, i) => {
         const phase = snapshot.signals[i];
@@ -164,7 +169,13 @@ export function updateStreetLife(world, snapshot, night) {
             story.status = allDay ? 'Open around the clock' : wet ? 'Closed for rain' :
                 open ? 'Open · Closes at ' + clock(closes) : 'Closed · Opens at ' + clock(opens);
             story.hours = allDay ? '24 hours' : clock(opens) + ' – ' + clock(closes);
-            story.visitors = visitors === 1 ? '1 person here' : visitors + ' people here';
+            const room = world.interiors?.get(story.id);
+            const bodies = room?.stations ? room.occupants?.size ?? 0 : visitors;
+            story.visitors = bodies === 1 ? '1 person here' : bodies + ' people here';
+            if (place.id === 'police') {
+                const held = room?.seats?.filter(s => s.station.cell && s.actor != null).length ?? 0;
+                story.visitors += ' · Holding cell ' + held + '/4';
+            }
             if (place.id === 'diner') {
                 const patio = snapshot.places.find(p => p.id === 'cafe');
                 if (patio) story.visitors += patio.open ? ' · Patio ' + patio.visitors + '/6' :

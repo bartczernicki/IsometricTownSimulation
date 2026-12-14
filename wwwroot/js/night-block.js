@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { updateInteriors } from './interiors.js';
+import { glazedWall, windowGlass } from './shopfront.js';
 import { box, rounded, beam, cylinder, sphere, text, mesh } from './world.js';
 
 const oak = '#875335', dark = '#51372c', trim = '#ecd5a0', brass = '#d6aa59';
@@ -126,7 +128,7 @@ function room(world, site, { door, brick, glassFor, doorLeafOffset }, info) {
     const fascia = club ? '#69282c' : '#254d51', lining = club ? '#793e35' : '#88a09a';
     const wood = club ? dark : iron;
     const lit = new THREE.MeshStandardMaterial({ color: '#ffe3a0', emissive: '#ffc064', emissiveIntensity: 1.4 });
-    const glass = glassFor(model);
+    const glass = windowGlass(), outlets = [];
     const front = 2.6 - doorLeafOffset;
     const sign = (parent, y, z) => {
         box(parent, wood, 0, y, z, width, 1.28, .26);
@@ -167,15 +169,11 @@ function room(world, site, { door, brick, glassFor, doorLeafOffset }, info) {
         box(closed, walls, sx, 4.05, .11, .26, 1.1, 4.69);
         const span = side - .88;
         const cx = dir * (.88 + span / 2);
-        box(closed, walls, cx, 1.77, front - .09, span, 3.54, .21);
-        box(closed, trim, cx, 2.08, front + .04, span - .68, 2.27, .18);
-        box(closed, glass, cx, 2.07, front + .15, span - .88, 2, .07);
-        for (const shift of [-1, 0, 1])
-            box(closed, wood, cx + shift * (span - .87) / 4, 2.1, front + .2, .059, 2.16, .064);
-        box(closed, wood, cx, 2.55, front + .2, span - .74, .065, .067);
+        glazedWall(closed, cx, front + .015, 0, span, 3.54,
+            { paint: walls, frame: trim, rail: wood, glass, sill: .99, head: 3.09 }, [[0, span - .88]]);
         box(closed, wood, cx, .86, front + .19, span - .4, .17, .42);
         box(closed, fascia, cx, 3.38, front + .35, span - .4, .21, .78).rotation.x = .21;
-        world.rainOutlets.push(new THREE.Vector3(x + sx, floor + 3.36, z + .52));
+        outlets.push(new THREE.Vector3(x + sx, floor + 3.36, z + .52));
         for (const h of [.114, .21, .306])
             box(model, brass, sx, 3.08 + h, -1.22, .27, .045, .21);
         cylinder(model, brass, sx, 2.82, -1.19, .078, .52);
@@ -189,7 +187,8 @@ function room(world, site, { door, brick, glassFor, doorLeafOffset }, info) {
         box(closed, iron, xx, 4.86, -.63, 1.8, .33, 1.4);
         for (let i = -1; i <= 1; i++) box(closed, '#779497', xx + i * .54, 5.05, -.63, .49, .08, 1.2);
     }
-    door(model, 0, front, fascia, glass, closed);
+    world.rainOutlets.push(...outlets);
+    door(model, 0, front, fascia, glassFor(model), closed);
     const entrance = world.doors.at(-1);
     // Put a second copy of the swinging sign in a low brass easel. It stays
     // readable beside the entrance after the front wall lifts away.
@@ -199,6 +198,9 @@ function room(world, site, { door, brick, glassFor, doorLeafOffset }, info) {
     const story = world.register(model, { ...info, id: site.id, status: '', followable: false,
         momentArea: momentArea(model, club ? 'nightowl' : 'edition', width, 4.78, 5.2) }, [width, 4.83, 5.2]);
     const surface = world.pickables[story.pickStart];
+    // Keep the same hover volume even when the selectable wall recedes.
+    const proxy = surface.clone();
+    world.dynamic.add(proxy);
     const pad = box(world.dynamic, surface.material, x, floor, z - 2.6, width, .08, 5.2);
     pad.layers.set(1);
     pad.castShadow = pad.receiveShadow = false;
@@ -210,7 +212,18 @@ function room(world, site, { door, brick, glassFor, doorLeafOffset }, info) {
     const light = new THREE.PointLight(club ? '#ffba69' : '#ffd99b', 0, 11, 2);
     light.position.set(x, 4.14, z - 1.52);
     world.dynamic.add(light);
-    return { model, closed, entrance, easel, surface, lit, backSign, outsideSign, light, id: site.id, x, z };
+    const room = { model, closed, entrance, easel, surface, lit, backSign, outsideSign, light, id: site.id, x, z,
+        site: site.id, width, height: 4.78, depth: 5.2, centerZ: 0, floor, outlets, glass, windowed: true,
+        box: story.momentArea.box, proxy, pad, revealed: false, progress: 0 };
+    // Shifts, lights and admissions follow the clock. Only an explicit
+    // inspection or event visit can lift the building off its occupants.
+    room.reveal = (flag, progress = flag ? 1 : 0) => {
+        room.progress = THREE.MathUtils.clamp(progress, 0, 1);
+        room.revealed = room.progress > 0;
+        lift(room);
+    };
+    world.interiors.set(site.id, room);
+    return room;
 }
 
 export function buildNightBlock(world, sites, helpers) {
@@ -235,24 +248,35 @@ export function buildNightBlock(world, sites, helpers) {
     helpers.flowerBed(world.statics, -.68, 80.57, 1.08, 1.47);
 }
 
-function reveal(room, open, night, weather) {
-    room.closed.visible = !open;
-    room.entrance.pivot.visible = !open;
-    room.surface.position.z = room.z - (open ? 5 : 2.6);
-    room.surface.scale.z = open ? .35 : 5.2;
-    room.lit.emissiveIntensity = open ? .36 + night * 1.62 : .02;
+function lift(room) {
+    const p = room.progress;
+    room.closed.visible = p < 1;
+    room.closed.scale.set(1, Math.max(.0001, 1 - p), Math.max(.0001, 1 - p));
+    room.closed.position.set(room.x, floor + 4.7 * p, room.z - 2.6 - 2.6 * p);
+    room.entrance.pivot.visible = p === 0;
+    for (const outlet of room.outlets) outlet.hidden = p > 0;
+    room.surface.position.z = room.z - (p ? 5 : 2.6);
+    room.surface.scale.z = p ? .35 : 5.2;
+    room.surface.updateMatrixWorld(true);
+}
+
+function lighting(room, open, night, weather) {
+    room.open = open;
+    room.glass.emissiveIntensity = open ? .05 + night * .34 : 0;
+    room.lit.emissiveIntensity = open ? .36 + night * 1.62 : 0;
     room.outsideSign.emissiveIntensity = .15;
-    room.backSign.emissiveIntensity = .1 + night * .58;
+    room.backSign.emissiveIntensity = open ? .1 + night * .58 : 0;
     room.easel.material.emissiveIntensity = open ? .18 + .24 * night : .08;
     room.light.intensity = open ? (weather === 'rain' ? 9 : 3.5) + night * 27 : 0;
 }
 
 export function updateNightBlock(world, snapshot, night) {
+    updateInteriors(world);
     if (!world.nightBlock) return;
     const { club, press } = world.nightBlock;
     for (const room of [club, press]) {
         const shop = world.venues.get(room.id);
-        reveal(room, shop?.open, night, snapshot.weather);
+        lighting(room, shop?.open, night, snapshot.weather);
     }
     const running = world.venues.get('press')?.open &&
         snapshot.neighbors.some(n => n.active && n.interaction?.kind === 'printing');

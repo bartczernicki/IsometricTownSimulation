@@ -36,7 +36,10 @@ export async function runNightlifeChecks() {
     function checkRoom(id, name, count, tasks) {
         const room = world.nightBlock[name];
         const members = patrons(id);
-        check(members.length === count && room.closed.visible === !count, 'Room occupied/closed incorrectly ' + name);
+        check(members.length === count && room.open === !!count && !!room.light.intensity === !!count,
+            'Room occupied/lit incorrectly ' + name);
+        check(room.closed.visible && room.entrance.pivot.visible && !room.revealed,
+            'The shift lifted the roof at ' + name);
         const hour = state.snapshot.places.find(p => p.id === id);
         check(hour.open === !!count && hour.visitors === count, 'Wrong visitors at ' + id + ': ' + hour.visitors);
         const poses = new Set();
@@ -70,10 +73,16 @@ export async function runNightlifeChecks() {
     const owl = all('.day-row:enabled').find(row => row.textContent.includes('Night Owl'));
     check(owl.textContent.includes('9 PM') && owl.textContent.includes('2 AM'), 'Wrong overnight schedule');
     owl.click();
-    await until(() => ui('.resume-moment') && !state.viewTween, 'Bulletin visit failed');
+    const club = world.nightBlock.club;
+    await until(() => ui('.resume-moment') && !state.viewTween && club.revealed && !club.closed.visible,
+        'Bulletin did not reveal the performance');
+    await place('wash-yard');
+    check(club.closed.visible && !club.revealed && club.open && club.light.intensity, 'Leaving the show changed business hours');
     await place('tavern');
+    check(club.revealed && !club.closed.visible, 'No interior on closer look');
     check(ui('.venue-details')?.textContent.includes('12 people'), 'Incorrect Night Owl directory');
     await place('wash-yard');
+    check(club.closed.visible && !club.revealed, 'The roof did not return after the inspection');
     await place('home-3');
     check(ui('.directory'), 'Missing Maple Court directory');
     await place('northend', false);

@@ -4,6 +4,10 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { buildNightBlock } from './night-block.js';
 import { createHousing } from './housing.js';
 import { buildMarquee } from './bijou.js';
+import { addInteriorPick, prepareInteriors } from './interiors.js';
+import { classroomWindows, cottageWindows, glazedWall, shopWindows, windowGlass } from './shopfront.js';
+import { buildGarage } from './garage.js';
+import { createFountainDisplay } from './fountain.js';
 
 export const palette = {
     cream: '#f3dfb1', brick: '#af654e', darkBrick: '#804938', sage: '#8eaa84',
@@ -152,6 +156,7 @@ export function createWorld(scene, layout) {
     brickMaterials.clear();
     const statics = new THREE.Group(), dynamic = new THREE.Group(); scene.add(statics, dynamic);
     const world = { statics, dynamic, layout, apartments: new Map(), selectable: [], storiesById: new Map(), animated: [], windows: [], lamps: [], smokeSources: [], rainOutlets: [], trees: [], flowers: [], doors: [], water: [], clouds: [], birds: [], buildings: [], mailboxes: [], envelopes: new Map(), pickables: [], roadMaterial: material(palette.asphalt), drawBatches: 0 };
+    world.interiors = new Map();
     world.register = (object, info, size = null) => {
         const id = info.id || `place-${world.selectable.length}`;
         object.userData.placeId = id;
@@ -170,6 +175,7 @@ export function createWorld(scene, layout) {
             if (info.kind === 'RAILWAY') record.pickRadius = 33;
             object.traverse(child => { if (child.isMesh) { child.userData.storyId = id; world.pickables.push(child); } });
         }
+        addInteriorPick(world, record, size);
         record.pickEnd = world.pickables.length;
         return record;
     };
@@ -226,6 +232,34 @@ export function createWorld(scene, layout) {
         }
     }
 
+    // Both bicycles roll alongside one steel rail. The posts stay on the
+    // building side, clear of the sidewalk and the riders' turning arcs.
+    for (const rack of layout.bikeRacks ?? []) {
+        const frame = new THREE.Group();
+        frame.position.set(rack.x, 0, rack.z);
+        frame.rotation.y = rack.yaw;
+        statics.add(frame);
+        const iron = material('#465953', { metalness: .55, roughness: .46 });
+        box(frame, '#baa688', -.37, .25, 0, 1.88, .34, 6.8);
+        for (const z of [-3.18, 0, 3.18]) {
+            cylinder(frame, iron, -1.23, .83, z, .056, .88);
+            cylinder(frame, '#766755', -1.23, .46, z, .09, .08);
+            sphere(frame, '#b69b69', -1.23, 1.29, z, .076);
+        }
+        for (const y of [.71, 1.19])
+            beam(frame, iron, [-1.23, y, -3.18], [-1.23, y, 3.18], .045);
+        for (const space of rack.spaces) {
+            const z = (space.x - rack.x) * Math.sin(rack.yaw) + (space.z - rack.z) * Math.cos(rack.yaw);
+            // Enamel wheel emblems distinguish an empty rack from a fence.
+            rounded(frame, '#345750', -1.22, .95, z, .06, .5, 1.22);
+            for (const wheel of [-.29, .29])
+                mesh(frame, 'torus', '#f0dba9', -1.175, .93, z + wheel, .15, .15, .15, Math.PI / 2);
+            for (const [a,b] of [[[-.29,.93],[-.12,1.09]], [[-.12,1.09],[0,.93]], [[0,.93],[-.29,.93]],
+                [[-.12,1.09],[.21,1.09]], [[.21,1.09],[0,.93]], [[.29,.93],[.17,1.15]]])
+                beam(frame, '#f0dba9', [-1.175,a[1],z+a[0]], [-1.175,b[1],z+b[0]], .016);
+        }
+    }
+
     const warmGlass = material('#8cafab', { metalness: .18, roughness: .2, emissive: '#f5b650', emissiveIntensity: .08 });
     world.facades = new Map();
     world.pumps = [];
@@ -237,17 +271,12 @@ export function createWorld(scene, layout) {
     world.windows.push(warmGlass);
     const lampGlass = material('#fce5a9', { emissive: '#ffd584', emissiveIntensity: .2, roughness: .25 });
     world.windows.push(lampGlass);
-    function window(p, x, y, z, w = 1.45, h = 2, shutters = false, room = null) {
+    function window(p, x, y, z, w = 1.45, h = 2) {
         box(p, palette.cream, x, y, z, w + .3, h + .28, .17);
-        if (room) room(x, y, z + .105, w, h);
-        else box(p, glassFor(p), x, y, z + .105, w, h, .09);
+        box(p, glassFor(p), x, y, z + .105, w, h, .09);
         box(p, palette.cream, x, y, z + .17, .08, h, .07);
         box(p, palette.cream, x, y, z + .17, w, .07, .07);
         box(p, '#e6d4ad', x, y - h / 2 - .17, z + .12, w + .45, .15, .35);
-        if (shutters) for (const s of [-1, 1]) {
-            box(p, '#496b5e', x + s * (w / 2 + .38), y, z, .45, h, .13);
-            for (let k = -h / 2 + .15; k < h / 2; k += .2) box(p, '#749382', x + s * (w / 2 + .38), y + k, z + .09, .4, .05, .07);
-        }
     }
     function flowerBox(p, x, y, z, w) {
         box(p, '#a78360', x, y, z, w, .38, .5);
@@ -288,6 +317,11 @@ export function createWorld(scene, layout) {
         cylinder(leaf, '#e3c785', 1.18, 1.4, .15, .055, .11, Math.PI / 2);
         world.doors.push({ building: p, pivot, leaf, phase: between(0, 20), baseRotation: worldQuat.clone(), position: p.localToWorld(new THREE.Vector3(x, 0, z + doorLeafOffset)) });
     }
+    function roofOutlet(p, point) {
+        world.rainOutlets.push(point);
+        const envelope = world.envelopes.get(p) ?? world.envelopes.get(p.parent);
+        if (envelope) (envelope.sources ??= []).push(point);
+    }
     function pitchedRoof(p, width, depth, y, color, slope = .55, centerZ = 0) {
         if (centerZ) { const roofGroup = new THREE.Group(); roofGroup.position.z = centerZ; p.add(roofGroup); p = roofGroup; }
         const rise = width / 2 * slope;
@@ -298,7 +332,7 @@ export function createWorld(scene, layout) {
             if (width >= 4) {
                 const eave = side * (width / 2 + .27);
                 for (const end of [-1, 1])
-                    world.rainOutlets.push(p.localToWorld(new THREE.Vector3(eave, y - .1, end * (depth / 2 + .36))));
+                    roofOutlet(p, p.localToWorld(new THREE.Vector3(eave, y - .1, end * (depth / 2 + .36))));
             }
             for (let a = -depth / 2; a < depth / 2; a += .7) {
                 const seam = box(p, '#263f3930'.slice(0, 7), side * width / 4, y + rise / 2 + .14, a, Math.hypot(width / 2, rise) + .5, .045, .035);
@@ -314,7 +348,10 @@ export function createWorld(scene, layout) {
     function chimney(p, x, y, z) {
         box(p, brick(palette.darkBrick), x, y, z, .9, 2, 1);
         box(p, '#ccb99b', x, y + 1.03, z, 1.1, .2, 1.2);
-        p.updateWorldMatrix(true, false); world.smokeSources.push({ position: p.localToWorld(new THREE.Vector3(x, y + 1.3, z)), kind: 'chimney' });
+        const position = p.localToWorld(new THREE.Vector3(x, y + 1.3, z));
+        world.smokeSources.push({ position, kind: 'chimney' });
+        const envelope = world.envelopes.get(p);
+        if (envelope) (envelope.sources ??= []).push(position);
     }
     function roofProps(p, w, d, h) {
         box(p, '#67746b', 0, h + .15, 0, w + .4, .32, d + .4);
@@ -322,7 +359,7 @@ export function createWorld(scene, layout) {
         for (const side of [-1, 1]) {
             const x = side * (w / 2 - .25);
             box(p, '#4a625c', x, h + .39, d / 2 + .4, .2, .16, .74);
-            world.rainOutlets.push(p.localToWorld(new THREE.Vector3(x, h + .35, d / 2 + .77)));
+            roofOutlet(p, p.localToWorld(new THREE.Vector3(x, h + .35, d / 2 + .77)));
         }
         for (const z of [-d / 2, d / 2]) box(p, '#d8bf98', 0, h + .65, z, w + .6, .8, .38);
         for (const x of [-w / 2, w / 2]) box(p, '#d8bf98', x, h + .65, 0, .38, .8, d);
@@ -330,7 +367,7 @@ export function createWorld(scene, layout) {
         cylinder(p, '#adb1a1', w / 4, h + .6, -1.3, .42, .8);
         const fan = new THREE.Group(); p.updateWorldMatrix(true, false); fan.position.copy(p.localToWorld(new THREE.Vector3(w / 4, h + 1.1, -1.3))); dynamic.add(fan);
         for (let a = 0; a < 4; a++) box(fan, '#c2c4ae', 0, 0, 0, .9, .08, .15, a * Math.PI / 2);
-        world.animated.push({ type: 'fan', object: fan });
+        world.animated.push({ type: 'fan', object: fan, building: p });
         chimney(p, w / 3, h + 1.3, -d / 3);
         beam(p, '#c6b994', [-w / 2 + .5, h + .2, -d / 2], [-w / 2 + .5, h + 3, -d / 2], .04);
         beam(p, '#c6b994', [-w / 2 - .3, h + 2.6, -d / 2], [-w / 2 + 1.3, h + 2.6, -d / 2], .035);
@@ -363,7 +400,7 @@ export function createWorld(scene, layout) {
         const front = 4.4;
         roofProps(p, width, 8.5, height);
         for (let i = -width / 2 + 1.6; i < width / 2; i += 2.6) {
-            window(p, i, 6.3, front, 1.35, 2.3, false); flowerBox(p, i, 4.95, front + .2, 1.6);
+            window(p, i, 6.3, front, 1.35, 2.3); flowerBox(p, i, 4.95, front + .2, 1.6);
         }
         window(p, -width / 4, 1.9, front, width / 3, 2.5);
         door(p, width / 3, front);
@@ -380,7 +417,35 @@ export function createWorld(scene, layout) {
     shop(-10, -32, 'Harris Hardware', 'Nails by the pound, seed packets, and advice on anything that needs mending. A new shipment arrives on the afternoon train.', '#995d46', '#b48645', 0, 9.2, 8.8, 'GARDEN\nSEEDS');
     shop(0, -32, 'The Book Nook', 'Adventure stories and a quiet corner. The window still carries a handwritten WELCOME HOME for returning servicemen.', '#b98161', '#456f64', 0, 9.2, 10.4, 'WELCOME\nHOME');
     shop(10, -32, 'Maplewood Post', 'Letters cross the country for three cents. Saturday’s delivery includes a postcard from a brother in California.', '#ad624c', '#6d8380', 0, 9.2, 8.8, 'LETTERS\n3¢');
-    shop(9, 32, 'Whitman’s General', 'Coffee, flour, penny candy, and a bulletin board full of town news. Everyone eventually stops at Whitman’s.', '#ad6f54', '#6c8560', 0, 12, 9);
+    // Preserve place-6, the original lot and the sidewalk approach at (13, 37.1).
+    const police = building(9, 32, 12, 5.5, 8.5, 0, '#ad6f54', 'Maplewood Police Station',
+        'The desk faces Main Street. Behind the brass rail, the duty officer keeps the station log and looks after the four places in the holding cell.', 'POLICE STATION');
+    const precinct = world.envelopes.get(police);
+    door(police, 4, 4.4, palette.navy);
+    precinct.glass = windowGlass();
+    glazedWall(police, 0, 4.25, 0, 12, 5.5, {
+        paint: precinct.material, frame: '#ead8ae', rail: palette.navy, glass: precinct.glass, sill: .94, head: 3.12
+    }, [[-4.2, 2.16], [-1.41, 2.16], [1.38, 2.16]], precinct.openings);
+    roofProps(police, 12, 8.5, 5.5);
+    for (const x of [-5.66, 2.92, 5.11]) {
+        box(police, '#d0b897', x, 1.73, 4.36, .38, 3.46, .3);
+        for (const y of [.28, 3.24]) box(police, '#edd6aa', x, y, 4.385, .56, .38, .39);
+    }
+    box(police, palette.navy, 0, 4.22, 4.44, 11.44, 1.26, .19);
+    text(police, 'MAPLEWOOD POLICE', -1.17, 4.22, 4.55, 8.46, 1.09, '#ffe3a1', palette.navy, { serif: true });
+    cylinder(police, '#d4a657', 4, 4.22, 4.57, .517, .108).rotation.x = Math.PI / 2;
+    cylinder(police, palette.navy, 4, 4.22, 4.64, .427, .052).rotation.x = Math.PI / 2;
+    for (let i = 0; i < 6; i++) {
+        const a = i * Math.PI / 3;
+        const point = mesh(police, 'cone', '#f1cb76', 4 + Math.sin(a) * .19, 4.22 + Math.cos(a) * .19, 4.686, .138, .367, .042);
+        point.rotation.z = -a;
+    }
+    sphere(police, '#ffdb82', 4, 4.22, 4.694, .14, .14, .053);
+    for (const x of [2.92, 5.11]) {
+        box(police, '#354449', x, 2.28, 4.74, .11, .11, .56);
+        cylinder(police, '#354449', x, 2.39, 4.96, .142, .165);
+        sphere(police, lampGlass, x, 2.62, 4.96, .194, .235, .194);
+    }
 
     barber.updateWorldMatrix(true, false);
     const pole = new THREE.Group(); dynamic.add(pole); pole.position.copy(barber.localToWorld(new THREE.Vector3(-3.7, 2.8, 5))); pole.quaternion.copy(barber.getWorldQuaternion(new THREE.Quaternion()));
@@ -388,6 +453,7 @@ export function createWorld(scene, layout) {
         ctx.fillStyle = '#f2e8ce'; ctx.fillRect(0, 0, w, h);
         for (let k = -3; k < 6; k++) { ctx.fillStyle = k % 2 ? '#bb483b' : '#4b7391'; ctx.beginPath(); ctx.moveTo(k * 45, 0); ctx.lineTo(k * 45 + 16, 0); ctx.lineTo(k * 45 + 144, h); ctx.lineTo(k * 45 + 128, h); ctx.fill(); }
     });
+    world.envelopes.get(barber).pole = pole;
     const barberMat = new THREE.MeshStandardMaterial({ map: poleTexture, roughness: .32, metalness: .2 });
     const striped = cylinder(pole, barberMat, 0, 0, 0, .22, 1.6); world.animated.push({ type: 'pole', object: striped });
     for (const y of [-.87, .87]) sphere(pole, '#d8dbca', 0, y, 0, .29, .17, .29);
@@ -400,6 +466,7 @@ export function createWorld(scene, layout) {
         for (let y = 2; y < 12; y += 1.7) box(theater, '#cbad7e', x, y, 5.63, 1.3, .25, .3);
     }
     for (const x of [-3.5, 0, 3.5]) door(theater, x, 5.16, '#975240');
+    shopWindows(world.envelopes.get(theater), false);
     rounded(theater, '#e2c487', 0, 4.6, 6.2, 14.3, 1.3, 3);
     rounded(theater, '#7d4940', 0, 5.37, 6.2, 14.6, .25, 3.3);
     const marquee = text(theater, 'A NIGHT IN CASABLANCA', 0, 4.72, 7.75, 12.5, .6, '#72473b', '#f5dfac', { size: 39 });
@@ -412,13 +479,13 @@ export function createWorld(scene, layout) {
 
     const diner = building(-7, 30.75, 16.5, 4.8, 6.5, 0, '#c7b998', 'Zofia’s Diner', 'A nickel jukebox plays softly while Zofia pours another coffee. The blue-plate special is meatloaf, potatoes, and peach cobbler.');
     const dinerMetal = material('#c3ccc1', { metalness: .65, roughness: .3 }), dinerShell = world.envelopes.get(diner);
-    dinerShell.material = dinerMetal; dinerShell.walls.forEach(wall => { wall.material = dinerMetal; });
-    for (const y of [.7, 1.05, 1.4, 4.1]) {
-        if (y < 3.2) { box(diner, '#5e8b88', -1.45, y, 3.47, 14.15, .13, .14); box(diner, '#5e8b88', 7.95, y, 3.47, 1.15, .13, .14); }
-        else box(diner, '#5e8b88', 0, y, 3.47, 17.05, .13, .14);
+    dinerShell.material = dinerMetal;
+    for (const y of [.48, .7, 3.37, 4.1]) {
+        if (y < 3.2) { box(diner, '#5e8b88', -1.45, y, 3.36, 14.15, .115, .14); box(diner, '#5e8b88', 7.95, y, 3.36, 1.15, .115, .14); }
+        else box(diner, '#5e8b88', 0, y, 3.5, 17.05, .11, .14);
     }
-    for (let x = -6.5; x < 7; x += 2.35) if (Math.abs(x - 6.5) > 2) window(diner, x, 2.75, 3.5, 1.85, 1.7);
     door(diner, 6.5, 3.55, '#467773');
+    shopWindows(dinerShell, true);
     rounded(diner, '#4f7972', 0, 5, 0, 17.8, .55, 7.1);
     box(diner, '#a54a3c', -1, 6.2, 2.83, 11.5, 1.5, .22);
     const dinerSign = text(diner, 'ZOFIA’S DINER', -1, 6.2, 2.95, 11.5, 1.5, '#ffe2a6', '#c55545', { glow: true, italic: true, serif: true, size: 63 });
@@ -439,24 +506,14 @@ export function createWorld(scene, layout) {
     }
 
     const gas = new THREE.Group(); gas.position.set(33, .45, 31); statics.add(gas); gas.updateWorldMatrix(true, false);
-    shell(gas, material('#e8d8b4'), 14, 4.2, 8, 0, -2.5);
-    pitchedRoof(gas, 14.6, 8.3, 4.2, '#a95e48', .27, -2.5);
-    window(gas, -4.3, 2, 1.6, 2.6, 2.2); door(gas, 0, 1.7, '#ae5341');
-    box(gas, '#687970', 4, 1.8, 1.55, 4, 3.4, .16);
-    for (let y = .4; y < 3.6; y += .35) box(gas, '#a7b4a3', 4, y, 1.68, 4, .055, .05);
-    text(gas, 'MILLER’S SERVICE', 0, 3.7, 1.78, 12, .7, '#e8ddae', '#ae5341', { size: 46, serif: true });
-    box(statics, '#c4bf9f', 33, .27, 36, 18, .2, 10);
+    const garage = buildGarage(world, gas, door, roofOutlet);
+    const apronStart = gas.children.length;
     for (const x of [-3.2, 3.2]) fuelPump(gas, x, 3.05);
-    const signX = -5.35;
-    cylinder(gas, '#b9b8a0', signX, 4.5, 4, .09, 8.5);
-    const gasSign = cylinder(gas, '#c65b43', signX, 8.8, 4, 1.65, .2, Math.PI / 2); gasSign.rotation.x = Math.PI / 2; gasSign.rotation.z = 0;
-    text(gas, 'GAS', signX, 8.85, 4.15, 2.7, 1.15, '#f4d9a0', '#b95541', { border: false, size: 67 });
-    text(gas, '18¢', signX, 7.1, 4.14, 1.9, .8, '#3c604e', '#e9d6a5', { size: 63 });
-    for (let k = 0; k < 3; k++) { const tire = mesh(gas, 'torus', '#343d37', 5.7, .35 + k * .3, 3, .45, .45, .45); tire.rotation.x = Math.PI / 2; }
     // A single box around the shop and pumps would also cover the attendant
     // and the vehicle. Test their actual silhouettes inside the forecourt.
     const garageStory = world.register(gas, { name: 'Miller’s Service Station', kind: 'BUILDING', description: 'Eighteen cents a gallon, a clean windshield, and a patient mechanic. The bell over the driveway rings each time a motorist pulls in.', status: 'Full service · Gasoline 18¢', followable: false });
     garageStory.pickRadius = 15;
+    garage.fixed = new Set(gas.children.slice(apronStart));
 
     function fuelPump(p, x, z) {
         cylinder(p, '#ad5a43', x, .6, z, .5, .4); rounded(p, '#b65442', x, 1.4, z, .85, 1.5, .8);
@@ -473,20 +530,15 @@ export function createWorld(scene, layout) {
         const p = new THREE.Group(); p.position.set(x, .45, z); p.rotation.y = rotation; statics.add(p); p.updateWorldMatrix(true, false);
         box(p, '#b9aa8b', 0, .35, 0, 10.5, .7, 8.8);
         shell(p, material(color), 9.5, 5.6, 8, .35);
-        for (let y = .7; y < 6; y += .28) {
-            if (y < 3.15) for (const side of [-1, 1]) box(p, '#ded9b7', side * 2.8, y, 4.04, 3.8, .03, .04);
-            else box(p, '#ded9b7', 0, y, 4.04, 9.4, .03, .04);
-        }
         pitchedRoof(p, 10.2, 8.7, 6, '#567567', .63);
-        const room = housing.rooms(p, id, 4);
-        for (const wx of [-2.7, 2.7]) {
-            window(p, wx, 2.98, 4.1, 1.3, 1.6, true, room);
-            flowerBox(p, wx, 1.81, 4.3, 1.8);
-        }
-        for (const wx of [-.86, .86]) window(p, wx, 7.01, 4.42, 1.1, 1.21, false, room);
         door(p, 0, 4.13, '#6b7160', entryGlass);
-        box(p, '#d6c9a5', 0, .66, 5.5, 10.4, .4, 3.4);
-        for (let y = .2, k = 0; k < 3; k++, y += .18) box(p, '#dfd4b1', 0, y, 7.7 - k * .35, 2.5, .2, 1 - k * .2);
+        const rear = cottageWindows(world.envelopes.get(p), housing.rooms(p, id, 4));
+        for (const wx of [-2.73, 2.73]) flowerBox(p, wx, 1.55, 4.29, 2.03);
+        // A louvered attic vent above the four occupied ground-floor rooms.
+        cylinder(p, '#577068', 0, 7.12, 4.42, .69, .12).rotation.x = Math.PI / 2;
+        for (let i = -2; i <= 2; i++) box(p, '#9eaf94', 0, 7.12 + i * .198, 4.506, 1.03 - i * i * .086, .085, .078);
+        const porch = [box(p, '#d6c9a5', 0, .66, 5.5, 10.4, .4, 3.4)];
+        for (let y = .2, k = 0; k < 3; k++, y += .18) porch.push(box(p, '#dfd4b1', 0, y, 7.7 - k * .35, 2.5, .2, 1 - k * .2));
         for (const px of [-4.5, -2, 2, 4.5]) {
             cylinder(p, '#f4e4bd', px, 2.7, 6.5, .1, 3.8);
             box(p, '#e5d9b5', px, .95, 6.5, .26, .35, .26);
@@ -497,6 +549,7 @@ export function createWorld(scene, layout) {
             for (let a = -1; a <= 1; a += .25) box(p, '#eee2bd', px + a, 1.27, 6.65, .055, .73, .06);
         }
         chimney(p, 2.5, 8.3, -2);
+        const yardStart = p.children.length;
         // Pull the gates inside the curb and leave a gap for the mailbox.
         const gate = rotation ? 6 : 5.5;
         for (const side of [-1, 1]) {
@@ -532,6 +585,7 @@ export function createWorld(scene, layout) {
         // home ID when applying the nightly occupancy report.
         const story = world.register(p, { name: `The ${family} home`, kind: 'HOME', description: `Four rooms under one roof. The two upstairs windows look out over a front porch, tomatoes in the back garden and laundry catching the afternoon breeze.`, status: 'Four rooms', followable: false }, [12, 9, 13]);
         world.storiesById.set(id, story);
+        world.envelopes.get(p).fixed = new Set([rear, ...porch, ...p.children.slice(yardStart)]);
     }
     house(33, -10, '#ddd1a8', -Math.PI / 2, 'Anderson', 'home-0');
     house(33, 10, '#aabfa4', -Math.PI / 2, 'Bennett', 'home-1');
@@ -542,6 +596,7 @@ export function createWorld(scene, layout) {
     for (const x of [-5, 5]) window(station, x, 2.8, 4.35, 2.5, 2.3);
     door(station, 0, 4.35);
     text(station, 'M A P L E W O O D', 0, 4.7, 4.56, 13, .8, '#eee0b5', '#436557', { serif: true, size: 46 });
+    const platformStart = station.children.length;
     box(station, '#cbb997', 0, .2, -14.5, 22, .4, 2.2);
     for (const x of [-9, 9]) cylinder(station, '#7b8d77', x, 2.7, -14.1, .1, 5);
     box(station, '#526e61', 0, 5.3, -14.5, 23, .25, 2.9);
@@ -556,6 +611,7 @@ export function createWorld(scene, layout) {
         sphere(station, glassFor(station), x, 4.51, -13.81, .181, .17, .181);
     }
     for (let x = -10.5; x < 11; x += .65) box(station, '#eddbb6', x, .43, -15.55, .4, .035, .13);
+    world.envelopes.get(station).fixed = new Set(station.children.slice(platformStart));
     box(statics, '#8d937b', 0, .17, -50, 110, .17, 4.3);
     for (let x = -54; x <= 54; x += 1.05) box(statics, '#6b6651', x, .32, -50, .34, .23, 3.7);
     for (const z of [-51.25, -48.75]) box(statics, material('#a6ada3', { metalness: .8, roughness: .28 }), 0, .56, z, 110, .17, .14);
@@ -588,7 +644,8 @@ export function createWorld(scene, layout) {
         world.water.push({ curve, phase: random() });
     }
     for (const r of [.8, 1.5, 2.2]) { const ring = mesh(fountain, 'torus', material('#c8e6d8', { transparent: true, opacity: .4 }), 0, .815, 0, r, r, .14); ring.rotation.x = Math.PI / 2; world.animated.push({ type: 'ripple', object: ring, phase: r }); }
-    world.register(fountain, { name: 'The Founders’ Fountain', kind: 'TOWN SQUARE', description: 'Built in 1906 by public subscription. Wishes, pennies, and the occasional paper boat collect here. Saturday’s band concert starts at four.', status: 'Water flowing · Wishes welcome', followable: false }, [7, 4, 7]);
+    const fountainStory = world.register(fountain, { name: 'The Founders’ Fountain', kind: 'TOWN SQUARE', description: 'Built in 1906 by public subscription. On the hour a ring of jets rises around the bowl and a crown of water dances above the square.', status: 'Water flowing · Wishes welcome', followable: false }, [7, 4, 7]);
+    world.fountain = createFountainDisplay(dynamic, fountain.position, fountainStory);
     const clock = new THREE.Group(); clock.position.set(-7, .45, -6); statics.add(clock);
     rounded(clock, '#c6b28b', 0, .3, 0, 4.8, .6, 4.8);
     box(clock, brick('#b37c59'), 0, 5.1, 0, 3.6, 9.8, 3.6);
@@ -625,7 +682,7 @@ export function createWorld(scene, layout) {
     for (const [x, z, ry] of [[-6, 5, 0], [7, 6, 0], [7, -6, Math.PI], [-8, 10, 0], [10, 2, Math.PI / 2], [-10, 2, -Math.PI / 2]]) bench(statics, x, z, ry, 3);
     // Keep the last approaches and the front edges of all six benches clear.
     for (const [x, z] of [[-8, -10], [7.2, 10], [-9.9, 8.1], [4, -6], [3.5, 10], [-4.3, 10]]) flowerBed(statics, x, z, 3.3, 1.6);
-    tree(statics, -10.5, 6.5, 5.1); tree(statics, 10.5, -5, 5.3); tree(statics, -11, -11, 4.5); tree(statics, 10.8, 8, 4.6);
+    tree(statics, -10.5, 6.5, 5.1); tree(statics, 10.9, -5, 4.1); tree(statics, -11, -11, 4.5); tree(statics, 10.8, 8, 4.6);
     const gazebo = new THREE.Group(); gazebo.position.set(7.5, .45, -9.8); statics.add(gazebo);
     cylinder(gazebo, '#d6c9a4', 0, .2, 0, 2.18, .4);
     for (let a = 0; a < Math.PI * 2; a += Math.PI / 3) { const x = Math.cos(a) * 1.91, z = Math.sin(a) * 1.91; cylinder(gazebo, '#f0e2ba', x, 2.1, z, .075, 3.5); }
@@ -700,25 +757,33 @@ export function createWorld(scene, layout) {
         [-24, -35], [-26.45, -9], [-26.45, 8.4], [-24, 33],
         [-15.4, -35], [-12.35, -10], [-12.35, 8], [-14.6, 35.7],
         [15.4, -35], [12.35, -10], [12.35, 8], [15.7, 33],
-        [25.4, -38.8], [23.75, -6.5], [23.75, 6.5], [25.4, 30],
-        [-37, -27.7], [-6, -25.4], [10.7, -25.4], [39.8, -25.4],
-        [-37, 25.4], [2, 27.75], [15.1, 25.4], [41.5, 25.4]
+        [25.4, -38.8], [23.75, -6.5], [23.75, 6.5], [26.3, 31.96],
+        [-37, -27.7], [-6, -27.35], [10.7, -25.4], [39.8, -25.4],
+        [-37, 25.4], [2, 27.75], [15.1, 25.4], [40.42, 32.26]
     ]) lamp(x, z);
     // Keep the seeded order while planting on the verges between parking rows.
     for (const x of [-42, -26, 26, 42]) for (const z of [-37, 37]) {
-        const verge = x === -26 ? Math.sign(z) * 38.8 : x === 42 && z === 37 ? 27 : z;
-        if (random() > .2) tree(statics, x, verge, between(4, 7));
+        // Keep trunks and branches off the tow stand, the fuel pullouts
+        // and the wrecker's path east through both workshop bays.
+        const byLamp = x === 26 && z === -37, byExit = x === 42 && z === 37;
+        const vergeX = byLamp ? 27.84 : byExit ? 40.56 : x;
+        const vergeZ = Math.abs(x) === 26 ? Math.sign(z) * 38.8 : byExit ? 34.84 : z;
+        if (random() > .2) tree(statics, vergeX, vergeZ, between(4, 7));
     }
     for (const side of [-1, 1]) for (const z of [-40, -23, -17, 17, 23, 47])
         tree(statics, side * (Math.abs(z) < 40 ? 54 : 52), z, between(4, 6));
     for (const x of [-40, -27, -6, 12, 32, 46]) tree(statics, x, -53, between(3.7, 5.5));
     for (const [x, z] of [[-15.5, 53], [-15.5, 58], [-33, 99.4], [15.5, 53], [15.5, 58], [33, 99.4]])
         tree(statics, x, z, between(3.7, 5.5));
-    for (const x of [-25, 25]) for (const z of [-26, 26]) {
-        const hydrantX = x === 25 && z === -26 ? 27.6 : x;
+    for (const x of [-25, 25]) for (const row of [-26, 26]) {
+        const forecourt = x === 25 && row === 26;
+        const z = forecourt ? 33.29 : row;
+        const hydrantX = forecourt ? 28.24 : x === 25 && z === -26 ? 27.6 : x;
         cylinder(statics, palette.red, hydrantX, .87, z, .2, .8); sphere(statics, palette.red, hydrantX, 1.35, z, .25, .17, .25);
         cylinder(statics, '#bd6550', hydrantX, 1, z, .14, .65, Math.PI / 2); box(statics, '#cdb290', hydrantX, 1.5, z, .12, .13, .12);
-        const stop = new THREE.Group(); stop.position.set(hydrantX - 1, .43, z + 1); statics.add(stop);
+        const stop = new THREE.Group();
+        stop.position.set(hydrantX - 1, .43, forecourt ? 33.13 : z + 1);
+        statics.add(stop);
         cylinder(stop, '#a5ad9c', 0, 1.4, 0, .04, 2.8);
         const geo = new THREE.CircleGeometry(.5, 8); const sign = new THREE.Mesh(geo, material('#e5bd54')); sign.position.set(0, 2.7, .03); sign.rotation.z = Math.PI / 8; stop.add(sign);
         text(stop, 'STOP', 0, 2.7, .05, .85, .45, '#3e493c', '#e5bd54', { size: 56, border: false });
@@ -800,26 +865,30 @@ export function createWorld(scene, layout) {
             return building(x - facingX * leaf, z - (facingX ? 0 : facingZ * leaf), w, h, d,
                 facingX ? facingX * Math.PI / 2 : facingZ < 0 ? Math.PI : 0, color, name, description, kind, id);
         };
-        const school = frontage('school', 4.92, 13, 8.4, 9.5, '#a35f4d', 'Kamila Elementary School',
-            'Summer reading beneath the bell tower. Children bring their schoolbooks; the playground awaits after lessons.', 'SCHOOL');
-        pitchedRoof(school, 13, 10.5, 8.4, '#526c62', .22);
-        for (const x of [-5, -3.5, 3.5, 5]) for (const y of [2.4, 6.1]) window(school, x, y, 4.85, 1.1, 2);
+        const school = frontage('school', 4.92, 13, 5.1, 9.5, '#a35f4d', 'Kamila Elementary School',
+            'Sunlight falls across the desks of the summer class. At ten the children head to Iza’s Playground for recess.', 'SCHOOL');
+        pitchedRoof(school, 13, 10.5, 5.1, '#526c62', .22);
         door(school, 0, 4.92, '#526b5d');
-        for (const x of [-1.7, 1.7]) {
-            cylinder(school, '#e5d7b7', x, 2.5, 5.3, .19, 4.8);
-            box(school, '#e5d7b7', x, 4.8, 5.3, .6, .25, .6);
+        classroomWindows(world.envelopes.get(school));
+        for (const x of [-1.08, 1.08]) {
+            cylinder(school, '#e5d7b7', x, 1.77, 5.46, .14, 3.54);
+            box(school, '#e5d7b7', x, 3.4, 5.46, .41, .24, .44);
         }
-        box(school, '#e5d7b7', 0, 4.9, 5.3, 4.5, .35, 1.4);
-        for (const x of [-4, 4]) beam(school, '#d7c6a4', [x, 8.3, 5.2], [x, 10.65, 5.2], .06);
-        box(school, '#825244', 0, 10.68, 5.22, 10, 1.15, .14);
-        const schoolSign = text(school, 'KAMILA ELEMENTARY SCHOOL', 0, 10.68, 5.3, 10, 1.15, '#f2dfb5', '#825244', { serif: true });
-        backOfSign(schoolSign, 5.13);
-        rounded(school, '#eadcbb', 0, 12, 0, 2.6, 2.4, 2.6);
-        for (const x of [-.75, .75]) window(school, x, 12, 1.36, .65, 1.3);
-        pitchedRoof(school, 3.3, 3.3, 13.3, '#536b5e', .62);
-        cylinder(school, '#d8be82', 0, 15.6, 0, .035, 1.2);
-        sphere(school, '#d8be82', 0, 16.2, 0, .1);
-        chimney(school, 5, 10, -2);
+        box(school, '#e5d7b7', 0, 3.55, 5.3, 3.12, .25, 1.4);
+        box(school, '#825244', 0, 4.25, 5.22, 10.5, 1.11, .14);
+        text(school, 'KAMILA ELEMENTARY SCHOOL', 0, 4.25, 5.3, 10.5, 1.11, '#f2dfb5', '#825244', { serif: true });
+        box(school, '#eadcbb', 0, 6.43, 0, 2.46, .47, 2.46);
+        for (const x of [-.94, .94]) for (const z of [-.94, .94])
+            box(school, '#eadcbb', x, 7.47, z, .208, 1.7, .208);
+        beam(school, '#644335', [-1, 8.04, 0], [1, 8.04, 0], .09);
+        cylinder(school, '#9c743d', 0, 7.83, 0, .071, .38);
+        sphere(school, '#d7a754', 0, 7.43, 0, .418, .441, .418);
+        cylinder(school, '#e4b76b', 0, 7.14, 0, .51, .14);
+        sphere(school, '#9c743d', 0, 6.99, 0, .121);
+        pitchedRoof(school, 2.53, 2.01, 8.3, '#536b5e', .59);
+        cylinder(school, '#d8be82', 0, 9.47, 0, .035, .85);
+        sphere(school, '#d8be82', 0, 9.9, 0, .1);
+        chimney(school, 5, 6.58, -2);
         recordBounds('school', school);
 
         const market = frontage('market', 5.18, 13, 7.6, 10, '#b57754', 'Parker’s Fresh Market',
@@ -954,31 +1023,24 @@ export function createWorld(scene, layout) {
             status: 'Open air · All neighbors welcome', followable: false });
 
         for (let row = 0; row < 3; row++) for (let side = 0; side < 2; side++) {
-            const id = `home-${3 + row * 2 + side}`, width = 5.5, height = 16.4;
-            const p = frontage(id, 5.15, width, height, 10,
+            const site = sites.get(`home-${3 + row * 2 + side}`);
+            const { id, width, depth } = site, height = 16.4, front = depth / 2;
+            const p = frontage(id, front + .15, width, height, depth,
                 ['#af6d53', '#bd8a67', '#985f4e'][row], `${side ? 'Elm' : 'Maple'} Court · ${row + 1}`,
                 'Forty-eight apartments share two balconies overlooking the street. Each window belongs to a neighbor. A warm light means someone is home and awake.',
                 'APARTMENTS');
-            roofProps(p, width, 10, height); door(p, 0, 5.15, '#536e60', entryGlass);
+            roofProps(p, width, depth, height); door(p, 0, front + .15, '#536e60', entryGlass);
             // Mount the name on the rail where it stays visible from above.
-            box(p, '#ac8152', 0, 4.34, 6.76, 3.83, .69, .09);
-            const name = text(p, `${side ? 'ELM' : 'MAPLE'} COURT · ${row + 1}`, 0, 4.34, 6.82, 3.73, .59,
+            box(p, '#ac8152', 0, 4.34, front + 1.76, 3.83, .69, .09);
+            const name = text(p, `${side ? 'ELM' : 'MAPLE'} COURT · ${row + 1}`, 0, 4.34, front + 1.82, 3.73, .59,
                 '#ffedc5', '#355c51', { serif: true, glow: true });
             name.material.emissiveIntensity = .25;
             for (let i = 0; i < 4; i++)
-                box(p, '#c7b795', 0, -.205, 5.7 + i * .565, 1.88, .36, .54);
-            housing.court(p, id, (row === 2 ? -1 : 1) * (side ? -1 : 1), row === 0);
-            if (row !== 0) continue;
-            for (const wx of [-1.875, 1.875]) flowerBox(p, wx, .5, 5.4, 1.45);
-            fence(p, 0, -6.3, 5.6, 0);
-            beam(p, '#a59a7f', [-4, 4, -6], [4, 4, -6], .02);
-            for (let k = 0; k < 4; k++) {
-                const cloth = new THREE.Group(); p.updateWorldMatrix(true, false);
-                cloth.position.copy(p.localToWorld(new THREE.Vector3(-1.8 + k * 1.2, 4, -6)));
-                cloth.quaternion.copy(p.getWorldQuaternion(new THREE.Quaternion())); dynamic.add(cloth);
-                box(cloth, ['#eee1bd', '#b2c2b0', '#caa69a'][k % 3], 0, -.5, 0, .8, 1, .025);
-                world.animated.push({ type: 'laundry', object: cloth, phase: k });
-            }
+                box(p, '#c7b795', 0, -.205, front + .7 + i * .565, 1.88, .36, .54);
+            housing.court(p, site, (row === 2 ? -1 : 1) * site.facingX, row === 0);
+            // Recess the boxes so a walker stepping aside for a car stays clear.
+            for (const s of [-1, 1]) flowerBox(p, s * (width / 2 - .94), .5, front + .14, 1.45);
+            housing.dryingGreen(p, width, depth, fence);
         }
         const memorial = sites.get('memorial'), edgeZ = layout.roadZ.at(-1);
         const garden = new THREE.Group(); garden.position.set(memorial.x, .43, memorial.z); statics.add(garden);
@@ -992,10 +1054,15 @@ export function createWorld(scene, layout) {
             tree(statics, side * 54, 63.5, between(4, 6));
             tree(statics, side * 52, edgeZ + 7, between(4, 6));
         }
-        for (const x of [-26.65, -14.6, 14.6, 26.65]) lamp(x, 54);
+        for (const x of [-14.6, 14.6]) lamp(x, 54);
+        // Stay beyond both the turning delivery truck and the balcony rail.
+        for (const side of [-1, 1]) {
+            lamp(side * 27.55, 57.3);
+            lamp(side * 27.05, 97.3);
+        }
         for (const x of [-25.4, -16.75, 16.9, 25.4]) lamp(x, edgeZ + 6);
-        for (const x of [-39.2, 41]) {
-            const z = 60;
+        for (const x of [-40.65, 40.65]) {
+            const z = 59.4;
             cylinder(statics, '#91714d', x, 4.6, z, .14, 8.4); box(statics, '#b4976c', x, 8.7, z, 2.4, .17, .2);
             cylinder(statics, '#c7cdb3', x, 8.95, z, .09, .35);
             const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(x, 9, z), new THREE.Vector3(x, 7, z + 6), new THREE.Vector3(x, 9, z + 12));
@@ -1004,10 +1071,11 @@ export function createWorld(scene, layout) {
         for (const x of [-40.7, -12, 12, 40.7])
             tree(statics, x, edgeZ + (Math.abs(x) === 12 ? 11.1 : 7), between(4, 5.5));
         buildNightBlock(world, sites, { lamp, fence, tree, flowerBed, crate, door, brick, glassFor, doorLeafOffset });
+        housing.garden(layout.garden, { tree, flowerBed, lamp, bench, rounded });
     }
     world.finishStatics = () => {
         for (const envelope of world.envelopes.values()) {
-            if (envelope.cutaway) continue;
+            if (envelope.cutaway || envelope.glass) continue;
             const { p, w, h, d, bottom, centerZ, openings } = envelope;
             const top = bottom + h, openingTop = 3.15;
             const sorted = openings.slice().sort((a, b) => a - b);
@@ -1029,6 +1097,7 @@ export function createWorld(scene, layout) {
                 }
             }
         }
+        const interiorOwners = prepareInteriors(world, scene);
         for (const animation of world.animated) {
             if (animation.type === 'neon') continue;
             let parent = animation.object.parent;
@@ -1058,6 +1127,7 @@ export function createWorld(scene, layout) {
             const instance = new THREE.InstancedMesh(first.geometry, colored ? paint : first.material, objects.length);
             objects.forEach((object, i) => {
                 instance.setMatrixAt(i, object.matrixWorld);
+                interiorOwners.get(object)?.parts.push({ instance, index: i, original: object.matrixWorld });
                 if (colored) instance.setColorAt(i, object.material.color);
             });
             instance.castShadow = first.castShadow;

@@ -1,0 +1,72 @@
+<Project>
+  <!-- Mono writes the method tokens that ILStrip reads from this build's obj
+       directory. A second dotnet run can start stripping while the first build
+       is still compiling. Acquire the directory before either step can run. -->
+  <Target Name="ProtectWindowsAotBuild" BeforeTargets="PrepareForBuild"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(WasmBuildingForNestedPublish)' != 'true'
+                     and '$(WasmBuildOnlyAfterPublish)' != 'true' and '$(RunAOTCompilation)' == 'true'">
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <WaitForAotBuild LockPath="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'wasm-build.lock'))" />
+  </Target>
+
+  <!-- In the .NET 11 WASM SDK, a skipped native compile does not report its
+       cached outputs to FileWrites. IncrementalClean then deletes them and the
+       next run recompiles every assembly. Track the current link inputs only,
+       so removed assemblies and an explicit clean still work normally. -->
+  <Target Name="TrackCachedAotObjects" AfterTargets="WasmLinkDotNet"
+          Condition="'$(_WasmShouldAOT)' == 'true' and '$(WasmBuildingForNestedPublish)' != 'true'">
+    <ItemGroup>
+      <FileWrites Include="@(_BitcodeFile->'%(ObjectFile)')" KeepDuplicates="false" />
+      <FileWrites Include="$(_DriverGenCPath)" Condition="Exists('$(_DriverGenCPath)')" KeepDuplicates="false" />
+    </ItemGroup>
+  </Target>
+
+  <UsingTask TaskName="WaitForAotBuild" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Code Type="Class" Language="cs"><![CDATA[
+    using System.IO;
+    using Microsoft.Build.Framework;
+
+    public sealed class WaitForAotBuild : Microsoft.Build.Utilities.Task, ICancelableTask
+    {
+        [Required] public string LockPath { get; set; }
+        private volatile bool cancelled;
+        public void Cancel() => cancelled = true;
+
+        public override bool Execute()
+        {
+            // The open handle owns the lock. MSBuild disposes it on build completion
+            // (including failure), and Windows releases it if the process exits.
+            // An empty file left in obj never blocks subsequent builds.
+            var engine = (IBuildEngine4)BuildEngine;
+            const RegisteredTaskObjectLifetime lifetime = RegisteredTaskObjectLifetime.Build;
+            if (engine.GetRegisteredTaskObject(LockPath, lifetime) != null) return true;
+
+            const int SharingViolation = unchecked((int)0x80070020);
+            bool waiting = false;
+            while (!cancelled)
+            {
+                FileStream handle;
+                try
+                {
+                    handle = File.Open(LockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                }
+                catch (IOException ex) when (ex.HResult == SharingViolation)
+                {
+                    if (!waiting)
+                        Log.LogMessage(MessageImportance.High, "Waiting for another AOT build in {0}", Path.GetDirectoryName(LockPath));
+                    waiting = true;
+                    System.Threading.Thread.Sleep(250);
+                    continue;
+                }
+                engine.RegisterTaskObject(LockPath, handle, lifetime, allowEarlyCollection: false);
+                return true;
+            }
+            return false;
+        }
+    }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+</Project>

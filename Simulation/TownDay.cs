@@ -14,9 +14,11 @@ public sealed partial class TownSimulation
         new("edition", "The first edition", 4.5, 6.5, "Maplewood Daily News"),
         new("schoolrun", "Walking to summer classes", 7, 8.5, "Kamila Elementary"),
         new("garden", "The victory garden", 9.5, 11, "Maple Court garden"),
+        new("recess", "Recess at Iza’s Playground", 10, 11, "Kamila Elementary"),
         new("lunch", "The lunch rush", 12, 13, "Zofia’s Diner"),
         new("dismissal", "School lets out", 16, 16.5, "Kamila Elementary"),
         new("concert", "Maplewood Municipal Band", 16, 17, "The Saturday Bandstand"),
+        new("dinner", "The dinner rush", 18, 19, "Zofia’s Diner"),
         new("bijou", "Tickets for the evening show", 19, 20, "The Bijou Theatre"),
         new("nightowl", "Swing at the Night Owl", 21, 2, "The Night Owl")
     ];
@@ -24,7 +26,7 @@ public sealed partial class TownSimulation
     private static readonly Point CabbageRow = new(-33.46, 80.45), TomatoRow = new(-33.04, 82.7);
     private static readonly Point SchoolGate = new(7.5, 60.9), Bandstand = new(7.5, -9.8);
     private static readonly string[] ShopDoors =
-        ["bakery", "diner", "gas", "general", "hardware", "post", "barber", "pharmacy", "books", "theater", "market", "library", "cooperative"];
+        ["bakery", "diner", "gas", "hardware", "barber", "pharmacy", "books", "theater", "market", "cooperative"];
 
     private sealed class Appointment(int actor, string kind, string site, Point target, double yaw, double start)
     {
@@ -37,8 +39,12 @@ public sealed partial class TownSimulation
         public Point? Meeting;
         public bool Playground;
         public bool HasTray;
+        public int MealHour;
+        public bool Returning;
+        public double LeaveHome;
         public bool Remembered;
         public Visit? Visit;
+        public NightWalk? WalkHome;
         public AgentIntent? LastIntent;
         public double Arrived = -1;
         public int Guide = -1;
@@ -55,10 +61,10 @@ public sealed partial class TownSimulation
     private readonly HashSet<string> windows = [];
     private readonly Dictionary<string, SocietyIncident> performances = [];
     private readonly Dictionary<int, bool> diners = [];
-    private readonly Dictionary<int, double> lastLunch = [];
+    private readonly Dictionary<int, double> lastMeal = [];
     private readonly Dictionary<string, int> keepers = [];
     private readonly List<int> departing = [];
-    private double nextProgram, nextLunch;
+    private double nextProgram, nextMeal;
     private int occurrence, plannedHalfHour = -1;
     private bool dayChanged = true;
     private int? previousPopulation;
@@ -74,10 +80,10 @@ public sealed partial class TownSimulation
         windows.Clear();
         performances.Clear();
         diners.Clear();
-        lastLunch.Clear();
+        lastMeal.Clear();
         keepers.Clear();
         dayChanged = true;
-        nextProgram = nextLunch = 0;
+        nextProgram = nextMeal = 0;
     }
 
     private bool Enter(string key, bool active)
@@ -87,7 +93,7 @@ public sealed partial class TownSimulation
         return false;
     }
 
-    private Neighbor? NearbyResident(Point point, bool child = false, string? workplace = null, bool lunch = false, int preferred = -1, bool preferSameSide = false)
+    private Neighbor? NearbyResident(Point point, bool child = false, string? workplace = null, bool meal = false, int preferred = -1, bool preferSameSide = false)
     {
         Neighbor? best = null;
         var distance = double.MaxValue;
@@ -96,8 +102,9 @@ public sealed partial class TownSimulation
             var n = neighbors[i];
             if (n.VehicleId.HasValue || n.Crossing || n.VisitStage is "entering" or "exiting" ||
                 duties.ContainsKey(i) || diners.ContainsKey(i) || !intelligence!.CanAttend(i)) continue;
-            if (lunch && lastLunch.TryGetValue(i, out var last) && elapsed - last < 90) continue;
+            if (meal && lastMeal.TryGetValue(i, out var last) && elapsed - last < 90) continue;
             var r = intelligence.Residents[i];
+            if (r.Role == "newsboy") continue;
             if ((r.Appearance?.Category == "child") != child || workplace != null && r.Workplace.Id != workplace) continue;
             var d = n.Position.Distance(point);
             if (preferSameSide && CrossesRoad(n.Position, point)) d += 36;
@@ -163,13 +170,14 @@ public sealed partial class TownSimulation
             manualTimeChange = false;
             if (skipped) CloseMissedVisits(brain, h);
             WakeHouseholds(brain, h, skipped);
-            PlanDay(brain, h, wet);
+            PlanDay(brain, h, wet, skipped);
             PlanPictureShow(brain, h, skipped);
             PlanNightlife(brain, h, skipped, firstNewResident);
             PlanMailShift(brain, skipped);
         }
 
         AdvanceAdmissions(h);
+        ServeCounter(h);
         departing.Clear();
         foreach (var (id, duty) in duties)
         {
@@ -183,6 +191,7 @@ public sealed partial class TownSimulation
         {
             var d = duties[id];
             duties.Remove(id);
+            if (StartWalkHome(brain, d)) continue;
             brain.ReleaseDuty(id);
             if (id >= population || brain.CurrentGoal(id) is not null || !brain.CanAttend(id)) continue;
             if (d.Kind is "opening" or "server") brain.RequestActivity(id, "shift-" + id);
@@ -198,7 +207,7 @@ public sealed partial class TownSimulation
         }
     }
 
-    private void PlanDay(IntelligenceWorld brain, double h, bool wet)
+    private void PlanDay(IntelligenceWorld brain, double h, bool wet, bool skipped)
     {
         // At .035 town hours per second even a short walk can span an hour.
         var lead = dayCycle ? 1.5 : 0;
@@ -229,22 +238,31 @@ public sealed partial class TownSimulation
         // Start a fresh walk with escorts even if today's pupils were already inside.
         if (schoolWalk && !startClass)
         {
-            foreach (var pupil in duties.Values.Where(d => d.Kind is "pupil" or "escort").ToArray())
+            foreach (var pupil in duties.Values.Where(d => d.Kind is "pupil" or "escort" or "recess").ToArray())
             {
                 brain.ReleaseDuty(pupil.Actor);
                 duties.Remove(pupil.Actor);
             }
         }
-        if (startClass || schoolWalk)
+        if (h is >= 7 and < 16)
         {
-            // Pick nearby pupils with two adults meeting them on their route.
-            for (int i = 0; i < 7; i++)
+            // A late riser, a pupil in a crossing or one just added by the
+            // population slider gets the next free desk, never a second one.
+            Span<bool> filled = stackalloc bool[24];
+            filled.Clear();
+            foreach (var pupil in duties.Values)
             {
+                if (pupil.Kind == "leaving") ReturnToClass(pupil);
+                if (pupil.Kind is "pupil" or "recess") filled[pupil.Slot] = true;
+            }
+            for (int i = 0; i < filled.Length; i++)
+            {
+                if (filled[i]) continue;
                 var leader = i is 1 or 3 ? duties.Values.FirstOrDefault(g => g.Kind == "escort" && g.Slot == i - 1) : null;
                 var child = NearbyResident(leader?.Meeting ?? SchoolGate, true);
                 if (child is null) break;
                 var d = Book(child, "pupil", "school", SchoolGate, Math.PI, i)!;
-                if (i is 0 or 2 && h < 8.5)
+                if (i is 0 or 2 && h < 8.5 && !duties.Values.Any(g => g.Kind == "escort" && g.Slot == i))
                 {
                     var adult = NearbyResident(child.Position);
                     if (adult != null)
@@ -260,6 +278,7 @@ public sealed partial class TownSimulation
                 if (leader is not null) d.Guide = leader.Actor;
             }
         }
+        PlanRecess(brain, h, wet, skipped);
         if (Enter("pickup", h >= 16 - lead && h < 16.5))
         {
             for (int i = 0; i < 2; i++)
@@ -268,8 +287,9 @@ public sealed partial class TownSimulation
         if (Enter("dismissal", h >= 16 && h < 16.5))
         {
             var count = 0;
-            foreach (var pupil in duties.Values.Where(d => d.Kind == "pupil"))
+            foreach (var pupil in duties.Values.Where(d => d.Kind is "pupil" or "recess"))
             {
+                if (pupil.Kind == "recess") brain.EndRecess(pupil.Actor);
                 pupil.Kind = "leaving";
                 pupil.Arrived = -1;
                 pupil.Slot = count++;
@@ -284,12 +304,9 @@ public sealed partial class TownSimulation
                 Book(NearbyResident(SchoolGate, true), "leaving", "school", GatePosition(count), 0, count);
         }
 
-        var band = !wet && h >= 16 - lead && h < 17 && !(performances.GetValueOrDefault("concert")?.Resolved ?? false);
-        if (Enter("concert", band))
+        PlanBand(brain, h, wet, skipped);
+        if (Enter("audience", !wet && h >= 16 - lead && h < 17 && performances.GetValueOrDefault("concert")?.Resolved != true))
         {
-            for (var i = 0; i < 3; i++)
-                Book(NearbyResident(Bandstand), "band", "gazebo",
-                    Bandstand + new Point((i - 1) * 1.07, i == 1 ? -.48 : .4), (i - 1) * .24, i);
             for (var i = 0; i < 6; i++)
                 Book(NearbyResident(Bandstand), "audience", "gazebo",
                     Bandstand + new Point(-2.55 + i * 1.01, 2.67 + (i % 2) * .44), Math.PI + (i - 2.5) * .24, i);
@@ -305,42 +322,49 @@ public sealed partial class TownSimulation
             Book(NearbyResident(CabbageRow), "garden", "allotment", CabbageRow, -Math.PI / 2);
             Book(NearbyResident(TomatoRow), "garden", "allotment", TomatoRow, Math.PI / 2, 1);
         }
-        ManageLunch(brain, h, wet);
+        ManageMeals(brain, h, wet);
     }
 
-    private void ManageLunch(IntelligenceWorld brain, double h, bool wet)
+    private bool MealWindow(double h, int start) => h >= start - (dayCycle ? .75 : 0) && h < start + 1;
+
+    private void ManageMeals(IntelligenceWorld brain, double h, bool wet)
     {
-        var lunch = h >= (dayCycle ? 11.25 : 12) && h < 13;
+        var lunch = MealWindow(h, 12);
+        var dinner = MealWindow(h, 18);
         foreach (var (id, working) in diners.ToArray())
         {
             if (id < population && brain.CurrentGoal(id) is "diner" or "cafe") continue;
             diners.Remove(id);
-            lastLunch[id] = elapsed;
+            lastMeal[id] = elapsed;
             if (working && id < population && brain.CurrentGoal(id) is null)
                 brain.RequestActivity(id, "shift-" + id);
         }
-        if (Enter("lunch", lunch))
+        var lunchStarted = Enter("lunch", lunch);
+        var dinnerStarted = Enter("dinner", dinner);
+        if (lunchStarted || dinnerStarted)
         {
-            nextLunch = elapsed;
-            Book(NearbyResident(new(-.5, 34.9), workplace: brain.Site("diner").PlaceId),
-                "server", "diner", new(-.5, 35.9));
+            nextMeal = elapsed;
+            lastMeal.Clear();
+            var door = new Point(-.5, 34.9);
+            var server = NearbyResident(door, workplace: brain.Site("diner").PlaceId) ?? NearbyResident(door);
+            if (server != null) Book(server, "server", "diner", new(-.5, 35.9))!.MealHour = dinner ? 18 : 12;
         }
-        if (!lunch || elapsed < nextLunch || diners.Count >= 10) return;
-        nextLunch = elapsed + 2.5;
+        if (!lunch && !dinner || elapsed < nextMeal || diners.Count >= 10) return;
+        nextMeal = elapsed + 2.5;
         for (var i = 0; i < 3 && diners.Count < 10; i++)
         {
-            var guest = NearbyResident(new(-6, 36), lunch: true);
+            var guest = NearbyResident(new(-6, 36), meal: true);
             if (guest is null) break;
             var id = guest.Id;
             var working = brain.CurrentGoal(id) == "shift-" + id;
-            if (!wet && brain.Lunch(id, "cafe") || brain.Lunch(id, "diner")) diners.Add(id, working);
+            if (!wet && brain.Meal(id, "cafe", dinner) || brain.Meal(id, "diner", dinner)) diners.Add(id, working);
             else break;
         }
     }
 
-    private int? ApproachingLunch(bool wet)
+    private int? ApproachingMeal(bool wet)
     {
-        // A visit during the walk to lunch should show a real customer. Once
+        // A visit during the walk to a meal should show a real customer. Once
         // service starts, frame the tables, or the diner entrance in the rain.
         if (!wet && intelligence!.Site("cafe").Occupancy > 0) return null;
         var door = new Point(-.5, 34.9);
@@ -363,7 +387,7 @@ public sealed partial class TownSimulation
     {
         foreach (var show in Saturday)
         {
-            var during = show.Includes(h);
+            var during = show.Includes(h) || show.Kind == "recess" && duties.Values.Any(d => d.Kind == "recess");
             performances.TryGetValue(show.Kind, out var prior);
             if (!during)
             {
@@ -374,11 +398,13 @@ public sealed partial class TownSimulation
             // is restored. Keep the original ID and bubble timer in that case.
             if (prior?.Resolved == true && show.Kind is not ("nightowl" or "edition") ||
                 refreshOnly && prior == null) continue;
-            var cancelled = show.Kind is "concert" or "garden" && wet;
+            var cancelled = show.Kind is "concert" or "garden" or "recess" && wet;
             var actor = show.Kind switch
             {
                 "schoolrun" => duties.Values.FirstOrDefault(d => d.Actor < population && d.Kind == "pupil" && !d.Inside &&
                     neighbors[d.Actor].VisitStage != "inside" && (h >= 8 || neighbors[d.Actor].Position.Distance(d.Target) > .4)),
+                "recess" => duties.Values.FirstOrDefault(d => d.Kind == "recess" && d.Actor < population && d.Pose.Length > 0)
+                    ?? duties.Values.FirstOrDefault(d => d.Kind == "recess" && d.Actor < population && neighbors[d.Actor].VisitStage != "inside"),
                 "dismissal" => duties.Values.FirstOrDefault(d => d.Actor < population && d.Kind == "leaving" && !d.Inside &&
                     neighbors[d.Actor].VisitStage != "inside" && neighbors[d.Actor].Position.Distance(SchoolGate) < 7),
                 "bijou" when usher?.Pose is "usher" or "doorman" && ticketLine.Count > 0 &&
@@ -391,8 +417,8 @@ public sealed partial class TownSimulation
             };
             var person = show.Kind switch
             {
-                "schoolrun" or "dismissal" => actor?.Actor,
-                "lunch" => ApproachingLunch(wet),
+                "schoolrun" or "dismissal" or "recess" => actor?.Actor,
+                "lunch" or "dinner" => ApproachingMeal(wet),
                 _ => null
             };
             var target = show.Kind switch
@@ -403,10 +429,10 @@ public sealed partial class TownSimulation
                 "strays" => WashYard,
                 "garden" => (TomatoRow + CabbageRow) * .5,
                 "nightowl" or "edition" when actor?.Visit is { } v => v.Building.Center,
-                "lunch" => wet ? new Point(-.5, 35.5) : new Point(-8, 36),
+                "lunch" or "dinner" => wet ? new Point(-.5, 35.5) : new Point(-8, 36),
                 _ => SchoolGate
             };
-            var available = show.Kind == "lunch"
+            var available = show.Kind is "lunch" or "dinner"
                 ? diners.Keys.Any(id => id < population) || duties.Values.Any(d => d.Actor < population && d.Kind == "server")
                 : show.Kind == "strays" || actor is not null;
             if (prior is null && !available && !cancelled) continue;
@@ -426,6 +452,12 @@ public sealed partial class TownSimulation
         foreach (var d in duties.Values)
         {
             if (d.Actor >= population || neighbors[d.Actor].VisitStage == "inside" || paused && !VisibleAtClock(d)) continue;
+            if (d.WalkHome != null && d.Pose.Length > 0 && neighbors[d.Actor].VisitStage == "")
+            {
+                var person = neighbors[d.Actor];
+                items.Add(new(d.Key, "stagger", "An unsteady walk home", person.Position.X, person.Position.Z, Person: d.Actor));
+                continue;
+            }
             var title = d.Kind switch
             {
                 "opening" when d.Pose == "opening" => "Opening " + intelligence!.Site(d.Site).Name,
@@ -451,7 +483,8 @@ public sealed partial class TownSimulation
             "usher" or "moviegoer" => h is >= 19 and < 20,
             "garden" => h is >= 9.5 and < 11 && !Wet,
             "band" or "audience" => h is >= 16 and < 17 && !Wet,
-            "server" => h is >= 12 and < 13 && !Wet,
+            "server" => h >= d.MealHour && h < d.MealHour + 1 && !Wet,
+            "recess" => h is >= 10 and < 16 && !Wet,
             "pickup" or "leaving" => h is >= 16 and < 17.5,
             "pupil" => h is >= 7 and < 16,
             "escort" => h is >= 7 and < 9.5,
@@ -468,8 +501,10 @@ public sealed partial class TownSimulation
         return new($"day/{d.Site}/{n.Id}", d.Pose, n.Position.X, n.Position.Z, n.Yaw, d.Progress);
     }
 
+    // Spread even a full class along the frontage, two rows deep. A queue
+    // extending out from the door would place the back rows in the road.
     private static Point GatePosition(int slot) =>
-        SchoolGate + new Point((slot % 4 - 1.5) * .76, .48 + (slot / 4) * .69);
+        SchoolGate + new Point((slot % 12 - 5.5) * .86, .13 + (slot / 12) * .6);
 
     private void SchoolWalk(Appointment d, Neighbor n, double h)
     {
@@ -508,10 +543,13 @@ public sealed partial class TownSimulation
     private bool Direct(Appointment d, Neighbor n, double h, bool wet)
     {
         if (d.Visit != null) return DirectVisit(d, n, h);
+        if (d.WalkHome != null) return DirectWalkHome(d, n, d.WalkHome);
+        if (d.Kind == "recess") return DirectRecess(d, n, h, wet);
+        if (d.Kind == "band") return DirectMusician(d, n, h, wet);
         if (d.Kind is "pupil" or "escort") SchoolWalk(d, n, h);
         var gap = n.Position.Distance(d.Target);
         var at = d.Kind is "usher" or "moviegoer" or "nightpost" ? AtMark(d) :
-            gap < (d.Kind is "leaving" or "opening" or "closing" or "band" or "audience" or "garden" ? .08 : .32) && !n.Crossing && n.VisitStage == "";
+            gap < (d.Kind is "leaving" or "opening" or "closing" or "audience" or "garden" ? .08 : .32) && !n.Crossing && n.VisitStage == "";
         if (at && d.Arrived < 0) d.Arrived = elapsed;
         var age = d.Arrived < 0 ? 0 : elapsed - d.Arrived;
         d.Pose = "";
@@ -551,14 +589,14 @@ public sealed partial class TownSimulation
                 if (h < 7 || h >= 16) return false;
                 title = "Walking to summer classes at Kamila Elementary.";
                 if (h < 8) d.Inside = false;
-                else if (at && d.Target == SchoolGate && age > 1.8 + d.Slot * .68) d.Inside = true;
+                else if (at && d.Target == SchoolGate && age > 1.2 + (d.Slot % 6) * .52) d.Inside = true;
                 if (d.Inside) title = "Attending Saturday summer classes.";
                 else if (at) d.Pose = "wave";
                 break;
             case "leaving":
                 if (h < 16 || h >= 17.5 || elapsed - d.Started > 300) return false;
                 title = "Saying goodbye after summer classes.";
-                if (elapsed - d.Started >= .88 * d.Slot) d.Inside = false;
+                if (elapsed - d.Started >= .48 * d.Slot) d.Inside = false;
                 if (at)
                 {
                     d.Pose = "wave";
@@ -602,20 +640,20 @@ public sealed partial class TownSimulation
                     d.Progress = age % 8 / 8;
                 }
                 break;
-            case "band":
             case "audience":
                 if (wet || h < (dayCycle ? 14.5 : 16) || h >= 17) return false;
-                var performer = d.Kind == "band";
-                title = performer ? "Playing in the Maplewood Municipal Band." : "Enjoying the concert in the square.";
+                title = "Enjoying the concert in the square.";
                 if (at && h >= 16)
                 {
-                    d.Pose = performer ? d.Slot switch { 0 => "trumpet", 1 => "drum", _ => "trombone" } : "applause";
+                    d.Pose = "applause";
                     d.Progress = elapsed % 4 / 4;
                 }
                 break;
             case "server":
-                if (h < (dayCycle ? 11.25 : 12) || h >= 13) return false;
-                title = wet ? "Serving the lunch crowd indoors." : "Serving the blue-plate special at Zofia’s.";
+                if (!MealWindow(h, d.MealHour)) return false;
+                title = d.MealHour == 18
+                    ? wet ? "Serving dinner indoors." : "Serving the dinner crowd at Zofia’s."
+                    : wet ? "Serving the lunch crowd indoors." : "Serving the blue-plate special at Zofia’s.";
                 if (wet)
                 {
                     d.Target = new(-.5, 34.9);
@@ -640,13 +678,20 @@ public sealed partial class TownSimulation
                 }
                 break;
         }
+        return DirectToMark(d, n, title, at);
+    }
+
+    private bool DirectToMark(Appointment d, Neighbor n, string title, bool at, string? site = null)
+    {
+        site ??= d.Site;
+        var target = d.Inside && d.Kind is "leaving" or "recess" ? SchoolGate : d.Target;
         var travel = !at && !d.Inside;
         var last = d.LastIntent;
         if (last is not null && last.Activity == d.Kind && last.Narrative == title && last.Gesture == d.Pose &&
-            last.Travelling == travel && last.Inside == d.Inside && last.DestinationX == d.Target.X &&
-            last.DestinationZ == d.Target.Z && last.ActionProgress == d.Progress && last.CommitmentUntil > elapsed) return true;
-        var intent = d.LastIntent = new AgentIntent(d.Kind, title, d.Target.X, d.Target.Z, travel, d.Inside,
-            false, null, null, d.Site, d.Pose, elapsed + 5, [], d.Progress);
+            last.AffordanceId == site && last.Travelling == travel && last.Inside == d.Inside && last.DestinationX == target.X &&
+            last.DestinationZ == target.Z && last.ActionProgress == d.Progress && last.CommitmentUntil > elapsed) return true;
+        var intent = d.LastIntent = new AgentIntent(d.Kind, title, target.X, target.Z, travel, d.Inside,
+            false, null, null, site, d.Pose, elapsed + 5, [], d.Progress);
         intelligence!.Assign(n.Id, intent);
         return true;
     }

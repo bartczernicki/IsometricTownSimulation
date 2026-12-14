@@ -80,7 +80,10 @@ public static class SocietyChecks
                 if (n.VehicleId is { } carId)
                 {
                     Check(next.Cars[carId].Occupants!.Contains(n.Id), "Walking/driving state agrees with occupants");
-                    Check(next.Cars[carId].OwnerId == n.Id, "The same resident owns, boards and drives the vehicle");
+                    if (next.Cars[carId].Kind == "police")
+                        Check(n.Role == "officer" || n.Activity == "police" && n.Appearance?.Category != "child",
+                            "Only officers and detained adults ride in the police wagon");
+                    else Check(next.Cars[carId].OwnerId == n.Id, "The same resident owns, boards and drives the vehicle");
                     if (next.Cars[carId].Velocity > .2) drivenOwners.Add(n.Id);
                     Check(Math.Sqrt(Math.Pow(n.X - next.Cars[carId].X, 2) + Math.Pow(n.Z - next.Cars[carId].Z, 2)) < .001, "Occupants follow actual car pose");
                 }
@@ -197,8 +200,11 @@ public static class SocietyChecks
         var repairs = new HashSet<string>();
         var inspected = new HashSet<int>();
         var reboarded = new HashSet<int>();
-        for (var tick = 0; tick < 10000; tick++)
+        // Run with natural traffic, then give the last motorist time to
+        // collect the car. Do not generate fresh calls during the drain.
+        for (var tick = 0; tick < 18000; tick++)
         {
+            if (tick == 10000) town.Configure("eventFrequency", 0);
             var snapshot = town.Advance(.1);
             foreach (var car in snapshot.Cars)
             {
@@ -229,15 +235,18 @@ public static class SocietyChecks
                     m.GetProperty("kind").GetString() == "activity" &&
                     m.GetProperty("text").GetString()!.StartsWith("Completed assist", StringComparison.Ordinal) &&
                     m.GetProperty("at").GetDouble() >= incident.Started && m.GetProperty("at").GetDouble() < incident.Expires),
-                    $"Physical roadside assistance {incident.Id} has truthful same-incident completed-action memory");
+                    $"Miller’s garage repair {incident.Id} has truthful same-incident completed-action memory");
                 Check(incident.TargetId is int id && !snapshot.Cars[id].Broken,
                     $"The vehicle for {incident.Id} resumed service after assistance");
             }
+            if (tick >= 10000 && snapshot.Repairs is not { Length: > 0 }) break;
         }
         Check(reboarded.Count > 0, "At least one real driver checks the motor and reboards");
-        Check(repairs.Count > 0, $"Natural physical roadside repair, not expiry; breakdowns={incidents.Values.Count(e => e.Kind == "breakdown")}");
+        var breakdowns = incidents.Values.Count(e => e.Kind == "breakdown");
+        Check(repairs.Count > 0 && repairs.Count == breakdowns && inspected.SetEquals(reboarded),
+            $"Every driver should reclaim their own car. Completed {repairs.Count} of {breakdowns} repairs.");
         var exported = town.ExportMemory();
         if (memoryOutput is not null) File.WriteAllText(memoryOutput, exported);
-        Console.WriteLine($"PASS · natural physical incidents · seed2046/240/60 · 1000 seconds · {repairs.Count} same-incident repairs / {incidents.Values.Count(e => e.Kind == "breakdown")} breakdowns · {exported.Length} memory characters");
+        Console.WriteLine($"PASS · natural physical incidents · seed2046/240/60 · 1000 seconds plus collection · {repairs.Count} same-incident repairs / {breakdowns} breakdowns · {exported.Length} memory characters");
     }
 }

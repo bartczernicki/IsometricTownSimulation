@@ -95,7 +95,7 @@ public sealed partial class TownSimulation
 
     private bool ManeuverBlocksJunction(Car car, Stop stop)
     {
-        var end = car.TargetBay >= 0 && ReferenceEquals(car.Route.Stops[^1], stop)
+        var end = (car.TargetBay >= 0 || SpecialArrival(car, stop)) && ReferenceEquals(car.Route.Stops[^1], stop)
             ? car.Route.Length : Math.Min(car.Route.Length, stop.ExitDistance ?? stop.Distance + 9);
         foreach (var other in cars.Take(traffic).Where(c => c != car && !c.Pending && c.Trip && c.ManeuverUntil > c.Distance))
             if (CorridorsOverlap(car, car.Distance, end, other, other.ManeuverStart, other.ManeuverUntil)) return true;

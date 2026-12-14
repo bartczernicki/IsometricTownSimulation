@@ -7,6 +7,17 @@ public sealed record SignalSite(int Node, double X, double Z, double Offset);
 
 public sealed partial record TownLayout
 {
+    // Court doors face the inner avenues. Reserve the planters, foundation
+    // trim and fenced drying green at the back when fitting the parking bays.
+    private static VehicleObstacle CourtBounds(int id)
+    {
+        var site = Court(id);
+        var front = site.X + site.FacingX * .32;
+        var back = site.X - site.FacingX * (site.Depth + 1.8);
+        var half = site.Width / 2 + .15;
+        return new(site.Id, Math.Min(front, back), site.Z - half, Math.Max(front, back), site.Z + half);
+    }
+
     // Ground-level obstructions. Roof overhangs and marquees above traffic aren't walls.
     internal static readonly VehicleObstacle[] Obstacles =
     [
@@ -16,12 +27,16 @@ public sealed partial record TownLayout
         new("hardware", -14.6, -36.25, -5.4, -27.75),
         new("books", -4.6, -36.25, 4.6, -27.75),
         new("post", 5.4, -36.25, 14.6, -27.75),
-        new("general", 3, 27.75, 15, 36.25),
+        new("police", 3, 27.75, 15, 36.25),
         new("theatre", -41, 27, -25, 37.6),
         new("diner", -15.25, 27.5, 1.25, 34.4),
         new("patio", -13.3, 34.75, -4.7, 36.5),
         new("newsstand", -14.15, 24.15, -9.85, 26.65),
-        new("garage", 26, 24.5, 40, 32.7),
+        // Only the walls and service desk are solid. The yard is private
+        // and the two through lanes are admitted by the workshop controller.
+        new("garage-back", 27, 24.5, 39, 24.63),
+        new("garage-divider", 27, 27.95, 39, 28.05),
+        new("garage", 27, 31.4, 39, 32.7),
         new("pump-west", 29.2, 33.5, 30.9, 34.6),
         new("pump-east", 35.6, 33.5, 37.3, 34.6),
         new("station", -41, -37.25, -25, -28.75),
@@ -35,29 +50,25 @@ public sealed partial record TownLayout
         new("playground", 2.4, 71.5, 6.4, 79.1),
         new("memorial", 9.5, 70.25, 16.5, 71.95),
         new("play-lawn", 6.6, 72.6, 16.4, 78.9),
-        // Court bounds include the planters and fenced back gardens.
-        new("home-3", -39.81, 71.17, -27.73, 77.03),
-        new("home-4", 27.73, 71.17, 39.81, 77.03),
-        new("home-5", -38.38, 48.34, -28.05, 54.06),
-        new("home-6", 28.05, 48.34, 38.38, 54.06),
-        new("home-7", -38.38, 54.94, -28.05, 60.66),
-        new("home-8", 28.05, 54.94, 38.38, 60.66),
+        CourtBounds(3), CourtBounds(4), CourtBounds(5), CourtBounds(6), CourtBounds(7), CourtBounds(8),
         new("tavern", -14, 79.7, -2, 84.9),
         new("press", .5, 79.7, 11.5, 84.9),
         new("maple-yard", -38.4, 77.6, -28.05, 84.5),
-        new("elm-yard", 28.05, 77.6, 38.4, 84.5)
+        new("elm-yard", 28.05, 77.6, 38.4, 84.5),
+        new("court-garden", -13.8, 95.95, 13.8, 104.05)
     ];
     internal static readonly SceneryCar[] ParkedScenery = [new(93, 41.15, -33, 0)];
     private static readonly SignalSite[] Signals = [new(9, -20, 20, 0), new(10, 20, 20, 11)];
     public VehicleObstacle[] VehicleObstacles => Obstacles;
     public SceneryCar[] SceneryCars => ParkedScenery;
     public SignalSite[] SignalSites => Signals;
+    internal static SignalSite SignalAt(int node) => Signals[node - 9];
     public ParkingSite[] ParkingBays { get; init; } = [];
     public ParkingSite[] ServiceBays { get; init; } = [];
 
     public static string SignalPhaseAt(int node, double elapsed)
     {
-        var seconds = (elapsed + Signals[node - 9].Offset) % 46;
+        var seconds = (elapsed + SignalAt(node).Offset) % 46;
         return seconds switch
         {
             < 18 => "east-west",

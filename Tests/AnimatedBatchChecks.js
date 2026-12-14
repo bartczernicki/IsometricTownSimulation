@@ -210,3 +210,38 @@ export async function runFaceTemplateChecks() {
     }
     return { shared: life.people.length, shapeParity: true };
 }
+
+// Exercise real rigid parts as their parents bend, rotate, disappear and
+// re-enter the compacted batch. Compare against Three's ordinary hierarchy.
+export async function runJointChecks() {
+    const THREE = await import('three');
+    const { batchAnimatedModels, createCharacter, createVehicle } = await import('/js/life.js');
+    const world = { dynamic: new THREE.Group(), register() {} };
+    const actor = createCharacter(world, { id: 31, role: 'walker' }, false);
+    const car = createVehicle(world, 'sedan', 3, true);
+    const roots = [actor.group, car.group];
+    const batch = batchAnimatedModels(new THREE.Scene(), roots);
+    let comparisons = 0;
+    for (let i = 0; i < 32; i++) {
+        actor.group.position.x = i / 5;
+        actor.head.rotation.y = Math.sin(i);
+        actor.shins[0].rotation.x = i * .08;
+        actor.torso.rotation.z = Math.sin(i / 3);
+        actor.elbows[1].rotation.x = Math.cos(i);
+        actor.group.visible = i % 5 !== 2;
+        for (const part of actor.hat) part.visible = i % 3 !== 0;
+        car.group.rotation.y = i / 13;
+        for (const wheel of car.wheels) wheel.rotation.x = i * .51;
+        batch.update();
+        const before = new Map();
+        for (const root of roots) root.traverseVisible(o => {
+            if (o.isMesh) before.set(o, o.matrixWorld.clone());
+        });
+        for (const root of roots) root.updateMatrixWorld(true);
+        for (const [part,matrix] of before) {
+            if (!matrix.equals(part.matrixWorld)) throw new Error('Fixed part drifted from its joint');
+            comparisons++;
+        }
+    }
+    return { comparisons };
+}

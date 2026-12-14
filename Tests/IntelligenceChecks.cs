@@ -135,12 +135,13 @@ public static class IntelligenceChecks
         w.Step(1, 1, 12, "clear", 0, [], []);
         var wet = w.ExportMemory();
         Check(w.WeatherOverride == "rain" && w.Metrics.UnresolvedEvents == 1, "Only the shorter shower has expired");
-        w.ClearShowers();
+        w.SetWeather("clear");
         w.SetClockWhilePaused(12, "clear");
         Check(w.WeatherOverride is null && w.Metrics.UnresolvedEvents == 0 && w.Site("cafe").Available,
             "Clearing showers while paused reopens dry seating in the same tick");
         w.ImportMemory(wet);
-        Check(w.WeatherOverride == "rain" && !w.Site("cafe").Available, "Import restores the active shower and closure");
+        Check(w.WeatherOverride is null && w.Site("cafe").Available && w.Events.All(e => e.Resolved),
+            "A legacy shower stays in the saved history without overriding the current weather");
         w.ImportMemory(clear);
         Check(w.WeatherOverride is null && w.Metrics.UnresolvedEvents == 0 && w.Site("cafe").Available,
             "An empty import clears cached event references and weather");
@@ -441,9 +442,8 @@ public static class IntelligenceChecks
         Check(diner.PlaceId == "place-8" && diner.X == -.5 && diner.Z == 37.5 &&
             cafe.PlaceId == diner.PlaceId && !cafe.Indoor && Math.Abs(cafe.X - diner.X) > 5,
             "Zofia's actual door and outdoor café tables are distinct stands at one real building");
-        Check(w.Affordances.Single(a => a.Id == "general").PlaceId == "place-6" &&
-            w.Affordances.Single(a => a.Id == "general").X == 13 && !w.Affordances.Any(a => a.Id == "tailor"),
-            "Whitman's actual entrance replaces the invented tailor/store labels");
+        Check(w.Affordances.Single(a => a.Id == "police") is { PlaceId: "place-6", X: 13, Z: 37.1, Opens: 0, Closes: 24 }
+            && !w.Affordances.Any(a => a.Id is "general" or "tailor"), "Police station occupies the old store's entrance");
         var clock = w.Affordances.Single(a => a.Id == "clock");
         Check(clock.X == -7 && clock.Z == -9 && clock.PlaceId == "place-15",
             "clock viewing stand is beside the actual -7,-6 tower rather than the gazebo");
@@ -478,6 +478,8 @@ public static class IntelligenceChecks
         Check(wet.Hunger > initial.Hunger + .1 && wet.WorkObligation > initial.WorkObligation + .1, "continuous hunger and work obligations evolve independently of completed goals");
         Check(wet.Comfort > initial.Comfort + .3 && wet.Safety > initial.Safety + .2, "rain raises comfort deficit and safety pressure");
         for (var i = 101; i <= 160; i++) w.Step(1, i, 10, "rain", 1, [At(0, 0, 0, true)], []);
+        Check(w.Events.Single(e => e.Kind == "rain") is { Resolved: false, Started: 1 },
+            "Holding rain keeps the original announcement instead of creating a new bubble every minute");
         var dry = Snapshot(w).Residents[0].Needs;
         Check(dry.Comfort < wet.Comfort - .1, "observed indoor shelter restores comfort even while rain continues");
         foreach (var n in Snapshot(w).Residents.Select(r => r.Needs))
@@ -799,6 +801,36 @@ public static class IntelligenceChecks
         var train = town.GetIncidents().Single(e => e.Kind == "train");
         Check(train.X == -33 && train.Z == -47.5 && train.Title.Contains("train") && train.KnownBy > 0,
             "A scheduled train supplies the platform location and informed count even at zero event frequency");
+
+        // Weather buttons are usable while the town is paused. A fresh
+        // selection should be enough to update both the sky and the bulletin.
+        town.Configure("paused", true);
+        var before = town.Advance(0);
+        town.Configure("weather", "rain");
+        var wet = town.Advance(0);
+        var rainId = wet.Moments!.Single(m => m.Kind == "rain").Id;
+        var savedRain = town.ExportMemory();
+        foreach (var sky in new[] { "windy", "cloudy", "clear" })
+        {
+            town.Configure("weather", sky);
+            var frame = town.Advance(.35);
+            Check(frame.Weather == sky && frame.Elapsed == before.Elapsed && !frame.Moments!.Any(m => m.Kind == "rain") &&
+                town.PauseForMoment(rainId) == null, "Dry weather must immediately retire paused rain and its shortcut");
+            town.Configure("weather", "rain");
+            rainId = town.Advance(0).Moments!.Single(m => m.Kind == "rain").Id;
+        }
+        town.Configure("weather", "windy");
+        town.ImportMemory(savedRain);
+        var restored = town.Advance(0);
+        Check(restored.Weather == "windy" && !restored.Moments!.Any(m => m.Kind == "rain"),
+            "Restoring old memories changed the selected sky");
+        town.Configure("dayCycle", true);
+        town.Configure("time", 5);
+        town.Configure("paused", false);
+        Check(town.Advance(.2).Time > 5, "Setting the hour reset the running day cycle");
+        town.Configure("dayCycle", false);
+        town.Configure("time", 17);
+        Check(town.Advance(.2).Time == 17, "Setting the hour restarted a held clock");
     }
 
     private static void CommitmentsAndPersistence()
@@ -854,7 +886,10 @@ public static class IntelligenceChecks
         var far = New(capacity: 300, vehicles: 80);
         far.SetFocus(500, 500);
         var obs = Enumerable.Range(0, 300).Select(id => At(id, -35 + id % 20 * 3.5, -35 + id / 20 * 4.5)).ToArray();
-        var vehicles = Enumerable.Range(0, 80).Select(id => new VehicleObservation(id, 80 + id, 20, -30 + id % 10, 0, true, false, false, "stopped")).ToArray();
+        // Only the first three motorists are in a real line. The other bays
+        // contain parked cars, each of which must be ignored for congestion.
+        var vehicles = Enumerable.Range(0, 80).Select(id => new VehicleObservation(id, 80 + id, 20, -30 + id * 5, 0, true, id >= 3, false, "stopped")).ToArray();
+        foreach (var car in vehicles.Take(3)) obs[car.OwnerId] = At(car.OwnerId, car.X, car.Z, vehicle: car.Id);
         var stopwatch = Stopwatch.StartNew();
         for (var t = 0; t <= 200; t++)
         {
@@ -882,16 +917,27 @@ public static class IntelligenceChecks
         var kinds = new HashSet<string>();
         var obs = Enumerable.Range(0, 24).Select(id => At(id, -30 + id % 6 * 10, -30 + id / 6 * 15)).ToArray();
         var cars = Enumerable.Range(0, 4).Select(id => new VehicleObservation(id, 20 + id, 20, -30 + id * 15, 2, true, false, false, "moving")).ToArray();
+        // Include three common false positives in the random incident pool:
+        // an empty vehicle, a motor still parked after boarding, and an inactive trip.
+        cars[1] = cars[1] with { Parked = true, Speed = 0 };
+        cars[2] = cars[2] with { Active = false };
+        foreach (var car in cars.Skip(1)) obs[car.OwnerId] = At(car.OwnerId, car.X, car.Z, vehicle: car.Id);
         var rainOverride = false;
+        var invalidFault = false;
         for (var t = 1; t <= 2200; t++)
         {
             w.Step(1, t, 15.5, "clear", 24, obs, cars);
-            foreach (var e in w.Events) kinds.Add(e.Kind);
+            foreach (var e in w.Events)
+            {
+                kinds.Add(e.Kind);
+                invalidFault |= e.Kind == "breakdown" && e.TargetId != 3;
+            }
             rainOverride |= w.WeatherOverride == "rain";
         }
-        Check(new[] { "rain", "breakdown", "emergency", "gathering", "train" }.All(kinds.Contains),
-            "normal seeded controls generate rain, vehicle breakdown, emergency, gatherings and elapsed-cycle trains without Broken input");
-        Check(rainOverride, "organic rain supplies a weather override for physical host and needs");
+        Check(!invalidFault, "spontaneous breakdowns require an active trip with its owner at the wheel");
+        Check(new[] { "breakdown", "emergency", "gathering", "train" }.All(kinds.Contains),
+            "normal seeded controls generate vehicle breakdown, emergency, gatherings and elapsed-cycle trains without Broken input");
+        Check(!rainOverride && !kinds.Contains("rain"), "random incidents cannot change the weather");
         Check(w.InspectVehicle(0).Sections.Any(s => s.Title == "Needs") &&
             w.InspectVehicle(0).Sections.Any(s => s.Title == "Utility and softmax") &&
             w.InspectVehicle(0).Sections.Any(s => s.Title == "Memory"), "vehicle report composes the complete owner cognition");

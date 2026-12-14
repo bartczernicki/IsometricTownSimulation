@@ -1,3 +1,5 @@
+import { dwelling } from './apartment.js';
+import { indoorDirectory } from './indoor-life.js';
 import * as THREE from 'three';
 
 // A single record per physical pane. Instance indices, apartment numbers and
@@ -13,7 +15,8 @@ export function bindAddresses(scene, world, snapshot) {
         const position = new THREE.Vector3().setFromMatrixPosition(matrix);
         // +Z of each window always faces the street or the courtyard.
         const normal = new THREE.Vector3(0, 0, 1).transformDirection(matrix);
-        const door = { matrix, position, normal, home, residentId, unit };
+        const bedrooms = home.kind === 'APARTMENTS' ? dwelling(world.seed, home.id, unit).bedrooms : 0;
+        const door = { matrix, position, normal, home, residentId, unit, bedrooms };
         address.byResident[residentId] = door;
         if (!address.byBuilding.has(home.id)) {
             address.byBuilding.set(home.id, []);
@@ -117,7 +120,7 @@ export function directory(state, id) {
         id.startsWith('car-') ? cars[Number(id.slice(4))]?.ownerId : null;
     if (n != null && byResident[n] && neighbors[n].active) {
         const { home, unit } = byResident[n];
-        return { home: home.id, resident: n, name: home.name, room: (home.kind === 'HOME' ? 'Room ' : 'Apt. ') + (unit + 1),
+        return { home: home.id, resident: n, bedrooms: byResident[n].bedrooms, name: home.name, room: (home.kind === 'HOME' ? 'Room ' : 'Apt. ') + (unit + 1),
             status: atHome(neighbors[n], apartments[n]), lit: apartments[n].lit };
     }
     const doors = byBuilding.get(id);
@@ -127,10 +130,12 @@ export function directory(state, id) {
             const person = neighbors[door.residentId];
             if (!person.active) continue;
             const room = apartments[person.id];
-            entries.push({ id: person.id, name: person.name, number: room.unit + 1, status: atHome(person, room), lit: room.lit });
+            entries.push({ id: person.id, name: person.name, bedrooms: door.bedrooms, number: room.unit + 1, status: atHome(person, room), lit: room.lit });
         }
         return { name: 'Residents', entries };
     }
+    const room = state.world.interiors?.get(id);
+    if (room?.stations && id !== 'tavern' && id !== 'press') return indoorDirectory(room);
     if (id === 'tavern' || id === 'press') {
         const entries = neighbors.filter(n => n.active && n.interaction?.id.startsWith(id + '/')).map(n =>
             ({ id: n.id, name: n.name, status: roles[n.interaction.kind] ?? 'Walking inside' }));

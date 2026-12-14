@@ -36,7 +36,7 @@ public sealed partial class TownSimulation
             "bundling" => "Tied bundles of papers for the morning deliveries.",
             "watering" => "Watered the cabbages at Maple Court.",
             "harvest" => "Picked tomatoes for Zofia’s Diner.",
-            "drum" or "trombone" or "trumpet" => "Played in the municipal band on the square.",
+            "drum" or "trombone" or "trumpet" or "clarinet" => "Played in the municipal band on the square.",
             "applause" => "Heard the municipal band play on the square.",
             _ => null
         };
@@ -103,6 +103,14 @@ public sealed partial class TownSimulation
                 "swingdance" => "On the dance floor",
                 _ => person.VisitStage == "inside" ? "In the aisle" : "On foot"
             },
+            "nightwalk" => activity.Gesture switch
+            {
+                "sick" => "Sick at the curb",
+                "recover" => "Catching a breath",
+                "steady" => "Steadying up",
+                "stagger" => "Unsteady on foot",
+                _ => "Walking home"
+            },
             "press" => activity.Gesture switch
             {
                 "typing" => "At the typewriter",
@@ -115,9 +123,10 @@ public sealed partial class TownSimulation
             "moviegoer" => person.VisitStage == "inside" ? "At the pictures" : "In line for the show",
             "garden" => "Victory garden",
             "pupil" => person.VisitStage == "inside" ? "In class" : "School walk",
+            "recess" => "School recess",
             "escort" => "School walk",
             "leaving" or "pickup" => "School dismissal",
-            "server" => "Lunch service",
+            "server" => duties.GetValueOrDefault(id)?.MealHour == 18 ? "Dinner service" : "Lunch service",
             "opening" => "Opening up",
             "closing" => "Closing time",
             "audience" => "In the audience",
@@ -127,10 +136,12 @@ public sealed partial class TownSimulation
         if (heading is null) return report;
         var place = activity.Activity switch
         {
-            "evening" => intelligence.Residents[id].Home.Name,
+            "evening" or "nightwalk" => intelligence.Residents[id].Home.Name,
             "garden" => "Maple Court",
             _ => report.Destination
         };
+        if (activity.Activity == "nightwalk" || activity.Gesture == "toast")
+            return report with { Behavior = heading, Destination = place, StoryReason = activity.Narrative };
         return report with { Behavior = heading, Destination = place };
     }
 }

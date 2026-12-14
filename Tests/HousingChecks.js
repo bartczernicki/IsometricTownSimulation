@@ -27,6 +27,24 @@ export function runHousingChecks() {
     check(world.balconies.size === 12, 'Two balconies per apartment court');
     for (let i = 3; i < 9; i++) {
         const id = 'home-' + i, site = world.layout.sites.find(s => s.id === id);
+        const building = world.storiesById.get(id).object;
+        const entrance = world.doors.find(d => d.building === building);
+        check(entrance && Math.hypot(entrance.position.x - site.x, entrance.position.z - site.z) < .001,
+            'The walking route must end at the front door of ' + id);
+        const windows = world.apartments.get(id).windows;
+        check(windows.count === 48 && site.width > 5.5 && site.depth > 10, 'Court dimensions for ' + id);
+        // A pane can be unique yet buried inside a wider facade. Test the
+        // exterior offset and pick each unit from its own side of the block.
+        for (let unit = 0; unit < windows.count; unit++) {
+            windows.getMatrixAt(unit, matrix);
+            const position = new THREE.Vector3().setFromMatrixPosition(matrix);
+            const local = building.worldToLocal(position.clone());
+            const offset = Math.max(Math.abs(local.x) - site.width / 2, Math.abs(local.z) - site.depth / 2);
+            const normal = new THREE.Vector3(0, 0, 1).transformDirection(matrix);
+            const ray = new THREE.Raycaster(position.addScaledVector(normal, 2), normal.negate(), 0, 3);
+            check(offset > .05 && offset < .3 && ray.intersectObject(windows, false)[0]?.instanceId === unit,
+                'Exterior pane selection for ' + id + '/' + unit);
+        }
         for (let j = 0; j < 2; j++) {
             const spot = world.balconies.get(id + '/' + j);
             check(spot && Math.abs(spot.y - (4.35 + 6 * j)) < .001 &&

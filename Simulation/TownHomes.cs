@@ -63,7 +63,13 @@ public sealed partial class TownSimulation
             var depart = child ? 6.8 + .9 * p.Punctuality :
                 Math.Min(work.StartHour - .2, 5.15 + 3.1 * p.Habit);
             var rise = Math.Max(4.4, depart - .35 - .65 * p.Openness);
-            if (r.Role == "officer" || !child && r.Id % 67 == 19) home = 36;
+            if (r.Id == NightOfficer)
+            {
+                // His 07:00–19:00 rest period uses the same household routine,
+                // twelve hours out of phase with the daytime officers.
+                home = 19.1; bed = 20; rise = 5; depart = 5.5;
+            }
+            else if (!child && r.Id % 67 == 19) home = 36;
             homes[r.Id] = new()
             {
                 Door = door.Id, Building = r.HomePlaceId[^1] - '0', Return = home,
@@ -76,6 +82,8 @@ public sealed partial class TownSimulation
 
     private string DoorAction(Neighbor person, int door, bool entering)
     {
+        if (autonomous && door == policeDoor)
+            return entering ? "Entering the police station" : "Leaving the police station";
         if (autonomous && door == homes[person.Id].Door)
             return entering ? "Arriving home" : "Leaving home";
         return entering ? "Entering the shop" : "Leaving the shop";
@@ -83,6 +91,7 @@ public sealed partial class TownSimulation
 
     private string InsideStory(Neighbor n, AgentIntent intent)
     {
+        if (n.Node == policeDoor) return intent.Narrative;
         if (n.Node == homes[n.Id].Door)
         {
             if (intent.Activity == "evening" && intent.Inside) return intent.Narrative;
@@ -139,9 +148,9 @@ public sealed partial class TownSimulation
 
     private void WakeHouseholds(IntelligenceWorld brain, double h, bool skipped)
     {
-        var now = EveningHour(h);
         for (var id = 0; id < homes.Length; id++)
         {
+            var now = EveningHour(id == NightOfficer ? (h + 12) % 24 : h);
             var home = homes[id];
             if (skipped || id >= population || now < home.Return || now >= home.Leave) home.FinishCrossing = false;
             if (home.Phase == HomePhase.Away) continue;
@@ -164,6 +173,8 @@ public sealed partial class TownSimulation
         var place = walks[door];
         ResetJourney(n);
         n.VisitStage = "inside";
+        n.Aisle = 1;
+        n.AtWorkstation = false;
         n.Position = place.Position - place.Outward * 1.15;
         n.Node = door;
     }
@@ -182,10 +193,10 @@ public sealed partial class TownSimulation
 
     private void PlanHomes(IntelligenceWorld brain, double h, bool wet, bool skipped, int firstNewResident)
     {
-        var now = EveningHour(h);
-        if (now < 17 || now >= 33) return;
         for (int id = 0; id < population; id++)
         {
+            var now = EveningHour(id == NightOfficer ? (h + 12) % 24 : h);
+            if (now < 17 || now >= 33 || IsPoliceDuty(id)) continue;
             var home = homes[id];
             var n = neighbors[id];
             if (home.Phase == HomePhase.Away)
@@ -199,7 +210,8 @@ public sealed partial class TownSimulation
             var deferred = home.FinishCrossing;
             home.FinishCrossing = false;
             if (now < home.Departure || now >= home.Leave || duties.ContainsKey(id) || n.VehicleId.HasValue ||
-                inspections.ContainsKey(id) || id == Mechanic && serviceCar >= 0) continue;
+                MealWindow(h, 18) && diners.ContainsKey(id) ||
+                inspections.ContainsKey(id) || IsRecoveryDuty(id) || id == Mechanic && serviceCar >= 0) continue;
             var missedJourney = deferred || (skipped || id >= firstNewResident) && now - home.Return > .35;
             // A manual jump may find a walker halfway across a street. Keep
             // the crossing occupied until they reach the curb, then account

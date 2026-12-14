@@ -85,6 +85,8 @@ public sealed partial class TownSimulation
         public readonly Point[] Route = venue.Route(slot);
         public int Leg;
         public bool Leaving;
+        public int Drinks;
+        public double ServedAt = -1, FinishedAt = -1;
     }
 
     private readonly Venue[] venues = [new(Club, TownLayout.Club, 17, 2), new(Newsroom, TownLayout.Newsroom, 4, 14)];
@@ -93,6 +95,9 @@ public sealed partial class TownSimulation
     private void SetUpVenues()
     {
         lastNightOut.Clear();
+        servingGuest = -1;
+        pourStarted = -1;
+        nightDepartures = 0;
         foreach (var place in venues)
             place.Door = walks.Single(w => w.Entrance && w.Position == place.Doorstep).Id;
     }
@@ -129,6 +134,15 @@ public sealed partial class TownSimulation
 
     private void CloseMissedVisits(IntelligenceWorld brain, double hour)
     {
+        // Scrubbing time never completes a round or spends part of a walk.
+        // Release the transient appointment so the new clock can place its guest.
+        servingGuest = -1;
+        pourStarted = -1;
+        foreach (var d in duties.Values.Where(d => d.WalkHome != null).ToArray())
+        {
+            duties.Remove(d.Actor);
+            brain.ReleaseDuty(d.Actor);
+        }
         foreach (var d in duties.Values.Where(d => d.Visit != null).ToArray())
         {
             var v = d.Visit!;
@@ -207,8 +221,8 @@ public sealed partial class TownSimulation
         var age = d.Arrived < 0 ? 0 : elapsed - d.Arrived;
         // Stagger departures. Keep the pianist, bartender and one dancing
         // couple for the full set, even with the clock held at midnight.
-        if (d.Slot >= Demand(place, h) || place.Id == Club && d.Slot is >= 2 and < 10 &&
-            age >= 92 + d.Slot * 8 + n.Id % 37)
+        if (d.Slot >= Demand(place, h) || v.Station.Task == "supper" && age >= 92 + d.Slot * 8 + n.Id % 37 ||
+            v.Drinks == 3 && elapsed - v.FinishedAt >= 3 + n.Id % 4)
         {
             if (!throughDoor) return false;
             if (!v.Leaving)
@@ -224,6 +238,10 @@ public sealed partial class TownSimulation
         d.Pose = arrived && !v.Leaving ? v.Station.Task : "";
         var title = v.Leaving ? place.Id == Club ? "Leaving the Night Owl." : "Finishing the morning shift." : d.Pose.Length > 0 ? AtWork(d.Pose) :
             place.Id == Club ? "Heading to the Night Owl." : "Heading to the Daily News.";
+        if (d.Pose == "toast") title = v.Drinks == 3 ? "Feeling unsteady after three drinks. Time to walk home." :
+            v.ServedAt >= 0 ? DrinkStories[v.Drinks] : WaitingStories[v.Drinks];
+        if (d.Pose == "bartender" && servingGuest >= 0) title = pourStarted < 0
+            ? "Moving along the bar to the next stool." : "Sliding a fresh glass across the counter.";
         if (d.LastIntent is not { } last || last.Inside != d.Inside || last.Narrative != title)
         {
             var intent = d.LastIntent = new AgentIntent(d.Kind, title, d.Target.X, d.Target.Z, !d.Inside, d.Inside,
@@ -242,6 +260,12 @@ public sealed partial class TownSimulation
         {
             n.Yaw = v.Station.Yaw;
             if (d.Arrived < 0) d.Arrived = elapsed;
+            if (v.Station.Task == "bartender" && servingGuest >= 0)
+            {
+                var dx = neighbors[servingGuest].Position.X - n.Position.X;
+                n.Walking = Math.Abs(dx) > .01;
+                n.Position += new Point(Math.Clamp(dx, -1.6 * dt, 1.6 * dt), 0);
+            }
             return true;
         }
         var next = v.Route[v.Leg];
@@ -264,6 +288,8 @@ public sealed partial class TownSimulation
     {
         if (n.Node != v.Building.Door || n.VisitStage != "inside" || !v.Building.IsOpen(ClockHour)) return null;
         var progress = (elapsed + (v.Station.Task == "swingdance" ? 0 : n.Id * .84)) % 6 / 6;
+        if (d.Pose == "toast") progress = v.ServedAt < 0 ? 0 : Math.Clamp((elapsed - v.ServedAt) / DrinkDuration, 0, 1);
+        if (d.Pose == "bartender") progress = pourStarted < 0 ? 0 : Math.Clamp((elapsed - pourStarted) / ServiceDuration, 0, 1);
         return new($"{d.Site}/{d.Slot}", d.Pose.Length == 0 ? "aisle" : d.Pose,
             n.Position.X, n.Position.Z, n.Yaw, progress);
     }

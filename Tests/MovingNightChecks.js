@@ -37,15 +37,15 @@ export async function runMovingNightChecks() {
     await until(() => state.snapshot.time < .6 && live('strays'), 'midnight');
     const after = census();
     const start = performance.now(), first = maplewood.diagnostics();
-    check(live('nightowl')?.id === show && !block.club.closed.visible && state.snapshot.strays.length === 4,
+    check(live('nightowl')?.id === show && block.club.open && block.club.closed.visible && state.snapshot.strays.length === 4,
         'Midnight interrupted the club or lost an animal');
-    await until(() => state.snapshot.time >= 2 && !live('nightowl') && block.club.closed.visible, 'last call');
+    await until(() => state.snapshot.time >= 2 && !live('nightowl') && !block.club.open && block.club.closed.visible, 'last call');
     await until(() => state.snapshot.time >= 3, '3 AM');
     const quiet = census();
     check(quiet.street < 45 && quiet.asleep > 180 && quiet.lit < after.lit, 'Unexpected 3 AM population or lights');
     const children = state.snapshot.neighbors.filter(n => n.active && !n.inside && n.appearance.category === 'child');
     check(!children.length, 'Children outside at 3 AM ' + JSON.stringify(children.map(n => [n.id,n.x,n.z,n.activity,n.state])));
-    await until(() => state.snapshot.time >= 4.5 && live('edition') && !block.press.closed.visible, 'first edition');
+    await until(() => state.snapshot.time >= 4.5 && live('edition') && block.press.open && block.press.closed.visible, 'first edition');
     const end = maplewood.diagnostics(), seconds = (performance.now() - start) / 1000;
     check(!end.errors.length && !live('strays') && state.snapshot.time < 6.5, 'Night activity did not retire');
     return { after, quiet, morning:census(), fps: (end.frames - first.frames) / seconds,

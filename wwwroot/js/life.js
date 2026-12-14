@@ -1,15 +1,21 @@
+import { updateRoster, interiorPose } from './indoor-life.js';
 import * as THREE from 'three';
 import { box, rounded, sphere, cylinder, mesh, beam, material, contactShade, text, between, choose, palette } from './world.js';
 import { createRainEffects } from './rain-effects.js';
+import { gust } from './wind.js';
 import { createGpuRain, advanceRain } from './gpu-rain.js';
 import { createActivityProps, setActivity, animateActivity, animateBall } from './activity-poses.js';
 import { createStrays } from './strays.js';
+import { fitWrecker, createRigging } from './wrecker.js';
+import { fitPatrolWagon } from './police-wagon.js';
 
 const chrome = material('#c3d0c5', { metalness: .75, roughness: .22 });
 const rubber = material('#283b34', { roughness: .92 });
 const glass = material('#a1c1b8', { metalness: .4, roughness: .17 });
 const headlight = material('#fff0b7', { emissive: '#ffdc85', emissiveIntensity: .15 });
 const tailLight = material('#b3392d', { emissive: '#c63021', emissiveIntensity: .12 });
+const darkHeadlamp = material('#92a69d', { roughness: .3, metalness: .5 });
+const darkTailLamp = material('#682c2b', { roughness: .35 });
 const carColors = ['#43695f', '#8e4f43', '#dab982', '#536c79', '#68877b', '#e1d2b1', '#654d46', '#97a899'];
 const skinColors = ['#d6a077', '#be825b', '#dfb78d', '#a16c4d', '#e2b593', '#c18b64'];
 const shirts = ['#f0dcb4', '#aebca5', '#9bb1b1', '#dfc391', '#d3b1a2'];
@@ -36,19 +42,30 @@ function animatedPaintFamily(source) {
         source.metalness === (enamel ? carFinish.metalness : 0) ? family : null;
 }
 
+// These meshes move with their joint and never change their local transform.
+// Mark only the rigid skin, trim and clothing. Keep the joints, articulated
+// props, neck and skirt on the normal pose path, including during room visits.
+const rigidParts = new WeakSet();
+function bindRigidParts(parent) {
+    for (const part of parent.children)
+        if (part.isMesh && !part.children.length) rigidParts.add(part);
+}
+
 function wheel(parent, x, y, z, radius = .36) {
     const pivot = new THREE.Group(); pivot.position.set(x, y, z); parent.add(pivot);
     cylinder(pivot, rubber, 0, 0, 0, radius, .22, Math.PI / 2);
     cylinder(pivot, chrome, x > 0 ? .13 : -.13, 0, 0, radius * .58, .03, Math.PI / 2);
     cylinder(pivot, '#f0e0b7', x > 0 ? .15 : -.15, 0, 0, radius * .28, .04, Math.PI / 2);
     box(pivot, '#344b40', x > 0 ? .18 : -.18, 0, 0, .02, radius * .7, .07);
+    bindRigidParts(pivot);
     return pivot;
 }
 
 export function createVehicle(world, kind, id, scenery = false, owner = null) {
     const group = new THREE.Group(); world.dynamic.add(group);
     const wheels = [], color = kind === 'taxi' ? '#dfb844' : kind === 'police' ? '#2d414b' : kind === 'fire' ? '#b74838' : kind === 'delivery' ? '#758b68' : carColors[id % carColors.length];
-    const body = painted(color, carFinish);
+    const wrecker = !scenery && kind === 'delivery' && id === 3;
+    const body = painted(wrecker ? '#a53c2c' : color, carFinish);
     if (kind === 'bicycle') {
         for (const z of [-.8, .8]) {
             const pivot = new THREE.Group(); pivot.position.set(0, .63, z); group.add(pivot);
@@ -58,12 +75,35 @@ export function createVehicle(world, kind, id, scenery = false, owner = null) {
             wheels.push(pivot);
         }
         for (const [a, b] of [[[0, .63, -.8], [0, 1.25, -.35]], [[0, 1.25, -.35], [0, .65, 0]], [[0, .65, 0], [0, .63, -.8]], [[0, 1.25, -.35], [0, 1.3, .65]], [[0, 1.3, .65], [0, .65, 0]], [[0, 1.3, .65], [0, .63, .8]]]) beam(group, '#7b4d43', a, b, .045);
-        box(group, rubber, 0, 1.35, -.35, .35, .1, .35); beam(group, chrome, [0, 1.3, .65], [0, 1.6, .6], .04); beam(group, chrome, [-.33, 1.6, .6], [.33, 1.6, .6], .04);
-        const rider = createCharacter(world, { id: owner?.id ?? 85 + id, name: owner?.name ?? 'A Saturday cyclist', role: 'cyclist', female: owner?.female ?? false }, false); group.add(rider.group); rider.group.position.set(0, 1.3, -.25); rider.group.scale.setScalar(.8); rider.torso.rotation.x = .27; rider.arms.forEach(a => a.rotation.x = -1.3);
-        world.register(group, { id: `car-${id}`, name: 'A Saturday bicycle', kind: 'VEHICLE', description: 'A neighbor pedals between the park and the corner store. A steel frame, a comfortable saddle, and no gasoline required.', status: 'Pedaling around Maplewood', followable: true });
-        return { group, wheels, kind, rider, radius: .57 };
+        rounded(group, rubber, 0, 1.32, -.31, .35, .1, .35);
+        beam(group, chrome, [0, 1.3, .65], [0, 1.58, .43], .04);
+        beam(group, chrome, [-.34, 1.58, .43], [.34, 1.58, .43], .04);
+        // The chain spans from the rear wheel to the rail only while locked.
+        const lock = new THREE.Group(); lock.visible = false; group.add(lock);
+        beam(lock, rubber, [0,.63,-.8], [-.63,.41,-.8], .025);
+        beam(lock, rubber, [-.63,.41,-.8], [-1.23,.76,-.8], .025);
+        rounded(lock, '#bd9452', -.63,.41,-.8, .11,.14,.09);
+        const rider = createCharacter(world, { ...owner, id: owner?.id ?? 85 + id, role: 'cyclist' }, false);
+        group.add(rider.group);
+        rider.group.position.set(0, 1.37 - .75 * rider.group.scale.y, -.25);
+        rider.torso.rotation.x = .43;
+        rider.arms.forEach(a => a.rotation.x = -1.34);
+        const crank = new THREE.Group(); group.add(crank); crank.position.set(0, .78, -.05);
+        const pedals = [-1, 1].map(side => {
+            const x = .14 * side;
+            beam(crank, chrome, [x,0,0], [x,.16 * side,0], .024);
+            return rounded(crank, rubber, x, .16 * side, 0, .15,.04,.17);
+        });
+        world.register(group, { id: `car-${id}`, name: owner ? `${owner.name}’s bicycle` : 'A Saturday bicycle', kind: 'VEHICLE',
+            description: 'A steel frame, a leather saddle and a chain for locking up at the shared bicycle racks.', status: 'Pedaling around Maplewood', followable: true });
+        return { group, wheels, kind, rider, crank, pedals, lock, radius: .57 };
     }
-    const coupe = kind === 'sedan' && id % 3 === 1;
+    const coupe = kind === 'sedan' && id % 3 === 1, patrol = kind === 'police';
+    // Dynamic meshes are batched once by material. Switch the complete lens
+    // set per vehicle without mutating the lit material shared with the train.
+    const bulbs = new THREE.Group(), lenses = new THREE.Group();
+    bulbs.visible = false;
+    group.add(bulbs, lenses);
     const cabinZ = coupe ? -.78 : -.57, cabinLength = coupe ? 1.52 : 2;
     rounded(group, body, 0, .78, 0, 1.9, .76, 4.1);
     const hood = new THREE.Group();
@@ -77,28 +117,38 @@ export function createVehicle(world, kind, id, scenery = false, owner = null) {
     rounded(motor, '#566a63', 0, 1.25, 1.29, .56, .18, .89);
     cylinder(motor, '#252c2a', 0, 1.39, 1.17, .27, .13);
     for (let i = 0; i < 4; i++) cylinder(motor, chrome, .37, 1.24, 1 + .17 * i, .052, .41, 1.35);
-    rounded(group, body, 0, 1.17, cabinZ, coupe ? 1.57 : 1.68, coupe ? 1.08 : 1.2, cabinLength);
-    rounded(group, body, 0, coupe ? 1.75 : 1.83, cabinZ, coupe ? 1.4 : 1.58, .22, coupe ? 1.25 : 1.73);
+    if (!patrol) {
+        rounded(group, body, 0, 1.17, cabinZ, coupe ? 1.57 : 1.68, coupe ? 1.08 : 1.2, cabinLength);
+        rounded(group, body, 0, coupe ? 1.75 : 1.83, cabinZ, coupe ? 1.4 : 1.58, .22, coupe ? 1.25 : 1.73);
+    }
     if (coupe) rounded(group, body, 0, 1.16, .23, 1.62, .27, .7);
     for (const side of [-1, 1]) {
         for (const z of [-1.3, 1.25]) {
             rounded(group, body, side * .83, .73, z, .48, .57, 1.25);
             wheels.push(wheel(group, side * .96, .39, z));
         }
-        box(group, glass, side * (coupe ? .80 : .86), coupe ? 1.43 : 1.49, cabinZ, .025, coupe ? .47 : .53, coupe ? 1.25 : 1.5);
+        if (!patrol) box(group, glass, side * (coupe ? .80 : .86), coupe ? 1.43 : 1.49, cabinZ, .025, coupe ? .47 : .53, coupe ? 1.25 : 1.5);
         box(group, chrome, side * (coupe ? .82 : .88), 1.17, cabinZ, .06, .035, coupe ? 1.42 : 1.8);
         box(group, body, side * (coupe ? .83 : .9), 1.48, coupe ? -1.3 : -.58, .08, coupe ? .44 : .58, .09);
         box(group, chrome, side * .9, 1.06, coupe ? -.31 : -.65, .03, .04, .26);
         box(group, chrome, side * 1.1, .57, -.05, .22, .1, 1.45);
         sphere(group, body, side * .63, .9, 1.92, .28, .25, .18);
-        sphere(group, headlight, side * .62, .95, 2.065, .18, .17, .055);
-        sphere(group, tailLight, side * .65, .83, -2.08, .1, .11, .05);
+        sphere(lenses, darkHeadlamp, side * .62, .95, 2.065, .18, .17, .055);
+        sphere(lenses, darkTailLamp, side * .65, .83, -2.08, .1, .11, .05);
+        if (!scenery) {
+            sphere(bulbs, headlight, side * .62, .95, 2.065, .18, .17, .055);
+            sphere(bulbs, tailLight, side * .65, .83, -2.08, .1, .11, .05);
+        }
         beam(group, chrome, [side * .87, 1.45, .13], [side * 1.1, 1.52, .15], .025);
         sphere(group, chrome, side * 1.11, 1.54, .15, .07, .05, .04);
     }
-    const windshield = box(group, glass, 0, coupe ? 1.45 : 1.5, coupe ? .05 : .49, coupe ? 1.28 : 1.4, coupe ? .5 : .58, .055); windshield.rotation.x = coupe ? -.4 : -.29;
+    if (!patrol) {
+        const windshield = box(group, glass, 0, coupe ? 1.45 : 1.5, coupe ? .05 : .49, coupe ? 1.28 : 1.4, coupe ? .5 : .58, .055);
+        windshield.rotation.x = coupe ? -.4 : -.29;
+        const rear = box(group, glass, 0, coupe ? 1.43 : 1.52, -1.53, coupe ? 1.1 : 1.3, coupe ? .4 : .48, .05);
+        rear.rotation.x = coupe ? .48 : .27;
+    }
     box(group, chrome, 0, coupe ? 1.45 : 1.49, coupe ? .12 : .55, .05, coupe ? .51 : .6, .055);
-    const rear = box(group, glass, 0, coupe ? 1.43 : 1.52, -1.53, coupe ? 1.1 : 1.3, coupe ? .4 : .48, .05); rear.rotation.x = coupe ? .48 : .27;
     rounded(group, chrome, 0, .58, 2.11, 1.98, .18, .16);
     rounded(group, chrome, 0, .57, -2.13, 1.98, .18, .15);
     rounded(group, '#36483e', 0, .91, 2.03, .95, .48, .07);
@@ -114,14 +164,12 @@ export function createVehicle(world, kind, id, scenery = false, owner = null) {
         box(group, '#384e42', 0, 2.12, -.35, .46, .1, .035);
         for (const side of [-1, 1]) for (let k = 0; k < 9; k++) box(group, k % 2 ? '#eee0b6' : '#30493f', side * .91, 1.05, -1.3 + k * .2, .02, .14, .2);
     }
-    if (kind === 'police') {
-        for (const side of [-1, 1]) { box(group, '#e6dbc0', side * .911, .95, -.5, .025, .45, 1.2); sphere(group, '#bcaa61', side * .931, .95, -.5, .025, .16, .16); }
-        cylinder(group, '#d8d7bc', 0, 2.03, -.5, .15, .15); sphere(group, tailLight, 0, 2.19, -.5, .13, .17, .13);
-    }
+    const wagon = patrol ? fitPatrolWagon(group, body, chrome, driverParts, skinColors) : null;
     if (kind === 'delivery' || kind === 'fire') {
         rounded(group, body, 0, 1.1, -1.4, 2, 1, 2.3);
         box(group, '#806847', 0, 1.53, -1.6, 1.8, .13, 2);
-        if (kind === 'delivery') {
+        if (wrecker) fitWrecker(group);
+        else if (kind === 'delivery') {
             for (const side of [-1, 1]) for (const y of [1.5, 1.8]) box(group, '#bfa272', side * .92, y, -1.55, .09, .17, 2.2);
             for (let i = 0; i < 5; i++) world.helpers.crate(group, (i % 2 - .5) * .75, 1.6 + Math.floor(i / 4) * .8, -1 - Math.floor(i / 2) * .7);
         } else {
@@ -133,11 +181,14 @@ export function createVehicle(world, kind, id, scenery = false, owner = null) {
             cylinder(group, '#b84937', .9, 1.37, -1.7, .16, 1); sphere(group, '#e1be72', -.7, 1.83, -.4, .17);
         }
     }
-    const names = { taxi: 'Maplewood Yellow Cab', police: 'Officer Cooper’s patrol car', fire: 'Maplewood Engine No. 1', delivery: 'Whitman’s delivery truck', sedan: ['A 1941 family sedan', 'A Sunday coupe', 'A well-loved 1938 sedan'][id % 3], bicycle: 'A Saturday bicycle' };
-    const descriptions = { taxi: 'The meter is running, but the driver never rushes a conversation. The station and Zofia’s Diner are the busiest stops today.', police: 'A black-and-cream patrol car with a single red beacon. Its most pressing duty today: keeping the children safe at the crossing.', fire: 'Polished brass, wooden ladders, and a proud volunteer crew. Engine No. 1 is out for its Saturday equipment run.', delivery: 'Wooden crates of peaches and groceries make their way from the station to Main Street. Nothing arrives in plastic in 1946.', sedan: 'Rounded fenders, a split windshield, whitewall details, and a horizontal chrome grille. Fuel rationing is over; a family road trip is possible again.', bicycle: 'No engine required. A neighbor pedals between the park and the corner store.' };
+    const names = { taxi: 'Maplewood Yellow Cab', police: 'Maplewood police wagon', fire: 'Maplewood Engine No. 1', delivery: 'Parker’s delivery truck', sedan: ['A 1941 family sedan', 'A Sunday coupe', 'A well-loved 1938 sedan'][id % 3], bicycle: 'A Saturday bicycle' };
+    const descriptions = { taxi: 'The meter is running, but the driver never rushes a conversation. The station and Zofia’s Diner are the busiest stops today.', police: 'The day and night shifts share this two-tone wagon. A red beacon marks calls from the station. Two passengers can ride behind the driver.', fire: 'Polished brass, wooden ladders, and a proud volunteer crew. Engine No. 1 is out for its Saturday equipment run.', delivery: 'Wooden crates of peaches and groceries make their way from the station to Main Street. Nothing arrives in plastic in 1946.', sedan: 'Rounded fenders, a split windshield, whitewall details, and a horizontal chrome grille. Fuel rationing is over; a family road trip is possible again.', bicycle: 'No engine required. A neighbor pedals between the park and the corner store.' };
     world.register(group, { id: scenery ? `parked-${id}` : `car-${id}`, name: coupe ? 'A 1940 two-door coupe' : names[kind], kind: scenery ? 'PARKED SCENERY' : 'VEHICLE', description: coupe ? 'A shorter, two-door cabin, a long rounded hood, and a sloping rear window give this little coupe its jaunty profile. It is freshly polished for a Saturday drive.' : descriptions[kind], status: scenery ? 'A parked diorama detail · no simulated driver' : 'On the road', followable: !scenery });
+    if (wrecker) Object.assign(world.storiesById.get('car-3'), {
+        name: 'Miller’s tow truck', description: 'A steel boom, a hand winch and a pair of chains bring stranded motorists’ cars back to the two repair bays at Miller’s.'
+    });
     if (scenery) driverParts.forEach(part => { part.visible = false; });
-    return { group, wheels, kind, radius: .36, hood, motor, driverParts };
+    return { group, wheels, kind, radius: .36, hood, motor, driverParts, bulbs, lenses, wagon };
 }
 
 // Bake the rigid parts of a face once in head space. Each resident still
@@ -173,7 +224,9 @@ export function createCharacter(world, data, register = true) {
     const coat = painted(role === 'officer' ? '#354d61' : role === 'mechanic' ? '#637c79' : coats[id % coats.length]);
     const skirt = painted(skirts[id % skirts.length]); const hair = painted(['#66513e', '#473d31', '#aa8855', '#7a6047', '#bca78b'][appearance?.hair ?? id % 5]);
     const torso = new THREE.Group(); torso.position.y = .88; group.add(torso);
-    rounded(torso, female ? shirt : coat, 0, .25, 0, .43, .56, .27);
+    // The skirt covers the hips. A jacket needs a lower hem to meet the
+    // trouser legs while the player rocks to the beat.
+    rounded(torso, female ? shirt : coat, 0, dress ? .25 : .16, 0, .43, dress ? .56 : .74, .27);
     torso.scale.x = [ .91, 1, 1.13, 1.24 ][appearance?.body ?? 1];
     if (appearance?.body === 3) rounded(torso, female ? shirt : coat, 0, .07, .02, .48, .32, .31);
     if (!female) {
@@ -228,6 +281,7 @@ export function createCharacter(world, data, register = true) {
         box(head, '#5a5845', 0, .225, .163, .31, .04, .025);
         if (role === 'officer') sphere(head, '#dbc581', 0, .28, .18, .06, .075, .025);
     }
+    for (const bone of [head, torso, ...arms, ...elbows, ...legs, ...shins]) bindRigidParts(bone);
     let prop = null, waterStream = null;
     if (role === 'newsboy') {
         arms[1].rotation.x = -1; arms[1].rotation.z = -.2;
@@ -381,6 +435,26 @@ function movementTarget(actor, pose, reset) {
     actor.turn = angleDelta(pose.yaw, actor.fromYaw);
 }
 
+// Couple the pedals to wheel travel, including at red lights. Solve each
+// knee against its opposite pedal using this resident's actual leg length.
+function pedalBicycle(bike) {
+    const { rider, crank, pedals } = bike;
+    const phase = crank.rotation.x = bike.wheels[0].rotation.x * .46;
+    for (let k = 0; k < 2; k++) {
+        const pedal = pedals[k];
+        pedal.rotation.x = -phase;
+        const down = 1.37 - (crank.position.y + pedal.position.y * Math.cos(phase) + .09);
+        const forward = crank.position.z + pedal.position.y * Math.sin(phase) + .2;
+        const scale = rider.group.scale.y * rider.legs[k].scale.y;
+        const upper = .46 * scale, lower = .3 * scale;
+        const knee = Math.acos(Math.max(-1, Math.min(1,
+            (down * down + forward * forward - upper * upper - lower * lower) / (2 * upper * lower))));
+        rider.legs[k].rotation.x = -Math.atan2(forward, down) -
+            Math.atan2(lower * Math.sin(knee), upper + lower * Math.cos(knee));
+        rider.shins[k].rotation.x = knee;
+    }
+}
+
 function interpolateMovement(actor, blend) {
     actor.group.position.lerpVectors(actor.from, actor.target, blend);
     const yaw = actor.fromYaw + actor.turn * blend;
@@ -444,7 +518,7 @@ function createFootShadows(world, people) {
             if (!room && night < .04) continue;
             const area = actor.group.scale.x * (room ? 1.14 : 1);
             const deck = x >= -44 && x <= -22 && z < -46.4 && z >= -48.6;
-            const ground = deck ? .864 : room ? (pose.kind === 'swingdance' ? .506 : .472) :
+            const ground = actor.indoor ? actor.indoor.floor + .016 : deck ? .864 : room ? (pose.kind === 'swingdance' ? .506 : .472) :
                 pose?.kind === 'balcony' ? y + .018 : .446;
             shadows.setMatrixAt(count++, matrix.makeScale(area, 1, area * .81).setPosition(x, ground, z));
         }
@@ -461,6 +535,7 @@ function createFootShadows(world, people) {
 export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
     const cars = snapshot.cars.map(pose => createVehicle(world, pose.kind, pose.id, false, snapshot.neighbors[pose.ownerId]));
     const people = snapshot.neighbors.map(pose => createCharacter(world, pose));
+    const rigging = createRigging(world, cars);
     const strays = createStrays(world);
     const props = createActivityProps(world);
     const footShadows = createFootShadows(world, people);
@@ -490,7 +565,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         for (const side of [-1, 1]) { cylinder(bird, '#9a8052', side * .06, -.15, .03, .009, .065); box(bird, '#9a8052', side * .06, -.185, .06, .025, .015, .09); }
         const wings = [];
         for (const s of [-1, 1]) { const wing = box(bird, '#b0b8a1', s * .25, .015, 0, .45, .035, .17); wings.push(wing); }
-        const perches = [[-33, 13.76, 32], [-2, 11.36, -31], [-33, 11.16, 0], [10, 9.96, 32]];
+        const perches = [[-33, 13.76, 32], [-2, 11.36, -31], [-33, 11.16, 0], [10, 6.46, 32]];
         birds.push({ group: bird, wings, phase: i * 1.6, radius: between(13, 40), roof: i % 3 === 0, perch: new THREE.Vector3(...perches[Math.floor(i / 3) % perches.length]), period: 50 + i * 1.5 });
     }
     const emitters = world.smokeSources.map(s => ({ ...s, phase: between(0, 5) }));
@@ -573,14 +648,21 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
             const reset = !duration || !car.initialized || !car.active || car.revision !== pose.revision;
             movementTarget(car, pose, reset);
             car.velocity = pose.velocity; car.active = pose.active;
+            car.driving = pose.driving && !pose.broken;
+            car.wagon?.load(pose);
             car.broken = pose.broken;
-            car.hoodTarget = pose.hood ?? 0;
+            const job = pose.broken && value.repairs?.find(r => r.vehicleId === pose.id);
+            car.smoking = pose.broken && (!job || job.phase === 'Inspect' || job.phase === 'Waiting' || job.phase === 'Responding');
+            car.hoodTarget = job?.phase === 'Repair' ? 1 : pose.hood ?? 0;
             if (reset) car.hoodPosition = car.hoodTarget;
             car.fromHood = car.hoodPosition;
             car.group.visible = pose.active;
             if (pose.occupants) {
                 car.driverParts?.forEach(part => { part.visible = pose.occupants.length > 0; });
-                if (car.rider) car.rider.group.visible = pose.occupants.length > 0;
+                if (car.rider) {
+                    car.rider.group.visible = pose.occupants.includes(pose.ownerId);
+                    car.lock.visible = !car.rider.group.visible;
+                }
             }
             const story = world.storiesById.get(`car-${pose.id}`); if (story) story.status = pose.status;
         });
@@ -594,10 +676,21 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
             world.swing.rotation.x = 0;
             for (const pile of world.playground.piles) pile.visible = false;
         }
+        updateRoster(world, value);
         value.neighbors.forEach((pose, i) => {
             const person = people[i];
-            const reset = !duration || !person.initialized || !person.group.visible || person.revision !== pose.revision || person.vehicleId !== pose.vehicleId;
-            movementTarget(person, pose, reset);
+            const visit = world.visits?.get(i);
+            // The diner and Bijou are visible through real window openings.
+            // Keep a single actor in the room throughout the facade lift.
+            person.indoor = visit?.slot && (visit.room.windowed || visit.id === world.revealed) ? visit.room : null;
+            if (person.indoor) pose = interiorPose(visit, pose);
+            const asleep = pose.interaction?.kind === 'asleep';
+            const sleepChange = (person.interaction?.kind === 'asleep') !== asleep;
+            if (sleepChange || asleep) person.group.rotation.set(0, pose.yaw, 0);
+            const reset = sleepChange || !duration || !person.initialized || !person.group.visible || person.revision !== pose.revision || person.vehicleId !== pose.vehicleId;
+            // A sleeper's rendered pivot is at the heels, away from the
+            // mattress center. Never use that offset as a new walk origin.
+            movementTarget(person, pose, reset || asleep);
             startGesture(person, pose, reset || person.displayPhase === undefined);
             setActivity(person, pose, reset, props, counts);
             person.vehicleId = pose.vehicleId;
@@ -606,7 +699,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
             person.carriedItem = pose.carriedItem;
             for (const [item, object] of person.carried) object.visible = (!person.engaged || item === 'schoolbook' && pose.interaction?.kind === 'wave') &&
                 !(item === 'newspaper' && person.role === 'newsboy') && pose.carriedItem === item;
-            person.group.visible = pose.active && pose.vehicleId == null && (!pose.inside ||
+            person.group.visible = pose.active && pose.vehicleId == null && (!pose.inside || !!person.indoor ||
                 pose.interaction?.kind === 'balcony' || (pose.activity === 'tavern' || pose.activity === 'press') && !!pose.interaction);
             person.umbrella.visible = !pose.inside && !person.engaged && value.weather === 'rain' && !['mechanic', 'sweeper'].includes(person.role);
             const story = world.storiesById.get(`person-${pose.id}`); if (story) { story.status = pose.state; story.name = pose.name; }
@@ -622,6 +715,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         lastRendered = data;
         const blend = life.interpolation = duration ? Math.min(1, life.interpolation + dt / duration) : 1;
         const t = lerp(fromTime, data.elapsed, blend);
+        const drift = data.weather === 'windy' ? 1.7 + 3.2 * gust(t) : 0;
         const motionDelta = duration ? Math.max(0, t - life.elapsed) : 0;
         // Animation uses interpolated time. Skip repeated samples only after
         // movement settles. A same-time edit can still move or hide an emitter.
@@ -640,30 +734,41 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
                 const roll = car.velocity * motionDelta / car.radius;
                 for (const wheel of car.wheels) wheel.rotation.x += roll;
             }
-            if (car.rider) car.rider.legs.forEach((leg, k) => { leg.rotation.x = -1.2 + Math.sin(t * 5 + k * Math.PI) * .4; });
-            if (car.kind === 'bicycle') return;
+            if (car.rider) {
+                if (car.rider.group.visible) pedalBicycle(car);
+                return;
+            }
+            car.bulbs.visible = car.driving && night > .1;
+            car.lenses.visible = !car.bulbs.visible;
+            car.wagon?.animate(t, motionDelta, reduced);
             car.hoodPosition = lerp(car.fromHood, car.hoodTarget, blend);
             car.hood.rotation.x = -1.15 * car.hoodPosition;
             car.motor.visible = car.hoodPosition > .085;
-            if (!emittersChanged || car.broken || car.hoodPosition > 0) return;
+            if (!emittersChanged || !car.driving || car.hoodPosition > 0) return;
             for (let k = 0; k < 3; k++) {
                 const age = (t * 1.1 + k / 3 + i * .07) % 1;
                 offset.set(.3, .24 + age * .4, -2.1 - age * .6).applyAxisAngle(up, car.group.rotation.y);
-                dummy.position.copy(car.group.position).add(offset); dummy.scale.setScalar(.06 + age * .11); dummy.rotation.set(0, 0, 0); dummy.updateMatrix(); exhaust.setMatrixAt(exhaustCount++, dummy.matrix);
+                dummy.position.copy(car.group.position).add(offset);
+                dummy.position.x += drift * age * .24;
+                dummy.scale.setScalar(.06 + age * .11); dummy.rotation.set(0, 0, 0); dummy.updateMatrix(); exhaust.setMatrixAt(exhaustCount++, dummy.matrix);
             }
         });
+        rigging(data.repairs);
         if (emittersChanged) {
             exhaust.count = exhaustCount;
             uploadSlots(exhaust.instanceMatrix, 0, exhaustCount - 1);
         }
         people.forEach(person => {
             if (!person.group.visible) return;
+            // A sleeper's pose is relative to the bed, not last frame's tilt.
+            if (person.interaction?.kind === 'asleep') person.group.rotation.set(0, person.yaw, 0);
             interpolateMovement(person, blend);
             const u = person.resetPose ? 1 : blend, walk = person.walking;
             const phase = person.displayPhase = lerp(person.fromPhase, person.phase, u);
             person.displayProgress = lerp(person.fromProgress, person.actionProgress, u);
             // The platform deck is elevated above the path leading around the station.
             const location = person.group.position;
+            if (person.indoor) location.y = person.indoor.floor;
             if (location.x >= -44 && location.x <= -22 && location.z < -46.4 && location.z >= -48.6)
                 location.y = .85;
             if (person.engaged) {
@@ -760,17 +865,22 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         if (emittersChanged) {
             let smokeIndex = 0;
             for (const emitter of emitters) for (let k = 0; k < 8; k++) {
+                if (emitter.position.hidden) continue;
                 const age = ((t * (emitter.kind === 'train' ? .45 : .18) + emitter.phase + k / 8) % 1);
                 dummy.position.copy(emitter.position).add(offset.set(age * 2.1 + Math.sin(age * 6 + k) * .15, age * (emitter.kind === 'grate' ? 2 : 5), age * .6));
+                // Older smoke has travelled farther downwind. Keep the
+                // source anchored to its chimney or moving locomotive.
+                dummy.position.x += drift * age * age;
+                dummy.position.z += drift * age * .24;
                 dummy.rotation.set(age, age, 0); dummy.scale.setScalar(.15 + age * (emitter.kind === 'train' ? 1.15 : .7)); dummy.updateMatrix(); smoke.setMatrixAt(smokeIndex++, dummy.matrix);
             }
             for (const car of cars) {
-                if (!car.active || !car.broken || car.kind === 'bicycle') continue;
+                if (!car.active || !car.smoking || car.kind === 'bicycle') continue;
                 for (let k = 0; k < 9; k++) {
                     const age = (t * .52 + k / 9) % 1;
                     dummy.position.set(.16 * Math.sin(t * 4 + k), 1.37 + age * 3.1, 1.67 + .1 * Math.sin(t + k))
                         .applyQuaternion(car.group.quaternion).add(car.group.position);
-                    dummy.position.x += age * age * .94;
+                    dummy.position.x += age * age * (.94 + drift * .57);
                     const puff = (.19 + age * .55) * (1 - THREE.MathUtils.smoothstep(age, .76, 1));
                     dummy.scale.set(puff, puff * 1.29, puff);
                     dummy.updateMatrix();
@@ -831,7 +941,7 @@ export function batchAnimatedModels(scene, roots) {
     for (const root of roots) {
         root.updateMatrixWorld(true);
         const collect = (object, parent) => {
-            const node = { object, parent, transform: new Float64Array(10).fill(NaN), autoUpdate: object.matrixAutoUpdate, visible: false, changed: true, slot: -1, batch: null, end: 0 };
+            const node = { object, parent, transform: parent && rigidParts.has(object) ? null : new Float64Array(10).fill(NaN), autoUpdate: object.matrixAutoUpdate, visible: false, changed: true, slot: -1, batch: null, end: 0 };
             nodes.push(node);
             if (object.isMesh && !object.isInstancedMesh && !Array.isArray(object.material)) {
                 const family = animatedPaintFamily(object.material);
@@ -880,22 +990,30 @@ export function batchAnimatedModels(scene, roots) {
                 i = node.end - 1;
                 continue;
             }
-            const p = object.position, q = object.quaternion, s = object.scale;
-            const localChanged = object.matrixAutoUpdate !== node.autoUpdate || p.x !== transform[0] || p.y !== transform[1] || p.z !== transform[2] ||
-                q.x !== transform[3] || q.y !== transform[4] || q.z !== transform[5] || q.w !== transform[6] ||
-                s.x !== transform[7] || s.y !== transform[8] || s.z !== transform[9];
-            if (object.matrixAutoUpdate && localChanged) {
-                object.updateMatrix();
-                transform[0] = p.x; transform[1] = p.y; transform[2] = p.z;
-                transform[3] = q.x; transform[4] = q.y; transform[5] = q.z; transform[6] = q.w;
-                transform[7] = s.x; transform[8] = s.y; transform[9] = s.z;
-            }
-            node.autoUpdate = object.matrixAutoUpdate;
-            node.changed = !wasVisible || localChanged || !object.matrixAutoUpdate || object.matrixWorldNeedsUpdate || !!parent?.changed;
-            if (node.changed) {
-                if (parent) object.matrixWorld.multiplyMatrices(parent.object.matrixWorld, object.matrix);
-                else object.matrixWorld.copy(object.matrix);
-                object.matrixWorldNeedsUpdate = false;
+            // updateMatrixWorld captured each rigid part's local matrix when
+            // the batch was built. It still inherits every joint movement and
+            // visibility change without comparing ten local values per frame.
+            if (!transform) {
+                node.changed = !wasVisible || parent.changed;
+                if (node.changed) object.matrixWorld.multiplyMatrices(parent.object.matrixWorld, object.matrix);
+            } else {
+                const p = object.position, q = object.quaternion, s = object.scale;
+                const localChanged = object.matrixAutoUpdate !== node.autoUpdate || p.x !== transform[0] || p.y !== transform[1] || p.z !== transform[2] ||
+                    q.x !== transform[3] || q.y !== transform[4] || q.z !== transform[5] || q.w !== transform[6] ||
+                    s.x !== transform[7] || s.y !== transform[8] || s.z !== transform[9];
+                if (object.matrixAutoUpdate && localChanged) {
+                    object.updateMatrix();
+                    transform[0] = p.x; transform[1] = p.y; transform[2] = p.z;
+                    transform[3] = q.x; transform[4] = q.y; transform[5] = q.z; transform[6] = q.w;
+                    transform[7] = s.x; transform[8] = s.y; transform[9] = s.z;
+                }
+                node.autoUpdate = object.matrixAutoUpdate;
+                node.changed = !wasVisible || localChanged || !object.matrixAutoUpdate || object.matrixWorldNeedsUpdate || !!parent?.changed;
+                if (node.changed) {
+                    if (parent) object.matrixWorld.multiplyMatrices(parent.object.matrixWorld, object.matrix);
+                    else object.matrixWorld.copy(object.matrix);
+                    object.matrixWorldNeedsUpdate = false;
+                }
             }
             if (batch) {
                 const slot = batch.count++;

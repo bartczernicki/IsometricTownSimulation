@@ -47,6 +47,8 @@ export async function runExperienceChecks() {
         }
     }
     await openSettings();
+    check(ui('.panel-body > :first-child .cinema-button') && ui('.panel-body > :first-child #help-cinematic'),
+        'Cinematic orbit and its help belong directly below the panel heading');
     key(' ');
     await until(() => maplewood.agents().paused, 'Keyboard did not pause');
     await wait(600);
@@ -64,9 +66,29 @@ export async function runExperienceChecks() {
     change('people', 240);
     await until(() => maplewood.diagnostics().people === 240, 'Density did not restore');
     const t = maplewood.diagnostics().elapsed;
+    const cycle = () => ui('.cycle-button').getAttribute('aria-pressed') === 'true';
+    check(!cycle(), 'Expected initially held clock');
+    ui('.cycle-button').click();
+    await until(cycle, 'Could not start the clock');
+    for (const hour of [2.2, 18.3, 15.1, 11.5]) change('time', hour);
+    await until(() => maplewood.diagnostics().time === 11.5, 'Final clock edit lost');
+    check(cycle() && Number(ui('#time').value) === 11.5, 'Slider changed the clock mode or drifted after a stats refresh');
+    ui('.clock-presets button:first-child').click();
+    await until(() => !cycle(), 'A clock preset failed to hold the hour');
     change('time', 14);
     await until(() => maplewood.diagnostics().time === 14, 'Clock edit lost');
     check(maplewood.diagnostics().elapsed === t, 'Time progressed during pause');
+    check(!cycle(), 'Editing the time restarted the clock');
+    const chooseSky = name => [...document.querySelectorAll('.weather button')].find(b => b.textContent.includes(name)).click();
+    chooseSky('Rain');
+    await until(() => state().life.puddles.visible && state().snapshot.moments.some(m => m.kind === 'rain'),
+        'Paused rain failed to start');
+    chooseSky('Windy');
+    await until(() => state().world.wind.leaves.visible && !state().life.puddles.visible &&
+        !state().life.rain.visible && !state().snapshot.moments.some(m => m.kind === 'rain'),
+        'Windy did not clear paused rain');
+    check(maplewood.diagnostics().elapsed === t && !state().life.people.some(p => p.umbrella.visible),
+        'Weather edits advanced the clock or left umbrellas behind');
     ui('.weather button:last-child').click();
     key(' ');
     await until(() => maplewood.diagnostics().weather === 'rain' && Number(ui('.events-button strong').innerText) > 0, 'Missing event count');

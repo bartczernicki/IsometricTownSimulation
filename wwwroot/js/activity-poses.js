@@ -3,6 +3,7 @@ import { box, rounded, cylinder, mesh, beam, sphere, canvasTexture } from './wor
 import { animateGarden, gardenProp, leaveGarden } from './garden.js';
 import { animateBijou, createAdmissionProps } from './bijou.js';
 import { mailCart, sortMail } from './night-mail.js';
+import { animateNightWalk, leaveNightWalk, curbDrops } from './night-walk.js';
 
 const { lerp, smoothstep, clamp } = THREE.MathUtils;
 const down = new THREE.Vector3(0, -1, 0), direction = new THREE.Vector3();
@@ -59,6 +60,21 @@ function newspaperPage(front) {
 // Sliding brass tubes and sticks articulate in the instrument's local space.
 function bandInstrument(item, kind) {
     const brass = '#edb645', rim = '#ffdf82';
+    if (kind === 'clarinet') {
+        const ebony = '#241e25', silver = '#e0ded3';
+        const bore = (z, r, length, color) =>
+            cylinder(item, color, 0, 0, z, r, length).rotation.x = Math.PI / 2;
+        bore(.05, .023, .1, ebony);
+        bore(.389, .043, .59, ebony);
+        for (const z of [.1, .18, .37, .64]) bore(z, .049, .016, silver);
+        for (const z of [.23, .28, .33, .43, .48, .53])
+            cylinder(item, silver, 0, .047, z, .018, .017);
+        beam(item, silver, [.045, .01, .185], [.045, .01, .62], .009);
+        for (let i = 0; i < 6; i++) bore(.68 + i * .024, .044 + i * i * .0024, .028, ebony);
+        bore(.814, .109, .015, silver);
+        bore(.824, .094, .012, '#171416');
+        return;
+    }
     if (kind === 'drum') {
         cylinder(item, '#923830', 0, 0, 0, .316, .32);
         for (const side of [-1, 1]) {
@@ -108,7 +124,7 @@ function makeProp(kind, pages) {
     const item = new THREE.Group();
     if (kind === 'watering' || kind === 'harvest') {
         gardenProp(item, kind);
-    } else if (kind === 'trumpet' || kind === 'trombone' || kind === 'drum') {
+    } else if (kind === 'trumpet' || kind === 'trombone' || kind === 'drum' || kind === 'clarinet') {
         bandInstrument(item, kind);
     } else if (kind === 'serving' || kind === 'clearing') {
         cylinder(item, '#a6b1a8', 0, 0, 0, .34, .027);
@@ -161,7 +177,8 @@ function makeProp(kind, pages) {
 export function createActivityProps(world) {
     const pools = createAdmissionProps(world), pages = [newspaperPage(false), newspaperPage(true)];
     pools.nightmail = [mailCart(world)];
-    for (const [kind, capacity] of Object.entries({ reading: 12, newspaper: 12, eating: 18, drinking: 6, balcony: 12, toast: 4, bartender: 1, sandbox: 2, trumpet: 1, trombone: 1, drum: 1, serving: 1, clearing: 1, watering: 1, harvest: 1 })) {
+    pools.sick = [curbDrops(world)];
+    for (const [kind, capacity] of Object.entries({ reading: 12, newspaper: 12, eating: 18, drinking: 6, balcony: 12, toast: 4, bartender: 1, sandbox: 2, trumpet: 1, trombone: 1, drum: 1, clarinet: 1, serving: 1, clearing: 1, watering: 1, harvest: 1 })) {
         pools[kind] = Array.from({ length: capacity }, () => {
             const item = makeProp(kind, pages);
             item.visible = false;
@@ -187,8 +204,9 @@ export function setActivity(person, pose, reset, pools, counts) {
     // An aisle is an ordinary walk inside a cutaway building.
     const next = pose.interaction?.kind === 'aisle' ? null : pose.interaction;
     const engaged = !!next || pose.state === 'Pumping gasoline';
-    const woreCap = !!person.activityProp?.cap;
+    const hatHidden = !!person.activityProp?.cap || person.interaction?.kind === 'asleep';
     if (person.interaction?.id.startsWith('day/allotment/') && person.interaction.id !== next?.id) leaveGarden(person);
+    if (person.interaction?.id.startsWith('nightwalk/') && person.interaction.id !== next?.id) leaveNightWalk(person);
     if (person.engaged) person.group.rotation.x = 0;
     if (!engaged && person.engaged) {
         for (const joint of person.shins) joint.rotation.x = 0;
@@ -219,7 +237,9 @@ export function setActivity(person, pose, reset, pools, counts) {
     }
     const wearingCap = !!person.activityProp?.cap;
     if (wearingCap) person.activityProp.stand.set(next.x, 0, next.z);
-    if (woreCap !== wearingCap) for (const part of person.hat) part.visible = !wearingCap;
+    // Return the outdoor hat when the resident wakes or leaves the room.
+    const hideHat = wearingCap || next?.kind === 'asleep';
+    if (hatHidden !== hideHat) for (const part of person.hat) part.visible = !hideHat;
     person.interaction = next;
 }
 
@@ -408,18 +428,41 @@ function nightPose(person, p, time) {
     } else if (kind === 'bartender' || kind === 'toast') {
         const serving = kind === 'bartender';
         if (!serving) sit(person, 1.2, 1, -1.37, 1.62);
-        const sip = smoothstep(p, .36, .49) * (1 - smoothstep(p, .56, .69));
-        const x = serving ? .07 + .21 * Math.sin(beat / 3) : lerp(.21, .05, sip);
-        const y = serving ? 1.47 / group.scale.y : lerp(1.13, 1.483, sip);
-        const z = serving ? .56 : lerp(.36, .279, sip);
-        const tilt = serving ? .14 * Math.sin(beat) : -.68 * sip;
-        torso.rotation.x = serving ? .24 : .06 - .1 * sip;
-        head.rotation.y = serving ? .26 * Math.sin(beat / 3) : .51 * Math.sin(beat / 6) * (1 - sip);
-        head.rotation.x = serving ? .25 : -.17 * sip;
-        placeProp(person, x, y, z, tilt);
-        reach(person, 1, x + .09, y, z);
-        if (serving) reach(person, 0, x - .084, y + .058 * Math.sin(beat * 1.5), z);
-        else touch(0, -.245, 1.369, .55);
+        // A glass changes hands halfway across the counter. Both models use
+        // this same world-space point despite their different heights and yaw.
+        const counter = (1.725 - group.position.y) / group.scale.y + .125;
+        const halfway = .955 / group.scale.z;
+        if (p === 0) {
+            if (person.activityProp) person.activityProp.visible = false;
+            if (serving && person.walking) {
+                legs[0].rotation.x = .23 * Math.sin(8 * time);
+                legs[1].rotation.x = -legs[0].rotation.x;
+            }
+            head.rotation.y = .48 * Math.sin(time * 1.6);
+            touch(0, -.245, 1.369, .55);
+            touch(1, .25, 1.37, .53);
+        } else if (serving) {
+            const slide = smoothstep(p, .46, .97);
+            const x = .15 * (1 - slide), z = lerp(.53, halfway, slide);
+            const y = counter + .13 * Math.sin(Math.PI * smoothstep(p, 0, .49));
+            torso.rotation.x = .16 + .19 * slide;
+            head.rotation.x = .28;
+            placeProp(person, x, y, z, .13 * Math.sin(p * 12) * (1 - slide));
+            reach(person, 1, x + .09, y, z);
+            reach(person, 0, x - .094 - .19 * slide, y + .04, lerp(z, .55, slide));
+        } else {
+            const draw = smoothstep(p, 0, .16);
+            const sip = smoothstep(p, .18, .29) - smoothstep(p, .33, .45)
+                + smoothstep(p, .61, .74) - smoothstep(p, .8, .94);
+            const x = draw * lerp(.19, .05, sip), y = lerp(counter, 1.483, sip);
+            const z = lerp(halfway, lerp(.54, .279, sip), draw);
+            torso.rotation.x = .07 + .22 * (1 - draw) - .1 * sip;
+            head.rotation.y = .38 * Math.sin(time) * (1 - sip);
+            head.rotation.x = -.17 * sip;
+            placeProp(person, x, y, z, -.68 * sip);
+            reach(person, 1, x + .09, y, z);
+            touch(0, -.245, 1.369, .55);
+        }
     } else if (kind === 'supper') {
         sit(person, .97, 1);
         const eat = smoothstep(p, .31, .42) * (1 - smoothstep(p, .53, .66));
@@ -486,6 +529,15 @@ function dayPose(world, person, p, time) {
             head.rotation.x = -.22 + .1 * Math.sin(beat);
             for (let i = 0; i < 2; i++) reach(person, i, i ? .28 : -.28, .84, .1);
         }
+    } else if (kind === 'skipping') {
+        const stride = Math.sin(time * 5.5), hop = Math.abs(stride);
+        group.position.y = .43 + .17 * hop;
+        for (let i = 0; i < 2; i++) {
+            const lift = (i ? 1 : -1) * stride;
+            person.legs[i].rotation.x = -.6 * lift;
+            person.shins[i].rotation.x = .76 * Math.max(0, lift);
+            reach(person, i, i ? .35 : -.35, 1 + .2 * hop, .2 - .2 * lift);
+        }
     } else if (kind === 'wave') {
         reach(person, 0, -.26, .89, .18);
         reach(person, 1, .45 + .21 * Math.sin(time * 6), 1.82, .16);
@@ -528,7 +580,7 @@ function dayPose(world, person, p, time) {
             else if (checking && !lean) reach(person, i, i ? .34 : -.34, .91, .16);
             else reach(person, i, i ? .25 : -.25, 1.17 + lift * .76 + (lean ? .08 * Math.sin(time * 4 + i) : 0), .69);
         }
-    } else if (kind === 'drum' || kind === 'trumpet' || kind === 'trombone') {
+    } else if (kind === 'drum' || kind === 'trumpet' || kind === 'trombone' || kind === 'clarinet') {
         group.position.y = .85;
         torso.position.y += .027 * Math.sin(beat * 2);
         if (kind === 'drum') {
@@ -543,6 +595,14 @@ function dayPose(world, person, p, time) {
                     prop.sticks[i].rotation.set(.07 - .45 * strike, i ? -.64 : .64, 0);
                 }
             }
+        } else if (kind === 'clarinet') {
+            const tilt = 1.03 + .12 * Math.sin(beat / 2), y = torso.position.y + .68;
+            head.rotation.x = .16 + .07 * Math.sin(beat / 2);
+            placeProp(person, 0, y, .22, tilt);
+            for (let i = 0; i < 2; i++) {
+                const key = (i ? .485 : .27) + .014 * Math.sin(beat * 2 + i);
+                reach(person, i, i ? .046 : -.046, y - Math.sin(tilt) * key, .22 + Math.cos(tilt) * key);
+            }
         } else {
             const tilt = -.11 - .12 * Math.sin(beat / 2), slide = .11 + .1 * Math.sin(beat);
             const y = torso.position.y + .69;
@@ -554,6 +614,56 @@ function dayPose(world, person, p, time) {
         }
     } else return false;
     return true;
+}
+
+// Indoor props and ordinary outdoor gestures share the same articulated rig.
+// Seat heights are absolute, so children also rest on the bench or chair.
+export function animateIndoors(person, action, time) {
+    const { group, head, torso } = person;
+    const { kind, seat, bed } = action;
+    const beat = Math.sin(time * 3.2), slow = Math.sin(time * 1.35);
+    if (kind === 'asleep') {
+        // The character pivot is at its feet. Put the heels at the foot of
+        // the mattress and turn the body around its own right axis.
+        group.position.y = bed.top + .17 * group.scale.y;
+        group.translateZ(.87 * group.scale.y);
+        group.rotateX(-Math.PI / 2);
+        // Rest against the pillow without the seated idle motion.
+        torso.rotation.x = .02;
+        head.rotation.set(.04, .22, 0);
+        for (const arm of person.arms) arm.rotation.set(-.12, 0, 0);
+        for (const elbow of person.elbows) elbow.rotation.set(-.24, 0, 0);
+        return;
+    }
+    if (seat != null) sit(person, seat, 1);
+    if (kind === 'reading' || kind === 'eating') {
+        relax(person, kind, time / 14, time);
+    } else if (kind === 'study') {
+        torso.rotation.x = .21;
+        head.rotation.x = .31 + .11 * slow;
+        reach(person, 0, -.22, 1.15, .41);
+        reach(person, 1, .16 + beat * .11, 1.17, .5 + .05 * slow);
+    } else if (kind === 'watching' || kind === 'sitting' || kind === 'haircut') {
+        head.rotation.x = kind === 'watching' ? -.18 : .04;
+        head.rotation.y = slow * (kind === 'sitting' ? .37 : .07);
+        for (let i = 0; i < 2; i++) reach(person, i, i ? .19 : -.19, .9, .28);
+    } else if (kind === 'teach') {
+        reach(person, 1, .4 + .22 * slow, 1.6 + .25 * beat, .26);
+        reach(person, 0, -.22, 1.08, .28);
+        head.rotation.y = slow * .49;
+    } else if (kind === 'barber') {
+        reach(person, 0, -.11, 1.38, .6);
+        reach(person, 1, .15 + .15 * slow, 1.47 + .05 * beat, .68);
+        torso.rotation.x = .16;
+    } else {
+        const work = kind === 'prepare' || kind === 'repair' || kind === 'pack';
+        torso.rotation.x = work ? .22 + beat * .07 : .05;
+        head.rotation.x = work ? .27 : .03;
+        head.rotation.y = work ? .05 : .27 * slow;
+        const press = kind === 'prepare' ? beat * .13 : .08 * slow;
+        reach(person, 0, -.2, work ? 1.04 : .95, work ? .50 + press : .23);
+        reach(person, 1, .19 + slow * .12, work ? 1.06 - .09 * beat : 1.2 + .28 * slow, .55 + press);
+    }
 }
 
 export function animateActivity(world, person, blend) {
@@ -577,7 +687,35 @@ export function animateActivity(world, person, blend) {
     }
     const { kind, id, progress } = interaction;
     const p = person.displayInteraction = lerp(person.startInteraction, progress, blend);
+    if (id.startsWith('room/')) return animateIndoors(person, interaction, time);
+    if (kind === 'fight') {
+        // The two neighbors alternately lunge and recoil on the same beat.
+        // Keep their feet at the assigned pavement marks.
+        const rhythm = p * Math.PI * 10 + (id.endsWith('/1') ? Math.PI : 0);
+        const sway = Math.sin(rhythm), lean = Math.max(0, sway);
+        torso.rotation.x = .07 + .3 * sway;
+        torso.position.y = .85 - .06 * Math.abs(sway);
+        person.head.rotation.set(.04 - .21 * sway, Math.cos(rhythm) * .36, 0);
+        for (let side = 0; side < 2; side++) {
+            const forward = (side ? 1 : -1) * Math.sin(rhythm / 2);
+            reach(person, side, (side ? 1 : -1) * .23, 1.31 + .16 * forward,
+                .29 + .29 * lean * Math.max(0, forward));
+            person.legs[side].rotation.x = (side ? -.24 : .24) + .08 * sway;
+            person.shins[side].rotation.x = .16;
+        }
+        return;
+    }
+    if (kind === 'arrest' || kind === 'detained') {
+        const officer = kind === 'arrest';
+        const gesture = Math.sin(p * Math.PI);
+        torso.rotation.x = officer ? .07 + gesture * .11 : .13;
+        person.head.rotation.x = officer ? .04 : .3;
+        reach(person, 0, -.16, officer ? 1.39 : .93, officer ? .55 : .29);
+        reach(person, 1, officer ? .32 : .09, officer ? 1.56 + gesture * .18 : .95, officer ? .46 : .32);
+        return;
+    }
     if (kind === 'nightmail' || kind === 'mailwatch') return sortMail(person, p, reach);
+    if (id.startsWith('nightwalk/')) return animateNightWalk(person, p, time, reach);
     if (id.startsWith('tavern/') || id.startsWith('press/')) {
         if (nightPose(person, p, time)) return;
     }

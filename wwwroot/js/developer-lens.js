@@ -46,13 +46,18 @@ const fragmentShader = `
             if (shape == 2. && mod(p.x + halfSize.x, max(1.3, pixel * 6.)) < max(.46, pixel * 2.)) discard;
             alpha = max(1. - smoothstep(.55,.9,d),light);
         } else {
-            // 3 pinpoint, 4 region, 5 footprint, 6 solid stop line.
+            // 3 pinpoint, 4 region, 5 footprint, 6 stop line, 7 bicycle slot.
             float edge = shape < 5. ? halfSize.x - length(p) : min(halfSize.x-abs(p.x), halfSize.y-abs(p.y));
             float width = max(.12, min(halfSize.x * .4, 2.3 * pixel));
             float rim = 1. - smoothstep(width * .44, width, abs(edge - width));
             if (shape == 6.) rim = 1.;
             alpha = max(rim, shape == 4. ? .035 : .16) * smoothstep(0., width * .72, edge);
             if (shape == 3.) light = 1. - smoothstep(.2,.43,length(q));
+            if (shape == 7.) {
+                vec2 along = halfSize.x > halfSize.y ? abs(p) : abs(p.yx);
+                float wheel = abs(length(along - vec2(.71,0.)) - .34);
+                light = 1. - smoothstep(.04, max(.09, pixel), wheel);
+            }
         }
         float coverage = max(light, alpha);
         if (coverage < .01) discard;
@@ -161,7 +166,7 @@ function populate(state, focus, pos) {
         const bright = related(marker);
         const range = kind === 'range';
         if (bright && range && marker.subject === state.selected) state.trackedRange = index;
-        const shape = kind === 'stop' ? 6 : width ? 5 : range || kind === 'event' ? 4 : 3;
+        const shape = kind === 'bike-space' ? 7 : kind === 'stop' ? 6 : width ? 5 : range || kind === 'event' ? 4 : 3;
         const alpha = bright ? 1 : isolate ? (range ? .035 : .32) : range ? .23 : .92;
         add(x,z,x,z,width / 2 || radius, depth / 2 || radius,shape,marker.color,alpha,marker.label);
     }

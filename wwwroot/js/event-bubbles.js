@@ -13,18 +13,20 @@ export function loadBubbles() {
 const labels = {
     rain: 'Rain', breakdown: 'Breakdown', congestion: 'Traffic', emergency: 'Help',
     gathering: 'Gathering', train: 'Train', chat: 'Chat', reading: 'Reading', talking: 'Chat',
-    eating: 'Lunch', drinking: 'Coffee', slide: 'Slide', sandbox: 'Sand', swing: 'Swing',
+    eating: 'Meal', drinking: 'Coffee', slide: 'Slide', sandbox: 'Sand', swing: 'Swing',
+    dinner: 'Dinner', recess: 'Recess', fight: 'Fight', arrest: 'Patrol',
     schoolrun: 'School', lunch: 'Lunch', concert: 'Band', dismissal: 'Dismissal',
     garden: 'Garden', balcony: 'Balcony', nightowl: 'Night Owl', edition: 'Press', strays: 'Strays', bijou: 'Bijou',
     opening: 'Opening', closing: 'Closing', escort: 'Walk', serving: 'Service',
-    catch: 'Catch', hopscotch: 'Hopscotch', fuel: 'Fuel'
+    catch: 'Catch', hopscotch: 'Hopscotch', fuel: 'Fuel', stagger: 'Unsteady'
 };
 const symbols = {
     rain: '☂', breakdown: '⚙', congestion: '≡', emergency: '!', gathering: '✦', train: '◷',
     chat: '“', talking: '“', reading: '▤', eating: '♨', drinking: '☕', fuel: '◆',
     schoolrun: '▤', lunch: '♨', concert: '♫', dismissal: '⚑',
+    dinner: '♨', recess: '☀', fight: '!', arrest: '★',
     garden: '❧', balcony: '☕', nightowl: '♫', edition: '▤', strays: '☾', bijou: '★',
-    opening: '☀', closing: '☾', escort: '⚑', serving: '♨',
+    opening: '☀', closing: '☾', escort: '⚑', serving: '♨', stagger: '∿',
     catch: '●', hopscotch: '⚄', slide: '↘', sandbox: '⚑', swing: '♢'
 };
 const { clamp } = MathUtils;
@@ -115,7 +117,7 @@ export function createBubbles(state, reportError, visitPlace) {
     const resize = new ResizeObserver(() => { dirty = true; state.wakeBubbles(); });
     const watch = () => {
         resize.disconnect();
-        for (const el of document.querySelectorAll('#town-canvas,.masthead,.view-dock,.control-panel,.story-card,.lens-legend,.intro,.memory-notice'))
+        for (const el of document.querySelectorAll('#town-canvas,.masthead,.view-dock,.control-panel,.story-card,.lens-legend,.intro,.memory-notice,.town-return'))
             resize.observe(el);
         dirty = true;
     };
@@ -129,7 +131,7 @@ export function createBubbles(state, reportError, visitPlace) {
         let bottom = (rect('.view-dock')?.top ?? height) - 8;
         let left = 8, right = width - 8;
         const blocked = [];
-        for (const sel of ['.control-panel', '.story-card', '.lens-legend', '.memory-notice', '.museum:not(.exploring) .intro']) {
+        for (const sel of ['.control-panel', '.story-card', '.lens-legend', '.town-return', '.memory-notice', '.museum:not(.exploring) .intro']) {
             const box = rect(sel);
             if (!box?.width || !box.height) continue;
             if (box.width > width * .7 && box.bottom > height * .65 && sel === '.story-card') bottom = Math.min(bottom, box.top - 4);
@@ -189,7 +191,11 @@ export function createBubbles(state, reportError, visitPlace) {
         x = centerX + scale * dx;
         y = centerY + scale * dy;
         const margin = edge ? 24 : 31; // Include the downward-pointing tail.
-        const hits = (y, allowFloor = false) => blocked.some(b => !(allowFloor && b === focus) &&
+        // A departing guest is on the sidewalk, but the label above their
+        // head projects over the open front of the club. Allow that overlap
+        // while still respecting the story sheet, controls and concert button.
+        const atDoor = item.kind === 'stagger' && state.selected === 'tavern';
+        const hits = (y, allowFloor = atDoor) => blocked.some(b => !(allowFloor && b === focus) &&
             x + half > b.left && x - half < b.right && y + margin > b.top && y - 24 < b.bottom);
         if (focused) {
             x = clamp(focus.x, left + half, right - half);
@@ -306,6 +312,7 @@ export function createBubbles(state, reportError, visitPlace) {
     }
     return {
         draw, close,
+        suspend() { close(); clock.previous = null; clock.shown.clear(); },
         setNames(on) {
             if (on && !names) names = createPlaceNames(state, root, visitPlace);
             if (names) names.layer.hidden = !on;

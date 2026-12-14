@@ -15,6 +15,8 @@ public static class TrafficChecks
         TownSimulation.CheckBodyProjections();
         town.CheckSharedPaths();
         town.CheckDetourAtCrossing();
+        new TownSimulation(1946, true).CheckBicycleRacks();
+        new TownSimulation(1946, true).CheckTrafficIncidents();
         foreach (var (seconds, phase) in new[] { (0, "east-west"), (18, "east-amber"), (21, "clear"),
             (23, "north-south"), (41, "north-amber"), (44, "clear"), (46, "east-west") })
         {
@@ -221,18 +223,47 @@ namespace Americana.Simulation
             }
             lanePaths.Clear();
 
-            foreach (var id in new[] { "tavern", "press" })
+            foreach (var id in new[] { "tavern", "press", "home-7", "home-8" })
             {
                 var site = Layout.Sites.Single(s => s.Id == id);
                 var door = walks.Single(w => w.Entrance && w.Position == new Point(site.X, site.Z));
                 var path = FindPath(walks, 0, door.Id);
+                var residential = site.FacingX != 0;
+                var road = residential ? 90 : 66;
                 var crossed = path.Zip(path.Skip(1)).Any(edge =>
                     edge.First < StreetCornerCount && edge.Second < StreetCornerCount &&
-                    edge.First / 4 == edge.Second / 4 && streets[edge.First / 4].Position.Z == RoadZ[^2] &&
-                    walks[edge.First].Position.Z < RoadZ[^2] && walks[edge.Second].Position.Z > RoadZ[^2]);
-                if (!crossed || door.Outward != new Point(0, 1) ||
-                    Math.Abs(door.Position.Z - (RoadZ[^1] - TownLayout.SidewalkOffset)) > .001)
+                    edge.First / 4 == edge.Second / 4 && streets[edge.First / 4].Position.Z == road &&
+                    walks[edge.First].Position.Z < road && walks[edge.Second].Position.Z > road);
+                if (!crossed || door.Outward != new Point(site.FacingX, site.FacingZ) ||
+                    Math.Abs(door.Position.Z - (residential ? 100 : 84.9)) > .001)
                     throw new InvalidOperationException($"{id} needs a connected doorway and a legal crossing from downtown");
+            }
+            var links = extension.Where(l => l.Length == 20).ToArray();
+            var bays = parkingBays.Where(b => links.Contains(lanes[b.LaneId])).ToArray();
+            if (links.Length != 8 || bays.Length == 0 || bays.Any(b => b.Position.Z != 100) ||
+                bays.Select(b => b.LaneId).Distinct().Count() != bays.Length)
+                throw new InvalidOperationException("Only one mid-block bay fits per short lane beside the courts");
+            var garden = Layout.Garden!;
+            foreach (var (a, b) in garden.Path.Zip(garden.Path.Skip(1)))
+            {
+                var bend = walks.Single(n => n.Position == new Point(a.X, a.Z));
+                if (!bend.Edges.Any(i => walks[i].Position == new Point(b.X, b.Z)))
+                    throw new InvalidOperationException("A bend in the garden path is missing from navigation");
+            }
+            foreach (var seat in garden.Benches.SelectMany(b => TownLayout.ActivitySlots[b.Id]))
+            {
+                var path = FindPath(walks, 0, activityApproaches[seat.Id]);
+                if (path.Length < 2 || walks[path[^1]].Position.Distance(new Point(seat.X, seat.Z)) > 1.01)
+                    throw new InvalidOperationException($"No path from downtown to {seat.Id}");
+            }
+            // A time jump or a parked car can leave a walker mid-block.
+            // The closest door or bench is sometimes behind a wall or hedge.
+            foreach (var p in new[] { new Point(-32.2, 71.1), new Point(32.2, 71.1),
+                new Point(-9.35, 95.1), new Point(9.35, 104.9) })
+            {
+                var join = walks[NearestWalkNode(p)].Position;
+                if (Math.Abs(join.Z - p.Z) > .01 || CrossesRoad(p, join))
+                    throw new InvalidOperationException($"Walkers at {p.X},{p.Z} must join along the sidewalk");
             }
             if (!parkingBays.Any(b => b.Position.Z > RoadZ[^1]))
                 throw new InvalidOperationException("The new street lacks parking for arriving drivers");
@@ -240,15 +271,19 @@ namespace Americana.Simulation
 
         internal void CheckParkingPaths()
         {
-            string[] bodies = ["delivery", "sedan"];
+            static string[] Bodies(ParkingBay bay) => bay.IsBicycle ? ["bicycle"] : ["delivery", "sedan"];
             foreach (var bay in parkingBays)
             {
+                var bodies = Bodies(bay);
                 var lane = lanes[bay.LaneId];
                 foreach (var kind in bodies)
                     if (walks.Any(w => PointInsideVehicle(w.Position, bay.Position, bay.Yaw, kind)))
                         throw new InvalidOperationException($"A parked {kind} at {bay.Id} blocks a walking waypoint");
                 if (!bay.IsService)
                 {
+                    if (bay.Approach.Distance(streets[lane.From].Position + new Point(-lane.Direction.Z, lane.Direction.X) * LaneOffset) < 4.4 ||
+                        bay.Exit.Distance(streets[lane.To].Position + new Point(-lane.Direction.Z, lane.Direction.X) * LaneOffset) < 4.4)
+                        throw new InvalidOperationException($"Bay {bay.Id} would reverse into an intersection turn");
                     var stand = VehicleDoorStand(new Car { Position = bay.Position, Yaw = bay.Yaw, CurrentBay = bay.Id });
                     if (CrossesRoad(stand, walks[NearestWalkNode(stand)].Position))
                         throw new InvalidOperationException($"A driver leaving bay {bay.Id} would jaywalk");
@@ -262,8 +297,8 @@ namespace Americana.Simulation
                 }
                 var path = new Route();
                 path.Add(bay.Approach);
-                AddParkingCurve(path, bay.Approach, bay.Position, bay.Direction, true);
-                AddParkingCurve(path, bay.Position, bay.Exit, bay.Direction, false);
+                AddParkingCurve(path, bay.Approach, bay.Position, bay.Direction, true, bay.IsBicycle);
+                AddParkingCurve(path, bay.Position, bay.Exit, bay.Direction, false, bay.IsBicycle);
                 var adjacent = parkingBays.Where(other => other != bay && other.Position.Distance(bay.Position) < 14).ToArray();
                 foreach (var run in path.SweptRuns(0, path.Length))
                 foreach (var kind in bodies)
@@ -271,7 +306,7 @@ namespace Americana.Simulation
                     if (!ClearOfBuildings(run.A, run.B, run.Yaw, kind))
                         throw new InvalidOperationException($"{kind} clips an obstacle entering or leaving bay {bay.Id}");
                     foreach (var other in adjacent)
-                    foreach (var parked in bodies)
+                    foreach (var parked in Bodies(other))
                         if (SweptBodiesOverlap(run, kind, (other.Position, other.Position, other.Yaw), parked))
                             throw new InvalidOperationException($"{kind} at {bay.Id} is blocked by {parked} at {other.Id}");
                     foreach (var prop in TownLayout.ParkedScenery)
@@ -338,7 +373,9 @@ namespace Americana.Simulation
                     else if (BreakdownInPath(c.Id)) blocked[c.Id] += FixedStep;
                     longestRoadblock = Math.Max(longestRoadblock, blocked[c.Id]);
                     if (driver[c.Id] >= 180)
-                        throw new InvalidOperationException($"Car {c.Id} stuck at {c.X:F2}, {c.Z:F2} at {hour:F2}h ({c.Status}), including {blocked[c.Id]:F1}s in a breakdown queue");
+                        throw new InvalidOperationException($"Car {c.Id} stuck at {c.X:F2}, {c.Z:F2} at {hour:F2}h ({c.Status}), including {blocked[c.Id]:F1}s in a breakdown queue. " +
+                            string.Join(" / ", NearbyResidents(cars[c.Id].Position, 8).Select(p =>
+                                $"#{p.Id} ({p.Position.X:F2},{p.Position.Z:F2}) {p.Activity} {p.State}, crossing={p.Crossing}, yielding={p.CourtesyPoint.HasValue}")));
                 }
                 foreach (var n in snapshot.Neighbors)
                 {

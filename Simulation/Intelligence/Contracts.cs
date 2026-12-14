@@ -128,6 +128,7 @@ public sealed class WorldMemory
     public double TrainUntil { get; set; }
     public int ConversationCount { get; set; }
     public Dictionary<int, double> Stopped { get; set; } = [];
+    public Dictionary<int, double> Custody { get; set; } = [];
     public Dictionary<string, double> CascadeCooldown { get; set; } = [];
     public List<AffordanceMemory> Affordances { get; set; } = [];
     public List<ResidentMemory> Residents { get; set; } = [];

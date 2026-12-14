@@ -15,7 +15,7 @@ export async function runScheduleChecks() {
     if (ui('.cycle-button').getAttribute('aria-pressed') !== 'true') ui('.cycle-button').click();
     ui('.events-button').click();
     await until(() => ui('.day-clock') && ui('.day-hint'), 'Missing time picker or paused hint');
-    if (ui('.day-clock').options.length !== 10 || ui('.events-sheet').scrollWidth > ui('.events-sheet').clientWidth + 1)
+    if (ui('.day-clock').options.length !== 12 || ui('.events-sheet').scrollWidth > ui('.events-sheet').clientWidth + 1)
         throw new Error('Missing scheduled stops or horizontal overflow');
     async function choose(kind, hour) {
         const select = ui('.day-clock');
@@ -26,6 +26,8 @@ export async function runScheduleChecks() {
         if (!state.snapshot.paused || state.snapshot.elapsed !== held) throw new Error('Time advanced');
     }
     const live = title => [...document.querySelectorAll('.day-row:enabled')].find(row => row.textContent.includes(title));
+    await choose('recess', 10);
+    await choose('dinner', 18);
     await choose('edition', 4.5);
     await until(() => live('first edition'), 'Press did not start');
     await choose('bijou', 19);
@@ -42,5 +44,5 @@ export async function runScheduleChecks() {
     await until(() => !state.viewTween && ui('.resume-moment') && ui('.moment-card').textContent.includes('Night Owl'),
         'Visit from schedule failed');
     if (!state.snapshot.paused || state.snapshot.elapsed !== held) throw new Error('Visit triggered motion');
-    return { starts:3, held, worker:state.ownerWorker };
+    return { starts:5, held, worker:state.ownerWorker };
 }

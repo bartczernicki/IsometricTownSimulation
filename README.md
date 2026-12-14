@@ -7,16 +7,17 @@ A living, procedural miniature of Maplewood, USA, on August 17, 1946.
 **December 13, 2026**
 
 - The North End extends the town by a block. Visit the Night Owl, the Daily News press room, Maple Court’s vegetable plots and the Elm Court wash yard.
-- Follow a resident home, find their window, watch the light go out at bedtime or catch a neighbor on a balcony.
+- Hover over a shop to see inside, or select **Take a closer look** to stay and watch. Visit a furnished apartment from a window or the directory.
 - The bulletin puts live events first. Set the clock from the Saturday schedule, then visit a scene when its participants arrive.
 - The **Aa** button adds readable place names that stay the same size as you zoom.
 
 - Auto graphics adjusts effects to the device. The simulation runs locally and stops while the tab is hidden.
 - Town Events shows active incidents and recent outcomes. Visit a scene from the bulletin, or select a resident for a live story.
 - The camera dock, keyboard shortcuts and touch controls work while the town is paused.
-- June's Diner is now Zofia's Diner.
+- Zofia’s Diner serves lunch at noon and dinner at 6 PM. Watch the patio fill up on a clear day.
 - Town Controls have circled help icons explaining every setting, including Life Workers.
-- Kamila Elementary School has a new sign, and Iza's Playground adds a swing, slide, sandbox and sign.
+- Look through the windows of the three cottages and the one-story Kamila Elementary School to see the furnished rooms.
+- The fountain puts on a five-second display on the hour. After dark, look for headlights on cars in traffic. Parked cars stay dark.
 
 ## Run
 
@@ -42,6 +43,8 @@ dotnet publish -c Release
 
 For a local AOT development build, run `dotnet build -c Release`, then `dotnet run -c Release --no-build --urls http://localhost:5186`. Publishing directly skips this separate build.
 
+On Windows, a second local AOT build using the same intermediate directory waits for the first one to finish. This prevents ILStrip from reading a method list while another compiler is writing it. If you see the waiting message, let the first build finish or cancel the waiting command. You can run a separate build in parallel with `dotnet build -c Release --artifacts-path bin/another-build`.
+
 Release publishing trims unused managed code. Both Release paths strip the IL bodies of eligible AOT-compiled methods while retaining metadata and code needed by the interpreter. To compare with the interpreter, add `-p:RunAOTCompilation=false` to a Release build or publish. Use the published site for deployment measurements.
 
 The published `wwwroot` is a static Blazor WASM application. Serve it over HTTP with a fallback to `index.html` and the proper WebAssembly MIME type.
@@ -60,18 +63,26 @@ The workflow installs the SDK in `global.json` and its `wasm-tools` workload, pu
 - Select a building, vehicle or neighbor for a story. **Follow along** tracks a moving resident or vehicle. The story shows the current activity, destination and recent memories when available. Expand **Agent intelligence inspector** for detailed reasoning, needs, relationships and plans. Vehicle reports include their owner and route.
 - **Space** pauses or resumes the town. **+** and **−** zoom. **Escape** closes the open help, bulletin, story or controls. Shortcuts leave input fields alone. You can still explore and change settings while paused.
 - On small screens, open Town Controls from the top-right menu. Controls, stories and events take turns using the available space. Hover over a circled **i** for help, or pin it with a tap, click, Enter or Space. Use **Got it** or tap elsewhere to dismiss it.
-- Change the time, day cycle, weather, pace and population, or start a cinematic orbit. Under **The artificial society**, adjust the seed, randomness, sociability and event frequency. **Developer lens** shows navigation, traffic, social links, perception, occupancy, intentions or the spread of news.
+- **Cinematic orbit** sits directly below the Town Controls heading. Turn it on to circle the model slowly. Moving the camera yourself stops the orbit.
+- Drag the time slider to change daylight and daily routines. If **Let the day unfold** is on, the clock keeps running from the new time. If it is off, the hour stays fixed. The time presets and **Town Events → Set the clock for…** hold the chosen hour.
+- Choose **Clear**, **Cloudy**, **Windy** or **Rain**. Windy keeps the streets dry while gusts carry leaves and twigs past swaying trees, awnings, flowers and laundry. Rain brings umbrellas, puddles and a bulletin entry. Choosing a dry sky clears the rain immediately, even while paused. Weather changes only when you choose it.
+- Change the pace and population. Under **The artificial society**, adjust the seed, randomness, sociability and event frequency. **Developer lens** shows navigation, traffic, social links, perception, occupancy, intentions or the spread of news.
 
 ### Around town
 
-- At **8 PM** on a dry evening, visit **Maple Court** or **Elm Court**. Neighbors take turns on the balconies. Open **Residents** to see apartment numbers, lamps and current activity. Select a name and use **Find window** to locate that room. At close range you can also tap a pane directly. Empty rooms and sleeping households stay dark.
+- Rest the pointer on a building for about a quarter of a second. The roof lifts and a card shows who is inside. On a touch screen, tap the building and choose **Take a closer look**. This keeps the room open on any device, even while paused. Use **Back to town** or **Escape** to return. Visiting a live indoor event also opens the room for that visit. A closed shop stays closed when you inspect it.
+- Look through the windows at the Night Owl, Daily News, Bijou and diner to see people at work or at play. The roof stays on during ordinary business hours. Only businesses display **OPEN** and **CLOSED** boards. The school, playground, library, post office and railway station still list their hours on their cards.
+- Try **Kamila Elementary School** before 4 PM. Give the pupils time to arrive, then watch them head down the aisles to their desks. Check **Inside now** to see what each visitor is doing. You can also look into the bakery, cinema, diner, station and all three cottages.
+- Follow the streets past the press and the Night Owl to the new garden. Maplewood now has 15% more playable land, including four seats on the garden path and more space for the six apartment courts.
+- At **8 PM** on a dry evening, visit **Maple Court** or **Elm Court**. Neighbors take turns on the balconies. Open **Residents** to see apartment numbers, bedrooms, lamps and current activity. Select a name or tap a window at close range to open a 3D dollhouse. Drag to orbit and pinch or scroll to zoom. A resident's own card also offers **Find window** and **Look inside**. All 300 addresses stay the same.
 - From **10 PM** look for animals near the wash tubs at Elm Court. All four gather between midnight and 4 AM. In the rain they shelter under the laundry roof. By the early hours, most pedestrians have gone home. A night clerk still works the Chicago mail train when it stops at the station.
-- At the **Night Owl**, open 5 PM to 2 AM, use **Inside now** to meet the pianist, dancers, bartender and diners. The **Daily News** runs from 4 AM until 2 PM. Watch the rollers carry the first edition off the press while the staff type and bundle papers.
+- At the **Night Owl**, open 5 PM to 2 AM, use **Inside now** to meet the pianist, dancers, bartender and diners. Hold the clock at midnight and watch the bartender work. After three rounds, patrons may stumble out on foot and occasionally stop at the curb to be sick. Choose **Town Events + Everyday Life** to spot an **Unsteady** bubble nearby. The **Daily News** runs from 4 AM until 2 PM. Watch the rollers carry the first edition off the press while the staff type and bundle papers.
 - Try 3:30 PM with clear skies. Give the neighbors time to walk over. At Iza’s Playground, children take turns on the swing and slide, build sandcastles and pair up for hopscotch or catch on the adjoining lawn. Look for a folded Daily News leaving the newsstand and an open paper on a park bench. Residents also read books, wait at the station and stop for a bite at Zofia’s three outdoor tables.
-- Switch to **Rain** and zoom in on Main Street to see water spill off the roofs, ripples along the curbs and spray behind moving cars. **Clear** ends a passing shower immediately, even while paused.
+- Switch to **Rain** and zoom in on Main Street to see water spill off the roofs, ripples along the curbs and spray behind moving cars. Switch to **Windy** to see the flag ripple, laundry flutter and smoke drift downwind.
 - Select a venue for its hours, current status and headcount, including staff. Door signs, window lights and admissions follow the town clock. School runs from 8 AM to 4 PM, the playground from 8 AM to 8 PM, and the diner from 6 AM to 11 PM. Rain closes the playground and the 7 AM to 10 PM patio. The railway station stays open overnight.
 - Watch the two suspended signals on the south side of the square. The directions alternate through green, amber and a brief all-red interval. Drivers also wait for pedestrians and space beyond the junction.
-- Miller’s takes occasional service stops from 6 AM to 10 PM. An occupied vehicle pulls into one of two dedicated bays, the mechanic works the hose, the meter advances and the driver continues the original trip. The town does not track fuel levels.
+- Miller’s serves fuel from 6 AM to 10 PM. An occupied vehicle pulls up to one of two pumps, the mechanic works the hose, the meter advances and the driver continues the original trip. The town does not track fuel levels. The separate workshop takes tow calls around the clock.
+- Look for the steel bicycle racks by the station, bookshop, Main Street shops, diner, school and playground block, Maple Court and Elm Court. Each rack holds two bicycles. Owners walk back to the rack where they left their bicycle, ride to a free space near their destination and finish on foot. If the closest rack is full, they try another nearby rack or walk the whole way.
 
 ### Developer Lens
 
@@ -87,9 +98,11 @@ Choose a view under **The artificial society**. Lines and symbols sit on the gro
 | Intentions | Current paths and destinations, with a dashed final leg to the goal |
 | Events | Incident locations and who passed the news along |
 
+In **Traffic** and **Occupancy**, paired wheels mark bicycle spaces. A purple space is reserved for an arriving rider. A gold space is occupied. Hover or tap the mark to see the rack and the rider’s name.
+
 ### Town Events
 
-The number beside **Town Events** counts live incidents and scheduled scenes. **Happening now** shows the newest first. **Today** lists the nine group activities for Saturday, August 17, 1946. Choose **Visit** on a live row, or scroll down to see how earlier incidents ended.
+The number beside **Town Events** counts live incidents and scheduled scenes. **Happening now** shows the newest first. **Today** lists eleven group activities for Saturday, August 17, 1946. Choose **Visit** on a live row, or scroll down to see how earlier incidents ended.
 
 | Town time | What to watch for |
 | --- | --- |
@@ -97,21 +110,31 @@ The number beside **Town Events** counts live incidents and scheduled scenes. **
 | 4:30–6:30 AM | The first edition rolls off the press at the Maplewood Daily News. |
 | 7–8:30 AM | Pupils walk to Kamila Elementary, alone or with an adult. Summer classes start at 8 AM. |
 | 9:30–11 AM | Gardeners tend the cabbages and harvest tomatoes for Zofia’s, weather permitting. |
+| 10 AM | Pupils walk from Kamila Elementary to Iza’s Playground, play for a full town hour after arrival and return to their classroom. Rain keeps the class indoors. |
 | Noon–1 PM | The lunch rush at Zofia’s. Guests take turns at the patio tables and a server carries a tray. Rain moves service indoors. |
 | 4–4:30 PM | Children leave school in small groups, wave goodbye, then walk home or over to Iza’s Playground. |
-| 4–5 PM | The Maplewood Municipal Band plays at the bandstand. Watch for a trumpet, a sliding trombone, drumsticks and applause. The concert is visual only. Rain cancels the performance. |
+| 4–5 PM | Four musicians leave their homes early to play trumpet, trombone, clarinet and drums at the bandstand. The concert is visual only. Rain cancels the performance. |
+| 6–7 PM | The dinner rush brings a fresh crowd to Zofia’s Diner. Like lunch, dinner moves inside in the rain. |
 | 7–8 PM | The usher tears tickets as the line moves into the Bijou Theatre. |
 | 9 PM–2 AM | Piano and dancing at the Night Owl. The room begins to empty at 1:30 AM. |
 
-A new town starts at 3:30 PM. Choose **Let the day unfold** to watch residents travel on foot or by car. Setting the clock yourself holds the new hour and reconstructs trips that would already be over. Vehicles and pedestrians in a crossing finish their live journeys. Some participants still need time to walk to the scene. If paused, resume to let them arrive. Each group gets one announcement per time window. Holding the clock at noon keeps lunch service going with different diners. At 4 PM the band keeps playing after dismissal ends. With Everyday Life enabled, watch individual shopkeepers turn the hanging signs at the posted opening and closing hours.
+Maplewood Police Station occupies the former general store. Two officers work from 7 AM to 7 PM and a third covers the night shift. They share one police wagon. A heated exchange between adults can occasionally turn into a fight. Follow the call in **Town Events** to see both taken to the station for four town hours.
+
+From 2 to 2:30 AM, the night officer can also pick up nearby walkers who finished three drinks at the Night Owl. Their stay lasts two town hours. For a chance to see this, let the evening play out. Jumping to 2 AM skips the drinks. Both kinds of stay start at booking, and residents walk out on release.
+
+A new town starts at 3:30 PM. Choose **Let the day unfold** to watch residents travel on foot or by car. Jumping to another hour reconstructs trips that would already be over. Vehicles and pedestrians in a crossing finish their live journeys. Some participants still need time to walk to the scene. If paused, resume to let them arrive. Each group gets one announcement per time window. Holding the clock at noon keeps lunch service going with different diners. At 4 PM the band keeps playing after dismissal ends. With Everyday Life enabled, watch individual shopkeepers turn the hanging signs at the posted opening and closing hours.
 
 Under **Live Bubbles**, choose **Off**, **Town Events** (the default) or **Town Events + Everyday Life**. The browser remembers your choice. Arrows point to events outside the view. Everyday bubbles only appear for nearby activities in view. A **+** count opens a list of nearby moments. Each bubble gets 15 seconds of visible, unpaused time at any simulation speed. Time in a hidden tab or with bubbles off is free. Expiring a bubble leaves its active event available in the bulletin.
 
 Tap a bubble or choose **Visit** on a live bulletin entry to zoom in and pause. A town-wide shower takes you to Main Street. Explore the frozen town, then choose **Resume**, use the dock or press **Space**. Closing the card leaves the town paused. If an event has already ended, the bulletin shows its outcome and the camera stays put.
 
-Breakdowns, emergencies, gatherings and passing showers can start at random. At **1× event frequency**, the average interval between random triggers is about 100 simulated seconds when the town has room for more events. At **0×**, the train still arrives on schedule, backed-up traffic can trigger congestion, and choosing rain still creates a weather event. The Saturday schedule is independent of event frequency. A conversation can spread news of up to three active incidents.
+Breakdowns, emergencies and gatherings can start at random. At **1× event frequency**, the average interval between random triggers is about 100 simulated seconds when the town has room for more events. At **0×**, the train still arrives on schedule, backed-up traffic can trigger congestion, and choosing rain still creates a weather event. The Saturday schedule is independent of event frequency. A conversation can spread news of up to three active incidents.
 
-A broken-down motor smokes. If the curb side is clear, the driver gets out, walks to the engine and lifts the hood. Watch the driver inspect the motor, wipe their brow and look down the road. Assistance or roadside service clears the breakdown, then the driver closes the hood, gets back in and continues the trip. Parked cars without a driver and unsafe stops use the same assistance system.
+**Traffic** marks at least three drivers backed up on the same lane. They must be stopped for eight seconds on an unsignaled approach or through a full green at a signal. The event clears when the backup breaks up. Parked cars and normal red-light waits do not count.
+
+When a car breaks down on the road, the driver checks under the smoking hood and continues on foot. Miller’s sends a tow truck to collect the car. Follow the incident in **Town Events** to see the tow, the assigned bay and the time left. Each call reserves one of two drive-through bays. New breakdowns wait until a bay is free. At low density, keep at least 84 residents and 4 vehicles active to include the tow truck and its driver.
+
+Repairs take five town hours from delivery, about 143 seconds at **1×**. The timer runs overnight and with the clock held. Pausing freezes it and moving the daylight slider leaves it unchanged. The owner walks back to Miller’s and drives the same car out.
 
 ### Display and performance
 
@@ -121,13 +144,13 @@ A broken-down motor smokes. If the curb side is clear, the driver gets out, walk
 
 ## Artificial society
 
-The road network covers **94 × 133 world units (12,502 square units)** with 24 intersections, 96 sidewalk corners and 94 parking bays, including the two pumps. The new block runs from Z = 66 to Z = 90 beyond the school district. Downtown, the railway, the playground equipment and the memorial garden retain their locations.
+The road network covers **94 × 153 world units (14,382 square units)** with 28 intersections and 112 sidewalk corners. The 84 motor vehicle spaces include the two pumps and the tow truck’s stand. Seven shared racks provide 14 separate bicycle spaces. The residential street at Z = 110 connects the northern courts and garden to the rest of town.
 
 Residents are composed from independently seeded child/woman/man proportions, four head and body styles, three leg styles and four period footwear styles. Purchases, books, mail, schoolbooks and tools have authoritative carried-item states. A hungry resident who notices an available nearby food store can interrupt an errand, physically enter, spend time purchasing/eating and leave with a bag. Every resident has an address. The three cottages have four rooms each. Six apartment buildings each have 48 rooms and two furnished balconies. The C# simulation controls arrivals, rest, sleep, waking, departures and the light in each room.
 
 The default town has **240 residents and 60 owned vehicles**, with controls up to **300/80**. Residents have seeded identities, occupations, preferences, individualized daily routines, seven changing needs, emotions and relationship histories. Softmax utility choices feed a hierarchical behavior tree and bounded GOAP search; timed commitments, social acceptance, greeting phases, cooldowns and executable semantic affordance effects prevent a collection of unrelated animation scripts.
 
-Breakdowns, smoke emergencies, congestion, gatherings, passing showers and real station arrivals can interrupt plans and spread through witnesses and conversations. The locomotive's physical platform phase is the same C# schedule that enables arrival and boarding affordances. Postal sorting is work at the post office; letter-deposit gestures occur only at real mailbox goals.
+Breakdowns, smoke emergencies, congestion, gatherings, rain you choose and real station arrivals can interrupt plans and spread through witnesses and conversations. The locomotive's physical platform phase is the same C# schedule that enables arrival and boarding affordances. Postal sorting is work at the post office. Letter-deposit gestures occur only at real mailbox goals.
 
 Memories and decision histories are saved to this browser's **IndexedDB** by seed and site, approximately every 30 simulated seconds and when the tab becomes hidden. Returning to the tab resumes the town without advancing through time spent away. Reload restores cognition, elapsed time and the saved town hour. The town rebuilds temporary appointments and parks vehicles safely. Switching seeds from the controls keeps the hour you selected.
 
@@ -154,6 +177,17 @@ On supported GPUs the renderer prepares night lighting shaders in the background
 The North End groups static objects with different paint colors into shared draw calls by area. A check against all 10,764 source meshes verified their geometry, transforms, colors and shadow flags. The expanded scene went from 466 static batches to 252. At 1280 × 800 on an RTX 4090, the expanded view used 2,321 draw calls before grouping and 1,674 afterwards. Three uncapped Chrome samples per version measured 56.6–57.0 FPS before grouping and 58.8–66.4 FPS afterwards (medians of 57.0 and 65.4 FPS). Both versions used Auto tier 0 with 4× multisampling, 240 residents, 60 cars and one worker. The 390 × 844 touch viewport averaged 30 FPS at the normal headless frame cap. These short desktop samples do not measure physical phone performance.
 
 `MovingNightChecks` runs from 11:36 PM to the first edition using the visible clock controls. It checks that midnight preserves the same piano performance at the Night Owl, four animals arrive, the club closes, the streets get quieter, bedroom lights go out, children are inside by 3 AM and the newspaper presses start.
+
+### Residential expansion and room rendering
+
+The 20 cutaways share the town camera. New furniture is assembled on first inspection and grouped by shape and paint. The 288 apartment plans use a separate camera with one furnished unit in memory at a time. The town continues running in the background and reuses its WebGL context. While an apartment fills the screen, the renderer skips town instance uploads. Rigid character and wheel details inherit the full motion of their joints without rechecking each part's local transform every frame.
+
+A paired check compared the original town at `4075f27` with the expansion during development. These are medians of three alternating five-second samples per version after warmup in uncapped Chrome, using AOT, one worker, Auto quality, 240 residents, 60 vehicles and clear weather. Both views ran on desktop hardware. The phone row measures a touch viewport, so it does not predict performance on a phone GPU.
+
+| View | FPS before → after | 95th percentile frame gap | Simulation seconds per second |
+| --- | --- | --- | --- |
+| Desktop 1280 × 800 | 83.6 → 82.6 | 13.8 → 14.1 ms | 1.007 → 1.005 |
+| Touch 390 × 844 | 94.6 → 99.9 | 12.4 → 11.7 ms | 0.988 → 0.998 |
 
 ### Routing, cognition and rendering measurements
 
@@ -257,12 +291,15 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 | --- | --- |
 | `--intelligence` | Decisions, conversations, event sharing and retention, stories, inactive residents and persistence |
 | `--activities` | Hours, rain, exclusive seat and equipment use, physical arrivals, meals and save restoration |
-| `--traffic` | Building clearance, neighboring bays, moving vehicles and admission during the correct signal phase |
+| `--traffic` | Building and sidewalk clearance, neighboring bays, moving vehicles, queues, signals, bicycle rack reservations, full racks and interrupted rides |
+| `--tow` | Two simultaneous calls, hood checks, towing clearance, garage doors, paused and held clocks, owner collection and density changes |
 | `--service` | Two seeded runs with occupied cars, a present mechanic, completed fills, onward trips and closing time |
 | `--night` | Household lights, bedtime, balconies, cinema admissions, the club, press, mail, weather and paused clock edits |
 | `--overnight 1946` | A full day at 300 residents and 80 cars, with overnight headcounts, lamp changes and foot travel. Add `--incidents` to include random incidents. |
-| `--saturday` | Clock jumps, held and moving schedules, real participants, lunch turnover, rain, dismissal and concert visits |
-| `--incidents` | A 1,000-second run with repairs matched to their exact incident and completed action before expiry |
+| `--saturday` | School attendance, recess and return, lunch and dinner, rain, dismissal and the quartet’s trip and full performance |
+| `--police` | Shifts, wagon dispatch and boarding, actual Night Owl rounds, booking, custody and release |
+| `--disputes` | Grievances, a naturally occurring fight, the subsequent booking and migration of old general store appointments |
+| `--incidents` | 1,000 seconds of random events, then time for the remaining owners to collect their cars. Checks each repair against its incident and the mechanic’s memory. |
 | `--society` | Two 900-second runs at 300 residents and 80 vehicles, including journeys, clearance, congestion, density changes and reload |
 | `--neighborhood` | District bounds, school, playground, shops, carrying, apartments and lights. Append an older save path to check migration |
 | `--workers` | Serial and parallel parity, delayed callbacks, retained snapshots, fallback, compact updates and overlay refresh |
@@ -292,8 +329,12 @@ dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot -
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --gpu RainCosts
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot MomentChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile SaturdayChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot InteriorChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile InteriorChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot RoomLifeChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile NightWalkChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --landscape --local MomentChecks
-dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot LifeAnimationChecks TownLifeChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot LifeAnimationChecks WindChecks TownLifeChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --compact ScheduleChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile AddressChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --tablet PlaceNameChecks

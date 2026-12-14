@@ -53,6 +53,7 @@ public sealed partial class TownSimulation
         return "Checking the time under the station canopy.";
     }
 
-    private string EventTitle(TownEvent e) => e.Kind != "train" ? e.Title :
+    private string EventTitle(TownEvent e) => e.Kind == "breakdown" && e.TargetId is int id && repairs.TryGetValue(id, out var job)
+        ? RepairTitle(job) : e.Kind != "train" ? e.Title :
         MailHours ? "The night mail from Chicago" : "The Chicago train brings mail and returning families";
 }

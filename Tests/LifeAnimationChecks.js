@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createWorld, pickStory } from '/js/world.js';
 import { buildStreetLife } from '/js/street-life.js';
+import { updateGarage } from '/js/garage.js';
 import { createLife, batchAnimatedModels } from '/js/life.js';
 import { advanceRain } from '/js/gpu-rain.js';
 
@@ -20,7 +21,9 @@ function fixture() {
         train: { x: -20, velocity: 2, visible: true } });
     snapshot.neighbors.forEach((n, i) => Object.assign(n, { active: true, inside: false, vehicleId: null, interaction: null,
         walking: true, x: i * 2, z: 5, yaw: Math.PI - .1, state: 'walking', phase: 0, actionProgress: 0 }));
-    snapshot.cars.forEach((c, i) => Object.assign(c, { x: i * 5, z: -3, velocity: 1, active: i < 6, broken: false, hood: 0 }));
+    snapshot.cars.forEach((c, i) => Object.assign(c, { x: i * 5, z: -3, velocity: 1, driving: true, active: i < 6, broken: false, hood: 0 }));
+    // The compact fixture trims the production owner roster at resident 30.
+    Object.assign(snapshot.cars.find(c => c.kind === 'bicycle'), { ownerId: 12, occupants: [] });
     // The smallest adult still has to reach a nozzle at a fixed world height.
     snapshot.neighbors[2].appearance = { ...snapshot.neighbors[2].appearance, height: .91, width: .79, body: 0 };
     Object.assign(snapshot.neighbors[7], { state: 'hopscotch', walking: false, phase: Math.PI / 6 });
@@ -28,6 +31,127 @@ function fixture() {
     const life = createLife(world, snapshot);
     life.animate(0, 0, .25);
     return { scene, world, life, snapshot };
+}
+
+// Test between snapshots. The old feedback from the feet to the center of
+// the bed disappeared on every completed frame, including while paused.
+function checkSleepers(world, life, initial) {
+    for (const address of ['home-0', 'home-2']) {
+        const next = structuredClone(initial);
+        next.speed = 1;
+        const room = world.interiors.get(world.storiesById.get(address).id);
+        world.revealed = room.id;
+        const home = next.apartments.find(r => r.placeId === address && r.unit === 0);
+        const id = home.residentId, n = next.neighbors[id], actor = life.people[id];
+        Object.assign(n, { inside: true, walking: false });
+        Object.assign(home, { occupied: true, sleeping: true, lit: false });
+        const bones = [actor.group, actor.torso, actor.head, ...actor.arms, ...actor.legs];
+        const pose = () => {
+            actor.group.updateWorldMatrix(true, true);
+            return bones.flatMap(part => [...part.matrixWorld.elements]);
+        };
+        life.applySnapshot(next);
+        life.animate(.05, 0, .9);
+        const resting = pose();
+        check(actor.group.visible && actor.interaction.kind === 'asleep' && actor.hat.every(p => !p.visible), 'Bedtime pose');
+        for (let t = 1; t <= 4; t++) {
+            const fresh = structuredClone(next);
+            fresh.elapsed = .2 * t;
+            fresh.neighbors[id].phase = t;
+            life.applySnapshot(fresh);
+            for (let k = 0; k < 4; k++) {
+                life.animate(.05, t, .9);
+                check(pose().every((value,j) => Math.abs(value - resting[j]) < 1e-7), 'A sleeper moved between updates');
+            }
+        }
+        next.elapsed = 1;
+        Object.assign(home, { sleeping: false, lit: true });
+        life.applySnapshot(next);
+        life.animate(.05, 1, .9);
+        check(actor.interaction.kind === 'sitting' && actor.hat.every(p => p.visible), 'Wake did not restore clothes and chair');
+        near(actor.group.rotation.x, 0, 'Wake retained bed tilt');
+        near(actor.group.rotation.z, 0, 'Wake retained bed roll');
+    }
+    world.revealed = null;
+}
+
+function checkMotors(life, initial) {
+    const next = structuredClone(initial);
+    next.paused = false;
+    next.speed = 1;
+    const [cab, patrol] = life.cars;
+    const apply = night => {
+        next.elapsed += .25;
+        life.applySnapshot(structuredClone(next));
+        life.animate(.25, 0, night);
+    };
+    Object.assign(next.cars[0], { driving:false, velocity:0, occupants:[] });
+    Object.assign(next.cars[1], { driving:true, responding:true, velocity:0, occupants:[3, 16, 17] });
+    apply(1);
+    check(cab.lenses.visible && !cab.bulbs.visible && life.parked.every(c => !c.bulbs.visible), 'Parked lights');
+    check(patrol.bulbs.visible && !patrol.lenses.visible && patrol.wagon.beacon.material.emissiveIntensity > 0,
+        'Responding wagon at a red light');
+    check(patrol.wagon.seats.every(s => s.passenger.visible), 'Both wagon passengers visible');
+    Object.assign(next.cars[0], { driving:true, velocity:2 });
+    Object.assign(next.cars[1], { driving:false, responding:false, boarding:true, occupants:[] });
+    apply(1);
+    check(cab.bulbs.visible && !patrol.bulbs.visible && !patrol.wagon.beacon.material.emissiveIntensity,
+        'Per-vehicle driving lights');
+    check(patrol.wagon.seats.every(s => !s.passenger.visible) && patrol.wagon.doors[0].position.z > -1.26,
+        'Wagon doors and passenger visibility');
+    apply(0);
+    check(!cab.bulbs.visible, 'Daytime headlights');
+}
+
+function checkBicycles(life, initial) {
+    const i = initial.cars.findIndex(c => c.kind === 'bicycle' && c.active);
+    const owner = initial.cars[i].ownerId;
+    const bike = life.cars[i], resident = life.people[owner];
+    const frame = (elapsed, riding, velocity) => {
+        const next = structuredClone(initial);
+        next.paused = false; next.elapsed = elapsed; next.speed = 1;
+        Object.assign(next.cars[i], { occupants: riding ? [owner] : [], velocity });
+        Object.assign(next.neighbors[owner], { inside: riding, vehicleId: riding ? i : null });
+        life.applySnapshot(next); life.animate(.1, 0, 0);
+    };
+    frame(0, false, 0);
+    check(!bike.rider.group.visible && resident.group.visible && bike.lock.visible, 'A parked bicycle has its lock and no rider');
+    frame(.1, true, 2);
+    check(bike.rider.id === owner && bike.rider.group.visible && !resident.group.visible && !bike.lock.visible, 'Only the owner rides');
+    near(bike.rider.group.scale.y, resident.group.scale.y, 'Rider retains owner height');
+    const before = bike.crank.rotation.x;
+    frame(.2, true, 2);
+    const riding = bike.crank.rotation.x;
+    check(riding > before && bike.rider.shins.every(shin => Number.isFinite(shin.rotation.x)), 'Pedaling follows travel');
+    frame(.3, true, 0);
+    near(bike.crank.rotation.x, riding, 'A waiting rider stops pedaling');
+}
+
+function checkTowing(world, life, snapshot) {
+    const frame = structuredClone(snapshot);
+    const motor = frame.cars[0], truck = frame.cars[3], rendered = life.cars[0];
+    const rig = world.dynamic.getObjectByName('Wrecker bridle');
+    frame.paused = true;
+    Object.assign(motor, { broken: true, occupants: [], x: 30.3, z: 26.3, yaw: Math.PI / 2 });
+    Object.assign(truck, { x: 36.5, z: 26.3, yaw: Math.PI / 2 });
+    function show(phase) {
+        frame.repairs = phase ? [{ vehicleId: 0, truckId: 3, bay: 0, phase, progress: 1 }] : [];
+        life.applySnapshot(frame);
+        life.animate(.05, 0, 1);
+    }
+    show('Inspect');
+    check(rendered.smoking && !rig.visible, 'Inspection needs smoke before hookup');
+    show('Towing');
+    check(!rendered.smoking && rig.visible && rendered.group.rotation.x < -.1 && rendered.group.position.y > .55,
+        'Hookup lifts the front axle');
+    check(rig.children.slice(0,3).every(p => p.visible && p.scale.y > .3), 'Cable and both chains stay attached');
+    show('Repair');
+    near(rendered.group.position.y, .43, 'Restored suspension at drop-off');
+    near(rendered.group.rotation.x, 0, 'Repaired car rests level');
+    check(!rig.visible && rendered.motor.visible, 'Garage repair releases the cable and opens the hood');
+    motor.broken = false;
+    show(null);
+    check(!rendered.motor.visible && !rendered.smoking, 'Motor returned to service');
 }
 
 export async function runLifeAnimationChecks() {
@@ -108,14 +232,19 @@ export async function runLifeAnimationChecks() {
     advanceRain(rain, .25);
     near(rain[1], 28, 'Rain resets at ground level');
     near(rain[7], 1.75, 'Rain advances');
+    checkBicycles(life, snapshot);
+    checkTowing(world, life, snapshot);
+    checkSleepers(world, life, snapshot);
+    checkMotors(life, snapshot);
     life.dispose();
-    return { frames, fps: [30, 60, 120], speeds: [1, 4], localPose: true, particles: true, rain: true };
+    return { frames, fps: [30, 60, 120], speeds: [1, 4], localPose: true, particles: true, rain: true, towing: true };
 }
 
 // C# tests the walls. Include individual rendered details here, down to lamp
-// bases, pickets and the tires stacked beside the service bays.
+// bases, pickets and the signs beside the service bays.
 function checkStreetClearance(world) {
     const { parkingBays, roadX, roadZ } = world.layout;
+    const shutters = new Set(world.garage.bays.flatMap(b => b.doors));
     check(parkingBays.length > 80, 'Missing parking layout');
     const parts = [], bounds = new THREE.Box3();
     world.statics.updateMatrixWorld(true);
@@ -124,7 +253,7 @@ function checkStreetClearance(world) {
         bounds.setFromObject(part);
         const { min, max } = bounds;
         if (min.y > 3.63 || max.y < .58) return;
-        parts.push({ x: (min.x + max.x) / 2, z: (min.z + max.z) / 2,
+        parts.push({ shutter: shutters.has(part.parent?.parent), x: (min.x + max.x) / 2, z: (min.z + max.z) / 2,
             w: (max.x - min.x) / 2, d: (max.z - min.z) / 2 });
     });
     function clear(objects, id, x, z, fx, fz, length, width) {
@@ -139,7 +268,28 @@ function checkStreetClearance(world) {
     }
     for (const x of roadX) clear(parts, 'road x=' + x, x, world.layout.centerZ, 0, 1, (roadZ.at(-1) - roadZ[0]) / 2 + 2.86, 2.86);
     for (const z of roadZ) clear(parts, 'road z=' + z, 0, z, 1, 0, roadX.at(-1) + 2.86, 2.86);
-    for (const { id, x, z, yaw } of parkingBays) {
+    // Match both cubics in TownRecovery. Ignore only the opening panels,
+    // which are checked separately in their actual animated positions.
+    const lot = parts.filter(p => !p.shutter && p.x > 17 && p.x < 49 && p.z > 21 && p.z < 39);
+    clear(lot, 'tow truck stand', 24.4, 34.7, 0, -1, 2.69, 1.22);
+    clear(lot, 'tow truck driver', 26.15, 34.7, 0, -1, .34, .34);
+    const v = (x,z) => new THREE.Vector2(x,z);
+    for (const z of [26.3,29.7]) {
+        const entry = new THREE.CubicBezierCurve(v(21.65,z+4.4),v(21.65,z+2),v(23,z),v(25.2,z));
+        const exit = new THREE.CubicBezierCurve(v(39,z),v(42.5,z),v(45.35,z+1.3),v(45.35,z+4.5));
+        for (let step = 0; step <= 40; step++) {
+            clear(lot, 'workshop bay', 25.2 + 13.8*step/40, z, 1, 0, 2.58, 1.22);
+            for (const curve of [entry,exit]) {
+                const facing = curve.getTangent(step/40);
+                const point = curve.getPoint(step/40).addScaledVector(facing,-.31);
+                clear(lot, 'workshop approach', point.x, point.y, facing.x, facing.y, 2.58, 1.22);
+            }
+        }
+    }
+    const bikeSpaces = world.layout.bikeRacks.flatMap(rack =>
+        rack.spaces.map(space => ({ ...space, yaw: rack.yaw, bike: true })));
+    check(bikeSpaces.length >= 10, 'Missing shared bicycle racks');
+    for (const { id, x, z, yaw, bike } of [...parkingBays, ...bikeSpaces]) {
         const nearby = parts.filter(p => Math.abs(p.x - x) < p.w + 9 && Math.abs(p.z - z) < p.d + 9);
         const dx = Math.sin(yaw), dz = Math.cos(yaw), horizontal = Math.abs(dx) > .5;
         const offset = Math.min(...(horizontal ? roadZ : roadX).map(v => Math.abs(v - (horizontal ? z : x)))) - 1.65;
@@ -147,14 +297,54 @@ function checkStreetClearance(world) {
         // out to the lane. Enclose the sedan nose and the delivery truck tail.
         for (const dir of [-1, 1]) {
             const at = (along, across) => new THREE.Vector2(x + dx * dir * along + dz * across, z + dz * dir * along - dx * across);
-            const path = new THREE.CubicBezierCurve(at(0, 0), at(1, 0), at(.5, offset), at(3.85, offset));
+            const path = bike
+                ? new THREE.CubicBezierCurve(at(0, 0), at(1.8, 0), at(2.6, offset), at(2.95, offset))
+                : new THREE.CubicBezierCurve(at(0, 0), at(1, 0), at(.5, offset), at(3.85, offset));
             for (let step = 0; step <= 16; step++) {
                 const point = path.getPoint(step / 16), facing = path.getTangent(step / 16).multiplyScalar(dir);
-                point.addScaledVector(facing, -.31);
-                clear(nearby, 'bay ' + id, point.x, point.y, facing.x, facing.y, 2.56, 1.21);
+                if (!bike) point.addScaledVector(facing, -.31);
+                clear(nearby, (bike ? 'bike slot ' : 'bay ') + id, point.x, point.y, facing.x, facing.y,
+                    bike ? 1.45 : 2.56, bike ? .6 : 1.21);
             }
         }
     }
+}
+
+function checkWorkshop(world, scene) {
+    const room = world.interiors.get('place-9');
+    const { bays } = world.garage;
+    const doors = bays.flatMap(b => b.doors);
+    const animated = batchAnimatedModels(scene, doors);
+    check(doors.length === 4 && room.display.visible && room.floor === .43, 'Missing through bay or concrete floor');
+    const matrix = new THREE.Matrix4(), bounds = new THREE.Box3();
+    for (const batch of room.display.children) {
+        batch.geometry.computeBoundingBox();
+        for (let i = 0; i < batch.count; i++) {
+            batch.getMatrixAt(i,matrix);
+            bounds.copy(batch.geometry.boundingBox).applyMatrix4(matrix).applyMatrix4(room.display.matrixWorld);
+            if (bounds.max.y <= .45 || bounds.min.y >= 3.63) continue;
+            for (const bay of bays) check(bounds.max.z < bay.z - 1.5 || bounds.min.z > bay.z + 1.5,
+                'Shop fittings obstruct bay ' + bay.id);
+        }
+    }
+    for (const bay of bays) {
+        for (const p of [0, .25, .5, .75, 1]) {
+            updateGarage(world,[{ bay:bay.id, door:p }]);
+            animated.update();
+            for (const other of bays) for (const door of other.doors) {
+                bounds.setFromObject(door);
+                if (other !== bay || !p) near(bounds.min.y, .43, 'Shutter no longer meets the floor');
+                else check(bounds.min.y >= .43 + p*3.63 && bounds.max.y < 4.75, 'Shutter missing the track');
+            }
+        }
+        room.reveal(true);
+        check(!room.model.children.some(part => doors.includes(part)) && doors.every(d => !d.visible), 'Shutter left in cutaway');
+        room.reveal(false);
+        check(doors.every(d => d.visible) && bay.open === 1, 'Inspection changed a reserved bay');
+    }
+    updateGarage(world, []);
+    animated.update();
+    check(bays.every(b => b.open === 0), 'Garage door remained open after departure');
 }
 
 export async function runPickingChecks() {
@@ -165,6 +355,7 @@ export async function runPickingChecks() {
     const roots = [...life.people, ...life.cars, ...life.parked, life.train].map(item => item.group);
     const batches = batchAnimatedModels(scene, roots);
     scene.updateMatrixWorld(true);
+    checkWorkshop(world, scene);
     const raycaster = new THREE.Raycaster();
     raycaster.layers.enable(1);
     const cast = raycaster.intersectObjects.bind(raycaster);
@@ -229,9 +420,14 @@ export async function runActivityPoseChecks() {
             Object.assign(next.neighbors[index], { x, z, yaw, phase: p * 8, state: kind,
                 walking: false, interaction, actionProgress: p });
         };
+        pose(3, 'event-1/-1', 'arrest', -3, 4);
+        pose(4, 'event-1/0', 'detained', -3, 5, Math.PI);
+        pose(5, 'event-2/0', 'fight', 0, 4, Math.PI / 2);
+        pose(6, 'event-2/1', 'fight', 1.2, 4, -Math.PI / 2);
         pose(23, 'day/gazebo/23', 'trumpet', 6, -9);
         pose(24, 'day/gazebo/24', 'drum', 7, -10);
         pose(25, 'day/gazebo/25', 'trombone', 8, -9);
+        pose(11, 'day/gazebo/11', 'clarinet', 9, -9);
         pose(26, 'day/gazebo/26', 'applause', 8, -7);
         pose(27, 'day/diner/27', 'serving', -6, 36);
         pose(28, 'day/books/28', 'opening', 2, -26);
@@ -285,10 +481,12 @@ export async function runActivityPoseChecks() {
     const cup = people[16].activityProp, lowered = cup.position.y;
     frame(.5);
     check(cup.position.y > lowered + .15, 'Cup rises to mouth');
+    check(people[3].torso.rotation.x > .15 && people[4].head.rotation.x > .25, 'Arrest and detention poses');
     check(people[9].activityProp.visible && people[9].shins[0].rotation.x > 1.5, 'Kneeling with a spade');
     check(people[18].activityProp?.folds?.length === 2 && !people[18].carried.get('newspaper').visible,
         'Open newspaper replaces the folded copy');
     frame(.056);
+    check(people[5].torso.rotation.x > .3 && people[6].torso.rotation.x < 0, 'Paired scuffle');
     check(world.catchBall.visible && world.catchBall.position.y > 2 && Math.abs(world.catchBall.position.x - 13.2) < .05,
         'One ball in flight between the two players');
     frame(.1);
@@ -309,8 +507,10 @@ export async function runActivityPoseChecks() {
         heights[3] > heights[4] && heights[4] > heights[5], 'Climb and descent');
     frame(.7);
     const drum = people[24].activityProp, brass = people[25].activityProp, server = people[27].activityProp;
-    check(drum?.sticks.length === 2 && brass?.slide && server?.visible && people[23].activityProp?.visible,
+    check(drum?.sticks.length === 2 && brass?.slide && server?.visible && people[23].activityProp?.visible &&
+        people[11].activityProp?.visible,
         'Missing instruments or tray');
+    near(people[11].group.position.y, .85, 'Clarinetist at deck height');
     near(people[24].group.position.y, .85, 'Drummer at deck height');
     const slide = brass.slide.position.z, stick = drum.sticks[0].rotation.x;
     frame(.4);

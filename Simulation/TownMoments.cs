@@ -15,9 +15,16 @@ public sealed partial class TownSimulation
         foreach (var e in intelligence!.Events)
         {
             if (e.Resolved || e.Expires <= elapsed) continue;
-            var vehicle = e.Kind is "emergency" or "breakdown" && e.TargetId is int id && id >= 0 &&
+            if (e.Kind is "fight" or "arrest")
+            {
+                var focus = PoliceTarget(e);
+                items.Add(new(e.Id, e.Kind, focus.Title, focus.Position.X, focus.Position.Z, focus.Car, focus.Person, focus.Partner));
+                continue;
+            }
+            var vehicle = e.Kind is "emergency" or "breakdown" or "congestion" && e.TargetId is int id && id >= 0 &&
                 id < traffic && !cars[id].Pending ? e.TargetId : null;
-            items.Add(new(e.Id, e.Kind, EventTitle(e), e.X, e.Z, vehicle));
+            var position = vehicle is int index ? cars[index].Position : new Point(e.X, e.Z);
+            items.Add(new(e.Id, e.Kind, EventTitle(e), position.X, position.Z, vehicle));
         }
         DayMoments(items);
         BalconyMoments(items);
@@ -31,14 +38,15 @@ public sealed partial class TownSimulation
             if (intent.Activity == "conversation" && intent.PartnerId is int other && other > id && other < population &&
                 intelligence.GetCurrentIntent(other).PartnerId == id)
                 items.Add(new($"chat/{id}/{other}/{intent.CommitmentUntil:R}", "chat", "A sidewalk conversation", 0, 0, Person: id, Partner: other));
-            if (intelligence.ActiveSlot(id) is not { } slot) continue;
+            if (intent.Activity == "recess" || intelligence.ActiveSlot(id) is not { } slot) continue;
             var kind = intent.Gesture;
             var title = kind switch
             {
                 "reading" when intelligence.GetCarriedItem(id) == "newspaper" => "Reading the Daily News",
                 "reading" => "A book in the park",
                 "drinking" => "Coffee at Zofia’s",
-                "eating" => slot.Id.StartsWith("cafe-") ? "Lunch on the patio" : "A snack in the park",
+                "eating" => !slot.Id.StartsWith("cafe-") ? "A snack in the park" :
+                    ClockHour is >= 17 and < 20 ? "Dinner on the patio" : "Lunch on the patio",
                 "talking" when slot.Id.StartsWith("bench-") => "A chat on the bench",
                 "swing" => "Taking a turn on the swing",
                 "slide" => "Down the slide",
@@ -68,16 +76,19 @@ public sealed partial class TownSimulation
         {
             var car = cars[carId];
             target = car.Position;
-            if (car.OwnerId >= 0) detail = neighbors[car.OwnerId].Name + " · " + car.Status;
+            if (car.Id == Wagon) detail = "Police wagon · " + car.Status;
+            else if (car.OwnerId >= 0) detail = neighbors[car.OwnerId].Name + " · " + car.Status;
         }
         if (item.Person is int personId)
         {
             var person = neighbors[personId];
-            if (item.Car is not null) detail = $"{person.Name} is serving {neighbors[cars[item.Car.Value].OwnerId].Name}.";
+            if (item.Car == Wagon) detail = person.Name + " · " + cars[Wagon].Status;
+            else if (item.Car is not null) detail = $"{person.Name} is serving {neighbors[cars[item.Car.Value].OwnerId].Name}.";
             else
             {
                 target = person.Position;
                 detail = person.Name;
+                if (item.Kind == "stagger") detail += " · " + intelligence.GetCurrentIntent(personId).Narrative;
                 if (item.Partner is int other)
                 {
                     detail += " and " + neighbors[other].Name;
@@ -90,15 +101,16 @@ public sealed partial class TownSimulation
             var info = Saturday.First(s => s.Kind == item.Kind);
             detail = item.Kind switch
             {
-                "lunch" when detail.Length > 0 => $"{detail} is on the way to {info.Where}.",
-                "lunch" when Wet => info.Where + " · Indoor service",
+                "lunch" or "dinner" when detail.Length > 0 => $"{detail} is on the way to {info.Where}.",
+                "lunch" or "dinner" when Wet => info.Where + " · Indoor service",
+                "recess" => "Kamila’s pupils walk to Iza’s Playground for an hour of games, then return to class.",
                 "bijou" => "The usher tears each ticket as the line moves under the marquee. Balcony seats are 35¢.",
                 "nightowl" => "Live piano and dancing until 2 AM.",
                 "strays" => Wet ? "Two cats and two dogs are sheltering under the laundry roof." :
                     "The cats have the tubs to themselves. Two stray dogs share the water bowl.",
                 "edition" => info.Where + " · Printing and bundling the morning papers",
                 "garden" => info.Where + " · Watering cabbages and picking tomatoes for the diner",
-                "concert" => info.Where + " · Brass and drums in the square",
+                "concert" => info.Where + " · Trumpet, trombone, clarinet and snare drum",
                 _ => info.Where + (detail.Length > 0 ? " · " + detail : "")
             };
         }
