@@ -43,6 +43,7 @@ internal static class SaturdayChecks
 
     public static void Run()
     {
+        WalkingGroups();
         ClockRate();
         var town = new TownSimulation(1946, true);
         town.Configure("eventFrequency", 0);
@@ -119,8 +120,12 @@ internal static class SaturdayChecks
         Check(announcements.ContainsKey("recess") && recess.Count >= 16, $"Only {recess.Count} pupils made it to recess");
         Check(recess.Values.All(t => Math.Abs(t.Last - t.First + 1 - 1 / TownSimulation.TownHoursPerSecond) <= 1),
             "Recess should include a full town hour of play after arrival");
-        Check(recess.Keys.All(id => pupils.Contains(id) && after.Neighbors[id] is { Inside: true, Activity: "pupil" }),
-            "Pupils must return to the same class after playing");
+        foreach (var id in recess.Keys)
+        {
+            var pupil = after.Neighbors[id];
+            Check(pupils.Contains(id) && pupil is { Inside: true, Activity: "pupil" },
+                $"Pupil {id} did not return to class after recess ({pupil.State} at {pupil.X:F2}, {pupil.Z:F2}).");
+        }
         Check(!after.Moments!.Any(m => m.Kind == "recess"), "Held clock started a second recess");
         Watch(12, 205);
         Check(announcements.ContainsKey("lunch") && guests.Count > 6 && poses.Contains("serving"), "Lunch turnover or service missing");
@@ -182,6 +187,65 @@ internal static class SaturdayChecks
         AfternoonStart();
         RecessClockChanges();
         Console.WriteLine($"Saturday checks passed with {staff.Count} door visits.");
+    }
+
+    private static void WalkingGroups()
+    {
+        var town = new TownSimulation(2046, true);
+        town.Configure("people", 300);
+        town.Configure("traffic", 24);
+        town.Configure("eventFrequency", 0);
+        town.Configure("time", 10);
+        var previous = town.Advance(0);
+        var crossed = new HashSet<int>();
+        var cameBack = new HashSet<int>();
+        var free = new Dictionary<int, List<double>>();
+        // Sample individual fixed steps so that turning a corner or stopping
+        // for a car between snapshots can't skew the measured step length.
+        for (var tick = 0; tick < 200; tick++)
+        {
+            var frame = town.Advance(.05);
+            foreach (var n in frame.Neighbors)
+            {
+                var prior = previous.Neighbors[n.Id];
+                if (!n.Walking || n.State != "walking" || n.Appearance!.Category == "child") continue;
+                var distance = Math.Sqrt(Math.Pow(n.X - prior.X, 2) + Math.Pow(n.Z - prior.Z, 2));
+                Check(Math.Abs(n.Phase - prior.Phase - distance / .875) < .001, "Walking rhythm drifted from footsteps");
+                if (!free.TryGetValue(n.Id, out var rates)) free[n.Id] = rates = [];
+                rates.Add(distance / .05);
+            }
+            previous = frame;
+        }
+        var close = new Dictionary<(int, int), int>();
+        var worst = 0;
+        for (var tick = 0; tick < 1000; tick++)
+        {
+            var frame = town.Advance(.25);
+            var classmates = frame.Neighbors.Where(n => n.Activity == "recess" && !n.Inside).ToArray();
+            foreach (var pupil in classmates)
+            {
+                if (pupil.State == "crossing")
+                {
+                    if (pupil.Z > previous.Neighbors[pupil.Id].Z) crossed.Add(pupil.Id);
+                    else if (pupil.Z < previous.Neighbors[pupil.Id].Z) cameBack.Add(pupil.Id);
+                }
+                foreach (var other in classmates)
+                {
+                    if (other.Id <= pupil.Id) continue;
+                    var key = (pupil.Id, other.Id);
+                    var dist = Math.Sqrt(Math.Pow(pupil.X - other.X, 2) + Math.Pow(pupil.Z - other.Z, 2));
+                    if (dist >= .45) { close.Remove(key); continue; }
+                    var count = close[key] = close.GetValueOrDefault(key) + 1;
+                    worst = Math.Max(worst, count);
+                }
+            }
+            previous = frame;
+            if (crossed.Count > 0 && !frame.Neighbors.Any(n => n.Activity == "recess")) break;
+        }
+        Console.WriteLine($"Recess with traffic · {crossed.Count} crossed, {cameBack.Count} returned, longest close pass {worst * .25:F2}s");
+        Check(worst <= 6, "Pupils remained crowded together on their walk");
+        Check(free.Values.Any(r => r.Count > 30 && r.Max() > r.Min() * 1.12), "Walkers never changed pace");
+        Check(crossed.Count >= 16 && cameBack.SetEquals(crossed), "Class failed to cross in both directions");
     }
 
     private static void MovingDay()

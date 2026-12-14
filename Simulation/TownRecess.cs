@@ -4,6 +4,8 @@ namespace Americana.Simulation;
 
 public sealed partial class TownSimulation
 {
+    private double nextClassReturn, nextClassCrossing;
+
     private void PlanRecess(IntelligenceWorld brain, double h, bool wet, bool skipped)
     {
         if (skipped && (h < 10 || h >= 11))
@@ -15,6 +17,7 @@ public sealed partial class TownSimulation
                 }
         if (!Enter("recess", h is >= 10 and < 11) || wet) return;
 
+        nextClassReturn = nextClassCrossing = elapsed;
         var door = NearestWalkNode(SchoolGate);
         var pupils = new List<Appointment>();
         foreach (var d in duties.Values)
@@ -65,6 +68,13 @@ public sealed partial class TownSimulation
         static void SetMark(Appointment pupil, TownLayout.ActivitySlot place)
         {
             pupil.Target = new(place.X, place.Z);
+            // Move the two rows of skipping children onto the grass. Keep
+            // the gate and the aisle to the sandbox clear for the rest.
+            if (place.Id.StartsWith("hall-", StringComparison.Ordinal))
+            {
+                var column = place.X == 4.4 ? 6.35 : place.X;
+                pupil.Target = place.Yaw == 0 ? new(column + .3, 71.95) : new(column - .3, 72.6);
+            }
             pupil.Yaw = place.Yaw;
         }
     }
@@ -86,7 +96,9 @@ public sealed partial class TownSimulation
         if (h < 10 || h >= 16) return false;
         d.Pose = "";
         d.Progress = 0;
-        d.Inside = !wet && elapsed - d.Started < .28 * d.Slot && n.VisitStage == "inside";
+        // Leave in little groups, with enough time between pupils for the
+        // 1.2-second walk through the door. Pause between groups of three.
+        d.Inside = !wet && elapsed - d.Started < .72 * d.Slot + .58 * (d.Slot / 3) && n.VisitStage == "inside";
         if (d.Inside) return DirectToMark(d, n, "Getting ready for recess.", true);
         if (d.Guide >= 0 && (!duties.TryGetValue(d.Guide, out var partner) || !StillExpected(partner) ||
             partner.Kind != "recess" || partner.Returning)) d.Guide = -1;
@@ -96,11 +108,19 @@ public sealed partial class TownSimulation
             if (!wet) brain.RecallSaturday(d.Actor, "Played at Iza’s Playground during recess.",
                 new(Social: -.3, Stimulation: -.5));
             d.Returning = true;
-            d.Target = SchoolGate;
-            d.Yaw = Math.PI;
         }
         if (d.Returning)
         {
+            // Finish play on time, then wait on the lawn if traffic has
+            // backed the line up towards the gate. Keep the aisle free.
+            if (d.Target != SchoolGate && d.Arrived >= 0)
+            {
+                if (elapsed < nextClassReturn || ReturnLineFull())
+                    return DirectToMark(d, n, "Waiting to walk back to school.", true, "hall");
+                nextClassReturn = elapsed + (d.Slot % 3 == 2 ? 1.1 : .55);
+            }
+            d.Target = SchoolGate;
+            d.Yaw = Math.PI;
             if (!AtMark(d))
                 return DirectToMark(d, n, "Walking back to Kamila Elementary.", false);
             ReturnToClass(d);
@@ -123,8 +143,65 @@ public sealed partial class TownSimulation
         {
             var (pose, x, z) = brain.RecessPose(d.Actor, d.Progress);
             d.Pose = pose;
-            d.Target = new(x, z);
+            if (goal != "hall") d.Target = new(x, z);
         }
         return DirectToMark(d, n, "Playing at Iza’s Playground.", true, goal ?? "hall");
+    }
+
+    private bool ReturnLineFull()
+    {
+        var waiting = 0;
+        var blocked = false;
+        foreach (var d in duties.Values)
+        {
+            if (d.Kind != "recess" || !d.Returning || d.Target != SchoolGate) continue;
+            var pupil = neighbors[d.Actor];
+            if (pupil.Crossing || pupil.Position.Z <= RoadZ[4]) continue;
+            blocked |= pupil.WaitingCrossing >= 0;
+            if (++waiting >= 8 && blocked) return true;
+        }
+        return false;
+    }
+
+    // Spread across the pavement and the marked crossing. Keep the original
+    // graph nodes for crossing admission and the exact targets at both ends.
+    private Point RecessCorner(Neighbor pupil, Point corner)
+    {
+        var side = duties[pupil.Id].Slot % 2 == 0 ? .36 : -.36;
+        return corner + new Point(side, corner.Z < RoadZ[4] ? -side : side);
+    }
+
+    private double ClassStep(Neighbor pupil, Point direction, double step)
+    {
+        // Once off the sidewalk the children fan out to individual play spots.
+        var curb = RoadZ[4] + TownLayout.SidewalkOffset;
+        var joining = pupil.Position.Z > curb + .45 && walks[pupil.Path[0]].Position.Z <= curb;
+        if (pupil.Position.Z > curb + .45 && !joining && Math.Abs(direction.X) < .99) return step;
+        var fraction = 1d;
+        // Compare progress along the sidewalk, even as the two files
+        // gradually merge on the way from the corner to the school door.
+        var alongX = Math.Abs(direction.X) >= Math.Abs(direction.Z);
+        var sign = Math.Sign(alongX ? direction.X : direction.Z);
+        foreach (var other in NearbyResidents(pupil.Position, 1.3))
+        {
+            if (other == pupil || other.Activity is not ("recess" or "pupil") ||
+                other.VisitStage == "inside" || other.Activity == "pupil" && other.VisitStage != "entering") continue;
+            var offset = other.Position - pupil.Position;
+            var ahead = (alongX ? offset.X : offset.Z) * sign;
+            var across = Math.Abs(alongX ? offset.Z : offset.X);
+            if (ahead < 0 || ahead == 0 && pupil.Id < other.Id || ahead > 1.25 || across >= .68) continue;
+            if (other.Activity == "recess" && other.Node != pupil.Path[0] && !(joining && other.Position.Z <= curb + .45))
+            {
+                // Ignore children who are playing or leaving on a different path.
+                if (other.Path.Count == 0) continue;
+                var heading = walks[other.Path[0]].Position - other.Position;
+                if ((alongX ? heading.X : heading.Z) * sign <= .01) continue;
+            }
+            // Slow down behind a classmate, especially if the line has stopped
+            // for a car. Never stop a pupil already committed to a crossing.
+            var gap = ahead - Math.Sqrt(.68 * .68 - across * across);
+            fraction = Math.Min(fraction, Math.Clamp(gap / .4, pupil.Crossing ? .62 : 0, 1));
+        }
+        return step * fraction;
     }
 }

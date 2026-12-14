@@ -13,6 +13,8 @@ public static class TrafficChecks
         var layout = town.Layout;
         TownSimulation.CheckRouteSamples();
         TownSimulation.CheckBodyProjections();
+        new TownSimulation(1946, true).CheckCrosswalks();
+        new TownSimulation(1946, true).CheckBlockedFuelDeparture();
         town.CheckSharedPaths();
         town.CheckDetourAtCrossing();
         new TownSimulation(1946, true).CheckBicycleRacks();
@@ -278,6 +280,7 @@ namespace Americana.Simulation
         internal void CheckParkingPaths()
         {
             static string[] Bodies(ParkingBay bay) => bay.IsBicycle ? ["bicycle"] : ["delivery", "sedan"];
+            var signs = Layout.StopSigns;
             foreach (var bay in parkingBays)
             {
                 var bodies = Bodies(bay);
@@ -311,6 +314,16 @@ namespace Americana.Simulation
                 {
                     if (!ClearOfBuildings(run.A, run.B, run.Yaw, kind))
                         throw new InvalidOperationException($"{kind} clips an obstacle entering or leaving bay {bay.Id}");
+                    // A turned octagonal sign projects farther into a pullout than its pole.
+                    foreach (var sign in signs)
+                    {
+                        var center = new Point(sign.X, sign.Z);
+                        if (center.Distance(run.B) > 5) continue;
+                        var hull = VehicleHull(run.B, run.Yaw, kind);
+                        for (var i = -6; i <= 6; i++)
+                            if (VehicleClearance(center + new Point(0, i * .1), hull) < .15)
+                                throw new InvalidOperationException($"Stop sign at junction {sign.Node} obstructs bay {bay.Id}");
+                    }
                     foreach (var other in adjacent)
                     foreach (var parked in Bodies(other))
                         if (SweptBodiesOverlap(run, kind, (other.Position, other.Position, other.Yaw), parked))
@@ -412,6 +425,7 @@ namespace Americana.Simulation
                     longestRoadblock = Math.Max(longestRoadblock, blocked[c.Id]);
                     if (driver[c.Id] >= 180)
                         throw new InvalidOperationException($"Car {c.Id} stuck at {c.X:F2}, {c.Z:F2} at {hour:F2}h ({c.Status}), including {blocked[c.Id]:F1}s in a breakdown queue. " +
+                            $"Bays {cars[c.Id].CurrentBay} to {cars[c.Id].TargetBay}, distance {cars[c.Id].Distance:F2}, blocked by {cars[c.Id].BlockedBy}. " +
                             string.Join(" / ", NearbyResidents(cars[c.Id].Position, 8).Select(p =>
                                 $"#{p.Id} ({p.Position.X:F2},{p.Position.Z:F2}) {p.Activity} {p.State}, crossing={p.Crossing}, yielding={p.CourtesyPoint.HasValue}")));
                 }

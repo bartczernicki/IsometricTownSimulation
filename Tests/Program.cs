@@ -1,5 +1,6 @@
 using Americana.Simulation;
 
+if (args.Contains("--pepper")) { TownSimulation.CreateGame(1946).CheckPepper(); return; }
 if (Array.IndexOf(args, "--overnight") is var overnight && overnight >= 0)
 {
     try { OvernightChecks.Run(overnight + 1 < args.Length ? int.Parse(args[overnight + 1]) : 1946,

@@ -21,9 +21,10 @@ export async function runMorningChecks() {
     ui('.speed button:last-child').click();
     await until(() => state.snapshot.speed === 4, '4× speed');
     const drivers = new Set(), cyclists = new Set();
-    let peak = 0;
+    let peak = 0, walkingDog = false;
     await until(() => {
         const { time, elapsed, cars, neighbors } = state.snapshot;
+        if (state.snapshot.pepper && state.life.dog.visible && neighbors[10].walking) walkingDog = true;
         if (Math.abs((time - 7) * 60 - elapsed) > .001) throw new Error('Clock drift during rush hour');
         let moving = 0;
         for (const car of cars) {
@@ -41,7 +42,8 @@ export async function runMorningChecks() {
         peak = Math.max(peak, moving);
         return time >= 10;
     }, '10 AM', 150000);
-    const result = { waking, drivers: drivers.size, cyclists: cyclists.size, peak };
+    const result = { waking, drivers: drivers.size, cyclists: cyclists.size, peak, walkingDog };
+    if (!walkingDog) throw new Error('Pepper never joined the morning walk');
     if (drivers.size < 16 || cyclists.size < 4 || peak < 4)
         throw new Error('Sparse morning traffic ' + JSON.stringify(result));
     return result;

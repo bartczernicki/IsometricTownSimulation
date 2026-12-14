@@ -96,6 +96,9 @@ export async function runNightlifeChecks() {
     await preset('12 AM', 0);
     check(moment('nightowl').id === announcement, 'Repeat announcement');
     const bartender = patrons('tavern').find(p => p.interaction.kind === 'bartender').id;
+    await scrub(1.8);
+    checkRoom('tavern', 'club', 12, ['toast', 'piano', 'swingdance', 'supper', 'bartender']);
+    check(patrons('tavern').filter(p => p.interaction.kind === 'toast').length === 4, 'Last call emptied the counter');
     await scrub(2.5);
     const cleaning = patrons('tavern');
     check(cleaning.length === 1 && cleaning[0].id === bartender && cleaning[0].interaction.kind === 'barclean' &&

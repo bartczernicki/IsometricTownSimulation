@@ -8,6 +8,16 @@ public static class WorkerChecks
 
     public static async Task Run()
     {
+        var initial = TownSimulation.CreateGame(2046, worker: true);
+        var direct = TownSimulation.CreateGame(2046, worker: true);
+        foreach (var game in new[] { initial, direct })
+        {
+            game.Configure("traffic", 80);
+            game.Configure("people", 300);
+        }
+        initial.Advance(0);
+        Check(SnapshotJson.Serialize(initial.Advance(.2)) == SnapshotJson.Serialize(direct.Advance(.2)),
+            "Requesting an opening frame changed the morning rush");
         CheckTransport();
         var points = Enumerable.Range(0, 40).Select(i => new AgentObservation(i,
             i < 12 ? 0 : (i - 20) * 4, i == 13 ? 4 : 0,

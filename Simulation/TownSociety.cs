@@ -93,7 +93,7 @@ public sealed partial class TownSimulation
             if (resident.VehicleId is { } id)
             {
                 cars[id].OwnerId = resident.Id;
-                cars[id].Cruise = 2.8 + resident.Personality.RiskTolerance * 1.5 - resident.Personality.Conscientiousness * .2;
+                cars[id].Cruise = DriverPace(cars[id]) * (2.8 + resident.Personality.RiskTolerance * 1.5 - resident.Personality.Conscientiousness * .2);
                 cars[id].Parking = true;
                 cars[id].Status = "Parked · waiting for its owner";
                 if (cars[id].Kind == "bicycle") cars[id].Status = BikeStatus(cars[id]);
@@ -250,6 +250,9 @@ public sealed partial class TownSimulation
         // Keep fractional time between calls so physical and cognitive updates always use complete fixed steps.
         motionRemainder += paused ? 0 : Math.Clamp(realSeconds, 0, .35) * speed;
         PrepareActiveAgents(population);
+        // Always place the 7 AM households and commuters before the first
+        // decision, even if the renderer's first frame already includes time.
+        if (openingMorning && manualTimeChange) RefreshSchedule(brain);
         return brain;
     }
 
@@ -353,6 +356,7 @@ public sealed partial class TownSimulation
         UpdateDay(brain);
         UpdatePolice(brain, skipShift);
         foreach (var n in neighbors.Take(population)) MoveResident(n, FixedStep);
+        StepPepper();
         // Vehicles must check clearance against resident positions after their movement.
         RebuildSpatialIndex();
         brokenVehicles.Clear();
@@ -363,24 +367,26 @@ public sealed partial class TownSimulation
             if (!MoveRecovery(c)) MoveOwnedVehicle(c, FixedStep);
     }
 
+    private void RefreshSchedule(IntelligenceWorld brain)
+    {
+        // Reconstruct the scene without spending any motion or bubble time.
+        brain.SetClockWhilePaused(ClockHour, weather);
+        var skipShift = manualTimeChange && previousClock != ClockHour;
+        UpdateDay(brain);
+        UpdatePolice(brain, skipShift, refreshOnly: true);
+        foreach (var n in neighbors.Take(population))
+        {
+            var intent = brain.GetCurrentIntent(n.Id);
+            if (!brain.Assigned(n.Id) && n.Activity == intent.Activity) continue;
+            n.Activity = intent.Activity;
+            n.State = intent.Narrative;
+        }
+    }
+
     private Snapshot SocietySnapshot(IntelligenceWorld brain)
     {
         if (manualTimeChange || paused && (previousPopulation.HasValue || lastWet != Wet))
-        {
-            // A seed replacement can request its first frame without a tick.
-            // Reconstruct the scene without spending any motion or bubble time.
-            brain.SetClockWhilePaused(ClockHour, weather);
-            var skipShift = manualTimeChange && previousClock != ClockHour;
-            UpdateDay(brain);
-            UpdatePolice(brain, skipShift, refreshOnly: true);
-            foreach (var n in neighbors.Take(population))
-            {
-                var intent = brain.GetCurrentIntent(n.Id);
-                if (!brain.Assigned(n.Id) && n.Activity == intent.Activity) continue;
-                n.Activity = intent.Activity;
-                n.State = intent.Narrative;
-            }
-        }
+            RefreshSchedule(brain);
         else if (paused && dayChanged && performances.Count > 0)
             UpdateProgram(ClockHour, Wet, refreshOnly: true);
         // The renderer and worker delta encoder can both hold the previous frame.
@@ -397,14 +403,28 @@ public sealed partial class TownSimulation
                 brain.Residents[n.Id].Appearance,
                 n.Activity is "pupil" or "leaving" or "home" ? "schoolbook" : brain.GetCarriedItem(n.Id), GetActivity(n.Id))).ToArray(),
             SnapshotDebugView(), TrainState(), Layout, Apartments(), GetPlaceHours(),
-            Layout.SignalSites.Select(s => TownLayout.SignalPhaseAt(s.Node, elapsed)).ToArray(), FuelServiceSnapshot(), Moments(), NightRounds(), WorkshopSnapshot());
+            Layout.SignalSites.Select(s => TownLayout.SignalPhaseAt(s.Node, elapsed)).ToArray(), FuelServiceSnapshot(), Moments(), NightRounds(), WorkshopSnapshot(),
+            GroundMarks(), PepperPose());
     }
 
     private void MoveResident(Neighbor n, double dt)
     {
+        var start = n.Position;
+        var child = intelligence!.Residents[n.Id].Appearance!.Category == "child";
+        // A smooth rhythm unique to the walker, independent of frame rate and the random stream.
+        var rhythm = .65 * Math.Sin(elapsed * (.56 + .45 * n.Pace) + n.Id * 2.4)
+                   + .35 * Math.Sin(elapsed * (.24 + .12 * n.Pace) + n.Id * 1.7);
+        n.PaceFactor = 1 + (child ? .14 : .08) * rhythm;
+        StepResident(n, dt);
+        // The renderer uses this phase for both feet and arms. Follow the actual
+        // distance, including short steps in a group or at the end of a path.
+        n.Phase += n.Walking ? start.Distance(n.Position) / .875 : dt;
+    }
+
+    private void StepResident(Neighbor n, double dt)
+    {
         var intent = intelligence!.GetCurrentIntent(n.Id);
         n.Activity = intent.Activity;
-        n.Phase += n.Walking ? dt * n.WalkingPace / n.Pace : dt;
         n.Walking = false;
         if (n.Id == cars[Wrecker].OwnerId && WreckerAvailable)
         {
@@ -426,6 +446,7 @@ public sealed partial class TownSimulation
         // Once the car has parked, the attendant can leave the refuge used during its approach.
         if (n.Id == Mechanic && serviceCar >= 0 && AtPump(cars[serviceCar])) n.CourtesyPoint = null;
         else if (!n.VehicleId.HasValue && n.VisitStage.Length == 0 && GiveDriverRoom(n, dt)) return;
+        if (!n.VehicleId.HasValue && n.VisitStage.Length == 0 && HoldForPepper(n)) return;
         if (intent.Activity == "police" && n.VisitStage.Length == 0 && StepPolice(n, intent, dt)) return;
         if (n.Path.Count > 0 && n.Position.Distance(walks[n.Node].Position) > .12)
         { FollowWalkingPath(n, dt, true); return; }
@@ -907,13 +928,19 @@ public sealed partial class TownSimulation
         return true;
     }
 
+    // Bicycles, the patrol wagon and the wrecker retain their own pace.
+    private static double DriverPace(Car car) => car.Kind == "bicycle" || car.Id is Wagon or Wrecker ? 1 : 1.1;
+
     /// <summary>IDM: desired speed, personality headway, relative velocity and net bumper gap.</summary>
     private double DriverVelocity(Car car, Point forward, double desired, double dt)
     {
         if (desired < .02) return Math.Max(0, car.Velocity - 5.5 * dt);
         var traits = intelligence!.Residents[car.OwnerId].Personality;
-        var acceleration = 1.4 + traits.RiskTolerance;
-        var headway = .8 + traits.Patience * .8 + traits.Conscientiousness * .3;
+        var pace = DriverPace(car);
+        var acceleration = pace * (1.4 + traits.RiskTolerance);
+        // Take slightly closer gaps at a given speed. Leave the minimum
+        // bumper distance and collision checks unchanged.
+        var headway = (.8 + traits.Patience * .8 + traits.Conscientiousness * .3) * (pace > 1 ? .95 : 1);
         // Only relative speed and gap depend on the other driver. Keep the
         // original division order near braking thresholds for replay stability.
         var speedHeadway = car.Velocity * headway;

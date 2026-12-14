@@ -51,17 +51,21 @@ export function animateNightWalk(person, p, time, reach) {
             shins[i].rotation.x = .54 * bend;
         }
     } else {
+        // Catch a stumble on bent knees, throwing out the opposite arm
+        // before straightening. Keep the feet on the simulated path.
+        const dip = kind === 'steady' ? Math.sin(Math.PI * p) : 0;
         const step = person.walking ? Math.sin(time * 6.2 + .49 * Math.sin(time * 3.1)) : 0;
-        const sway = .26 * Math.sin(time * 3.3) + .075 * Math.sin(time * 5.1);
-        torso.position.y += Math.abs(step) * .052;
-        torso.rotation.set(.15 + .08 * step, 0, sway);
-        head.rotation.set(.19 - .1 * step, .24 * Math.sin(time * 2.4), .61 * sway);
+        const sway = (.29 * Math.sin(time * 3.3) + .085 * Math.sin(time * 5.1)) * (1 - dip) +
+            (person.id % 2 ? .43 : -.43) * dip;
+        torso.position.y += Math.abs(step) * .052 - .085 * dip;
+        torso.rotation.set(.15 + .08 * step + .31 * dip, 0, sway);
+        head.rotation.set(.19 - .1 * step + .24 * dip, .24 * Math.sin(time * 2.4), .61 * sway);
         for (let i = 0; i < 2; i++) {
             const side = i ? 1 : -1;
-            legs[i].rotation.x = side * step * (i ? .29 : .49);
-            shins[i].rotation.x = .32 * Math.max(0, side * step);
-            const lift = .5 + side * sway * 1.4;
-            reach(person, i, side * (.49 + .29 * lift), .94 + .42 * lift, .18 + side * step * .23);
+            legs[i].rotation.x = side * step * (i ? .29 : .49) - .31 * dip;
+            shins[i].rotation.x = .32 * Math.max(0, side * step) + .62 * dip;
+            const lift = .5 + side * sway * 1.16;
+            reach(person, i, side * (.49 + .29 * lift), .94 + .42 * lift + .12 * dip, .18 + side * step * .23 + .26 * dip);
         }
     }
     // The head is a sibling of the torso. Follow its tilted shoulder line

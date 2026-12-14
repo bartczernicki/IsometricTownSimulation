@@ -458,8 +458,23 @@ at the destination can generate a memory of that activity. The mail clerk
 follows the train's existing platform phase. The four animals follow separate
 paths in `Snapshot.Strays` and use the laundry shelter during rain.
 
+Pepper follows resident 10 using a separate position, heading and distance
+counter in `Snapshot.Pepper`. The dog can investigate a fixed tree or hydrant
+on the owner's side of the street. The owner waits through a sniff and a
+brief stop, then resumes walking. The cooldown counts only time spent walking.
+The renderer uses distance traveled for the dog's paw cycle.
+
+The Night Owl keeps all 12 places available until 2 AM. On a running clock
+the four counter patrons linger after 1 AM. The closing crowd leaves in
+pairs, starting three seconds apart. A sick walker's first splash creates
+one independent pavement mark in `Snapshot.GroundMarks`. It fades after
+3½ town hours and disappears at four. Both Pepper's current pose and the
+marks are temporary scene state. The worker sends them with each update,
+and omitting either field clears its previous value.
+
 The 10 AM outing in `TownRecess.cs` starts at the classroom. Each pupil gets
-one town hour of play after reaching the playground. The bulletin follows the
+one town hour of play after reaching the playground. Children leave in small
+groups and adjust their pace to classmates on the same path. The bulletin follows the
 group back past 11 AM. Rain ends outdoor play. `TownBand.cs` uses each musician’s
 route and walking pace to schedule departures for the 4–5 PM performance.
 Lunch at noon and dinner at 6 PM each have an hour of guest turnover.
@@ -793,6 +808,9 @@ Road nodes 9 and 10 have four-way suspended signals. A 46-second cycle gives
 each axis 18 seconds of green, 3 of amber and 2 of all-red clearance. Node 10
 leads by 11 seconds. A car needs a green for new admission. Vehicles that
 already hold the junction can clear it, and pedestrian protection still applies.
+The east-west approaches at nodes 5 and 6 have posted stops. At other clear
+approaches drivers can enter without stopping. A pedestrian interval holds
+vehicles for eligible waiting walkers, and active crossings remain protected.
 
 The navigation lens uses the directed lanes and sidewalk graph. Traffic samples
 the next 28 units of each active route. Activity and occupancy markers refer to

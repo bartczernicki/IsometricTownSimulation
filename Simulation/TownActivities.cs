@@ -144,6 +144,10 @@ public sealed partial class TownSimulation
             var approach = new Point(slot.ApproachX, slot.ApproachZ);
             activityApproaches[slot.Id] = walks[origin].Position.Distance(approach) < .01
                 ? origin : Branch(origin, approach.X, approach.Z);
+            // The playground sidewalk is open from either end. Visitors
+            // approaching from school can step off at their own spot.
+            if (goal == "hall" && approach.X > walks[gate].Position.X)
+                Connect(walks, activityApproaches[slot.Id], Existing(RoadX[2] - TownLayout.SidewalkOffset, approach.Z));
         }
     }
 

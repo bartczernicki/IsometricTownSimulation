@@ -21,7 +21,14 @@ export async function runWorkerSnapshotChecks() {
             'A new update modified an older snapshot');
         // The same step as the first request produces the uncompressed authoritative reference.
         await start(2046);
-        check(JSON.stringify(compact) === JSON.stringify(await owner.advance(.2)), 'Compact reconstruction changed a field');
+        const full = await owner.advance(.2);
+        if (JSON.stringify(compact) !== JSON.stringify(full)) {
+            const difference = Object.keys(full).find(k => JSON.stringify(compact[k]) !== JSON.stringify(full[k]));
+            const i = Array.isArray(full[difference]) ? full[difference].findIndex((v,j) =>
+                JSON.stringify(v) !== JSON.stringify(compact[difference]?.[j])) : -1;
+            const value = s => JSON.stringify(i < 0 ? s[difference] : s[difference]?.[i]);
+            throw new Error(`Compact mismatch in ${difference}[${i}] ${value(compact)} vs ${value(full)}`);
+        }
         await owner.configure('debug', 'intentions');
         const debug = (await owner.advance(0)).debug;
         check(debug?.mode === 'intentions' && debug === (await owner.advance(.1)).debug, 'Missing or duplicated debug data');

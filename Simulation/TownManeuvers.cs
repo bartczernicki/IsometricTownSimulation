@@ -16,13 +16,13 @@ public sealed partial class TownSimulation
             // A near-corner pullout needs a turn at the junction too. Count its
             // wait so approaching walkers eventually give the driver a gap.
             car.StopTime += FixedStep;
-            if (!SignalAllows(first)) return false;
+            if (!SignalAllows(first) ||
+                TownLayout.HasStopSign(first.Node, first.EastWest) && car.StopTime < PostedStopSeconds) return false;
             end = car.Route.Stops.Count == 1 ? car.Route.Length : Math.Min(car.Route.Length, first.ExitDistance ?? first.Distance + 9);
-            var origin = streets[first.Node].Position;
-            if (NearbyResidents(origin, 12).Any(n => n.Crossing && n.Node / 4 == first.Node) ||
-                reservations.TryGetValue(first.Node, out var slot) &&
-                (slot.Car != car.Id && OccupiesIntersection(slot.Car, first.Node) ||
-                 slot.VehiclesUntil <= elapsed && slot.PedestriansUntil > elapsed) ||
+            var hasSlot = reservations.TryGetValue(first.Node, out var slot);
+            var occupied = hasSlot && OccupiesIntersection(slot.Car, first.Node);
+            var pedestrianTurn = hasSlot && slot.VehiclesUntil <= elapsed && !occupied && slot.PedestriansUntil > elapsed;
+            if (occupied && slot.Car != car.Id || CrossingInUse(first.Node, population, pedestrianTurn) ||
                 !HasExitRoom(car, first) || OlderLaneWaiter(car, first)) return false;
         }
         if (elapsed < car.ManeuverRetry) return false;

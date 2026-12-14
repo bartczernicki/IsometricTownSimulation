@@ -49,8 +49,7 @@ public sealed partial class TownSimulation
                 >= 17 and < 19 => 4,
                 >= 19 and < 20 => 6,
                 >= 20 and < 21 => 8,
-                >= 21 or < 1.5 => 12,
-                >= 1.5 and < 2 => 6,
+                >= 21 or < 2 => 12,
                 _ => 0
             };
 
@@ -86,7 +85,7 @@ public sealed partial class TownSimulation
         public int Leg;
         public bool Leaving;
         public int Drinks;
-        public double ServedAt = -1, FinishedAt = -1;
+        public double ServedAt = -1, FinishedAt = -1, LeaveAt = -1;
     }
 
     private readonly Venue[] venues = [new(Club, TownLayout.Club, 17, 2), new(Newsroom, TownLayout.Newsroom, 4, 14)];
@@ -97,7 +96,8 @@ public sealed partial class TownSimulation
         lastNightOut.Clear();
         servingGuest = -1;
         pourStarted = -1;
-        nightDepartures = 0;
+        nightDepartures = nextMark = 0;
+        curbMarks.Clear();
         foreach (var place in venues)
             place.Door = walks.Single(w => w.Entrance && w.Position == place.Doorstep).Id;
     }
@@ -236,14 +236,20 @@ public sealed partial class TownSimulation
         var throughDoor = n.Node == place.Door && n.VisitStage == "inside";
         var arrived = throughDoor && v.Leg == v.Route.Length;
         var age = d.Arrived < 0 ? 0 : elapsed - d.Arrived;
-        // The last two stools linger for the closing music. They still have
-        // to finish all three actual rounds, including on a held clock.
-        var lastCall = dayCycle && h is >= 1 and < 2 && d.Slot is 2 or 3;
-        // Stagger departures. Keep the pianist, bartender and one dancing
-        // couple for the full set, even with the clock held at midnight.
-        if ((owner ? !ownerShift.Active(h, dayCycle) : d.Slot >= Demand(place, h)) ||
+        // Hold all four stools through the last set on a running clock.
+        // A held clock still lets customers finish and turn over their seats.
+        var lastCall = dayCycle && h is >= 1 and < 2 && v.Station.Task == "toast";
+        // Let successive pairs start down the aisle three seconds apart.
+        // The two pairs of counter stools are separated by a supper table.
+        // Clock jumps bypass the queue in CloseMissedVisits.
+        if (place.Id == Club && !owner && arrived && !place.IsOpen(h))
+        {
+            if (v.LeaveAt < 0) v.LeaveAt = elapsed + 3 * (d.Slot < 2 ? 5 : d.Slot / 2 - 1);
+        }
+        else v.LeaveAt = -1;
+        if (elapsed >= v.LeaveAt && ((owner ? !ownerShift.Active(h, dayCycle) : d.Slot >= Demand(place, h)) ||
             v.Station.Task == "supper" && age >= 92 + d.Slot * 8 + n.Id % 37 ||
-            v.Drinks == 3 && !lastCall && elapsed - v.FinishedAt >= 3 + n.Id % 4)
+            v.Drinks == 3 && !lastCall && elapsed - v.FinishedAt >= 3 + n.Id % 4))
         {
             if (!throughDoor) return false;
             if (!v.Leaving)
@@ -267,6 +273,7 @@ public sealed partial class TownSimulation
             v.ServedAt >= 0 ? DrinkStories[v.Drinks] : WaitingStories[v.Drinks];
         if (d.Pose == "bartender" && servingGuest >= 0) title = pourStarted < 0
             ? "Moving along the bar to the next stool." : "Sliding a fresh glass across the counter.";
+        if (elapsed < v.LeaveAt) title = "Waiting for the aisle to clear at closing time.";
         if (d.LastIntent is not { } last || last.Inside != d.Inside || last.Narrative != title)
         {
             var intent = d.LastIntent = new AgentIntent(d.Kind, title, d.Target.X, d.Target.Z, !d.Inside, d.Inside,
@@ -314,7 +321,7 @@ public sealed partial class TownSimulation
     private ActivityPose? VenuePose(Neighbor n, Appointment d, Visit v)
     {
         if (n.Node != v.Building.Door || n.VisitStage != "inside" ||
-            !v.Building.IsOpen(ClockHour) && n.Id != TownStaff.Publican) return null;
+            !v.Building.IsOpen(ClockHour) && v.Building.Id != Club) return null;
         var progress = (elapsed + (v.Station.Task == "swingdance" ? 0 : n.Id * .84)) % 6 / 6;
         if (d.Pose == "toast") progress = v.ServedAt < 0 ? 0 : Math.Clamp((elapsed - v.ServedAt) / DrinkDuration, 0, 1);
         if (d.Pose == "bartender") progress = pourStarted < 0 ? 0 : Math.Clamp((elapsed - pourStarted) / ServiceDuration, 0, 1);

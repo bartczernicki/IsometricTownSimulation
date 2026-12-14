@@ -4,7 +4,26 @@ namespace Americana.Simulation;
 
 public sealed partial class TownSimulation
 {
-    private const double ServiceDuration = 1.85, DrinkDuration = 7;
+    public sealed record GroundMark(int Id, double X, double Z, double Opacity);
+    private readonly List<(int Id, Point Spot, double Impact)> curbMarks = [];
+    private const double MarkLifetime = 4 / TownHoursPerSecond, MarkFade = .5 / TownHoursPerSecond;
+    private static readonly double[] CurbOffsets = [-2.8, 2.8, -4.1, 4.1];
+    private int nextMark;
+
+    private GroundMark[] GroundMarks()
+    {
+        if (curbMarks.Count == 0) return [];
+        var marks = new GroundMark[curbMarks.Count];
+        for (var i = 0; i < marks.Length; i++)
+        {
+            var (id, spot, impact) = curbMarks[i];
+            var remaining = MarkLifetime - (elapsed - impact);
+            marks[i] = new(id, spot.X, spot.Z, Math.Clamp(remaining / MarkFade, 0, 1));
+        }
+        return marks;
+    }
+
+    private const double ServiceDuration = 1.5, DrinkDuration = 6;
     private static readonly string[] DrinkStories =
         ["Sipping a first glass at the counter.", "Taking a second round slowly.", "Finishing a third glass at the Night Owl."];
     private static readonly string[] WaitingStories =
@@ -18,6 +37,7 @@ public sealed partial class TownSimulation
     private void ServeCounter(double hour)
     {
         if (paused) return;
+        while (curbMarks.Count > 0 && elapsed - curbMarks[0].Impact >= MarkLifetime) curbMarks.RemoveAt(0);
         if (!venues[0].IsOpen(hour)) { servingGuest = -1; pourStarted = -1; return; }
         Appointment? bartender = null, next = null;
         foreach (var d in duties.Values)
@@ -57,7 +77,7 @@ public sealed partial class TownSimulation
 
     private sealed class NightWalk(bool unwell)
     {
-        public bool Unwell = unwell;
+        public bool Unwell = unwell, Marked;
         public double Outside = -1, Stopped = -1;
         public Point? Curb;
     }
@@ -79,8 +99,9 @@ public sealed partial class TownSimulation
     private Point? FindCurb(Neighbor guest)
     {
         var door = venues[0].Doorstep;
-        foreach (var dx in new[] { -2.8, 2.8, -4.1, 4.1 })
+        for (var i = 0; i < CurbOffsets.Length; i++)
         {
+            var dx = CurbOffsets[(nextMark + i) % CurbOffsets.Length];
             var curb = door + new Point(dx, .44);
             if (!WalkingBodyClear(door, curb, NearbyCars(door, 10), .5) ||
                 NearbyResidents(curb, 2).Any(n => n != guest && n.Position.Distance(curb) < 1.15)) continue;
@@ -109,6 +130,14 @@ public sealed partial class TownSimulation
                 var t = elapsed - walk.Stopped;
                 d.Pose = t < 4 ? "sick" : "recover";
                 d.Progress = t < 4 ? t / 4 : Math.Min(1, (t - 4) / 3);
+                // The first droplet in night-walk.js falls from 26% to 39%
+                // of the four-second bend. Its mark outlives both heaves.
+                const double firstImpact = .39 * 4;
+                if (t >= firstImpact && !walk.Marked)
+                {
+                    walk.Marked = true;
+                    curbMarks.Add((++nextMark, n.Position + new Point(0, .85), walk.Stopped + firstImpact));
+                }
                 if (t >= 7)
                 {
                     walk.Curb = null;

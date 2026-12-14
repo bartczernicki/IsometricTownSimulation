@@ -84,7 +84,11 @@ The workflow installs the SDK in `global.json` and its `wasm-tools` workload, pu
 - Follow the streets past the press and the Night Owl to the new garden. Maplewood now has 15% more playable land, including four seats on the garden path and more space for the six apartment courts.
 - At **8 PM** on a dry evening, visit **Maple Court** or **Elm Court**. Neighbors take turns on the balconies. Open **Residents** to see apartment numbers, bedrooms, lamps and current activity. Select a name or tap a window at close range to open a 3D dollhouse. Drag to orbit and pinch or scroll to zoom. A resident's own card also offers **Find window** and **Look inside**. All 300 addresses stay the same.
 - From **10 PM** look for animals near the wash tubs at Elm Court. All four gather between midnight and 4 AM. Watch for a cat swatting at a dog or a chase out of the wash yard. In the rain they shelter under the laundry roof. A night clerk still works the Chicago mail train when it stops at the station.
-- At the **Night Owl**, open 5 PM to 2 AM, use **Inside now** to meet the pianist, dancers, bartender and diners. Hold the clock at midnight and watch the bartender work. After three rounds, patrons may stumble out on foot and occasionally stop at the curb to be sick. Choose **Town Events + Everyday Life** to spot an **Unsteady** bubble nearby. The **Daily News** runs from 4 AM until 2 PM. Watch the rollers carry the first edition off the press while the staff type and bundle papers.
+- At the **Night Owl**, open 5 PM to 2 AM, use **Inside now** to meet the pianist, dancers, bartender and diners. Let the clock run from 1 AM to see the four regulars finish their drinks and the closing crowd leave in small groups. After three rounds, patrons stumble home on foot. Some stop at the curb to be sick. The splashes fade over the last half hour of their four town hours on the pavement. Choose **Town Events + Everyday Life** to spot an **Unsteady** bubble nearby.
+- The **Daily News** runs from 4 AM until 2 PM. Watch the rollers carry the first edition off the press while the staff type and bundle papers.
+- Follow Pepper and the dog walker on the morning trip to the square. Pepper trots ahead, falls behind and occasionally sniffs and marks a tree or hydrant while the owner waits.
+- At 10 AM, watch the children leave Kamila Elementary in small groups. They adjust their strides to the classmates ahead of them and walk back after an hour of play.
+- Drivers keep moving through clear green lights and unmarked intersections. They stop at posted signs and red lights and yield to pedestrians using the crossing.
 - Try 3:30 PM with clear skies. Give the neighbors time to walk over. At Iza’s Playground, children take turns on the swing and slide, build sandcastles and pair up for hopscotch or catch on the adjoining lawn. Look for a folded Daily News leaving the newsstand and an open paper on a park bench. Residents also read books, wait at the station and stop for a bite at Zofia’s three outdoor tables.
 - Switch to **Rain** and zoom in on Main Street to see water spill off the roofs, ripples along the curbs and spray behind moving cars. Switch to **Windy** to see the flag ripple, laundry flutter and smoke drift downwind.
 - Select a venue for its hours, current status and headcount, including staff. Door signs, window lights and admissions follow the town clock. School runs from 8 AM to 4 PM, the playground from 8 AM to 8 PM, and the diner from 6 AM to 11 PM. Rain closes the playground and the 7 AM to 10 PM patio. The railway station stays open overnight.
@@ -124,7 +128,7 @@ The number beside **Town Events** counts live incidents and scheduled scenes. **
 | 4–5 PM | Four musicians leave their homes early to play trumpet, trombone, clarinet and drums at the bandstand. The concert is visual only. Rain cancels the performance. |
 | 6–7 PM | The dinner rush brings a fresh crowd to Zofia’s Diner. Like lunch, dinner moves inside in the rain. |
 | 7–8 PM | The usher tears tickets as the line moves into the Bijou Theatre. |
-| 9 PM–2 AM | Piano and dancing at the Night Owl. The room begins to empty at 1:30 AM. |
+| 9 PM–2 AM | Piano and dancing at the Night Owl. The club keeps all 12 places available until the 2 AM closing. |
 
 Maplewood Police Station occupies the former general store. Two officers work from 7 AM to 7 PM and a third covers the night shift. They share one police wagon. A heated exchange between adults can occasionally turn into a fight. Nearby pedestrians gather around the pair and give them room. After 30 town minutes one fighter falls, with stars circling overhead for another 30 minutes. Follow the call in **Town Events** to see the crowd disperse and both residents taken to the station for four town hours after the fallen fighter recovers.
 
@@ -303,6 +307,7 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 | `--activities` | Hours, rain, exclusive seat and equipment use, physical arrivals, meals and save restoration |
 | `--traffic` | Morning commutes, parking at work, return trips, vehicle clearance, signals, bicycle racks and interrupted rides |
 | `--morning` | Default 7 AM start, occupied homes, staggered departures and rush hour at 1× |
+| `--pepper` | Morning walk, independent strides, safe crossings, sniffing, marking, catch-up and clock changes |
 | `--workdays` | Shop preparation, Night Owl cleanup, postal sorting and nine residential deliveries |
 | `--tow` | Two simultaneous calls, hood checks, towing clearance, garage doors, paused and held clocks, owner collection and density changes |
 | `--service` | Two seeded runs with occupied cars, a present mechanic, completed fills, onward trips and closing time |
@@ -347,6 +352,7 @@ dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot R
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile NightWalkChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --landscape --local MomentChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot LifeAnimationChecks WindChecks TownLifeChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot PepperChecks StrayChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --compact ScheduleChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile AddressChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --tablet PlaceNameChecks

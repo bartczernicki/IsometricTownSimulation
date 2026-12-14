@@ -158,6 +158,18 @@ public sealed partial class TownSimulation
     {
         ResetJourney(n);
         n.Node = NearestWalkNode(n.Position);
+        // From the hood the nearest graph node can be diagonally across the
+        // stalled car. Step onto this lane's sidewalk before routing on foot.
+        var outward = new Point(-job.Lane.Direction.Z, job.Lane.Direction.X);
+        var fromCenter = n.Position - streets[job.Lane.From].Position;
+        var across = fromCenter.X * outward.X + fromCenter.Z * outward.Z;
+        var curb = n.Position + outward * (TownLayout.SidewalkOffset - across);
+        if (OnRoad(n.Position) && across > 0 && !OnRoad(curb) &&
+            WalkingBodyClear(n.Position, curb, NearbyCars(curb, 7)))
+        {
+            n.CourtesyPoint = curb;
+            n.CourtesyUntil = elapsed;
+        }
         job.Stage = Stage.Waiting;
         job.Motor.Trip = false;
         AssignWalk(job, job.Destination, "Continuing on foot while Miller’s repairs the motor");

@@ -166,6 +166,16 @@ internal sealed class WorkerSnapshots
             writer.WritePropertyName("strays");
             JsonSerializer.Serialize(writer, snapshot.Strays, SnapshotJsonContext.Default.StrayPoseArray);
         }
+        if (snapshot.GroundMarks is { Length: > 0 })
+        {
+            writer.WritePropertyName("groundMarks");
+            JsonSerializer.Serialize(writer, snapshot.GroundMarks, SnapshotJsonContext.Default.GroundMarkArray);
+        }
+        if (snapshot.Pepper is not null)
+        {
+            writer.WritePropertyName("pepper");
+            JsonSerializer.Serialize(writer, snapshot.Pepper, SnapshotJsonContext.Default.DogPose);
+        }
         if (!snapshot.Moments.AsSpan().SequenceEqual(lastMoments))
         {
             writer.WritePropertyName("moments");

@@ -119,7 +119,7 @@ public sealed partial class TownSimulation
         car.Velocity = 0;
         car.Status = "Waiting for a clear parking maneuver";
         if (car.Id == Wagon || car.CurrentBay < 0 || car.TargetBay < 0 || car.Distance != 0 ||
-            parkingBays[car.CurrentBay].IsService || parkingBays[car.TargetBay].IsService) return;
+            parkingBays[car.CurrentBay].IsService) return;
 
         // After two full signal cycles without a gap, a driver still parked
         // at the original curb can release the unused space and walk instead.
@@ -128,6 +128,10 @@ public sealed partial class TownSimulation
         if (car.AwaitingSince < 0) car.AwaitingSince = elapsed;
         var cycles = homes[car.OwnerId].Commute?.Phase == CommutePhase.Returning ? 3 : 2;
         if (elapsed - car.AwaitingSince < 46 * cycles) return;
+        // A breakdown can block the very first pullout of a fuel trip. The
+        // driver is still at the original curb, so release the unused pump
+        // and the attendant as well as the reservation before walking.
+        if (car.Id == serviceCar) EndService(intelligence!);
         parkingBays[car.TargetBay].CarId = -1;
         car.TargetBay = car.BlockedBy = -1;
         car.AwaitingSince = -1; car.StopTime = 0;

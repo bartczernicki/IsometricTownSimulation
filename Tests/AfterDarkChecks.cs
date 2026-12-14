@@ -109,7 +109,7 @@ internal static class AfterDarkChecks
         var full = town.Advance(0);
         InRoom(full, "tavern", 12);
         Check(full.Moments!.Single(m => m.Kind == "nightowl").Id == show.Id, "Population change repeated announcement");
-        InRoom(Clock(1.75), "tavern", 6);
+        InRoom(Clock(1.75), "tavern", 12);
         var closed = Clock(2);
         Check(InRoom(closed, "tavern", 1).Single().Interaction?.Kind == "barclean",
             "Only the owner should stay after closing");
@@ -307,6 +307,7 @@ internal static class AfterDarkChecks
         ClockAndPopulation();
         VisitAndRemember();
         Town().CheckNightWalks();
+        Town(72).CheckLastCall();
         BoxOffice();
         PausedStaffing();
         Console.WriteLine("After-dark checks passed.");

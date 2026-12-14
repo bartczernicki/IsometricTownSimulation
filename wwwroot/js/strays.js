@@ -37,11 +37,11 @@ function joint(parent, x = 0, y = 0, z = 0) {
 }
 
 function makeAnimal(world, id, shade) {
-    const cat = id < 2, terrier = id === 2, hound = id === 3;
-    const coat = [ginger, ink, cream, chestnut][id];
+    const cat = id < 2, terrier = id === 2, hound = id === 3, pepper = id === 4;
+    const coat = pepper ? fur('#98714a') : [ginger, ink, cream, chestnut][id];
     const group = joint(world.dynamic), rig = joint(group);
     group.visible = false;
-    rig.scale.setScalar([.94, .9, 1.02, 1.17][id]);
+    rig.scale.setScalar(pepper ? 1 : [.94, .9, 1.02, 1.17][id]);
     const shadow = mesh(rig, 'plane', shade, 0, .009, 0, .87, 1.7);
     shadow.rotation.x = -Math.PI / 2;
     shadow.raycast = () => {};
@@ -85,10 +85,11 @@ function makeAnimal(world, id, shade) {
     const tongue = sphere(head, pink, 0, -.113, nose - .029, .044, .065, .024);
     const legs = [];
     for (const fore of [true, false]) for (const side of sides) {
-        const top = sphere(rig, coat, 0, 0, 0, fore ? .073 : .097, 1, fore ? .078 : .12);
-        const shin = sphere(rig, hound || terrier ? cream : coat, 0, 0, 0, .052, 1, .054);
-        const paw = sphere(rig, cream, 0, 0, 0, .068, .055, .093);
-        legs.push({ top, shin, paw, fore, side });
+        const hip = pepper && !fore && side > 0 ? joint(rig) : null;
+        const top = sphere(hip ?? rig, coat, 0, 0, 0, fore ? .073 : .097, 1, fore ? .078 : .12);
+        const shin = sphere(hip ?? rig, hound || terrier ? cream : coat, 0, 0, 0, .052, 1, .054);
+        const paw = sphere(hip ?? rig, cream, 0, 0, 0, .068, .055, .093);
+        legs.push({ top, shin, paw, fore, side, hip });
     }
     let parent = rig;
     const tail = [];
@@ -100,14 +101,25 @@ function makeAnimal(world, id, shade) {
         tail.push(segment);
         parent = segment;
     }
+    const animal = { id, cat, group, body, head, ears, eyes, tongue, neck, legs, tail, stride: stride * rig.scale.z };
+    if (pepper) {
+        sphere(body, '#a8382c', 0, .057, .292, .177, .18, .062);
+        sphere(body, '#f4c05a', 0, -.094, .369, .042, .054, .016);
+        const arc = new THREE.QuadraticBezierCurve3(new THREE.Vector3(.1, .34, -.18),
+            new THREE.Vector3(.49, .36, -.13), new THREE.Vector3(.73, .024, -.04));
+        animal.stream = new THREE.Mesh(new THREE.TubeGeometry(arc, 8, .016, 5, false),
+            material('#eac875', { transparent: true, opacity: .6, depthWrite: false }));
+        animal.stream.visible = false;
+        rig.add(animal.stream);
+        return animal;
+    }
     const [name, description] = characters[id];
-    const story = world.register(group, {
+    animal.story = world.register(group, {
         id: 'stray-' + id, name, kind: cat ? 'STRAY CAT' : 'STRAY DOG',
         description, status: 'Out of sight', followable: true
     });
-    story.pickRadius = 2;
-    return { id, cat, group, body, head, ears, eyes, tongue, neck, legs, tail, story,
-        stride: stride * rig.scale.z };
+    animal.story.pickRadius = 2;
+    return animal;
 }
 
 // Each leg is a two-link chain in the animal's sagittal plane. The foreleg
@@ -151,8 +163,8 @@ function poseAnimal(animal, time, blend) {
     const running = action === 'chase' || action === 'flee';
     const trot = running || action === 'trot', moving = trot || action === 'walk';
     // Match paw travel to the route speed even on the longer-legged hound.
-    const stance = trot ? .45 : .58;
-    const step = time * (running ? 2.75 : trot ? 2.25 : 1.15) * stance / animal.stride + id * .217;
+    const stance = animal.stream ? .52 : trot ? .45 : .58;
+    const step = (animal.distance ?? time * (running ? 2.75 : trot ? 2.25 : 1.15)) * stance / animal.stride + id * .217;
     const bounce = moving ? (running ? .043 : .018) * Math.sin(tau * 2 * step) : .008 * Math.sin(phase * 3);
     const rear = .466 + bounce - sit * .242 + bow * .11 - nap * .252;
     const front = .466 + bounce + sit * .105 - bow * .246 - nap * .238 - sniff * .14 - drink * .108 + swat * .11;
@@ -199,6 +211,15 @@ function poseAnimal(animal, time, blend) {
             }
         } else footZ += .151 * sit + .141 * nap - .075 * bow;
         placeLeg(leg, fore ? front : rear, baseZ, footY, footZ);
+        if (leg.hip) {
+            // Rotate the bent hind leg about the hip without lifting the other paws.
+            const lift = action === 'mark' ? weight : 0;
+            leg.hip.position.set(.119, rear, baseZ);
+            for (const part of [leg.top, leg.shin, leg.paw]) part.position.sub(leg.hip.position);
+            leg.hip.rotation.z = lift * 1.41;
+            animal.stream.visible = lift > .97;
+            animal.stream.rotation.z = .024 * Math.sin(phase * 4);
+        }
     }
 
     const low = Math.max(nap, sit);
@@ -212,40 +233,58 @@ function poseAnimal(animal, time, blend) {
     }
 }
 
+function targetAnimal(animal, pose, duration, movementTarget) {
+    if (!pose) {
+        animal.nextAction = null;
+        animal.group.visible = false;
+        if (animal.story) animal.story.status = 'Out of sight';
+        return;
+    }
+    const pos = animal.group.position;
+    const reset = !duration || !animal.group.visible ||
+        Math.hypot(pose.x - pos.x, pose.z - pos.z) > Math.max(2, 11 * duration + .1);
+    movementTarget(animal, pose, reset);
+    const starting = animal.action !== pose.action || animal.progress > pose.progress;
+    animal.fromProgress = reset ? pose.progress : starting ? 0 : animal.progress;
+    animal.goalProgress = pose.progress;
+    animal.nextAction = pose.action;
+    if (pose.distance != null) {
+        animal.fromDistance = reset ? pose.distance : animal.distance;
+        animal.goalDistance = pose.distance;
+    }
+}
+
+function animateAnimal(animal, time, blend, interpolateMovement) {
+    if (!animal.nextAction) return;
+    // Publish only after all four paws are posed, even on the first frame.
+    interpolateMovement(animal, blend);
+    animal.action = animal.nextAction;
+    if (animal.goalDistance != null) animal.distance = lerp(animal.fromDistance, animal.goalDistance, blend);
+    poseAnimal(animal, time, blend);
+    if (animal.story) animal.story.status = activities[animal.action];
+    animal.group.visible = true;
+}
+
+export function createPepper(world) {
+    const dog = makeAnimal(world, 4, contactShade(.47));
+    return {
+        dog,
+        apply: (pose, duration, target) => targetAnimal(dog, pose, duration, target),
+        animate: (time, blend, interpolate) => animateAnimal(dog, time, blend, interpolate)
+    };
+}
+
 export function createStrays(world) {
     const animals = world.strays = new Map();
     const shade = contactShade(.47);
     for (let id = 0; id < characters.length; id++) animals.set(id, makeAnimal(world, id, shade));
     return {
         apply(poses, duration, movementTarget) {
-            for (const animal of animals.values()) {
-                const pose = poses?.find(item => item.id === animal.id);
-                if (!pose) {
-                    animal.nextAction = null;
-                    animal.group.visible = false;
-                    animal.story.status = 'Out of sight';
-                    continue;
-                }
-                const pos = animal.group.position;
-                const reset = !duration || !animal.group.visible ||
-                    Math.hypot(pose.x - pos.x, pose.z - pos.z) > Math.max(2, 11 * duration + .1);
-                movementTarget(animal, pose, reset);
-                const starting = animal.action !== pose.action || animal.progress > pose.progress;
-                animal.fromProgress = reset ? pose.progress : starting ? 0 : animal.progress;
-                animal.goalProgress = pose.progress;
-                animal.nextAction = pose.action;
-            }
+            for (const animal of animals.values())
+                targetAnimal(animal, poses?.find(item => item.id === animal.id), duration, movementTarget);
         },
         animate(time, blend, interpolateMovement) {
-            for (const animal of animals.values()) if (animal.nextAction) {
-                // Publish a visible animal and its story only after its first
-                // pose is complete, including when a snapshot arrives mid-frame.
-                interpolateMovement(animal, blend);
-                animal.action = animal.nextAction;
-                poseAnimal(animal, time, blend);
-                animal.story.status = activities[animal.action];
-                animal.group.visible = true;
-            }
+            for (const animal of animals.values()) animateAnimal(animal, time, blend, interpolateMovement);
         }
     };
 }

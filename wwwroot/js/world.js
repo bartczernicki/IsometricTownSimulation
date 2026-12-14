@@ -696,7 +696,7 @@ export function createWorld(scene, layout) {
     for (const [x, z, ry] of [[-6, 5, 0], [7, 6, 0], [7, -6, Math.PI], [-8, 10, 0], [10, 2, Math.PI / 2], [-10, 2, -Math.PI / 2]]) bench(statics, x, z, ry, 3);
     // Keep the last approaches and the front edges of all six benches clear.
     for (const [x, z] of [[-8, -10], [7.2, 10], [-9.9, 8.1], [4, -6], [3.5, 10], [-4.3, 10]]) flowerBed(statics, x, z, 3.3, 1.6);
-    tree(statics, -10.5, 6.5, 5.1); tree(statics, 10.9, -5, 4.1); tree(statics, -11, -11, 4.5); tree(statics, 10.8, 8, 4.6);
+    for (const { x, z, height } of layout.squareTrees) tree(statics, x, z, height);
     const gazebo = new THREE.Group(); gazebo.position.set(7.5, .45, -9.8); statics.add(gazebo);
     cylinder(gazebo, '#d6c9a4', 0, .2, 0, 2.18, .4);
     for (let a = 0; a < Math.PI * 2; a += Math.PI / 3) { const x = Math.cos(a) * 1.91, z = Math.sin(a) * 1.91; cylinder(gazebo, '#f0e2ba', x, 2.1, z, .075, 3.5); }
@@ -787,19 +787,20 @@ export function createWorld(scene, layout) {
     for (const side of [-1, 1]) for (const z of [-40, -23, -17, 17, 23, 47])
         tree(statics, side * (Math.abs(z) < 40 ? 54 : 52), z, between(4, 6));
     for (const x of [-40, -27, -6, 12, 32, 46]) tree(statics, x, -53, between(3.7, 5.5));
-    for (const [x, z] of [[-15.5, 53], [-15.5, 58], [-33, 99.4], [15.5, 53], [15.5, 58], [33, 99.4]])
+    for (const { x, z } of layout.districtTrees)
         tree(statics, x, z, between(3.7, 5.5));
-    for (const x of [-25, 25]) for (const row of [-26, 26]) {
-        const forecourt = x === 25 && row === 26;
-        const z = forecourt ? 33.29 : row;
-        const hydrantX = forecourt ? 28.24 : x === 25 && z === -26 ? 27.6 : x;
+    for (const { x: hydrantX, z } of layout.hydrants) {
         cylinder(statics, palette.red, hydrantX, .87, z, .2, .8); sphere(statics, palette.red, hydrantX, 1.35, z, .25, .17, .25);
         cylinder(statics, '#bd6550', hydrantX, 1, z, .14, .65, Math.PI / 2); box(statics, '#cdb290', hydrantX, 1.5, z, .12, .13, .12);
+    }
+    for (const site of layout.stopSigns ?? []) {
         const stop = new THREE.Group();
-        stop.position.set(hydrantX - 1, .43, forecourt ? 33.13 : z + 1);
+        stop.position.set(site.x, .43, site.z);
+        stop.rotation.y = -site.directionX * Math.PI / 2;
         statics.add(stop);
         cylinder(stop, '#a5ad9c', 0, 1.4, 0, .04, 2.8);
-        const geo = new THREE.CircleGeometry(.5, 8); const sign = new THREE.Mesh(geo, material('#e5bd54')); sign.position.set(0, 2.7, .03); sign.rotation.z = Math.PI / 8; stop.add(sign);
+        const sign = new THREE.Mesh(new THREE.CircleGeometry(.5, 8), material('#e5bd54', { side: THREE.DoubleSide }));
+        sign.position.set(0, 2.7, .03); sign.rotation.z = Math.PI / 8; stop.add(sign);
         text(stop, 'STOP', 0, 2.7, .05, .85, .45, '#3e493c', '#e5bd54', { size: 56, border: false });
     }
     for (const x of [-41, -15, 15, 41]) {

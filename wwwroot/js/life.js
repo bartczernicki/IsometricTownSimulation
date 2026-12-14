@@ -5,7 +5,8 @@ import { createRainEffects } from './rain-effects.js';
 import { gust } from './wind.js';
 import { createGpuRain, advanceRain } from './gpu-rain.js';
 import { createActivityProps, setActivity, animateActivity, animateBall } from './activity-poses.js';
-import { createStrays } from './strays.js';
+import { createPepper, createStrays } from './strays.js';
+import { createGroundMarks } from './ground-marks.js';
 import { fitWrecker, createRigging } from './wrecker.js';
 import { fitPatrolWagon } from './police-wagon.js';
 
@@ -538,6 +539,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
     const people = snapshot.neighbors.map(pose => createCharacter(world, pose));
     const rigging = createRigging(world, cars);
     const strays = createStrays(world);
+    const groundMarks = createGroundMarks(world);
     const props = createActivityProps(world);
     const footShadows = createFootShadows(world, people);
     const players = [null, null];
@@ -550,14 +552,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         const car = createVehicle(world, 'sedan', id, true); car.group.position.set(x, .43, z); car.group.rotation.y = yaw;
         parked.push(car);
     }
-    const dog = new THREE.Group(); world.dynamic.add(dog);
-    rounded(dog, '#8b6d49', 0, .38, 0, .27, .35, .65);
-    sphere(dog, '#a0865e', 0, .58, .33, .18, .19, .23);
-    sphere(dog, '#554c35', 0, .5, .52, .065);
-    for (const s of [-1, 1]) sphere(dog, '#6c593e', s * .15, .59, .31, .06, .15, .1);
-    const dogLegs = [];
-    for (const x of [-.1, .1]) for (const z of [-.22, .23]) { const leg = box(dog, '#8b6d49', x, .17, z, .08, .32, .09); dogLegs.push(leg); }
-    const tail = box(dog, '#8b6d49', 0, .52, -.4, .07, .29, .07); tail.rotation.x = -.7;
+    const pepper = createPepper(world), dog = pepper.dog.group;
     const birds = [];
     for (let i = 0; i < 12; i++) {
         const bird = new THREE.Group(); world.dynamic.add(bird);
@@ -586,7 +581,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
     emitters.push({ position: train.steam, phase: 0, kind: 'train' });
     for (const particles of [smoke, exhaust, sparkles, droplets]) particles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     rainGeo.attributes.position.setUsage(THREE.DynamicDrawUsage);
-    const life = { cars, people, parked, train, dog, birds, rain, puddles, spray, ripples, droplets, exhaust, sparkles, smoke, headlight, tailLight, snapshot, interpolation: 1, elapsed: snapshot.elapsed,
+    const life = { cars, people, parked, train, dog, birds, rain, puddles, spray, ripples, droplets, exhaust, sparkles, smoke, groundMarks, headlight, tailLight, snapshot, interpolation: 1, elapsed: snapshot.elapsed,
         gpu: { status: 'idle', dispatches: 0 } };
     // Keep the stars legible when circling a paused scene. Only their faces
     // rotate with the view. The orbit stays attached to the resident's head.
@@ -655,6 +650,8 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
             (value.train && (!value.train.visible || Math.abs(value.train.x - train.fromX) > 12));
         life.snapshot = value;
         strays.apply(value.strays, duration, movementTarget);
+        groundMarks.apply(value.groundMarks);
+        pepper.apply(value.pepper, duration, movementTarget);
         world.concert = value.moments?.some(m => m.kind === 'concert');
         if (world.venues) for (const site of world.venues.values())
             for (const board of site.boards) board.rotation.set(0, 0, 0);
@@ -807,7 +804,8 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
                 person.arms[1].rotation.x = -.65 + Math.sin(phase * 1.2) * .25;
                 person.arms[1].rotation.z = -.2 + Math.sin(phase * .8) * .12;
                 person.head.rotation.x = Math.sin(phase * 1.7) * .055;
-            } else if (person.head.rotation.x !== 0) person.head.rotation.x = 0;
+            } else if (person.state === 'Waiting for Pepper') person.head.rotation.x = .33;
+            else if (person.head.rotation.x !== 0) person.head.rotation.x = 0;
             if (person.selling) { person.arms[1].rotation.x = -1.2 + Math.sin(phase * 1.2) * .3; person.prop.rotation.z = Math.sin(phase) * .1; }
             if (person.role === 'sweeper') {
                 const working = person.state === 'sweeping';
@@ -837,10 +835,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
             }
         });
         footShadows(night);
-        const owner = people[10];
-        dog.visible = owner.group.visible && !owner.engaged && !data.neighbors[10].inside;
-        dog.position.copy(owner.group.position).add(offset.set(.65, 0, -.7).applyAxisAngle(up, owner.group.rotation.y)); dog.rotation.y = owner.group.rotation.y;
-        dogLegs.forEach((leg, k) => { leg.rotation.x = owner.walking ? Math.sin(t * 8 + k * Math.PI) * .4 : 0; }); tail.rotation.z = Math.sin(t * 7) * .4;
+        pepper.animate(t, blend, interpolateMovement);
         animateBall(ball, players);
         train.windows.emissiveIntensity = night * .93;
         const trainLoop = t % 120;

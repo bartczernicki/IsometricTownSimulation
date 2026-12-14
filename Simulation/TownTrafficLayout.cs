@@ -4,6 +4,7 @@ public sealed record VehicleObstacle(string Id, double MinX, double MinZ, double
 public sealed record SceneryCar(int Id, double X, double Z, double Yaw);
 public sealed record ParkingSite(int Id, double X, double Z, double Yaw, bool IsService);
 public sealed record SignalSite(int Node, double X, double Z, double Offset);
+public sealed record StopSignSite(int Node, int DirectionX, double X, double Z);
 
 public sealed partial record TownLayout
 {
@@ -59,6 +60,15 @@ public sealed partial record TownLayout
     ];
     internal static readonly SceneryCar[] ParkedScenery = [new(93, 41.15, -33, 0)];
     private static readonly SignalSite[] Signals = [new(9, -20, 20, 0), new(10, 20, 20, 11)];
+    // Only the east-west approaches at the two shop corners have stop signs.
+    // Keep each post on the curb to its right, clear of the parking curves.
+    private static readonly int[] StopJunctions = [5, 6];
+    internal static bool HasStopSign(int node, bool eastWest) => eastWest && StopJunctions.Contains(node);
+    public StopSignSite[] StopSigns =>
+        (from node in StopJunctions
+         from direction in new[] { -1, 1 }
+         select new StopSignSite(node, direction, RoadX[node % 4] - direction * 4.5,
+             RoadZ[node / 4] + direction * 3.9)).ToArray();
     public VehicleObstacle[] VehicleObstacles => Obstacles;
     public SceneryCar[] SceneryCars => ParkedScenery;
     public SignalSite[] SignalSites => Signals;
