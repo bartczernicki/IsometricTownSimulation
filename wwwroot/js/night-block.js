@@ -137,19 +137,18 @@ function room(world, site, { door, brick, glassFor, doorLeafOffset }, info) {
     const sign = (parent, y, z) => {
         box(parent, wood, 0, y, z, width, 1.28, .26);
         for (const shift of [-.57, .57]) box(parent, brass, 0, y + shift, z + .16, width, .065, .07);
-        const lettering = text(parent, club ? 'THE NIGHT OWL' : 'MAPLEWOOD DAILY NEWS',
+        const lettering = text(parent, club ? 'OTT’S BAR' : 'MAPLEWOOD DAILY NEWS',
             0, y, z + .143, width - 1.38, 1.02, '#ffebae', fascia, { serif: true, glow: true });
         for (const end of [-1, 1]) {
             const sx = end * (side - .38);
             if (club) {
-                for (const direction of [-1, 1]) {
-                    cylinder(parent, brass, sx + direction * .117, y + .04, z + .18, .146, .076).rotation.x = Math.PI / 2;
-                    sphere(parent, lit, sx + direction * .117, y + .04, z + .25, .11);
-                    sphere(parent, wood, sx + direction * .117, y + .04, z + .34, .06);
+                // A pair of beamed brass eighth notes on each end of the sign.
+                for (const dir of [-1, 1]) {
+                    const stem = sx + .053 + dir * .134, dy = dir * .047;
+                    sphere(parent, brass, stem - .094, y - .19 + dy, z + .205, .12, .088, .054).rotation.z = .38;
+                    box(parent, brass, stem, y + .052 + dy, z + .205, .048, .49, .06);
                 }
-                mesh(parent, 'cone', brass, sx, y - .143, z + .25, .067, .14, .067).rotation.x = Math.PI;
-                for (const direction of [-1, 1])
-                    box(parent, brass, sx + direction * .12, y + .24, z + .19, .28, .05, .07).rotation.z = direction * .45;
+                box(parent, brass, sx + .053, y + .273, z + .205, .323, .1, .07).rotation.z = .34;
             } else box(parent, brass, sx, y, z + .18, .29, .29, .062).rotation.z = Math.PI / 4;
         }
         return lettering.material;
@@ -234,7 +233,7 @@ export function buildNightBlock(world, sites, helpers) {
     if (!sites.has('tavern')) return;
     courtyards(world, helpers);
     const club = room(world, sites.get('tavern'), helpers, {
-        name: 'The Night Owl', kind: 'PIANO BAR',
+        name: 'Ott’s Bar', kind: 'PIANO BAR',
         description: 'Pull up a stool or share a late supper. The pianist takes requests from nine until two, with just enough floor space for a couple to swing.'
     });
     const press = room(world, sites.get('press'), helpers, {

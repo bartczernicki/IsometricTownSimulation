@@ -76,8 +76,8 @@ export async function runNightlifeChecks() {
     check(state.snapshot.strays.length === 4, 'Wrong late-night population');
     const announcement = moment('nightowl').id;
     ui('.events-button').click();
-    await until(() => all('.day-row:enabled').some(row => row.textContent.includes('Night Owl')), 'Midnight in bulletin');
-    const owl = all('.day-row:enabled').find(row => row.textContent.includes('Night Owl'));
+    await until(() => all('.day-row:enabled').some(row => row.textContent.includes('Ott’s Bar')), 'Midnight in bulletin');
+    const owl = all('.day-row:enabled').find(row => row.textContent.includes('Ott’s Bar'));
     check(owl.textContent.includes('9 PM') && owl.textContent.includes('2 AM'), 'Wrong overnight schedule');
     owl.click();
     const club = world.nightBlock.club;
@@ -87,7 +87,7 @@ export async function runNightlifeChecks() {
     check(club.closed.visible && !club.revealed && club.open && club.light.intensity, 'Leaving the show changed business hours');
     await place('tavern');
     check(club.revealed && !club.closed.visible, 'No interior on closer look');
-    check(ui('.venue-details')?.textContent.includes('12 people'), 'Incorrect Night Owl directory');
+    check(ui('.venue-details')?.textContent.includes('12 people'), 'Incorrect Ott’s Bar directory');
     await place('wash-yard');
     check(club.closed.visible && !club.revealed, 'The roof did not return after the inspection');
     await place('home-3');
@@ -103,7 +103,7 @@ export async function runNightlifeChecks() {
     const cleaning = patrons('tavern');
     check(cleaning.length === 1 && cleaning[0].id === bartender && cleaning[0].interaction.kind === 'barclean' &&
         !club.open && !moment('nightowl') && club.light.intensity > 0 && state.life.people[bartender].activityProp?.visible,
-        'The closed Night Owl should have one owner wiping the counter');
+        'The closed Ott’s Bar should have one owner wiping the counter');
     await scrub(3.5);
     check(!patrons('tavern').length && !club.light.intensity, 'The bar did not close after cleanup');
     await preset('5 AM', 5);
@@ -136,7 +136,7 @@ export async function runNightlifeChecks() {
     const setup = patrons('tavern');
     check(setup.length === 1 && setup[0].interaction.kind === 'barsetup' && !club.open &&
         club.light.intensity > 0 && state.life.people[setup[0].id].group.visible,
-        'The Night Owl should have one owner preparing the closed bar');
+        'Ott’s Bar should have one owner preparing the closed bar');
     check(state.snapshot.apartments.filter(a => a.occupied).length < 60 && !moment('edition'), 'Stale overnight occupancy');
     check(!world.nightBlock.press.sheet.visible, 'Press still running');
     await preset('8 PM', 20);

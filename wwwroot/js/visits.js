@@ -122,7 +122,7 @@ export function createVisits(state, wake, transition, focusWindow, back) {
         pinned = id;
         hide();
         reveal(next);
-        // Include the sidewalk in front of the Night Owl so a departure
+        // Include the sidewalk in front of Ott’s Bar so a departure
         // stays on screen even when a phone sheet covers the lower view.
         const area = id === 'tavern' ? { box: next.box.clone() } : next;
         if (id === 'tavern') area.box.max.z += 3.5;

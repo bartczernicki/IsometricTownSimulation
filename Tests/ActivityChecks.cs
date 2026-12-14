@@ -237,7 +237,7 @@ public static class ActivityChecks
                     Check(person.Id == TownStaff.Publican && person.Inside && person.VehicleId == null &&
                         pose.Kind == "barsetup" && person.X == pose.X && person.Z == pose.Z && person.Yaw == pose.Yaw &&
                         !frame.Places!.Single(site => site.Id == "tavern").Open,
-                        "Only the Night Owl owner should be setting up at the counter before opening");
+                        "Only Ott’s Bar owner should be setting up at the counter before opening");
                     continue;
                 }
                 Check(!person.Inside && !person.Walking && person.X == pose.X && person.Z == pose.Z && person.Yaw == pose.Yaw,

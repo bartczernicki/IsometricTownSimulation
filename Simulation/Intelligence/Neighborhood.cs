@@ -70,7 +70,7 @@ public sealed partial class IntelligenceWorld
             postedHours.Add(Add(id, name, id, activity, site.X, site.Z, capacity, 60, opens, closes,
                 true, null, "A reserved place during opening hours", "A neighborhood visit"));
         }
-        Venue("tavern", "The Night Owl", "socialize", 12, 17, 2);
+        Venue("tavern", "Ott’s Bar", "socialize", 12, 17, 2);
         Venue("press", "Maplewood Daily News", "work", 5, 4, 14);
     }
 

@@ -107,7 +107,7 @@ public sealed partial class TownSimulation
         foreach (var x in RoadX)
             if (SegmentRectangle(a - new Point(x, centerZ), b - new Point(x, centerZ), 4.3, (RoadZ[^1] - RoadZ[0]) / 2)) return true;
         foreach (var z in RoadZ)
-            if (SegmentRectangle(a - new Point(0, z), b - new Point(0, z), (RoadX[^1] - RoadX[0]) / 2, 4.3)) return true;
+            if (SegmentRectangle(a - new Point(0, z), b - new Point(0, z), RoadHalfWidth(z), 4.3)) return true;
         return false;
     }
 

@@ -1,5 +1,23 @@
 using Americana.Simulation;
 
+if (args.Contains("--deliveries"))
+{
+    try { TownSimulation.CreateGame(1946).CheckDeliveries(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+if (args.Contains("--visitors"))
+{
+    try { new TownSimulation(1946, true).CheckVisitors(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+if (args.Contains("--gatherings"))
+{
+    try { TownSimulation.CreateGame(1946).CheckGatherings(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
 if (args.Contains("--pepper")) { TownSimulation.CreateGame(1946).CheckPepper(); return; }
 if (Array.IndexOf(args, "--overnight") is var overnight && overnight >= 0)
 {

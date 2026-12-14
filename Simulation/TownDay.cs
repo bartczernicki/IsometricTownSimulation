@@ -12,15 +12,18 @@ public sealed partial class TownSimulation
     [
         new("strays", "Midnight in the wash yard", 0, 4, "Elm Court laundry"),
         new("edition", "The first edition", 4.5, 6.5, "Maplewood Daily News"),
+        new("produce", "Fresh produce for Parker’s", 5, 6, "Parker’s Fresh Market"),
+        new("provisions", "Breakfast supplies for Zofia’s", 5, 6, "Zofia’s Diner"),
         new("schoolrun", "Walking to summer classes", 7, 8.5, "Kamila Elementary"),
         new("garden", "The victory garden", 9.5, 11, "Maple Court garden"),
         new("recess", "Recess at Iza’s Playground", 10, 11, "Kamila Elementary"),
         new("lunch", "The lunch rush", 12, 13, "Zofia’s Diner"),
         new("dismissal", "School lets out", 16, 16.5, "Kamila Elementary"),
         new("concert", "Maplewood Municipal Band", 16, 17, "The Saturday Bandstand"),
+        new("liquor", "Liquor delivery at Ott’s Bar", 16, 17, "Ott’s Bar"),
         new("dinner", "The dinner rush", 18, 19, "Zofia’s Diner"),
         new("bijou", "Tickets for the evening show", 19, 20, "The Bijou Theatre"),
-        new("nightowl", "Swing at the Night Owl", 21, 2, "The Night Owl")
+        new("nightowl", "Swing at Ott’s Bar", 21, 2, "Ott’s Bar")
     ];
 
     private static readonly Point CabbageRow = new(-33.46, 80.45), TomatoRow = new(-33.04, 82.7);
@@ -395,6 +398,8 @@ public sealed partial class TownSimulation
     {
         foreach (var show in Saturday)
         {
+            // Deliveries follow their actual trucks and finish when the last crate is received.
+            if (show.Kind is "produce" or "provisions" or "liquor") continue;
             var during = show.Includes(h) || show.Kind == "recess" && duties.Values.Any(d => d.Kind == "recess");
             performances.TryGetValue(show.Kind, out var prior);
             if (!during)
@@ -463,7 +468,9 @@ public sealed partial class TownSimulation
             if (d.WalkHome != null && d.Pose.Length > 0 && neighbors[d.Actor].VisitStage == "")
             {
                 var person = neighbors[d.Actor];
-                items.Add(new(d.Key, "stagger", "An unsteady walk home", person.Position.X, person.Position.Z, Person: d.Actor));
+                var headline = d.Pose == "passedout" ? "Passed out outside Ott’s Bar" :
+                    d.Pose == "sittingup" ? "Waking up on the sidewalk" : "An unsteady walk home";
+                items.Add(new(d.Key, "stagger", headline, person.Position.X, person.Position.Z, Person: d.Actor));
                 continue;
             }
             var title = d.Kind switch

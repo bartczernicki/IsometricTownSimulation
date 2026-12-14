@@ -41,6 +41,13 @@ export async function runWorkerSnapshotChecks() {
         check(JSON.stringify(next.neighbors[0].appearance) !== JSON.stringify(first.neighbors[0].appearance),
             'Seed replacement retained old identities');
         check((await owner.advance(.1)).neighbors[0].appearance === next.neighbors[0].appearance, 'Wrong seed metadata');
+        await owner.configure('time', 5);
+        const supply = await owner.advance(.2);
+        check(supply.visitors.some(v => v.site === 'market' && v.cargo === 2) && supply.cars.length === 80,
+            'Supply truck should have a separate visitor slot');
+        await owner.configure('traffic', 0);
+        check((await owner.advance(0)).visitors.length === 0 && supply.visitors.length > 0,
+            'Hidden visitors were retained or an earlier packet was modified');
         return metrics;
     } finally {
         owner.terminate();

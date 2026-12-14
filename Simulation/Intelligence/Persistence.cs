@@ -180,10 +180,15 @@ public sealed partial class IntelligenceWorld
         }
     }
 
+    // v2 saves keep human-readable memories alongside stable venue IDs.
+    private static string CurrentVenueNames(string text) =>
+        text.Replace("the Night Owl", "Ott’s Bar", StringComparison.OrdinalIgnoreCase)
+            .Replace("Night Owl", "Ott’s Bar", StringComparison.OrdinalIgnoreCase);
+
     private static TownEvent EventFromMemory(EventMemory e) => new()
     {
-        Id = e.Id, Kind = e.Kind, Title = e.Title, X = e.X, Z = e.Z, Started = e.Started, Expires = e.Expires,
-        TargetId = e.TargetId, Resolved = e.Resolved, Resolution = e.Resolution
+        Id = e.Id, Kind = e.Kind, Title = CurrentVenueNames(e.Title), X = e.X, Z = e.Z, Started = e.Started, Expires = e.Expires,
+        TargetId = e.TargetId, Resolved = e.Resolved, Resolution = CurrentVenueNames(e.Resolution)
     };
 
     private void RestoreMemory(WorldMemory d)
@@ -220,6 +225,13 @@ public sealed partial class IntelligenceWorld
         foreach (var saved in d.Events)
         {
             var e = EventFromMemory(saved);
+            if (!e.Resolved && e.Kind == "gathering" && InviteGathering != null)
+            {
+                // The saved memories survive. The physical crowd and its marks do not.
+                obsoleteResponses.Add("respond-" + e.Id, "The group has dispersed.");
+                e.Resolved = true;
+                e.Resolution = "The group dispersed when the town was reloaded.";
+            }
             if (!e.Resolved && e.Kind is "fight" or "arrest")
             {
                 e.Resolved = true;
@@ -227,7 +239,7 @@ public sealed partial class IntelligenceWorld
             }
             if (expanded && e.Z > TownLayout.NavigableNorth)
             {
-                obsoleteResponses.Add("respond-" + e.Id, retiredDistrict);
+                obsoleteResponses["respond-" + e.Id] = retiredDistrict;
                 if (!e.Resolved) { e.Resolved = true; e.Resolution = retiredDistrict; }
             }
             // Retain old showers as history. The selected weather belongs
@@ -246,7 +258,10 @@ public sealed partial class IntelligenceWorld
             m.Needs = new(r.Needs);
             m.CarriedItem = r.CarriedItem; m.CarryUntil = r.CarryUntil;
             m.Emotion = new(r.Emotion);
-            m.Memories.Clear(); m.Memories.AddRange(r.Memories);
+            m.Memories.Clear();
+            foreach (var entry in r.Memories)
+                m.Memories.Add(entry.Text.Contains("Night Owl", StringComparison.OrdinalIgnoreCase)
+                    ? entry with { Text = CurrentVenueNames(entry.Text) } : entry);
             m.Relationships.Clear(); foreach (var relation in r.Relationships) m.Relationships.Add(relation.OtherId, relation);
             m.Information.Clear(); foreach (var information in r.Information) m.Information.Add(information.EventId, information);
             m.Discovered.Clear(); m.Discovered.UnionWith(r.Discovered);
@@ -274,7 +289,7 @@ public sealed partial class IntelligenceWorld
             m.OnDuty = m.Lunch = false;
             m.GreetingUntil = 0;
             m.LastDecay = r.LastDecay;
-            m.Reason = retiredGoal ? obsoleteResponses[r.GoalId!] : r.Reason;
+            m.Reason = retiredGoal ? obsoleteResponses[r.GoalId!] : CurrentVenueNames(r.Reason);
             m.Choices.Clear();
             var observation = ObservationOf(r.Id);
             m.Intent = Idle(m, observation);

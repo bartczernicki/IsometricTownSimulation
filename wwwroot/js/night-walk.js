@@ -1,7 +1,54 @@
 import * as THREE from 'three';
 import { sphere } from './world.js';
+import { fall } from './fight.js';
 
 const { smoothstep } = THREE.MathUtils;
+
+// The same two sets of letters follow the guests through a whole night.
+// Their faces stay readable during an orbit, even while time is paused.
+export function sleepingSigns(world) {
+    const letter = new THREE.Shape();
+    letter.moveTo(-.11, .14);
+    for (const [x,y] of [[.11,.14],[.11,.08],[-.043,-.08],[.11,-.08],[.11,-.14],
+        [-.11,-.14],[-.11,-.08],[.043,.08],[-.11,.08]]) letter.lineTo(x,y);
+    letter.closePath();
+    const shape = new THREE.ExtrudeGeometry(letter, { depth: .025, bevelEnabled: false });
+    const ivory = new THREE.MeshBasicMaterial({ color: '#bde6f9' });
+    return Array.from({ length: 2 }, () => {
+        const sign = new THREE.Group();
+        for (let i = 0; i < 3; i++) sign.add(new THREE.Mesh(shape, ivory));
+        sign.visible = false;
+        world.dynamic.add(sign);
+        return sign;
+    });
+}
+
+function sleeping(person, p, time) {
+    const { group, torso, head, interaction: { kind }, activityProp: sign } = person;
+    const waking = kind === 'sittingup';
+    const amount = kind === 'collapse' ? smoothstep(p, 0, 1) : waking ? 1 - smoothstep(p, .52, .99) : 1;
+    fall(person, amount, waking);
+    // Push up to a seated pause before transferring the weight to the feet.
+    const sit = waking ? smoothstep(p, .03, .41) * (1 - smoothstep(p, .52, .88)) : 0;
+    const breath = .019 * Math.sin(time * 1.8) * amount;
+    torso.rotation.set(torso.rotation.x + 1.27 * sit + breath, 0, 0);
+    head.rotation.x += torso.rotation.x + .19 * sit;
+    for (let i = 0; i < 2; i++) {
+        person.arms[i].rotation.x += .32 * sit;
+        person.legs[i].rotation.x -= .6 * sit;
+        person.shins[i].rotation.x += 1.2 * sit;
+    }
+    if (person.dress) person.dress.scale.z = 1 - .44 * amount;
+    if (kind !== 'passedout' || !sign) return;
+    sign.visible = true;
+    sign.scale.setScalar(group.scale.y * smoothstep(p, 0, .004) * (1 - smoothstep(p, .994, 1)));
+    for (let i = 0; i < sign.children.length; i++) {
+        const t = (time / 3.5 + i / 3) % 1, z = sign.children[i];
+        z.position.set(.15 * Math.sin(t * 5.5), .37 + t * 1.06, .1 * Math.cos(t * 5.5));
+        z.spin = .18 * Math.sin(t * 6.28);
+        z.scale.setScalar((.68 + .59 * t) * smoothstep(t, 0, .1) * (1 - smoothstep(t, .79, 1)));
+    }
+}
 
 // The simulation reserves one curb stop at a time. Keep its small burst of
 // droplets in the activity pool so changing speed never reallocates meshes.
@@ -37,7 +84,10 @@ function spray({ activityProp: drops, group, head }, p) {
 export function animateNightWalk(person, p, time, reach) {
     const { interaction: { kind }, head, neck, torso, legs, shins } = person;
     const sick = kind === 'sick', recovering = kind === 'recover';
-    if (sick || recovering) {
+    const resting = kind === 'collapse' || kind === 'passedout' || kind === 'sittingup';
+    if (resting) {
+        sleeping(person, p, time);
+    } else if (sick || recovering) {
         const bend = sick ? .23 + (.76 + .055 * Math.sin(p * 23)) * (smoothstep(p, 0, .26) - smoothstep(p, .79, 1))
             : .23 - .13 * smoothstep(p, .15, 1);
         torso.rotation.set(bend, 0, 0);
@@ -73,6 +123,9 @@ export function animateNightWalk(person, p, time, reach) {
     neck.position.set(0, .54, 0).applyQuaternion(torso.quaternion).add(torso.position);
     neck.quaternion.copy(torso.quaternion);
     head.position.set(0, .13, 0).applyQuaternion(torso.quaternion).add(neck.position);
+    if (kind === 'passedout' && person.activityProp)
+        person.activityProp.position.copy(head.position).multiply(person.group.scale)
+            .applyQuaternion(person.group.quaternion).add(person.group.position);
     if (sick) spray(person, p);
 }
 

@@ -41,7 +41,7 @@ function dazed(person, p) {
     }
 }
 
-function fall(person, amount, rising) {
+export function fall(person, amount, rising) {
     const { group, head, torso, arms, elbows, legs, shins } = person;
     const bend = Math.sin(amount * Math.PI);
     // The knees buckle, then the heels slide forwards as the shoulders

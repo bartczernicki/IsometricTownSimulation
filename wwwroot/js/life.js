@@ -9,6 +9,7 @@ import { createPepper, createStrays } from './strays.js';
 import { createGroundMarks } from './ground-marks.js';
 import { fitWrecker, createRigging } from './wrecker.js';
 import { fitPatrolWagon } from './police-wagon.js';
+import { createVisitors, receivingPose } from './visitors.js';
 
 const chrome = material('#c3d0c5', { metalness: .75, roughness: .22 });
 const rubber = material('#283b34', { roughness: .92 });
@@ -62,11 +63,11 @@ function wheel(parent, x, y, z, radius = .36) {
     return pivot;
 }
 
-export function createVehicle(world, kind, id, scenery = false, owner = null) {
+export function createVehicle(world, kind, id, scenery = false, owner = null, visit = null) {
     const group = new THREE.Group(); world.dynamic.add(group);
     const wheels = [], color = kind === 'taxi' ? '#dfb844' : kind === 'police' ? '#2d414b' : kind === 'fire' ? '#b74838' : kind === 'delivery' ? '#758b68' : carColors[id % carColors.length];
     const wrecker = !scenery && kind === 'delivery' && id === 3;
-    const body = painted(wrecker ? '#a53c2c' : color, carFinish);
+    const body = painted(wrecker ? '#a53c2c' : visit?.color ?? color, carFinish);
     if (kind === 'bicycle') {
         for (const z of [-.8, .8]) {
             const pivot = new THREE.Group(); pivot.position.set(0, .63, z); group.add(pivot);
@@ -105,7 +106,8 @@ export function createVehicle(world, kind, id, scenery = false, owner = null) {
     const bulbs = new THREE.Group(), lenses = new THREE.Group();
     bulbs.visible = false;
     group.add(bulbs, lenses);
-    const cabinZ = coupe ? -.78 : -.57, cabinLength = coupe ? 1.52 : 2;
+    const flatbed = visit && kind === 'delivery';
+    const cabinZ = flatbed ? -.08 : coupe ? -.78 : -.57, cabinLength = flatbed ? 1.12 : coupe ? 1.52 : 2;
     rounded(group, body, 0, .78, 0, 1.9, .76, 4.1);
     const hood = new THREE.Group();
     hood.position.set(0, 1.2, .53);
@@ -120,7 +122,7 @@ export function createVehicle(world, kind, id, scenery = false, owner = null) {
     for (let i = 0; i < 4; i++) cylinder(motor, chrome, .37, 1.24, 1 + .17 * i, .052, .41, 1.35);
     if (!patrol) {
         rounded(group, body, 0, 1.17, cabinZ, coupe ? 1.57 : 1.68, coupe ? 1.08 : 1.2, cabinLength);
-        rounded(group, body, 0, coupe ? 1.75 : 1.83, cabinZ, coupe ? 1.4 : 1.58, .22, coupe ? 1.25 : 1.73);
+        rounded(group, body, 0, coupe ? 1.75 : 1.83, cabinZ, coupe ? 1.4 : 1.58, .22, flatbed ? 1.21 : coupe ? 1.25 : 1.73);
     }
     if (coupe) rounded(group, body, 0, 1.16, .23, 1.62, .27, .7);
     for (const side of [-1, 1]) {
@@ -128,7 +130,7 @@ export function createVehicle(world, kind, id, scenery = false, owner = null) {
             rounded(group, body, side * .83, .73, z, .48, .57, 1.25);
             wheels.push(wheel(group, side * .96, .39, z));
         }
-        if (!patrol) box(group, glass, side * (coupe ? .80 : .86), coupe ? 1.43 : 1.49, cabinZ, .025, coupe ? .47 : .53, coupe ? 1.25 : 1.5);
+        if (!patrol) box(group, glass, side * (coupe ? .80 : .86), coupe ? 1.43 : 1.49, cabinZ, .025, coupe ? .47 : .53, flatbed ? .94 : coupe ? 1.25 : 1.5);
         box(group, chrome, side * (coupe ? .82 : .88), 1.17, cabinZ, .06, .035, coupe ? 1.42 : 1.8);
         box(group, body, side * (coupe ? .83 : .9), 1.48, coupe ? -1.3 : -.58, .08, coupe ? .44 : .58, .09);
         box(group, chrome, side * .9, 1.06, coupe ? -.31 : -.65, .03, .04, .26);
@@ -146,7 +148,7 @@ export function createVehicle(world, kind, id, scenery = false, owner = null) {
     if (!patrol) {
         const windshield = box(group, glass, 0, coupe ? 1.45 : 1.5, coupe ? .05 : .49, coupe ? 1.28 : 1.4, coupe ? .5 : .58, .055);
         windshield.rotation.x = coupe ? -.4 : -.29;
-        const rear = box(group, glass, 0, coupe ? 1.43 : 1.52, -1.53, coupe ? 1.1 : 1.3, coupe ? .4 : .48, .05);
+        const rear = box(group, glass, 0, coupe ? 1.43 : 1.52, flatbed ? -.65 : -1.53, coupe ? 1.1 : 1.3, coupe ? .4 : .48, .05);
         rear.rotation.x = coupe ? .48 : .27;
     }
     box(group, chrome, 0, coupe ? 1.45 : 1.49, coupe ? .12 : .55, .05, coupe ? .51 : .6, .055);
@@ -166,7 +168,16 @@ export function createVehicle(world, kind, id, scenery = false, owner = null) {
         for (const side of [-1, 1]) for (let k = 0; k < 9; k++) box(group, k % 2 ? '#eee0b6' : '#30493f', side * .91, 1.05, -1.3 + k * .2, .02, .14, .2);
     }
     const wagon = patrol ? fitPatrolWagon(group, body, chrome, driverParts, skinColors) : null;
-    if (kind === 'delivery' || kind === 'fire') {
+    if (flatbed) {
+        box(group, body, 0, .85, -1.61, 1.87, .59, 2.02);
+        box(group, '#9b734a', 0, 1.18, -1.65, 1.88, .12, 2.01);
+        for (const side of [-1, 1]) {
+            for (const z of [-.76, -2.52]) box(group, '#775538', .91 * side, 1.48, z, .07, .59, .09);
+            box(group, '#c89c69', .91 * side, 1.35, -1.65, .08, .18, 1.96);
+            text(group, visit.label, side * .97, 1.36, -1.65, 1.86, .36, '#fff1d1', visit.color, { serif: true }).rotation.y = side * Math.PI / 2;
+        }
+        box(group, '#b88b57', 0, 1.38, -2.59, 1.84, .34, .08);
+    } else if (kind === 'delivery' || kind === 'fire') {
         rounded(group, body, 0, 1.1, -1.4, 2, 1, 2.3);
         box(group, '#806847', 0, 1.53, -1.6, 1.8, .13, 2);
         if (wrecker) fitWrecker(group);
@@ -184,7 +195,10 @@ export function createVehicle(world, kind, id, scenery = false, owner = null) {
     }
     const names = { taxi: 'Maplewood Yellow Cab', police: 'Maplewood police wagon', fire: 'Maplewood Engine No. 1', delivery: 'Parker’s delivery truck', sedan: ['A 1941 family sedan', 'A Sunday coupe', 'A well-loved 1938 sedan'][id % 3], bicycle: 'A Saturday bicycle' };
     const descriptions = { taxi: 'The meter is running, but the driver never rushes a conversation. The station and Zofia’s Diner are the busiest stops today.', police: 'The day and night shifts share this two-tone wagon. A red beacon marks calls from the station. Two passengers can ride behind the driver.', fire: 'Polished brass, wooden ladders, and a proud volunteer crew. Engine No. 1 is out for its Saturday equipment run.', delivery: 'Wooden crates of peaches and groceries make their way from the station to Main Street. Nothing arrives in plastic in 1946.', sedan: 'Rounded fenders, a split windshield, whitewall details, and a horizontal chrome grille. Fuel rationing is over; a family road trip is possible again.', bicycle: 'No engine required. A neighbor pedals between the park and the corner store.' };
-    world.register(group, { id: scenery ? `parked-${id}` : `car-${id}`, name: coupe ? 'A 1940 two-door coupe' : names[kind], kind: scenery ? 'PARKED SCENERY' : 'VEHICLE', description: coupe ? 'A shorter, two-door cabin, a long rounded hood, and a sloping rear window give this little coupe its jaunty profile. It is freshly polished for a Saturday drive.' : descriptions[kind], status: scenery ? 'A parked diorama detail · no simulated driver' : 'On the road', followable: !scenery });
+    world.register(group, { id: visit ? `visitor-${id}` : scenery ? `parked-${id}` : `car-${id}`,
+        name: visit?.name ?? (coupe ? 'A 1940 two-door coupe' : names[kind]), kind: scenery ? 'PARKED SCENERY' : 'VEHICLE',
+        description: visit?.description ?? (coupe ? 'A shorter, two-door cabin, a long rounded hood, and a sloping rear window give this little coupe its jaunty profile. It is freshly polished for a Saturday drive.' : descriptions[kind]),
+        status: scenery ? 'A parked diorama detail · no simulated driver' : 'On the road', followable: !scenery });
     if (wrecker) Object.assign(world.storiesById.get('car-3'), {
         name: 'Miller’s tow truck', description: 'A steel boom, a hand winch and a pair of chains bring stranded motorists’ cars back to the two repair bays at Miller’s.'
     });
@@ -420,7 +434,8 @@ function createTrain(world) {
 
 const lerp = THREE.MathUtils.lerp;
 const angleDelta = (to, from) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
-const offsetPoses = new Set(['asleep', 'fight', 'knockout', 'recovering', 'standingback']);
+const offsetPoses = new Set(['asleep', 'fight', 'knockout', 'recovering', 'standingback',
+    'collapse', 'passedout', 'sittingup']);
 
 function movementTarget(actor, pose, reset) {
     const group = actor.group;
@@ -537,6 +552,7 @@ function createFootShadows(world, people) {
 export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
     const cars = snapshot.cars.map(pose => createVehicle(world, pose.kind, pose.id, false, snapshot.neighbors[pose.ownerId]));
     const people = snapshot.neighbors.map(pose => createCharacter(world, pose));
+    const visitors = createVisitors(world, snapshot.cars.length, createVehicle, createCharacter);
     const rigging = createRigging(world, cars);
     const strays = createStrays(world);
     const groundMarks = createGroundMarks(world);
@@ -581,13 +597,13 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
     emitters.push({ position: train.steam, phase: 0, kind: 'train' });
     for (const particles of [smoke, exhaust, sparkles, droplets]) particles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     rainGeo.attributes.position.setUsage(THREE.DynamicDrawUsage);
-    const life = { cars, people, parked, train, dog, birds, rain, puddles, spray, ripples, droplets, exhaust, sparkles, smoke, groundMarks, headlight, tailLight, snapshot, interpolation: 1, elapsed: snapshot.elapsed,
+    const life = { cars, visitors, people, parked, train, dog, birds, rain, puddles, spray, ripples, droplets, exhaust, sparkles, smoke, groundMarks, headlight, tailLight, snapshot, interpolation: 1, elapsed: snapshot.elapsed,
         gpu: { status: 'idle', dispatches: 0 } };
-    // Keep the stars legible when circling a paused scene. Only their faces
-    // rotate with the view. The orbit stays attached to the resident's head.
+    // Keep stars and sleeping signs legible when circling a paused scene.
+    const headSigns = [...props.knockout, ...props.passedout];
     life.faceStars = camera => {
         let visible = false;
-        for (const orbit of props.knockout) {
+        for (const orbit of headSigns) {
             if (!orbit.visible) continue;
             visible = true;
             for (const star of orbit.children) {
@@ -649,6 +665,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         train.reset = !duration || !lastRendered || !train.group.visible ||
             (value.train && (!value.train.visible || Math.abs(value.train.x - train.fromX) > 12));
         life.snapshot = value;
+        visitors.apply(value.visitors, duration, movementTarget);
         strays.apply(value.strays, duration, movementTarget);
         groundMarks.apply(value.groundMarks);
         pepper.apply(value.pepper, duration, movementTarget);
@@ -695,7 +712,9 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
             // The diner and Bijou are visible through real window openings.
             // Keep a single actor in the room throughout the facade lift.
             person.indoor = visit?.slot && (visit.room.windowed || visit.id === world.revealed) ? visit.room : null;
-            if (person.indoor) pose = interiorPose(visit, pose);
+            const supplier = visitors.receivers.get(i);
+            if (supplier) pose = receivingPose(supplier, pose, person.indoor ? visit : null, interiorPose);
+            else if (person.indoor) pose = interiorPose(visit, pose);
             const offset = offsetPoses.has(pose.interaction?.kind);
             const offsetChange = offsetPoses.has(person.interaction?.kind) !== offset;
             if (offsetChange || offset) person.group.rotation.set(0, pose.yaw, 0);
@@ -837,6 +856,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         footShadows(night);
         pepper.animate(t, blend, interpolateMovement);
         animateBall(ball, players);
+        visitors.animate(people, blend, interpolateMovement, motionDelta, night);
         train.windows.emissiveIntensity = night * .93;
         const trainLoop = t % 120;
         const arrival = Math.min(1, trainLoop / 42), departure = Math.max(0, (trainLoop - 65) / 55);

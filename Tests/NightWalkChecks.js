@@ -44,7 +44,7 @@ export async function runNightWalkChecks() {
     await until(() => state.snapshot.time === 0 && state.snapshot.moments.some(m=>m.kind === 'nightowl'), 'Midnight show did not start');
     ui('.icon-button').click();
     choose('.places-control select','tavern');
-    await until(() => state.selected === 'tavern' && !state.viewTween && ui('.directory'), 'Could not visit the Night Owl');
+    await until(() => state.selected === 'tavern' && !state.viewTween && ui('.directory'), 'Could not visit Ott’s Bar');
     const started = state.snapshot.elapsed;
     const departures = new Set();
     let visible = 0;

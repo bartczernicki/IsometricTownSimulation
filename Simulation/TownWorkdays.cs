@@ -118,6 +118,6 @@ public sealed partial class TownSimulation
             }
         }
         else story = $"Heading to {shop.Name} for work.";
-        return DirectToMark(d, n, story, atDoor);
+        return DirectToMark(d, n, ReceivingSupplies(n.Id) ?? story, atDoor);
     }
 }

@@ -15,6 +15,7 @@ public sealed partial class TownSimulation
 
     private FightPhase ScenePhase(PoliceRun run)
     {
+        if (run.SecuredAt >= 0) return FightPhase.Finished;
         if (run.FightStart < 0 || run.Incident?.Kind != "fight") return FightPhase.Waiting;
         var age = elapsed - run.FightStart + 1e-8;
         if (age < ExchangeDuration) return FightPhase.Exchange;
@@ -152,7 +153,8 @@ public sealed partial class TownSimulation
     private bool AvoidFight(Neighbor n, Point target, double dt, PoliceRun run)
     {
         if (run.Stage > PoliceStage.Approach || run.Incident?.Kind != "fight" ||
-            n.Id == run.Officer || Array.IndexOf(run.People, n.Id) >= 0 || run.Spectators.ContainsKey(n.Id)) return false;
+            n.Id == run.Officer || n.Id == BeatOfficer && run.FootResponse ||
+            Array.IndexOf(run.People, n.Id) >= 0 || run.Spectators.ContainsKey(n.Id)) return false;
         var center = (run.Marks[0] + run.Marks[1]) * .5;
         var offset = n.Position - center;
         if (offset.Length > 3.1 || ScenePhase(run) == FightPhase.Finished ||

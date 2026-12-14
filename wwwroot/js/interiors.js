@@ -56,29 +56,33 @@ function floorAndWalls(room, group) {
     const wood = cinema ? '#4d2430' : diner ? iron : oak;
     const trim = cinema ? brass : '#e8cd98';
     if (site.startsWith('home-')) box(group, '#b9aa8b', 0, -.393, 0, w + .42, .714, d + .31);
-    box(group, wood, 0, -.154, centerZ, w, .259, d);
+    // These parts stay visible inside the closed shell. Keep their outer
+    // edges off the facade, even at the corners and along the floor seam.
+    // Preserve the finished face behind the range and the depth of the room.
+    const inset = .04, width = w - 2 * inset, depth = d - 2 * inset;
+    box(group, wood, 0, -.154, centerZ, width, .259, depth);
     const colors = cinema ? ['#922f31', '#9e3835'] :
         ['#b78859', '#c28f5c', '#b8824d', '#c18a53'];
     if (diner) {
         const count = 24, rows = 10;
         for (let i = 0; i < count; i++) for (let j = 0; j < rows; j++)
-            box(group, (i + j) % 2 ? '#3c5758' : '#f5e7c6', (i + .5) * w / count - w / 2, -.019,
-                z + (j + .5) * d / rows, w / count, .038, d / rows).castShadow = false;
+            box(group, (i + j) % 2 ? '#3c5758' : '#f5e7c6', (i + .5) * width / count - width / 2, -.019,
+                z + inset + (j + .5) * depth / rows, width / count, .038, depth / rows).castShadow = false;
     } else {
         const rows = Math.ceil(d / .413);
         for (let i = 0; i < rows; i++)
-            box(group, colors[i % colors.length], 0, -.017, z + (i + .5) * d / rows, w - .014, .034, d / rows - .008).castShadow = false;
+            box(group, colors[i % colors.length], 0, -.017, z + inset + (i + .5) * depth / rows, width, .034, depth / rows - .008).castShadow = false;
     }
     // Preserve both pairs of windows beside the kitchen range.
-    if (!site.startsWith('home-')) box(group, paper, 0, h / 2, z + .109, diner ? 8.08 : w, h, .218);
+    if (!site.startsWith('home-')) box(group, paper, 0, h / 2, z + (.218 + inset) / 2, diner ? 8.08 : width, h, .218 - inset);
     box(group, wood, 0, .48, z + .23, w - .21, .96, .11);
-    for (const y of [.08, .99, h - .08]) box(group, trim, 0, y, z + .235, w, .101, .157);
+    for (const y of [.08, .99, h - .08]) box(group, trim, 0, y, z + .235, width, .101, .157);
     for (const side of sides) {
-        const x = side * (w / 2 - .098);
-        box(group, paper, x, .427, centerZ, .194, .854, d);
-        box(group, wood, x, .872, centerZ, .209, .066, d);
-        box(group, wood, x, h / 2, z + .37, .204, h, .74);
-        box(group, trim, x, h - .045, z + .37, .23, .094, .74);
+        const x = side * (width / 2 - .115);
+        box(group, paper, x, .427, centerZ, .194, .854, depth);
+        box(group, wood, x, .872, centerZ, .209, .066, depth);
+        box(group, wood, x, h / 2, z + .37 + inset / 2, .204, h, .74 - inset);
+        box(group, trim, x, h - .045, z + .37 + inset / 2, .23, .094, .74 - inset);
         if (w < 5) continue;
         const sx = side * (w / 2 - .59);
         box(group, wood, sx, h - .92, z + .29, .224, .81, .14);

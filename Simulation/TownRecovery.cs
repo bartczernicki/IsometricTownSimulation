@@ -22,6 +22,7 @@ public sealed partial class TownSimulation
         public double Z => Slot == 0 ? 26.3 : 29.7;
         public Stage Stage;
         public double Since, Door, Tail;
+        public BodyHull? WaitingForWalker;
     }
 
     public sealed record RecoveryPose(int VehicleId, int TruckId, int Bay, double Z, string Phase,
@@ -316,8 +317,14 @@ public sealed partial class TownSimulation
             !ClearOfBuildings(truck.Position, lead, yaw, truck.Kind) ||
             VehicleFootprintsOverlap(body, VehicleHull(lead, yaw, truck.Kind)) ||
             NearbyCars(point, 8).Any(c => c != truck && c != motor && VehicleFootprintsOverlap(body, VehicleHull(c.Position, c.Yaw, c.Kind))) ||
-            NearbyResidents(point, 6).Any(n => PointInsideVehicle(n.Position, body)) ||
             ReservedForInspection(motor, body)) return false;
+        if (NearbyResidents(point, 6).Any(n => PointInsideVehicle(n.Position, body)))
+        {
+            // The tail follows a different curve from the cab. Let a blocked
+            // walker yield to the approaching body at its actual turn angle.
+            job.WaitingForWalker = body;
+            return false;
+        }
         job.Tail = lo;
         motor.Position = point;
         motor.Yaw = angle;
@@ -336,6 +343,7 @@ public sealed partial class TownSimulation
             brokenVehicles.Remove(c.Id);
             return false;
         }
+        if (dispatch != null) dispatch.WaitingForWalker = null;
         if (!c.Trip) return true;
         foreach (var node in c.Passed.Where(id => !OccupiesIntersection(c.Id, id)).ToArray()) c.Passed.Remove(node);
         if (!AdmitManeuver(c)) { c.Velocity = 0; c.Status = "Waiting for a clear road"; return true; }

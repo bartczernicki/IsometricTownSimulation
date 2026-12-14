@@ -8,6 +8,7 @@ public sealed partial class TownSimulation
     private readonly List<(int Id, Point Spot, double Impact)> curbMarks = [];
     private const double MarkLifetime = 4 / TownHoursPerSecond, MarkFade = .5 / TownHoursPerSecond;
     private static readonly double[] CurbOffsets = [-2.8, 2.8, -4.1, 4.1];
+    private static readonly double[] RestOffsets = [-3.1, 3.1, -4.2, 4.2, -5.3, 5.3];
     private int nextMark;
 
     private GroundMark[] GroundMarks()
@@ -25,7 +26,7 @@ public sealed partial class TownSimulation
 
     private const double ServiceDuration = 1.5, DrinkDuration = 6;
     private static readonly string[] DrinkStories =
-        ["Sipping a first glass at the counter.", "Taking a second round slowly.", "Finishing a third glass at the Night Owl."];
+        ["Sipping a first glass at the counter.", "Taking a second round slowly.", "Finishing a third glass at Ott’s Bar."];
     private static readonly string[] WaitingStories =
         ["Waiting for the bartender.", "One glass down. Waiting for a refill.", "Two glasses down. One last round."];
     private int servingGuest = -1, nightDepartures;
@@ -55,7 +56,7 @@ public sealed partial class TownSimulation
                 visit.FinishedAt = elapsed;
                 visit.Drinks++;
                 if (visit.Drinks == 3)
-                    intelligence.RecallSaturday(d.Actor, "Finished three rounds at the Night Owl and decided to walk home.",
+                    intelligence.RecallSaturday(d.Actor, "Finished three rounds at Ott’s Bar and decided to walk home.",
                         new NeedDelta(Comfort: .12));
                 continue;
             }
@@ -75,9 +76,30 @@ public sealed partial class TownSimulation
         pourStarted = -1;
     }
 
-    private sealed class NightWalk(bool unwell)
+    // Roll once as the bar closes, independently of the town's traffic and
+    // social draws. Only adults who actually finished all three rounds qualify.
+    private readonly SeededRandom closingRandom;
+    private const double Stumble = 1.35, Fall = 1.1, SitUp = 2.8, Balance = 1.05;
+
+    private void SelectSleepers()
     {
-        public bool Unwell = unwell, Marked;
+        var roll = closingRandom.Next();
+        if (roll < .5) return;
+        var guests = duties.Values.Where(d => d.Actor < population &&
+            d.Visit is { Drinks: 3, Leaving: false, Station.Task: "toast" } &&
+            neighbors[d.Actor].VisitStage == "inside" && intelligence!.Assigned(d.Actor)).ToList();
+        for (var count = roll < .75 ? 1 : 2; count > 0 && guests.Count > 0; count--)
+        {
+            var index = (int)(closingRandom.Next() * guests.Count);
+            guests[index].Visit!.SleepDuration = closingRandom.Between(3, 4) / TownHoursPerSecond;
+            guests.RemoveAt(index);
+        }
+    }
+
+    private sealed class NightWalk(bool unwell, double sleepDuration)
+    {
+        public bool Unwell = unwell, Marked, Woke;
+        public double SleepDuration = sleepDuration;
         public double Outside = -1, Stopped = -1;
         public Point? Curb;
     }
@@ -90,21 +112,31 @@ public sealed partial class TownSimulation
         if (old.Visit is not { Drinks: 3, Leaving: true, Leg: < 0 } || old.Actor >= population ||
             !brain.Assigned(old.Actor)) return false;
         var guest = neighbors[old.Actor];
-        var unwell = nightDepartures++ % 5 == 0 && !duties.Values.Any(d => d.WalkHome is { Unwell: true });
+        var unwell = old.Visit.SleepDuration == 0 && nightDepartures++ % 5 == 0 &&
+            !duties.Values.Any(d => d.WalkHome is { Unwell: true });
         var walk = Book(guest, "nightwalk", $"bed-{guest.Id}", walks[homes[guest.Id].Door].Position)!;
-        walk.WalkHome = new(unwell);
+        walk.WalkHome = new(unwell, old.Visit.SleepDuration);
         return DirectWalkHome(walk, guest, walk.WalkHome);
     }
 
-    private Point? FindCurb(Neighbor guest)
+    private Point? FindCurb(Neighbor guest, bool lyingDown)
     {
         var door = venues[0].Doorstep;
-        for (var i = 0; i < CurbOffsets.Length; i++)
+        var offsets = lyingDown ? RestOffsets : CurbOffsets;
+        var first = lyingDown ? (int)(closingRandom.Next() * offsets.Length) : nextMark;
+        for (var i = 0; i < offsets.Length; i++)
         {
-            var dx = CurbOffsets[(nextMark + i) % CurbOffsets.Length];
-            var curb = door + new Point(dx, .44);
-            if (!WalkingBodyClear(door, curb, NearbyCars(door, 10), .5) ||
-                NearbyResidents(curb, 2).Any(n => n != guest && n.Position.Distance(curb) < 1.15)) continue;
+            var dx = offsets[(first + i) % offsets.Length];
+            var curb = door + new Point(dx, lyingDown ? .76 : .44);
+            var span = new Point(lyingDown ? 1.32 : 0, 0);
+            if (OnRoad(curb) || !WalkingBodyClear(door, curb, NearbyCars(door, 10), .5) ||
+                !ClearScenePath(curb - span, curb + span) ||
+                NearbyResidents(curb, 3).Any(n => n != guest && n.VisitStage == "" && n.VehicleId == null &&
+                    SceneClearance(curb - span, curb + span, n.Position) < (lyingDown ? .73 : 1.15))) continue;
+            // Reserve the approach as well as the resting place. The two
+            // departures in a pair may reach the door on the same tick.
+            if (duties.Values.Any(d => d.WalkHome?.Curb is { } other &&
+                (other.X - door.X) * dx > 0)) continue;
             return curb;
         }
         return null;
@@ -117,15 +149,44 @@ public sealed partial class TownSimulation
         if (n.VisitStage == "" && walk.Outside < 0)
         {
             walk.Outside = elapsed;
-            if (walk.Unwell && (walk.Curb = FindCurb(n)) == null) walk.Unwell = false;
+            if (walk.Unwell && (walk.Curb = FindCurb(n, false)) == null) walk.Unwell = false;
         }
         var age = walk.Outside < 0 ? 0 : elapsed - walk.Outside;
         d.Progress = 0;
-        d.Pose = walk.Outside < 0 || age >= 24 ? "" : "stagger";
+        d.Pose = walk.Outside < 0 || age >= 24 && !walk.Woke ? "" : "stagger";
+        // Give the previous pair time to clear the curb. With both sides
+        // still occupied, continue home instead of falling in the doorway.
+        if (walk.Outside >= 0 && walk.SleepDuration > 0 && walk.Curb == null && !walk.Woke)
+        {
+            if (age >= 6) walk.SleepDuration = 0;
+            else if ((walk.Curb = FindCurb(n, true)) == null)
+            {
+                d.Pose = "steady";
+                d.Progress = age % 1.5 / 1.5;
+            }
+        }
         if (walk.Curb is { } curb)
         {
             if (walk.Stopped < 0 && n.Position.Distance(curb) < .03) walk.Stopped = elapsed;
-            if (walk.Stopped >= 0)
+            if (walk.Stopped >= 0 && walk.SleepDuration > 0)
+            {
+                var t = elapsed - walk.Stopped;
+                var asleep = t - Stumble - Fall;
+                var awake = asleep - walk.SleepDuration;
+                if (t < Stumble) { d.Pose = "steady"; d.Progress = t / Stumble; }
+                else if (asleep < 0) { d.Pose = "collapse"; d.Progress = (t - Stumble) / Fall; }
+                else if (awake < 0) { d.Pose = "passedout"; d.Progress = asleep / walk.SleepDuration; }
+                else if (awake < SitUp) { d.Pose = "sittingup"; d.Progress = awake / SitUp; }
+                else if (awake < SitUp + Balance) { d.Pose = "steady"; d.Progress = (awake - SitUp) / Balance; }
+                else
+                {
+                    walk.Curb = null;
+                    walk.Woke = true;
+                    d.Pose = "stagger";
+                    intelligence!.RecallSaturday(n.Id, "Woke up on the sidewalk outside Ott’s Bar.", new NeedDelta(Comfort: .16));
+                }
+            }
+            else if (walk.Stopped >= 0)
             {
                 var t = elapsed - walk.Stopped;
                 d.Pose = t < 4 ? "sick" : "recover";
@@ -145,7 +206,12 @@ public sealed partial class TownSimulation
                     d.Pose = "stagger";
                 }
             }
-            else if (age > 8) { walk.Curb = null; walk.Unwell = false; }
+            else if (age > (walk.SleepDuration > 0 ? 19 : 8))
+            {
+                walk.Curb = null;
+                walk.Unwell = false;
+                walk.SleepDuration = 0;
+            }
         }
         // Never pause in a crossing or while yielding to a driver.
         if (d.Pose == "stagger" && !n.Crossing && n.CourtesyPoint is null && n.WaitingCrossing < 0 &&
@@ -159,8 +225,11 @@ public sealed partial class TownSimulation
             "sick" => "Stepped aside at the curb and was sick after the last round.",
             "recover" => "Catching a breath before walking the rest of the way home.",
             "steady" => "Stopping for a moment to regain balance.",
-            "stagger" => "Unsteady after three drinks. Walking home from the Night Owl.",
-            _ => "Heading home on foot from the Night Owl."
+            "collapse" => "Losing balance after last call at Ott’s Bar.",
+            "passedout" => "Passed out on the sidewalk outside Ott’s Bar.",
+            "sittingup" => "Sitting up and trying to get back on my feet.",
+            "stagger" => "Unsteady after three drinks. Walking home from Ott’s Bar.",
+            _ => "Heading home on foot from Ott’s Bar."
         };
         var atDoor = n.Node == door && (n.VisitStage == "entering" || n.Position.Distance(d.Target) < .35);
         if (d.LastIntent is not { } previous || previous.Narrative != narrative || previous.Inside != atDoor)
@@ -178,9 +247,10 @@ public sealed partial class TownSimulation
     private bool StepNightWalk(Neighbor n, ref double dt)
     {
         if (!duties.TryGetValue(n.Id, out var d) || d.WalkHome is not { } walk) return false;
-        if (d.Pose is "sick" or "recover" or "steady")
+        if (d.Pose is "sick" or "recover" or "steady" or "collapse" or "passedout" or "sittingup")
         {
-            if (walk.Curb.HasValue) n.Yaw = 0;
+            if (walk.Curb is { } spot)
+                n.Yaw = walk.SleepDuration > 0 ? Math.CopySign(Math.PI / 2, spot.X - venues[0].Doorstep.X) : 0;
             n.State = d.LastIntent!.Narrative;
             return true;
         }
@@ -194,5 +264,30 @@ public sealed partial class TownSimulation
         n.Walking = true;
         n.State = "Stepping aside at the curb";
         return true;
+    }
+
+    // Bodies lie parallel to the curb. Walk along the shop side of that
+    // short stretch, then resume the original route without moving its nodes.
+    private bool SkirtSleeper(Neighbor n, Point target, double dt)
+    {
+        var door = venues[0].Doorstep;
+        if (Math.Abs(n.Position.Z - door.Z) > 1.7 || Math.Abs(n.Position.X - door.X) > 8) return false;
+        foreach (var d in duties.Values)
+        {
+            if (d.Actor == n.Id || d.WalkHome is not { SleepDuration: > 0, Curb: { } spot }) continue;
+            var offset = n.Position - spot;
+            if (Math.Abs(offset.X) > 3.1 || !SegmentRectangle(offset, target - spot, 1.6, .7)) continue;
+            var heading = Math.Sign(target.X - n.Position.X);
+            var x = Math.Abs(offset.X) > 1.7 && offset.Z > -.7 ? Math.CopySign(1.7, offset.X) : 1.7 * heading;
+            var via = new Point(spot.X + x, door.Z);
+            var step = via - n.Position;
+            if (step.Length < .01 || !ClearScenePath(n.Position, via)) continue;
+            n.Walking = true;
+            n.Position += step.Normalized * Math.Min(step.Length, dt * n.WalkingPace);
+            n.Yaw = Math.Atan2(step.X, step.Z);
+            n.State = "Stepping around a sleeping neighbor";
+            return true;
+        }
+        return false;
     }
 }

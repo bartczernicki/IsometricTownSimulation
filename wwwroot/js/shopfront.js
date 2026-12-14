@@ -62,7 +62,7 @@ export function classroomWindows(envelope) {
     glazedWall(p, 0, d / 2, 0, w, h, style, [[-4.68, 2.04], [-2.34, 2.04], [2.34, 2.04], [4.68, 2.04]], openings);
     p.remove(...walls.splice(0, 2));
     for (const s of [-1, 1])
-        glazedWall(p, s * w / 2, 0, s * Math.PI / 2, d - .02, h, { ...style, sill: 1.12 },
+        glazedWall(p, s * w / 2, .045, s * Math.PI / 2, d - .51, h, { ...style, sill: 1.12 },
             [[-2.53, 2.06], [0, 2.06], [2.53, 2.06]]);
 }
 
@@ -105,7 +105,7 @@ export function cottageWindows(envelope, addressPane) {
             box(front, '#496b5e', s * x, 2.925, .088, .33, 2.035, .107);
             for (let i = 0; i < 9; i++) box(front, '#749382', s * x, 2.05 + i * .218, .15, .29, .055, .06);
         }
-        glazedWall(p, s * w / 2, 0, s * Math.PI / 2, d - .02, h, style, [[-2, 1.57], [2, 1.57]]);
+        glazedWall(p, s * w / 2, 0, s * Math.PI / 2, d - .42, h, style, [[-2, 1.57], [2, 1.57]]);
     }
     // Keep the back bedroom windows with the furnished cutaway.
     const rear = glazedWall(p, 0, -d / 2, Math.PI, w, 4.99, { ...style, sill: 2.37 },
@@ -130,7 +130,7 @@ export function shopWindows(envelope, diner) {
     p.remove(...envelope.walls);
     envelope.walls.length = 0;
     for (const s of [-1, 1]) {
-        const side = glazedWall(p, s * w / 2, 0, s * Math.PI / 2, d - .02, h, style,
+        const side = glazedWall(p, s * w / 2, 0, s * Math.PI / 2, d - .42, h, style,
             [[-1.92, 1.69], [0, 1.69], [1.92, 1.69]]);
         for (const y of [.48, .7, 3.37, 4.1]) box(side, '#5e8b88', 0, y, .056, d + .24, .118, .121);
     }

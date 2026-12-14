@@ -11,16 +11,18 @@ export function loadBubbles() {
 }
 
 const labels = {
+    produce: 'Produce', provisions: 'Supplies', liquor: 'Delivery',
     rain: 'Rain', breakdown: 'Breakdown', congestion: 'Traffic', emergency: 'Help',
     gathering: 'Gathering', train: 'Train', chat: 'Chat', reading: 'Reading', talking: 'Chat',
     eating: 'Meal', drinking: 'Coffee', slide: 'Slide', sandbox: 'Sand', swing: 'Swing',
     dinner: 'Dinner', recess: 'Recess', fight: 'Fight', arrest: 'Patrol',
     schoolrun: 'School', lunch: 'Lunch', concert: 'Band', dismissal: 'Dismissal',
-    garden: 'Garden', balcony: 'Balcony', nightowl: 'Night Owl', edition: 'Press', strays: 'Strays', bijou: 'Bijou',
+    garden: 'Garden', balcony: 'Balcony', nightowl: 'Ott’s Bar', edition: 'Press', strays: 'Strays', bijou: 'Bijou',
     opening: 'Opening', closing: 'Closing', escort: 'Walk', serving: 'Service',
     catch: 'Catch', hopscotch: 'Hopscotch', fuel: 'Fuel', stagger: 'Unsteady'
 };
 const symbols = {
+    produce: '▤', provisions: '▤', liquor: '▤',
     rain: '☂', breakdown: '⚙', congestion: '≡', emergency: '!', gathering: '✦', train: '◷',
     chat: '“', talking: '“', reading: '▤', eating: '♨', drinking: '☕', fuel: '◆',
     schoolrun: '▤', lunch: '♨', concert: '♫', dismissal: '⚑',

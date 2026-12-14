@@ -176,6 +176,11 @@ internal sealed class WorkerSnapshots
             writer.WritePropertyName("pepper");
             JsonSerializer.Serialize(writer, snapshot.Pepper, SnapshotJsonContext.Default.DogPose);
         }
+        if (snapshot.Visitors is { Length: > 0 })
+        {
+            writer.WritePropertyName("visitors");
+            JsonSerializer.Serialize(writer, snapshot.Visitors, SnapshotJsonContext.Default.VisitorPoseArray);
+        }
         if (!snapshot.Moments.AsSpan().SequenceEqual(lastMoments))
         {
             writer.WritePropertyName("moments");

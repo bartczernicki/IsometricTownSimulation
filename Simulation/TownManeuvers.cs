@@ -27,8 +27,9 @@ public sealed partial class TownSimulation
         }
         if (elapsed < car.ManeuverRetry) return false;
         car.ManeuverRetry = elapsed + .25;
-        foreach (var other in cars.Take(traffic).Where(c => c != car && !c.Pending))
+        foreach (var other in ActiveRoadUsers())
         {
+            if (other == car) continue;
             if (CorridorHits(car, car.Distance, end, other.Position, other.Yaw, other.Kind))
             { car.BlockedBy = other.Id; return false; }
             if (!other.Trip) continue;

@@ -39,6 +39,8 @@ public static class TrafficChecks
         }
         town.CheckParkingPaths();
         new TownSimulation(1946, true).CheckBlockedParkingTurns();
+        new TownSimulation(1946, true).CheckBlockedResponseBay();
+        new TownSimulation(1946, true).CheckDetourBeforeDisabledLane();
         new TownSimulation(1946, true).CheckCommutes();
         town.CheckDistrictConnections();
         town.Configure("people", 300);
@@ -394,6 +396,67 @@ namespace Americana.Simulation
                 throw new InvalidOperationException("One truck should take a legal circuit while keeping its reserved bay");
         }
 
+        internal void CheckDetourBeforeDisabledLane()
+        {
+            // A long westbound queue at the lights blocks the wrecker's
+            // northbound pullout from Miller's. Turn onto a different block.
+            Configure("traffic", 0);
+            var car = cars[30];
+            var inbound = lanes.Single(l => l.From == 14 && l.To == 10);
+            var stalled = lanes.Single(l => l.From == 10 && l.To == 9);
+            var onward = lanes.Single(l => l.From == 9 && l.To == 5);
+            var bay = parkingBays.First(b => lanes[b.LaneId].From == 5 && lanes[b.LaneId].To != 9 && CanUseBay(car, b));
+            var incident = intelligence!.NotifyEvent("breakdown", "Blocked lane", -1, 18.35, 3600, 16);
+            repairs[16] = new(cars[16], incident, 0, stalled, onward) { Stage = Stage.Responding };
+            var line = new Point(21.65, 28.4);
+            car.Position = line;
+            car.Yaw = Math.PI;
+            car.StopTime = 14;
+            FollowLanes(car, [inbound.Id, stalled.Id, onward.Id, bay.LaneId], bay, null);
+            TryAlternateParking(car);
+            if (car.Position != line || car.Route.Stops[0].Node != 10 || car.Route.Stops[1].Node == 9 ||
+                car.TargetBay != bay.Id || bay.CarId != car.Id || car.StopTime < 14)
+                throw new InvalidOperationException("A driver should reroute around a tow and keep the original bay and queue priority");
+        }
+
+        // A motor and its queue obstruct the last turn toward a fight.
+        // The responding officer needs another curb, while the return trip
+        // must still end at the police station.
+        internal void CheckBlockedResponseBay()
+        {
+            Configure("traffic", 0);
+            traffic = 3;
+            var inbound = lanes.Single(l => l.From == 7 && l.To == 6);
+            var closed = lanes.Single(l => l.From == 6 && l.To == 10);
+            var target = parkingBays.Single(b => b.LaneId == closed.Id && Math.Abs(b.Position.Z + 5.85) < .01);
+            var stalled = cars[2];
+            stalled.Pending = false;
+            stalled.Broken = true;
+            stalled.Position = new(18.35, -5.37);
+            stalled.Yaw = 0;
+            repairs[stalled.Id] = new(stalled, new() { Id = "test", Kind = "breakdown", Title = "Breakdown" },
+                0, closed, lanes.Single(l => l.From == 10 && l.To == 14));
+            var wagon = cars[Wagon];
+            wagon.Pending = wagon.Parking = false;
+            wagon.Position = new(28.4, -21.65);
+            wagon.Yaw = -Math.PI / 2;
+            wagon.StopTime = 13;
+            wagon.TripX = 11.4;
+            wagon.TripZ = -8.3;
+            FollowLanes(wagon, [inbound.Id, closed.Id], target, null);
+            var position = wagon.Position;
+            RebuildSpatialIndex();
+            policeRun = new(DeskOfficer, target) { Stage = PoliceStage.Return };
+            TryAlternateParking(wagon);
+            if (wagon.TargetBay != target.Id) throw new InvalidOperationException("Redirected a booking trip");
+            policeRun.Stage = PoliceStage.Outward;
+            TryAlternateParking(wagon);
+            if (wagon.Position != position || wagon.TargetBay == target.Id || target.CarId != -1 ||
+                policeRun.Curb.Id != wagon.TargetBay || policeRun.Curb.CarId != Wagon ||
+                policeRun.Curb.LaneId == closed.Id || wagon.Route.Stops[0].Node != inbound.To)
+                throw new InvalidOperationException("Police wagon failed to reroute from a blocked final turn");
+        }
+
         internal void CheckClockTraffic()
         {
             Configure("people", 300);
@@ -413,6 +476,7 @@ namespace Americana.Simulation
             void Step(bool jumped = false)
             {
                 var snapshot = Advance(FixedStep);
+                CheckVisitorClearance();
                 if (tick++ % 20 == 0 || jumped) SocietyChecks.VerifyFootprints(snapshot);
                 foreach (var c in snapshot.Cars)
                 {

@@ -106,6 +106,7 @@ public sealed partial class TownSimulation
                 "recess" => "Kamila’s pupils walk to Iza’s Playground for an hour of games, then return to class.",
                 "bijou" => "The usher tears each ticket as the line moves under the marquee. Balcony seats are 35¢.",
                 "nightowl" => "Live piano and dancing until 2 AM.",
+                "produce" or "provisions" or "liquor" => DeliveryDetail(item.Kind),
                 "strays" => Wet ? "Two cats and two dogs are sheltering under the laundry roof." :
                     "Watch for a swat by the tubs and a chase through the side gate.",
                 "edition" => info.Where + " · Printing and bundling the morning papers",
@@ -120,6 +121,8 @@ public sealed partial class TownSimulation
                 ? $"{neighbors[nightClerk].Name} is sorting the first bundles of letters under the platform roof."
                 : "Under the lights at Maplewood Station, the mail train makes its overnight stop.";
         }
+        if (item.Kind == "gathering" && gatherings.Find(g => g.Incident?.Id == id) is { } group)
+            detail = string.Join(", ", group.Members.Where(m => m.Arrived).Select(m => neighbors[m.Id].Name));
         if (detail.Length == 0 && intelligence.Events.FirstOrDefault(e => e.Id == id) is { } incident)
             detail = $"{incident.KnownBy} informed · Started {(int)Math.Max(0, elapsed - incident.Started)}s ago";
         double? height = null;
@@ -138,6 +141,7 @@ public sealed partial class TownSimulation
         // curb toward the inspector. The renderer checks for blocking walls.
         if (item.Kind is "opening" or "closing") facing += Math.PI;
         if (item.Kind is "bijou" or "nightowl" or "edition" or "strays") facing = 0;
+        if (item.Kind is "produce" or "provisions" or "liquor") facing = .59;
         if (item.Kind == "breakdown" && item.Car is int broken) facing = cars[broken].Yaw - Math.PI / 2;
         return new(item.Kind, item.Title, detail, target.X, target.Z,
             item.Id.StartsWith("event-", StringComparison.Ordinal), facing, height);

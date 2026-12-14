@@ -506,7 +506,9 @@ export function updateSnapshotEnvironment(world, snapshot) {
         door.customer = snapshot.neighbors.some(person => person.active &&
             (person.state === 'Entering the shop' || person.state === 'Leaving the shop' ||
                 person.state === 'Arriving home' || person.state === 'Leaving home') &&
-            Math.hypot(person.x - door.position.x, person.z - door.position.z) < 2.1);
+            Math.hypot(person.x - door.position.x, person.z - door.position.z) < 2.1) ||
+            snapshot.visitors?.some(({ driver }) => driver?.reception > .5 &&
+                Math.hypot(driver.doorX - door.position.x, driver.doorZ - door.position.z) < 1.5);
 }
 
 function updateApartments(world, rooms) {
@@ -1194,6 +1196,9 @@ export function configure(key, value) {
                 const target = new THREE.Vector3(value.x, yard ? .86 : 1.98, value.z);
                 transition(target, 12, new THREE.Vector3(yard ? -7 : 10, yard ? 55 : 51, 103),
                     town.world.storiesById.get(site).momentArea);
+            } else if (['produce', 'provisions', 'liquor'].includes(value.kind)) {
+                const target = new THREE.Vector3(value.x, 1.4, value.z);
+                transition(target, 9, momentAngle(town.world, target, value.facing, false, 63));
             } else if (value.kind === 'garden') {
                 transition(new THREE.Vector3(value.x, 1.27, value.z), 12, new THREE.Vector3(63, 72, 90),
                     town.world.storiesById.get('allotment').momentArea);

@@ -47,6 +47,29 @@ export async function runInteriorChecks() {
             room.glass.opacity > 0 && room.glass.opacity < .4 && !room.glass.depthWrite, 'Wrong street view ' + id);
         const before = windows;
         for (const g of objects) g.updateWorldMatrix(true,true);
+        // Probe opaque parts of the rear and side walls from straight on
+        // and at a grazing angle. Even a single coincident lining face can
+        // alternate with the street material when orbiting the camera.
+        if (!room.closed) {
+            const { width, depth, centerZ, model } = room;
+            function probe(x, y, z, nx, nz) {
+                const point = model.localToWorld(new THREE.Vector3(x, y, z));
+                for (const angle of [0, .85, -.85]) {
+                    const direction = new THREE.Vector3(nx + nz * angle, 0, nz - nx * angle)
+                        .transformDirection(model.matrixWorld);
+                    const eye = point.clone().addScaledVector(direction, -.35);
+                    const hits = new THREE.Raycaster(eye, direction, .34, .368).intersectObjects(objects, true);
+                    const layers = new Set(hits.map(h => h.object.id + '/' + h.instanceId));
+                    check(layers.size === 1 && Math.abs(hits[0].distance - .35) < .001,
+                        'Missing or coplanar wall at ' + [id,x,y,z,angle,layers.size]);
+                }
+            }
+            if (!address) probe(.29, 2.26, centerZ - depth/2, 0, 1);
+            for (const side of [-1, 1]) {
+                probe(side * (width/2 - .13), 2.26, centerZ - depth/2, 0, 1);
+                probe(side * width/2, address ? 1.21 : .83, centerZ + .21, -side, 0);
+            }
+        }
         for (const g of objects) g.traverse(pane => {
             if (pane.material !== room.glass) return;
             const axis = new THREE.Vector3(0,0,-1).transformDirection(pane.matrixWorld);

@@ -141,19 +141,34 @@ public sealed partial class TownSimulation
 
     // An incident on the final block can prevent admission for the entire
     // repair. A driver still at the stop line can choose a nearby block and
-    // walk the last leg. Never divert a car already turning or going to a pump.
+    // walk the last leg. Never change a reserved pump or interrupt a turn.
     private void TryAlternateParking(Car car)
     {
         if (car.CurrentBay >= 0 || car.TargetBay < 0 || car.Passed.Count != 0 ||
             car.ManeuverUntil > car.Distance || car.StopTime < 12 || car.Velocity > .05 ||
             elapsed < car.RetryAt) return;
         var target = parkingBays[car.TargetBay];
-        var stop = car.Route.Stops[^1];
-        if (target.IsService || Math.Abs(stop.Distance - car.Distance - StopGap) > .3) return;
-        car.RetryAt = elapsed + 3;
+        var stop = UpcomingStop(car);
+        if (stop == null || Math.Abs(stop.Distance - car.Distance - StopGap) > .3) return;
         var heading = new Point(Math.Sin(car.Yaw), Math.Cos(car.Yaw));
         var inbound = lanes.FirstOrDefault(l => l.To == stop.Node && l.Direction.Distance(heading) < .01);
         if (inbound is null) return;
+
+        // A queue for an intermediate block can seal the wrecker into its
+        // stand. Reuse the garage's legal detour while keeping the same bay.
+        if (!ReferenceEquals(stop, car.Route.Stops[^1]))
+        {
+            if (repairs.Count == 0) return;
+            var next = car.Route.Stops[car.Route.Stops.IndexOf(stop) + 1].Node;
+            if (repairs.Values.Any(job => job.Stage <= Stage.Hitching &&
+                    job.Lane.From == stop.Node && job.Lane.To == next) &&
+                ServicePath(inbound, lanes[target.LaneId]) is { Length: > 1 } route)
+                FollowLanes(car, route, target, null);
+            return;
+        }
+        if (car.Id == Wagon) { DivertPoliceArrival(car, inbound, target, stop); return; }
+        if (target.IsService) return;
+        car.RetryAt = elapsed + 3;
 
         // Two long vehicles making their last turns can each block the other's
         // parking curve from opposite stop lines. One circles the block while

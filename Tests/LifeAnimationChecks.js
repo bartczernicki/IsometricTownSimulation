@@ -411,7 +411,7 @@ export async function runActivityPoseChecks() {
     world.finishStatics();
     const roots = world.dynamic.children.filter(object => object.isGroup);
     const batches = batchAnimatedModels(scene, roots);
-    const frame = (p, opponent = 'fight') => {
+    const frame = (p, opponent = 'fight', nightWalk = null, gathering = false) => {
         const next = structuredClone(snapshot);
         next.paused = true;
         next.elapsed = p * 10;
@@ -452,6 +452,13 @@ export async function runActivityPoseChecks() {
         pose(8, 'slide', 'slide', 5.45, 73.75 + 1.2 * Math.min(1, p / .55) + 1.35 * descent);
         pose(9, 'sandbox-0', 'sandbox', 3.7, 77.65);
         pose(10, 'hall-0', 'talking', 4.4, 71.1);
+        if (gathering) {
+            pose(13, 'gathering/13', 'speaking', -4, 4, Math.PI / 4);
+            pose(14, 'gathering/14', 'listening', -2, 4, -Math.PI / 2);
+            pose(15, 'gathering/15', 'listening', -3, 6, -Math.PI * .85);
+        }
+        if (nightWalk) for (const id of [10, 11])
+            pose(id, 'nightwalk/bed-' + id, nightWalk, id === 10 ? -11.1 : -4.9, 85.66, (id === 10 ? -1 : 1) * Math.PI / 2);
         Object.assign(next.neighbors[2], { state: 'Pumping gasoline', walking: false, yaw: 0,
             x: 30.76, z: 35.68, actionProgress: p, carriedItem: 'toolbox' });
         life.applySnapshot(next);
@@ -511,6 +518,22 @@ export async function runActivityPoseChecks() {
         head.distanceTo(down.head.getWorldPosition(new THREE.Vector3())) < .001, 'Orbit or prone pivot drift');
     frame(1, 'recovering');
     check(!stars.visible && !life.faceStars(camera) && down.head.getWorldPosition(new THREE.Vector3()).y > 1.5, 'Knockout did not clear');
+    frame(.57, 'fight', 'collapse');
+    const guest = people[10], height = () => guest.head.getWorldPosition(new THREE.Vector3()).y;
+    const falling = height();
+    frame(.22, 'fight', 'passedout');
+    const sign = guest.activityProp, letter = sign.children[0].position.clone(), breath = guest.torso.rotation.x;
+    check(falling > height() && height() < .9 && sign.visible && people[11].activityProp !== sign &&
+        people[11].activityProp.visible && life.faceStars(camera), 'Two separate sidewalk sleepers');
+    life.animate(.1, 1, 0);
+    check(letter.equals(sign.children[0].position) && breath === guest.torso.rotation.x, 'Sleep continued while paused');
+    frame(.26, 'fight', 'passedout');
+    check(!letter.equals(sign.children[0].position) && breath !== guest.torso.rotation.x &&
+        sign.position.distanceTo(guest.head.getWorldPosition(new THREE.Vector3())) < .001, 'Breathing or rising sleep letters');
+    frame(.47, 'fight', 'sittingup');
+    check(!sign.visible && height() > 1 && height() < 1.7, 'Guest should sit up before standing');
+    frame(.1, 'fight', 'stagger');
+    check(height() > 1.55 && !life.faceStars(camera), 'Guest did not stand and resume walking');
     frame(.1);
     check(world.catchBall.position.distanceTo(people[20].hand) < .01, 'Ball meets the receiver');
     frame(1.5 / 36);
@@ -542,6 +565,12 @@ export async function runActivityPoseChecks() {
     const paused = people[7].group.position.clone();
     life.animate(.1, 1, 0);
     check(paused.equals(people[7].group.position), 'Paused swing drift');
+    frame(.11, 'fight', null, true);
+    const gesture = people[13].arms[1].quaternion.clone(), nod = people[14].head.rotation.x;
+    frame(.16, 'fight', null, true);
+    check(!gesture.equals(people[13].arms[1].quaternion) && Math.abs(nod - people[14].head.rotation.x) > .02 &&
+        [13, 14, 15].every(i => people[i].shins.every(s => s.rotation.x === 0)),
+        'The speaker should gesture and the listeners should nod while standing');
     life.applySnapshot(snapshot); life.animate(0, 0, 0);
     check(!drum.visible && !brass.visible && !server.visible && !life.cars[0].motor.visible &&
         life.cars[0].hood.rotation.x === 0, 'Lingering performance or inspection');
@@ -550,5 +579,5 @@ export async function runActivityPoseChecks() {
     check(!cup.visible && !people[13].engaged && people[13].shins[0].rotation.x === 0 &&
         people[2].prop.visible && world.swing.rotation.x === 0, 'Released props and reset joints');
     life.dispose();
-    return { band: true, hood: true, seats: 7, pairedGames: true, newspaper: true, playground: true, reading: true, meal: true, pump: true };
+    return { band: true, gathering: true, hood: true, seats: 7, pairedGames: true, newspaper: true, playground: true, reading: true, meal: true, pump: true };
 }

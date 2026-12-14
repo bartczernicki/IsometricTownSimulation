@@ -88,7 +88,7 @@ public sealed partial class TownSimulation
             return id;
         }
 
-        // Maple Court's plot opens onto the Night Owl street. Only the paved
+        // Maple Court's plot opens onto Ott’s Bar street. Only the paved
         // center aisle is walkable between the raised vegetable beds.
         var gardens = Branch(Existing(-25.1, 84.9), -33.25, 84.9);
         Connect(walks, Existing(-41.9, 84.9), gardens);
@@ -155,6 +155,9 @@ public sealed partial class TownSimulation
     {
         if (intelligence is null || id < 0 || id >= population) return null;
         if (PolicePose(neighbors[id]) is { } police) return police;
+        if (neighbors[id] is { Activity: "gathering", Walking: false } guest &&
+            intelligence.GetCurrentIntent(id) is { Activity: "gathering", Gesture: "speaking" or "listening" } chat)
+            return new($"gathering/{id}", chat.Gesture, guest.Position.X, guest.Position.Z, guest.Yaw, 0);
         if (duties.TryGetValue(id, out var d) && d.Visit is { } visit)
             return VenuePose(neighbors[id], d, visit);
         if (d?.WalkHome != null)

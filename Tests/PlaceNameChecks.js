@@ -57,7 +57,7 @@ export async function runPlaceNameChecks() {
             throw new Error('An open panel covers the club: ' + e.className + ' ' + JSON.stringify(corners));
     }
     if (signTop - ui('.masthead').getBoundingClientRect().bottom >= 64 && button.bottom + 6 > signTop)
-        throw new Error('Performance button covers the Night Owl sign');
+        throw new Error('Performance button covers Ott’s Bar sign');
     if (document.elementFromPoint(button.left + button.width / 2, button.top + button.height / 2)?.closest('.moment-bubble') !== owl)
         throw new Error('The performance cannot be tapped');
     verify('club');

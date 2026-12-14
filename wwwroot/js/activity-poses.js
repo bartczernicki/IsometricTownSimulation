@@ -3,7 +3,7 @@ import { box, rounded, cylinder, mesh, beam, sphere, canvasTexture } from './wor
 import { animateGarden, gardenProp, leaveGarden } from './garden.js';
 import { animateBijou, createAdmissionProps } from './bijou.js';
 import { mailCart, sortMail } from './night-mail.js';
-import { animateNightWalk, leaveNightWalk, curbDrops } from './night-walk.js';
+import { animateNightWalk, leaveNightWalk, curbDrops, sleepingSigns } from './night-walk.js';
 import { fightPose, knockoutProps } from './fight.js';
 
 const { lerp, smoothstep, clamp } = THREE.MathUtils;
@@ -195,6 +195,7 @@ export function createActivityProps(world) {
     const pools = createAdmissionProps(world), pages = [newspaperPage(false), newspaperPage(true)];
     pools.nightmail = [mailCart(world)];
     pools.sick = [curbDrops(world)];
+    pools.passedout = sleepingSigns(world);
     pools.knockout = knockoutProps(world);
     for (const [kind, capacity] of Object.entries({ barclean: 1, barsetup: 1, sorting: 1, stocking: 1, arranging: 1,
         reading: 12, newspaper: 12, eating: 18, drinking: 6, balcony: 12, toast: 4, bartender: 1, sandbox: 2,
@@ -737,6 +738,20 @@ export function animateActivity(world, person, blend) {
     const { kind, id, progress } = interaction;
     const p = person.displayInteraction = lerp(person.startInteraction, progress, blend);
     if (id.startsWith('room/')) return animateIndoors(person, interaction, time);
+    if (kind === 'speaking' || kind === 'listening') {
+        if (kind === 'speaking') {
+            gesture(person, time);
+            person.head.rotation.y = Math.sin(time * 1.4) * .22;
+        } else {
+            // A pair of small nods, then a pause. Each listener has a different phase.
+            const nod = Math.max(0, Math.sin(time * 1.25)) ** 4;
+            person.head.rotation.x = .045 + nod * (.08 + .12 * Math.sin(time * 9));
+            torso.rotation.x = .05 + .045 * nod;
+            reach(person, 0, -.26, .89, .18);
+            reach(person, 1, .24, .91 + .04 * nod, .21);
+        }
+        return;
+    }
     if (kind === 'fight' || kind === 'knockout' || kind === 'recovering' || kind === 'standingback' || kind === 'spectator')
         return fightPose(person, p, time, reach);
     if (kind === 'arrest' || kind === 'detained') {

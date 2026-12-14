@@ -41,7 +41,7 @@ public sealed partial class TownSimulation
                 }
                 break;
             case "traffic":
-                foreach (var c in cars.Take(traffic).Where(c => !c.Pending && c.Trip))
+                foreach (var c in ActiveRoadUsers().Where(c => c.Trip))
                 {
                     var end = Math.Min(c.Route.Length, c.Distance + 28);
                     var path = new List<double>();
@@ -52,7 +52,7 @@ public sealed partial class TownSimulation
                     if (path.Count < 2) continue;
                     var tint = c.Velocity < .1 ? rose : mint;
                     lines.Add(new(c.Position.X, c.Position.Z, path[^2], path[^1], tint, c.Status,
-                        "route", $"car-{c.Id}", Path: path.Take(path.Count - 2).ToArray()));
+                        "route", c.Id >= FirstVisitor ? $"visitor-{c.Id}" : $"car-{c.Id}", Path: path.Take(path.Count - 2).ToArray()));
                 }
                 foreach (var bay in parkingBays)
                 {

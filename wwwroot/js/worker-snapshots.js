@@ -52,6 +52,6 @@ export class WorkerSnapshots {
         return { time, elapsed, weather, paused, speed, cars, neighbors, debug: this.debug, train, layout: initial.layout,
             apartments: this.apartments, places: this.places, signals: packet.signals, service: packet.service ?? null,
             moments: this.moments, strays: packet.strays ?? [], repairs: packet.repairs ?? [],
-            groundMarks: packet.groundMarks ?? [], pepper: packet.pepper ?? null };
+            groundMarks: packet.groundMarks ?? [], pepper: packet.pepper ?? null, visitors: packet.visitors ?? [] };
     }
 }

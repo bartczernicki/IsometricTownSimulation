@@ -45,9 +45,9 @@
     <details class="event-guide">
         <summary>What can happen?</summary>
         <p>At ten the class walks to Iza’s for an hour of play. Look for the quartet arriving before four and a water display on the hour. Rain keeps pupils inside, moves lunch and dinner indoors and cancels the concert.</p>
-        <p>Arguments can turn into fights. Follow the police wagon to the station or peek inside the holding cells. At 2 AM the night officer may come across unsteady guests leaving the Night Owl.</p>
-        <p>Miller’s tow truck collects stalled cars for a five-hour repair. Neighbors gather or answer emergencies. Choose Everyday Life to spot balcony visits and shopkeepers turning their signs.</p>
-        <p>Event frequency controls random incidents. At 1×, expect one about every 100 simulated seconds. Scheduled activities, trains, congestion and weather you choose can still appear at 0×.</p>
+        <p>Arguments can turn into fights. Follow the police wagon to the station or peek inside the holding cells. At 2 AM the night officer may come across unsteady guests leaving Ott’s Bar.</p>
+        <p>Miller’s tow truck collects stalled cars for a five-hour repair. Three or four neighbors can gather to catch up for an hour. Choose Everyday Life to spot balcony visits and shopkeepers turning their signs.</p>
+        <p>At 1× event frequency, expect a random incident about every 30 town minutes when conditions allow. Scheduled activities, trains, congestion and weather you choose can still appear at 0×.</p>
     </details>
     @if (recent.Length > 0)
     {
@@ -95,6 +95,7 @@
     }
     private static string Kind(string kind) => kind switch
     {
+        "produce" or "provisions" or "liquor" => "Delivery",
         "bijou" => "Box office", "garden" => "Victory garden", "nightowl" => "Live piano", "strays" => "Strays", "edition" => "Morning papers",
         "schoolrun" => "Summer school", "dismissal" => "Dismissal", "lunch" => "Lunch", "concert" => "Concert",
         "recess" => "Recess", "dinner" => "Dinner", "fight" => "Street fight", "arrest" => "Night patrol",

@@ -113,7 +113,7 @@ internal static class AfterDarkChecks
         var closed = Clock(2);
         Check(InRoom(closed, "tavern", 1).Single().Interaction?.Kind == "barclean",
             "Only the owner should stay after closing");
-        Check(!closed.Moments!.Any(m => m.Kind == "nightowl"), "Closed Night Owl in bulletin");
+        Check(!closed.Moments!.Any(m => m.Kind == "nightowl"), "Closed Ott’s Bar in bulletin");
         var dawn = Clock(5);
         InRoom(dawn, "press", 5);
         Check(dawn.Moments!.Any(m => m.Kind == "edition") && dawn.Apartments!.Any(r => r.Lit), "Morning shift missing");
@@ -140,8 +140,11 @@ internal static class AfterDarkChecks
         town.Configure("clearWeather", true);
         for (var i = 0; i < 10; i++) s = town.Advance(.25);
         var note = town.Inspect($"person-{diner.Id}", false)!.RecentMemories!.Single(m => m.Contains("late supper"));
+        Check(note.Contains("Ott’s Bar"), "The bar is missing from the guest's memory");
         var restored = Town();
-        restored.ImportMemory(town.ExportMemory());
+        var memory = town.ExportMemory().Replace(@"Ott\u2019s Bar", "the Night Owl").Replace("Ott’s Bar", "the Night Owl");
+        Check(memory.Contains("the Night Owl"), "No historical venue to migrate");
+        restored.ImportMemory(memory);
         var reloaded = restored.Advance(0);
         Check(reloaded.Time == 0 && reloaded.Elapsed == s.Elapsed && reloaded.Apartments!.Count(a => a.Sleeping) > 100 &&
             reloaded.Moments!.Any(m => m.Kind == "nightowl"), "A saved midnight reopened in the afternoon");
@@ -257,13 +260,13 @@ internal static class AfterDarkChecks
                 open.Neighbors[id].Interaction?.Kind == (site == "tavern" ? "bartender" : "worker"),
                 $"Opening lost its owner at {site}.");
         }
-        Check(InRoom(Clock(3.49), "tavern", 1).Single().Id == TownStaff.Publican, "Night Owl closed too early.");
+        Check(InRoom(Clock(3.49), "tavern", 1).Single().Id == TownStaff.Publican, "Ott’s Bar closed too early.");
         InRoom(Clock(3.5), "tavern", 0);
         town.Configure("people", 16);
         Clock(0);
         town.Configure("people", 48);
         Check(town.Advance(0).Neighbors.Single(n => n.Active && n.Interaction?.Kind == "bartender").Id == TownStaff.Publican,
-            "The Night Owl counter was double-booked after restoring the owner's household.");
+            "Ott’s Bar counter was double-booked after restoring the owner's household.");
         Check(Clock(9).Apartments![TownStaff.Publican].Sleeping, "The owner did not sleep after closing.");
         Check(Clock(9.5).Neighbors[TownStaff.Carrier].Interaction is { Id: "room/place-5", Kind: "sorting" },
             "The carrier missed the sorting shift.");

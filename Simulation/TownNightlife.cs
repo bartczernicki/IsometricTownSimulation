@@ -85,6 +85,7 @@ public sealed partial class TownSimulation
         public int Leg;
         public bool Leaving;
         public int Drinks;
+        public double SleepDuration;
         public double ServedAt = -1, FinishedAt = -1, LeaveAt = -1;
     }
 
@@ -164,6 +165,8 @@ public sealed partial class TownSimulation
 
     private void PlanNightlife(IntelligenceWorld brain, double hour, bool skipped, int firstNewResident)
     {
+        if (Enter("last-call", hour is >= 2 and < 2.5) && !skipped && dayCycle)
+            SelectSleepers();
         // A small population may have borrowed a bartender. Hand the single
         // counter station back to the owner when the population is restored.
         if (firstNewResident <= TownStaff.Publican && population > TownStaff.Publican &&
@@ -215,12 +218,12 @@ public sealed partial class TownSimulation
 
     private static string AtWork(string pose) => pose switch
     {
-        "piano" => "Playing a boogie-woogie number at the Night Owl.",
+        "piano" => "Playing a boogie-woogie number at Ott’s Bar.",
         "bartender" => "Polishing the glasses and tending bar.",
-        "barsetup" => "Polishing glassware and setting up the Night Owl.",
-        "barclean" => "Wiping down the counter and closing up the Night Owl.",
+        "barsetup" => "Polishing glassware and setting up Ott’s Bar.",
+        "barclean" => "Wiping down the counter and closing up Ott’s Bar.",
         "toast" => "Raising a glass with the regulars.",
-        "supper" => "Sharing a late supper at the Night Owl.",
+        "supper" => "Sharing a late supper at Ott’s Bar.",
         "swingdance" => "Swing dancing to the piano.",
         "printing" => "Running the morning edition off the press.",
         "typing" => "Typing up a story for the Daily News.",
@@ -266,14 +269,15 @@ public sealed partial class TownSimulation
         d.Pose = arrived && !v.Leaving ? v.Station.Task : "";
         if (owner && d.Pose == "bartender" && !place.IsOpen(h))
             d.Pose = h >= ownerShift.Start ? "barsetup" : "barclean";
-        var title = v.Leaving ? place.Id == Club ? "Leaving the Night Owl." : "Finishing the morning shift." : d.Pose.Length > 0 ? AtWork(d.Pose) :
-            place.Id == Club ? "Heading to the Night Owl." : "Heading to the Daily News.";
+        var title = v.Leaving ? place.Id == Club ? "Leaving Ott’s Bar." : "Finishing the morning shift." : d.Pose.Length > 0 ? AtWork(d.Pose) :
+            place.Id == Club ? "Heading to Ott’s Bar." : "Heading to the Daily News.";
         if (d.Pose == "toast") title = v.Drinks == 3 && lastCall ? "Listening to the last songs before closing." :
             v.Drinks == 3 ? "Feeling unsteady after three drinks. Time to walk home." :
             v.ServedAt >= 0 ? DrinkStories[v.Drinks] : WaitingStories[v.Drinks];
         if (d.Pose == "bartender" && servingGuest >= 0) title = pourStarted < 0
             ? "Moving along the bar to the next stool." : "Sliding a fresh glass across the counter.";
         if (elapsed < v.LeaveAt) title = "Waiting for the aisle to clear at closing time.";
+        if (owner && ReceivingSupplies(n.Id) is string supplies) title = supplies;
         if (d.LastIntent is not { } last || last.Inside != d.Inside || last.Narrative != title)
         {
             var intent = d.LastIntent = new AgentIntent(d.Kind, title, d.Target.X, d.Target.Z, !d.Inside, d.Inside,
@@ -292,6 +296,7 @@ public sealed partial class TownSimulation
         {
             n.Yaw = v.Station.Yaw;
             if (d.Arrived < 0) d.Arrived = elapsed;
+            if (v.Station.Task == "bartender" && ReceivingSupplies(n.Id) != null) return true;
             if (d.Pose is "barsetup" or "barclean" || v.Station.Task == "bartender" && servingGuest >= 0)
             {
                 var target = d.Pose == "bartender" ? neighbors[servingGuest].Position.X :

@@ -108,7 +108,7 @@
                 </select>
                 <div class="control-row density">
                     <label class="control-label" for="traffic">ON THE ROAD <span>@traffic vehicles</span></label>
-                    <ControlHelp Id="traffic" Title="On the road" Text="Choose how many vehicles can be active, from 0 to 80. This changes road traffic, not the number of people." />
+                    <ControlHelp Id="traffic" Title="On the road" Text="Choose up to 80 local vehicles. Visiting cars and supply trucks use the roads too. Set this to zero to turn off all road traffic." />
                 </div>
                 <input id="traffic" type="range" min="0" max="80" step="1" value="@traffic" @oninput="ChangeTraffic" />
                 <div class="control-row density">
@@ -130,7 +130,7 @@
                     <input id="sociability" type="range" min="0" max="2" step=".1" value="@Number(sociability)" @oninput='e => ChangeSociety(e, "sociability")' />
                     <div class="control-row density">
                         <label class="control-label" for="eventFrequency">EVENT FREQUENCY <span>@Number(eventFrequency)×</span></label>
-                        <ControlHelp Id="eventFrequency" Title="Event frequency" Text="At 1× a random event starts about every 100 simulated seconds on average. At 0× random events stop. Trains, traffic jams and rain you choose can still occur." />
+                        <ControlHelp Id="eventFrequency" Title="Event frequency" Text="At 1×, expect a random incident about every 30 town minutes when conditions allow. At 0× random incidents stop. Trains, deliveries, traffic jams and rain you choose can still occur." />
                     </div>
                     <input id="eventFrequency" type="range" min="0" max="3" step=".1" value="@Number(eventFrequency)" @oninput='e => ChangeSociety(e, "eventFrequency")' />
                     <div class="control-row density">
@@ -259,7 +259,7 @@
                     <option value="" disabled selected>Visit a place</option>
                     <optgroup label="The North End">
                         <option value="northend">The whole block</option>
-                        <option value="tavern">The Night Owl</option>
+                        <option value="tavern">Ott’s Bar</option>
                         <option value="press">Maplewood Daily News</option>
                         <option value="home-3">Maple Court</option>
                         <option value="home-4">Elm Court</option>
@@ -323,7 +323,7 @@
     private int placeRevision;
     private static readonly (double Hour, string Label, string Hint)[] ClockStops =
     [
-        (0, "12 AM", "Midnight at the Night Owl and wash yard"),
+        (0, "12 AM", "Midnight at Ott’s Bar and wash yard"),
         (5, "5 AM", "The first edition"),
         (12, "Noon", "Lunch at Zofia’s"),
         (16, "4 PM", "The bandstand and school dismissal"),

@@ -874,7 +874,8 @@ public sealed partial class IntelligenceWorld
             activity == "assist" ? "incident resolved; trust grows" : "information; social satisfaction", e.Id);
         // In the physical town, the garage owns a breakdown through delivery
         // and collection. A volunteer must not release the car mid-tow.
-        if (e.Kind is "fight" or "arrest" || e.Kind == "breakdown" && FaultPriority != null) response.Enabled = false;
+        if (e.Kind is "fight" or "arrest" || e.Kind == "breakdown" && FaultPriority != null ||
+            e.Kind == "gathering" && InviteGathering != null) response.Enabled = false;
         response.Available = response.Enabled && !e.Resolved;
         publicAffordances.Add(response);
     }
@@ -1426,7 +1427,7 @@ public sealed partial class IntelligenceWorld
             cascadeCooldown.GetValueOrDefault("gathering") <= now)
         {
             cascadeCooldown["gathering"] = now + 90;
-            NotifyEvent("gathering", "Neighbors linger around a lively conversation", observation.X, observation.Z, 55);
+            ProposeGathering("Neighbors linger around a lively conversation", observation.X, observation.Z);
         }
     }
 
@@ -1556,7 +1557,7 @@ public sealed partial class IntelligenceWorld
             NotifyEvent("train", QuietHours ? "The night mail from Chicago" : "The Chicago train brings mail and returning families",
                 -33, -47.5, Math.Max(1, trainUntil - now));
             if (!QuietHours && eventFrequency > 0 && EventSummary.Active < 16)
-                NotifyEvent("gathering", "Families gather at Maplewood Station", -33, -47.5, 60);
+                ProposeGathering("Families gather at Maplewood Station", -33, -47.5, station: true);
         }
         // Resolve faults in id order for deterministic replays, without sorting
         // and copying the entire fleet into a temporary array on every step.
@@ -1573,7 +1574,7 @@ public sealed partial class IntelligenceWorld
             }
         }
         UpdateTrafficQueue(dt);
-        if (eventFrequency > 0 && dt > 0 && EventSummary.Active < 8 && random.Next() < 1 - Math.Exp(-dt * eventFrequency / 100))
+        if (eventFrequency > 0 && dt > 0 && EventSummary.Active < 8 && random.Next() < RandomEventChance(dt, eventFrequency))
         {
             var a = publicAffordances[randomIndex(publicAffordances.Count)];
             var hazard = random.Next();
@@ -1594,14 +1595,18 @@ public sealed partial class IntelligenceWorld
                     if (random.Next() < .3 && FaultPriority == null && EventSummary.Active < 16)
                         NotifyEvent("emergency", "Smoke from a stalled engine needs immediate attention", v.X, v.Z, 180, v.Id);
                 }
-                else if (!QuietHours) NotifyEvent("gathering", "Neighbors linger outside a local business", a.X, a.Z, 45);
+                else if (!QuietHours) ProposeGathering("Neighbors stop to catch up", a.X, a.Z);
             }
             else if (QuietHours) return;
             else if (hazard < .66)
                 NotifyEvent("emergency", "A neighbor calls for help with fallen cargo", a.X, a.Z, 180);
-            else NotifyEvent("gathering", "An impromptu neighborhood gathering", a.X, a.Z, random.Between(35, 80));
+            else ProposeGathering("Neighbors swap stories", a.X, a.Z);
         }
     }
+
+    // An average half hour of town time at 1×, independent of the step size.
+    internal static double RandomEventChance(double dt, double frequency) =>
+        1 - Math.Exp(-dt * frequency * TownSimulation.TownHoursPerSecond / .5);
 
     private (double X, double Z) ResponseStand(TownEvent incident)
     {

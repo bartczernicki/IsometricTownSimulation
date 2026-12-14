@@ -24,13 +24,13 @@ public sealed partial class TownSimulation
         var with = companion is int id ? " with " + brain.Residents[id].Name : "";
         var text = task switch
         {
-            "supper" => $"Had a late supper{with} at the Night Owl.",
-            "swingdance" => $"Danced{with} to the piano at the Night Owl.",
-            "toast" => "Raised a glass at the Night Owl.",
-            "piano" => "Played boogie-woogie at the Night Owl.",
-            "bartender" => "Tended the bar at the Night Owl.",
-            "barsetup" => "Polished the glasses before opening the Night Owl.",
-            "barclean" => "Cleaned up after last call at the Night Owl.",
+            "supper" => $"Had a late supper{with} at Ott’s Bar.",
+            "swingdance" => $"Danced{with} to the piano at Ott’s Bar.",
+            "toast" => "Raised a glass at Ott’s Bar.",
+            "piano" => "Played boogie-woogie at Ott’s Bar.",
+            "bartender" => "Tended the bar at Ott’s Bar.",
+            "barsetup" => "Polished the glasses before opening Ott’s Bar.",
+            "barclean" => "Cleaned up after last call at Ott’s Bar.",
             "stocking" => "Set out the morning produce at Parker’s.",
             "arranging" => "Prepared Harris Hardware for the first customers.",
             "breakfast" => "Prepared breakfast at Zofia’s Diner.",
@@ -70,7 +70,7 @@ public sealed partial class TownSimulation
         var resident = intelligence!.Residents[id];
         var first = resident.Name.Split(' ', 2)[0];
         if (id == TownStaff.Publican)
-            return $"{first} closes up at 3:30 AM, sleeps through the morning and leaves for the Night Owl at 3 PM.";
+            return $"{first} closes up at 3:30 AM, sleeps through the morning and leaves for Ott’s Bar at 3 PM.";
         var home = homes[id];
         if (home.Return >= 36)
             return $"{first} is one of the few neighbors still out when the rest of the block goes dark.";
@@ -120,7 +120,7 @@ public sealed partial class TownSimulation
             "tavern" => activity.Gesture switch
             {
                 "bartender" => "Behind the bar",
-                "barsetup" => "Opening the Night Owl",
+                "barsetup" => "Opening Ott’s Bar",
                 "barclean" => "Cleaning after last call",
                 "piano" => "At the piano",
                 "toast" => "At the counter",
@@ -133,6 +133,9 @@ public sealed partial class TownSimulation
                 "sick" => "Sick at the curb",
                 "recover" => "Catching a breath",
                 "steady" => "Steadying up",
+                "collapse" => "Losing balance",
+                "passedout" => "Passed out on the sidewalk",
+                "sittingup" => "Waking up on the sidewalk",
                 "stagger" => "Unsteady on foot",
                 _ => "Walking home"
             },
@@ -157,6 +160,12 @@ public sealed partial class TownSimulation
             "opening" => "Opening up",
             "closing" => "Closing time",
             "audience" => "In the audience",
+            "gathering" => activity.Gesture switch
+            {
+                "speaking" => "Telling a story",
+                "listening" => "Listening to the neighbors",
+                _ => "Joining a gathering"
+            },
             "band" => "Municipal band",
             _ => null
         };

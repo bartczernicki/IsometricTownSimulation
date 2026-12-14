@@ -221,7 +221,8 @@ export function createWorld(scene, layout) {
             for (let a = -d / 2 + 1; a < d / 2; a += 4) box(statics, '#dbce9a', x, .389, z + a, .12, .012, 1.7);
         }
     }
-    for (const z of layout.roadZ) road(0, z, 101, 7);
+    const gateway = layout.visitorGates?.[0];
+    for (const z of layout.roadZ) road(0, z, z === gateway?.z ? 2 * Math.abs(gateway.x) + 6 : 101, 7);
     for (const x of layout.roadX) road(x, layout.centerZ, 7, layout.roadZ.at(-1) - layout.roadZ[0] + 7);
     for (const x of layout.roadX) for (const z of layout.roadZ) {
         box(statics, world.roadMaterial, x, .405, z, 7.05, .03, 11.5);
@@ -373,9 +374,11 @@ export function createWorld(scene, layout) {
         beam(p, '#c6b994', [-w / 2 - .3, h + 2.6, -d / 2], [-w / 2 + 1.3, h + 2.6, -d / 2], .035);
     }
     function shell(p, mat, w, h, d, bottom = 0, centerZ = 0) {
+        // The rear slab spans the full width. Butt the sides against its
+        // inside edge so their end faces never share its outside plane.
         const walls = [
-            box(p, mat, -w / 2 + .15, bottom + h / 2, centerZ, .3, h, d),
-            box(p, mat, w / 2 - .15, bottom + h / 2, centerZ, .3, h, d),
+            box(p, mat, -w / 2 + .15, bottom + h / 2, centerZ + .15, .3, h, d - .3),
+            box(p, mat, w / 2 - .15, bottom + h / 2, centerZ + .15, .3, h, d - .3),
             box(p, mat, 0, bottom + h / 2, centerZ - d / 2 + .15, w, h, .3)
         ];
         box(p, '#c2af8e', 0, bottom + .035, centerZ, w - .3, .07, d - .3);
@@ -1065,7 +1068,7 @@ export function createWorld(scene, layout) {
         plaque.rotation.y = Math.PI;
         world.register(garden, { id: 'memorial', name: 'Victory Rose Garden', kind: 'GARDEN', description: 'A pocket garden by the school honors neighbors who did not return.', status: 'A place for reflection' }, [7, 1.6, 1.7]);
         for (const side of [-1, 1]) {
-            tree(statics, side * 54, 63.5, between(4, 6));
+            tree(statics, side * 57.5, 59.6, between(4, 6));
             tree(statics, side * 52, edgeZ + 7, between(4, 6));
         }
         for (const x of [-14.6, 14.6]) lamp(x, 54);
@@ -1085,6 +1088,41 @@ export function createWorld(scene, layout) {
         for (const x of [-40.7, -12, 12, 40.7])
             tree(statics, x, edgeZ + (Math.abs(x) === 12 ? 11.1 : 7), between(4, 5.5));
         buildNightBlock(world, sites, { lamp, fence, tree, flowerBed, crate, door, brick, glassFor, doorLeafOffset });
+        // Continue the brass-edged base through the hills. Each tunnel is
+        // deeper than a truck so a complete vehicle can enter out of sight.
+        for (const { x, z } of layout.visitorGates ?? []) {
+            const gate = new THREE.Group();
+            gate.position.set(x, 0, z);
+            gate.rotation.y = x > 0 ? -Math.PI / 2 : Math.PI / 2;
+            statics.add(gate);
+            rounded(gate, '#284e44', 0, -3.1, 4.7, 17.1, 5.8, 19);
+            rounded(gate, '#af9c74', 0, -.55, 4.7, 17.15, .5, 19);
+            box(gate, turf, 0, .001, 4.45, 16.65, .14, 18.6);
+            box(gate, '#263735', 0, 2.5, -3.63, 8.5, 5.1, .46);
+            box(gate, '#535e54', 0, 4.66, 2, 10.7, 1.18, 12);
+            for (const s of [-1, 1]) {
+                box(gate, '#606e62', s * 4.68, 2.11, 2, 1.89, 4.14, 12);
+                sphere(gate, '#78975e', s * 5.65, .1, 2, 2.57, 5.6, 6.62);
+                for (let k = 0; k < 6; k++)
+                    box(gate, k % 2 ? '#a2967e' : '#b0a287', s * 4.41, .52 + k * .65, 8.12, 1.51, .605, .49);
+                sphere(gate, '#799864', s * 4, 4.85, -.7, 3.36, 1.48, 3.48);
+                sphere(gate, '#618456', s * 4.75, 4.95, 5.67, 1.55, 1.03, 1.68);
+                lamp(x - Math.sign(x) * 11.5, z + s * 5.3);
+            }
+            sphere(gate, '#83a068', 0, 4.93, 1.83, 7.42, 1.5, 5.87);
+            box(gate, '#c2b596', 0, 4.25, 8.12, 10.7, .55, .54);
+            text(gate, 'MAPLEWOOD', 0, 4.94, 8.22, 6.35, 1.12, '#f4e6b9', '#305548', { serif: true });
+            const sign = new THREE.Group();
+            sign.position.set(5.88, 2.32, 10.66);
+            sign.rotation.y = -.23;
+            gate.add(sign);
+            box(sign, '#786144', 0, -1.4, 0, .14, 1.78, .15);
+            box(sign, '#79624c', 0, 0, 0, 3.41, 1.42, .09);
+            text(sign, 'WELCOME TO\nMAPLEWOOD', 0, 0, -.055, 3.38, 1.39, '#f6eac6', '#3a634c', { serif: true }).rotation.y = Math.PI;
+            text(sign, 'COME AGAIN', 0, 0, .055, 3.38, 1.39, '#f6eac6', '#3a634c', { serif: true });
+            tree(statics, x, z - 5.7, 8.37);
+            tree(statics, x - Math.sign(x) * 3.7, z + 6.2, 7.8);
+        }
         housing.garden(layout.garden, { tree, flowerBed, lamp, bench, rounded });
     }
     world.finishStatics = () => {

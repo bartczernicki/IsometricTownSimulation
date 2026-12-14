@@ -28,12 +28,18 @@ public sealed partial class TownSimulation
         }
         // New yielding decisions happen in the vehicle phase, after all walkers
         // move. Continue any retreat above even if the driver has moved on.
-        if (!hasYieldingDriver) return false;
         Car? blocker = null;
-        foreach (var candidate in NearbyCars(n.Position, 8))
-            if (candidate.Trip && candidate.Status == "Yielding to a neighbor" &&
-                (InsideVehicle(n.Position, candidate) || n.Position.Distance(candidate.Route.At(Math.Min(candidate.Route.Length, candidate.Distance + .4)).Position) < 3.5))
-            { blocker = candidate; break; }
+        BodyHull? tow = null;
+        if (dispatch?.WaitingForWalker is { } tail && PointInsideVehicle(n.Position, tail))
+        {
+            tow = tail;
+            blocker = dispatch.Motor;
+        }
+        else if (hasYieldingDriver)
+            foreach (var candidate in NearbyCars(n.Position, 8))
+                if (candidate.Trip && candidate.Status == "Yielding to a neighbor" &&
+                    (InsideVehicle(n.Position, candidate) || n.Position.Distance(candidate.Route.At(Math.Min(candidate.Route.Length, candidate.Distance + .4)).Position) < 3.5))
+                { blocker = candidate; break; }
         if (blocker is null) return false;
         var dx = RoadX.Min(x => Math.Abs(n.Position.X - x)); var dz = RoadZ.Min(z => Math.Abs(n.Position.Z - z));
         var along = dx < dz ? new Point(0, 1) : new Point(1, 0);
@@ -74,15 +80,15 @@ public sealed partial class TownSimulation
             }
         }
         IEnumerable<Point> ordered = onRoad ? candidates.OrderBy(p => p.Distance(n.Position)) :
-            candidates.OrderByDescending(p => p.Distance(blocker.Position)).Concat(ShortRefuges(n.Position, along, blocker));
+            candidates.OrderByDescending(p => p.Distance(blocker.Position)).Concat(ShortRefuges(n.Position, along, blocker, tow));
         foreach (var candidate in ordered)
         {
             // A second retreat must not carry a pedestrian past the outside verge.
             const double verge = TownLayout.SidewalkOffset + 1.5;
             if (candidate.X < RoadX[0] - verge || candidate.X > RoadX[^1] + verge ||
                 candidate.Z < RoadZ[0] - verge || candidate.Z > RoadZ[^1] + verge) continue;
-            if (OnRoad(candidate)) continue;
-            if (!WalkingBodyClear(n.Position, candidate, cars.Take(traffic).Where(c => !c.Pending))) continue;
+            if (OnRoad(candidate) || tow.HasValue && PointInsideVehicle(candidate, tow.Value)) continue;
+            if (!WalkingBodyClear(n.Position, candidate, ActiveRoadUsers())) continue;
             var valid = true;
             var samples = Math.Max(8, (int)Math.Ceiling(candidate.Distance(n.Position) / .15));
             for (var k = 1; k <= samples; k++)
@@ -105,12 +111,16 @@ public sealed partial class TownSimulation
     // At an outside verge a second parked car can cut the available curb
     // short. At a crossing only the strip between the corner and the road
     // may remain. Try those shorter moves after the full retreats fail.
-    private static IEnumerable<Point> ShortRefuges(Point start, Point along, Car driver)
+    private static IEnumerable<Point> ShortRefuges(Point start, Point along, Car driver, BodyHull? tow)
     {
         // At a sharp turn a bumper can sweep across the corner and be
         // clear again by the normal look-ahead distance.
-        var next = driver.Route.At(Math.Min(driver.Route.Length, driver.Distance + .05));
-        var turning = VehicleHull(next.Position, next.Yaw, driver.Kind);
+        if (tow == null)
+        {
+            var next = driver.Route.At(Math.Min(driver.Route.Length, driver.Distance + .05));
+            tow = VehicleHull(next.Position, next.Yaw, driver.Kind);
+        }
+        var turning = tow.Value;
         if (!PointInsideVehicle(start, turning)) yield break;
         foreach (var side in new[] { -1, 1 })
         {
@@ -127,5 +137,5 @@ public sealed partial class TownSimulation
 
     private bool OnRoad(Point p) =>
         (p.Z >= RoadZ[0] && p.Z <= RoadZ[^1] && RoadX.Any(x => Math.Abs(p.X - x) < 4.3)) ||
-        (p.X >= RoadX[0] && p.X <= RoadX[^1] && RoadZ.Any(z => Math.Abs(p.Z - z) < 4.3));
+        RoadZ.Any(z => Math.Abs(p.X) <= RoadHalfWidth(z) && Math.Abs(p.Z - z) < 4.3);
 }

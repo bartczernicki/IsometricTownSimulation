@@ -37,8 +37,31 @@ public sealed partial class TownSimulation
         }
     }
 
+    private void CheckTowCourtesy()
+    {
+        // The cab has already entered the workshop. Its passenger car
+        // swings across the sidewalk before the body straightens out.
+        Configure("traffic", 0);
+        traffic = 4;
+        var motor = cars[0];
+        motor.Pending = false;
+        motor.Position = new(24.05, 26.5);
+        motor.Yaw = 1.957;
+        var tail = VehicleHull(new(24.12, 26.5), 1.91, motor.Kind);
+        var incident = intelligence!.NotifyEvent("breakdown", "Entering the garage", 24, 26);
+        dispatch = new(motor, incident, 0, lanes[0], lanes[1]) { Stage = Stage.Towing, WaitingForWalker = tail };
+        var pedestrian = neighbors[21];
+        pedestrian.Position = new(25.1, 27.558);
+        RebuildSpatialIndex();
+        if (InsideVehicle(pedestrian.Position, motor) || !PointInsideVehicle(pedestrian.Position, tail) ||
+            !GiveDriverRoom(pedestrian, FixedStep) || pedestrian.CourtesyPoint is not { } refuge ||
+            OnRoad(refuge) || PointInsideVehicle(refuge, tail))
+            throw new InvalidOperationException("A pedestrian did not make room for the tail of a tow at Miller's");
+    }
+
     internal void CheckRecovery()
     {
+        new TownSimulation(1946, true).CheckTowCourtesy();
         static void Check(bool value, string message)
         {
             if (!value) throw new InvalidOperationException(message);

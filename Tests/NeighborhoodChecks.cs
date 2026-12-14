@@ -146,7 +146,7 @@ public static class NeighborhoodChecks
         var before = JsonNode.Parse(raw)!;
         var currentEvent = new JsonObject
         {
-            ["id"] = "event-" + before["eventSequence"]!.GetValue<int>(), ["kind"] = "gathering",
+            ["id"] = "event-" + before["eventSequence"]!.GetValue<int>(), ["kind"] = "emergency",
             ["title"] = "Neighbors at the retained courtyard", ["x"] = -28.05, ["z"] = 74.1,
             ["started"] = before["elapsed"]!.GetValue<double>(), ["expires"] = before["elapsed"]!.GetValue<double>() + 120,
             ["targetId"] = null, ["resolved"] = false, ["resolution"] = ""

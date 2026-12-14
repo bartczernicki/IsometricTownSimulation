@@ -201,8 +201,8 @@ Personal routines are seed-derived and job-specific rather than shared
 station, pharmacy and theater workers can have different day/evening shifts.
 Original street occupations have their own work windows. Quarter-hour stagger
 and duration variation come from each resident's seeded RNG. The market, diner,
-hardware and Night Owl owners have a private preparation hour before the public
-opening. The Night Owl owner also stays past last call for cleanup until 3:30 AM.
+hardware and Ott’s Bar owners have a private preparation hour before the public
+opening. The owner of Ott’s Bar also stays past last call for cleanup until 3:30 AM.
 
 The same `ScheduleEntry` work interval initializes private shift `Opens/Closes`,
 scores scheduled work utility and governs continuously evolving work obligation.
@@ -342,7 +342,7 @@ following coordinates are the positions residents use to approach each site.
 | memorial | 13,71.1 | Victory Rose Garden, explore / 12 |
 | bench-6, bench-7 | -6.5,97.7 and 6.5,102.3 | North garden, rest / 2 each |
 | home-3…8 | ±28.05 at Z 74.3, 54.5 and 100 | Maple Court and Elm Court, shelter / 48 each |
-| tavern | -8,84.9 | The Night Owl, 5 PM–2 AM / 12 |
+| tavern | -8,84.9 | Ott’s Bar, 5 PM–2 AM / 12 |
 | press | 6,84.9 | Maplewood Daily News, 4 AM–2 PM / 5 |
 
 The outer streets enclose 14,382 square units, up from 12,502. The new street
@@ -367,7 +367,7 @@ platform), 14 fountain, 15 clock, 16 gazebo, 17 newsstand, 18–23 mailboxes.
 The physical host tracks each indoor visit at its actual entrance and advances
 a reversible aisle progress value. The renderer maps `room/<place ID>` and
 the worker or visitor role to a local path and furniture position. Opening a
-cutaway only changes visibility. The Night Owl and press retain their own
+cutaway only changes visibility. Ott’s Bar and press retain their own
 station and service rules. The three cottages use four individual room slots
 each. The other six buildings each use 32 one-bedroom and 16 two-bedroom
 apartments. Layout variations derive from seed, building and unit, leaving
@@ -449,7 +449,7 @@ story again cannot inflate that count, and forgetting it reduces the count.
 nullable `TargetId`, `Resolved`, `KnownBy`, and explicit `Resolution`.
 Kinds are `breakdown`, `congestion`, `gathering`, `rain`, `train`, `emergency`.
 
-`TownSimulation.Saturday` adds eleven scheduled scenes to the bulletin. The scheduler
+`TownSimulation.Saturday` adds fourteen scheduled scenes to the bulletin. The scheduler
 in `TownDay.cs` tracks one occurrence per time window. The club wraps
 past midnight. Seated guests can turn over under a held clock. The press,
 ticket queue, night clerk and band use the same residents and walk network
@@ -458,15 +458,30 @@ at the destination can generate a memory of that activity. The mail clerk
 follows the train's existing platform phase. The four animals follow separate
 paths in `Snapshot.Strays` and use the laundry shelter during rain.
 
+The two gates on the market road feed the existing junction graph. Two
+through cars and three supply trucks share the local drivers’ collision
+and reservation rules. Their separate IDs 80–84 keep the owned fleet and
+saved identities stable. `Snapshot.Visitors` carries the active entries,
+including each supplier’s walk, two crates and the owner’s progress toward
+the door. A missing visitor list clears the previous frame. The delivery
+bulletin follows the real unloading interval. Clock edits and reloads clear
+these temporary trips. Holding a preparation hour allows a single delivery
+per site. The road traffic slider must be above zero.
+
 Pepper follows resident 10 using a separate position, heading and distance
 counter in `Snapshot.Pepper`. The dog can investigate a fixed tree or hydrant
 on the owner's side of the street. The owner waits through a sniff and a
 brief stop, then resumes walking. The cooldown counts only time spent walking.
 The renderer uses distance traveled for the dog's paw cycle.
 
-The Night Owl keeps all 12 places available until 2 AM. On a running clock
+Ott’s Bar keeps all 12 places available until 2 AM. On a running clock
 the four counter patrons linger after 1 AM. The closing crowd leaves in
-pairs, starting three seconds apart. A sick walker's first splash creates
+pairs, starting three seconds apart. On about half the nights, a seeded draw
+at closing reserves one or two three-drink patrons for a sidewalk collapse.
+These guests are exempt from the closing patrol. They sleep for three to
+four hours of elapsed town time, sit up, regain balance and stagger home.
+Changing the clock or reloading releases this temporary walking appointment.
+A sick walker's first splash creates
 one independent pavement mark in `Snapshot.GroundMarks`. It fades after
 3½ town hours and disappears at four. Both Pepper's current pose and the
 marks are temporary scene state. The worker sends them with each update,
@@ -490,9 +505,11 @@ Clock changes alone cannot produce this evidence.
 
 `TownFight.cs` reserves space on the pavement for both participants. Up to
 eight bystanders gather around them, keeping a path clear for the officer.
-The exchange lasts 30 town minutes. One participant then stays down for
-another 30 minutes. The bystanders disperse as the fallen resident gets up.
-The officer waits for recovery before escorting both residents to the wagon.
+The daytime beat officer can interrupt a fight before the wagon arrives.
+A free wagon answers immediately, diverting an empty patrol at a legal turn.
+When either officer gets there, both participants are detained and the crowd
+disperses. If the fight lasts 30 town minutes, one participant stays down
+for another 30. The officer waits for recovery before transport.
 
 Custody starts when the officer and passengers enter the station. The optional
 save register stores release times in elapsed simulation seconds. Fighters
@@ -516,12 +533,18 @@ lens displays active event markers and links
 between sources and recipients.
 
 The random trigger probability per step is
-`1 - exp(-dt * eventFrequency / 100)` while fewer than eight incidents are active.
-At 1× this yields a mean interval of about 100 simulated seconds under that
+`1 - exp(-dt * eventFrequency / 30)` while fewer than eight incidents are active.
+At 1× this yields a mean interval of about 30 simulated seconds under that
 condition. Random triggers generate breakdowns, emergencies or
 gatherings. The standalone planner can also escalate a breakdown to a smoke emergency. Frequency zero stops
 random triggers and optional cascades. It still allows scheduled train arrivals,
 observed congestion, configured rain and newly observed vehicle faults.
+
+In the physical town an invitation starts a short walk to three or four
+distinct positions. Only an assembled group creates an incident. Its 60
+seconds begin at assembly. Participants alternate speaking and listening,
+exchange news and remember the group. Failed assemblies release their
+participants without announcing a gathering.
 
 With the physical town attached, `FaultPriority` admits a breakdown only on a
 recoverable road segment with room for the driver to step out, a staffed
