@@ -30,7 +30,11 @@ function courtyards(world, { lamp, fence, tree, flowerBed, crate }) {
     const yard = group(statics, 33.25, floor, 81.35);
     rounded(yard, '#929d70', 0, -.085, 0, 10.72, .17, 7.12);
     for (const side of [-1, 1]) {
-        fence(statics, 33.25 + 5.13 * side, 81.25, 6.44, Math.PI / 2);
+        if (side < 0) {
+            // The cats loop between the west fence and the bicycle rail.
+            fence(statics, 28.12, 79.63, 3.2, Math.PI / 2);
+            fence(statics, 28.12, 83.82, 1.3, Math.PI / 2);
+        } else fence(statics, 38.38, 81.25, 6.44, Math.PI / 2);
         flowerBed(statics, 33.25 + side * 4.61, 83.76, .75, 1.27);
         for (const x of [-4.36, 4.36]) {
             cylinder(yard, dark, x, 1.32, -2.33 + side * .91, .075, 2.64);
@@ -73,7 +77,7 @@ function courtyards(world, { lamp, fence, tree, flowerBed, crate }) {
     world.washLight.position.set(33.25, 3.42, 81.55);
     world.dynamic.add(world.washLight);
     world.register(yard, { id: 'wash-yard', entrance: new THREE.Vector3(33.25, .45, 85.08), name: 'Elm Court wash yard', kind: 'COURTYARD',
-        momentArea: momentArea(yard, 'strays', 10.72, 2.8, 7.12),
+        momentArea: momentArea(yard, 'strays', 13.7, 2.8, 9),
         description: 'The tenants leave a tin of water beside the tubs. Late at night two cats come down from the shed and a pair of strays nose through the grass.',
         status: 'The night visitors arrive after ten', followable: false }, [9.4, .12, 6.7]);
 
@@ -260,14 +264,15 @@ function lift(room) {
     room.surface.updateMatrixWorld(true);
 }
 
-function lighting(room, open, night, weather) {
+function lighting(room, open, night, weather, working) {
     room.open = open;
-    room.glass.emissiveIntensity = open ? .05 + night * .34 : 0;
-    room.lit.emissiveIntensity = open ? .36 + night * 1.62 : 0;
+    const light = open ? 1 : working ? .62 : 0;
+    room.glass.emissiveIntensity = light * (.05 + night * .34);
+    room.lit.emissiveIntensity = light * (.36 + night * 1.62);
     room.outsideSign.emissiveIntensity = .15;
     room.backSign.emissiveIntensity = open ? .1 + night * .58 : 0;
     room.easel.material.emissiveIntensity = open ? .18 + .24 * night : .08;
-    room.light.intensity = open ? (weather === 'rain' ? 9 : 3.5) + night * 27 : 0;
+    room.light.intensity = light * ((weather === 'rain' ? 9 : 3.5) + night * 27);
 }
 
 export function updateNightBlock(world, snapshot, night) {
@@ -276,7 +281,9 @@ export function updateNightBlock(world, snapshot, night) {
     const { club, press } = world.nightBlock;
     for (const room of [club, press]) {
         const shop = world.venues.get(room.id);
-        lighting(room, shop?.open, night, snapshot.weather);
+        const working = room === club && !shop?.open && snapshot.neighbors.some(n =>
+            n.active && n.inside && n.interaction?.id === 'tavern/0');
+        lighting(room, shop?.open, night, snapshot.weather, working);
     }
     const running = world.venues.get('press')?.open &&
         snapshot.neighbors.some(n => n.active && n.interaction?.kind === 'printing');

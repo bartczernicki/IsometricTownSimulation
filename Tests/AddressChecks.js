@@ -14,6 +14,7 @@ export async function runAddressChecks() {
         ui('#' + id).value = value;
         ui('#' + id).dispatchEvent(new Event('input', { bubbles: true }));
     };
+    ui('.cycle-button[aria-pressed="true"]')?.click();
     set('people', 300);
     await until(() => state.snapshot.neighbors[299].active, 'Could not enable the full population.');
     set('time', 22);

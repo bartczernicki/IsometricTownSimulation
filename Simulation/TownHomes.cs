@@ -12,11 +12,12 @@ public sealed partial class TownSimulation
     {
         public required int Door;
         public required int Building;
-        public required double Return, Bed, Rise, Leave;
+        public required double Return, Bed, Rise, Leave, FirstLeave;
         public HomePhase Phase;
         public double Changed, NextOutside, Departure;
         public int Rail = -1;
         public bool AtDoor, FinishCrossing;
+        public Commute? Commute;
     }
 
     private Household[] homes = [];
@@ -24,8 +25,15 @@ public sealed partial class TownSimulation
     private readonly int[,] balconyUsers = new int[9, 2];
     private double previousClock = double.NaN;
     private bool manualTimeChange;
+    private bool openingMorning;
 
     private static double EveningHour(double h) => h < 12 ? h + 24 : h;
+    private static double HouseholdHour(int id, double h) => EveningHour(id switch
+    {
+        NightOfficer => (h + 12) % 24,
+        TownStaff.Publican => (h + 14) % 24,
+        _ => h
+    });
 
     private void SetUpHomes(IntelligenceWorld brain)
     {
@@ -62,6 +70,8 @@ public sealed partial class TownSimulation
                 Math.Max(home + .65 + p.Habit, 20.7 + 3.25 * p.Curiosity);
             var depart = child ? 6.8 + .9 * p.Punctuality :
                 Math.Min(work.StartHour - .2, 5.15 + 3.1 * p.Habit);
+            var commute = PlanCommute(r, work);
+            if (commute is { Departure: < 10 }) depart = commute.Departure;
             var rise = Math.Max(4.4, depart - .35 - .65 * p.Openness);
             if (r.Id == NightOfficer)
             {
@@ -69,11 +79,31 @@ public sealed partial class TownSimulation
                 // twelve hours out of phase with the daytime officers.
                 home = 19.1; bed = 20; rise = 5; depart = 5.5;
             }
+            else if (r.Id == TownStaff.Publican)
+            {
+                // The owner's 3:30 AM close falls at 17:30 on his household clock.
+                home = 17.5; bed = 18.25; rise = 3; depart = 5;
+            }
+            else if (TownStaff.Roster.TryGetValue(r.Id, out var shift))
+            {
+                home = r.Id == TownStaff.Carrier ? 16 : 19;
+                bed = 21.5; depart = shift.Leave; rise = depart - .5;
+            }
             else if (!child && r.Id % 67 == 19) home = 36;
+            // Give a fresh town a staggered first wave from the actual homes.
+            // Early workers are already on shift. Drivers and cyclists leave
+            // first to allow time to reach their vehicles and find parking.
+            var firstLeave = depart;
+            if (!child && r.Role == "walker" && !TownStaff.Roster.ContainsKey(r.Id) &&
+                (commute?.Departure ?? work.StartHour) > StartHour - .75)
+            {
+                var minutes = commute is null ? 2 + 52 * p.Habit : 1 + 17 * (1 - p.Punctuality);
+                firstLeave = Math.Max(depart, StartHour + minutes * TownHoursPerSecond);
+            }
             homes[r.Id] = new()
             {
                 Door = door.Id, Building = r.HomePlaceId[^1] - '0', Return = home,
-                Bed = bed, Rise = 24 + rise, Leave = 24 + depart
+                Bed = bed, Rise = 24 + rise, Leave = 24 + depart, FirstLeave = 24 + firstLeave, Commute = commute
             };
         }
         previousClock = double.NaN;
@@ -99,7 +129,7 @@ public sealed partial class TownSimulation
                 return "Asleep at home with the lights out.";
             return intent.Inside ? "Resting at home" : "Getting ready to head out";
         }
-        if (intent.Inside && intent.Activity == "moviegoer") return intent.Narrative;
+        if (intent.Inside && intent.Activity is "moviegoer" or "daypost" or "shopkeeper") return intent.Narrative;
         if (intent.Inside && intent.Activity == "pupil") return "Attending Saturday summer classes.";
         return "Inside the shop";
     }
@@ -148,13 +178,15 @@ public sealed partial class TownSimulation
 
     private void WakeHouseholds(IntelligenceWorld brain, double h, bool skipped)
     {
+        if (h >= 9) openingMorning = false;
         for (var id = 0; id < homes.Length; id++)
         {
-            var now = EveningHour(id == NightOfficer ? (h + 12) % 24 : h);
+            var now = HouseholdHour(id, h);
             var home = homes[id];
-            if (skipped || id >= population || now < home.Return || now >= home.Leave) home.FinishCrossing = false;
+            var leave = openingMorning ? home.FirstLeave : home.Leave;
+            if (skipped || id >= population || now < home.Return || now >= leave) home.FinishCrossing = false;
             if (home.Phase == HomePhase.Away) continue;
-            if (id >= population || now >= home.Leave || now < (dayCycle ? home.Departure : home.Return) || !brain.Assigned(id))
+            if (id >= population || now >= leave || now < (dayCycle ? home.Departure : home.Return) || !brain.Assigned(id))
             {
                 EndStay(brain, id);
                 var n = neighbors[id];
@@ -195,8 +227,8 @@ public sealed partial class TownSimulation
     {
         for (int id = 0; id < population; id++)
         {
-            var now = EveningHour(id == NightOfficer ? (h + 12) % 24 : h);
-            if (now < 17 || now >= 33 || IsPoliceDuty(id)) continue;
+            var now = HouseholdHour(id, h);
+            if (now < (id == TownStaff.Carrier ? 16 : 17) || now >= 33 || IsPoliceDuty(id)) continue;
             var home = homes[id];
             var n = neighbors[id];
             if (home.Phase == HomePhase.Away)
@@ -204,12 +236,13 @@ public sealed partial class TownSimulation
                 // On a moving clock a cross-town walk can take several town
                 // hours. Set off in time to arrive for supper or bedtime.
                 var walk = walks[home.Door].Position - n.Position;
-                var travelHours = Math.Min(4.4, (Math.Abs(walk.X) + Math.Abs(walk.Z)) * .034);
-                home.Departure = dayCycle && home.Return < 36 ? Math.Max(17.1, home.Return - travelHours) : home.Return;
+                var travelHours = Math.Min(4.4, (Math.Abs(walk.X) + Math.Abs(walk.Z)) * TownHoursPerSecond);
+                home.Departure = dayCycle && home.Return < 36 && id is not (TownStaff.Publican or TownStaff.Carrier)
+                    ? Math.Max(17.1, home.Return - travelHours) : home.Return;
             }
             var deferred = home.FinishCrossing;
             home.FinishCrossing = false;
-            if (now < home.Departure || now >= home.Leave || duties.ContainsKey(id) || n.VehicleId.HasValue ||
+            if (now < home.Departure || now >= (openingMorning ? home.FirstLeave : home.Leave) || duties.ContainsKey(id) || n.VehicleId.HasValue ||
                 MealWindow(h, 18) && diners.ContainsKey(id) ||
                 inspections.ContainsKey(id) || IsRecoveryDuty(id) || id == Mechanic && serviceCar >= 0) continue;
             var missedJourney = deferred || (skipped || id >= firstNewResident) && now - home.Return > .35;

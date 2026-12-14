@@ -14,6 +14,7 @@ export async function runInteriorChecks() {
         el.value = value;
         el.dispatchEvent(new Event('input', { bubbles: true }));
     }
+    ui('.cycle-button[aria-pressed="true"]')?.click();
     set('people',300);
     await until(() => state.snapshot.neighbors[299].active, 'Population did not settle');
     set('time',22);
@@ -30,10 +31,16 @@ export async function runInteriorChecks() {
     // Look straight through each pane and its surrounding shell. Also
     // trace from the sidewalk to one real station in each furnished room.
     for (const [id, x, z, expected] of [['place-7',1.9,1.14,4], ['place-8',1.97,.19,14],
+        ['place-3',.42,-.23,2], ['place-4',.96,.24,2], ['place-5',1.33,-.23,2],
         ['place-6',1.38,.65,3], ['school',3.78,2.95,10],
+        ['place-13',4.41,1.36,4], ['market',1.98,2.24,7],
         ['place-10',2.08,2.65,10], ['place-11',2.08,2.65,10], ['place-12',2.08,2.65,10],
         ['tavern',-3.54,.37,2], ['press',-3.51,.39,2]]) {
         const room = world.interiors.get(id);
+        if (['place-3','place-4','place-5'].includes(id)) {
+            const shell = world.envelopes.get(room.model);
+            check(shell.h >= room.height && shell.h < 6, 'Expected a single story at ' + id);
+        }
         const address = world.apartments.get(room.site)?.windows;
         const objects = [room.model,room.closed,room.display,address].filter(Boolean);
         check(!room.revealed && objects.every(g => g.visible) && room.glass.transparent &&

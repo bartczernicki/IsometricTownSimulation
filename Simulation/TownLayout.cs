@@ -50,6 +50,12 @@ public sealed partial record TownLayout(double[] RoadX, double[] RoadZ)
         new("tavern", -8, NightlifeRoad - SidewalkOffset),
         new("press", 6, NightlifeRoad - SidewalkOffset)
     ]);
+    // Apartment banks face the avenue beside the door. Keep the letter slot
+    // and the carrier's stance aligned on both sides of the street.
+    public sealed record MailBank(string Home, double X, double Z, int Facing);
+    internal static readonly MailBank[] CourtMail = CompactSites.Where(s => s.Id.StartsWith("home-", StringComparison.Ordinal))
+        .Select(s => new MailBank(s.Id, s.X + .07 * s.FacingX, s.Z - 1.72, s.FacingX)).ToArray();
+    public IReadOnlyList<MailBank> MailBanks => RoadZ.Length > 4 ? CourtMail : [];
     public double CenterZ => (RoadZ[0] + RoadZ[^1]) / 2;
     public double Depth => RoadZ[^1] - RoadZ[0] + 26;
     public double PlayableArea => (RoadX[^1] - RoadX[0]) * (RoadZ[^1] - RoadZ[0]);

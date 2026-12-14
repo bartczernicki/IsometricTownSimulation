@@ -19,7 +19,7 @@ public static partial class LifeWorker
     [JSExport]
     public static void Initialize(int seed)
     {
-        simulation = new TownSimulation(seed, true) { ThrottleWorkerDebug = true };
+        simulation = TownSimulation.CreateGame(seed, worker: true);
         // Memories and configuration are applied before the first requested snapshot.
         snapshots = new WorkerSnapshots();
         helperMilliseconds = advanceMilliseconds = serializationMilliseconds = 0;

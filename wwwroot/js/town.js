@@ -809,9 +809,6 @@ function renderFrame(now) {
         state.life.animate(dt, now / 1000, state.night,
             state.quality === 'efficient' || (state.quality === 'auto' && state.autoTier >= 2));
         state.world.fountain.update(state.life.snapshot, state.life.elapsed, state.appliedClock, state.reducedMotion.matches);
-        // The dollhouse has a dedicated camera and short draw list. Keep
-        // time and poses current but defer town instance uploads until Back.
-        if (!state.visits.apartment) state.dynamicModels.update();
     }
     if (state.follow) {
         const record = subject(state, state.follow);
@@ -849,6 +846,9 @@ function renderFrame(now) {
         if (u >= 1) state.viewTween = null;
     }
     state.controls.update(dt);
+    // The apartment view uses its own camera. Defer town instance uploads
+    // until the player returns, including camera-facing effects during pause.
+    if (!state.visits.apartment && (state.life.faceStars(state.camera) || animate)) state.dynamicModels.update();
     // Close-up signs and residents stay in view even while panning a paused town.
     const clouds = state.world.cloudLayer;
     clouds.material.opacity = (state.litWeather === 'rain' ? .35 : .48) * (1 - smooth(1.2, 3.6, state.camera.zoom));

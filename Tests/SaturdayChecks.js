@@ -11,7 +11,11 @@ export async function runSaturdayChecks() {
         }
     };
     const clock = ui('#time');
-    await until(() => state.snapshot.neighbors.some(n => n.activity === 'pupil'), 'No pupils in the afternoon');
+    ui('.cycle-button[aria-pressed="true"]')?.click();
+    clock.value = '15.5';
+    clock.dispatchEvent(new Event('input', { bubbles: true }));
+    await until(() => state.snapshot.time === 15.5 &&
+        state.snapshot.neighbors.some(n => n.activity === 'pupil'), 'No pupils in the afternoon');
     clock.value = '7.2';
     clock.dispatchEvent(new Event('input', { bubbles: true }));
     await until(() => state.snapshot.moments.some(m => m.kind === 'schoolrun') &&

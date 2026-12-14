@@ -4,6 +4,7 @@ import { animateGarden, gardenProp, leaveGarden } from './garden.js';
 import { animateBijou, createAdmissionProps } from './bijou.js';
 import { mailCart, sortMail } from './night-mail.js';
 import { animateNightWalk, leaveNightWalk, curbDrops } from './night-walk.js';
+import { fightPose, knockoutProps } from './fight.js';
 
 const { lerp, smoothstep, clamp } = THREE.MathUtils;
 const down = new THREE.Vector3(0, -1, 0), direction = new THREE.Vector3();
@@ -156,6 +157,22 @@ function makeProp(kind, pages) {
         box(item, '#66814d', 0, .01, 0, .265, .018, .21);
         box(item, '#ad5840', 0, -.01, 0, .23, .02, .2);
         box(item, '#fff2d3', 0, -.065, 0, .32, .014, .23);
+    } else if (kind === 'barclean') {
+        rounded(item, '#f4e9cb', 0, 0, 0, .36, .039, .25);
+        box(item, '#bf6c55', .097, .02, 0, .026, .005, .236);
+    } else if (kind === 'barsetup') {
+        cylinder(item, '#a5c9c3', 0, 0, 0, .098, .23);
+        cylinder(item, '#e1f5ed', 0, .11, 0, .108, .022);
+        cylinder(item, '#f3ecce', 0, -.026, 0, .115, .12);
+    } else if (kind === 'sorting') {
+        box(item, '#fff2cc', 0, 0, 0, .32, .021, .2);
+        box(item, '#a74e38', .112, .013, -.055, .056, .006, .055);
+    } else if (kind === 'stocking') {
+        sphere(item, '#c5553e', 0, 0, 0, .121, .111, .121);
+        sphere(item, '#87a345', .04, .106, .01, .069, .022, .04);
+    } else if (kind === 'arranging') {
+        box(item, '#ba8b52', 0, 0, 0, .39, .24, .29);
+        box(item, '#ead3a4', 0, 0, 0, .063, .246, .294);
     } else if (kind === 'toast' || kind === 'bartender') {
         cylinder(item, '#f3ce70', 0, 0, 0, .094, .218);
         cylinder(item, '#ffeed2', 0, .098, 0, .097, .06);
@@ -178,7 +195,10 @@ export function createActivityProps(world) {
     const pools = createAdmissionProps(world), pages = [newspaperPage(false), newspaperPage(true)];
     pools.nightmail = [mailCart(world)];
     pools.sick = [curbDrops(world)];
-    for (const [kind, capacity] of Object.entries({ reading: 12, newspaper: 12, eating: 18, drinking: 6, balcony: 12, toast: 4, bartender: 1, sandbox: 2, trumpet: 1, trombone: 1, drum: 1, clarinet: 1, serving: 1, clearing: 1, watering: 1, harvest: 1 })) {
+    pools.knockout = knockoutProps(world);
+    for (const [kind, capacity] of Object.entries({ barclean: 1, barsetup: 1, sorting: 1, stocking: 1, arranging: 1,
+        reading: 12, newspaper: 12, eating: 18, drinking: 6, balcony: 12, toast: 4, bartender: 1, sandbox: 2,
+        trumpet: 1, trombone: 1, drum: 1, clarinet: 1, serving: 1, clearing: 1, watering: 1, harvest: 1 })) {
         pools[kind] = Array.from({ length: capacity }, () => {
             const item = makeProp(kind, pages);
             item.visible = false;
@@ -425,6 +445,20 @@ function nightPose(person, p, time) {
             const lift = .068 * Math.max(0, Math.sin(beat * (side ? 2 : 3)));
             touch(side, x, (keys ? 1.13 : 1.24) + lift, keys ? .464 : .5);
         }
+    } else if (kind === 'barsetup' || kind === 'barclean') {
+        const cleaning = kind === 'barclean';
+        const sweep = Math.sin(time * (cleaning ? 3.4 : 2.1));
+        const x = cleaning ? .07 + .32 * sweep : .05;
+        const z = cleaning ? .75 + .11 * Math.cos(time * 3.4) : .44;
+        const y = cleaning ? 1.326 : 1.47 + .084 * sweep;
+        torso.rotation.x = cleaning ? .28 : .1;
+        head.rotation.set(.24, x * .63, 0);
+        legs[0].rotation.x = person.walking ? Math.sin(time * 7) * .14 : 0;
+        legs[1].rotation.x = -legs[0].rotation.x;
+        placeProp(person, x / group.scale.x, (y + .43 - group.position.y) / group.scale.y, z / group.scale.z,
+            cleaning ? 0 : .32 * Math.cos(time * 4));
+        touch(0, cleaning ? -.32 : x - .1, cleaning ? 1.36 : y - .03, cleaning ? .55 : z);
+        touch(1, cleaning ? x : x + .09, y + (cleaning ? .04 : .065 * Math.sin(time * 4)), z);
     } else if (kind === 'bartender' || kind === 'toast') {
         const serving = kind === 'bartender';
         if (!serving) sit(person, 1.2, 1, -1.37, 1.62);
@@ -651,6 +685,21 @@ export function animateIndoors(person, action, time) {
         reach(person, 1, .4 + .22 * slow, 1.6 + .25 * beat, .26);
         reach(person, 0, -.22, 1.08, .28);
         head.rotation.y = slow * .49;
+    } else if (kind === 'sorting' || kind === 'stocking' || kind === 'arranging') {
+        const letter = kind === 'sorting';
+        const cycle = time * (letter ? 2.55 : 1.64);
+        const x = .285 * Math.sin(cycle), lift = Math.cos(cycle) ** 2;
+        const y = 1.12 + (letter ? .31 : .21) * lift;
+        const z = .61 - .22 * lift, grip = kind === 'arranging' ? .19 : .1;
+        head.rotation.set(.34 - lift * .16, x, 0);
+        torso.rotation.x = .25 - lift * .16;
+        placeProp(person, x, y, z, letter ? lift * .86 : .04 * beat);
+        for (let hand = 0; hand < 2; hand++) reach(person, hand, x + (hand ? grip : -grip), y, z);
+    } else if (kind === 'breakfast') {
+        torso.rotation.x = .22;
+        head.rotation.x = .34;
+        reach(person, 0, -.21, 1.05, .55);
+        reach(person, 1, .12 + beat * .15, 1.15 + slow * .07, .5 + Math.cos(time * 3.2) * .13);
     } else if (kind === 'barber') {
         reach(person, 0, -.11, 1.38, .6);
         reach(person, 1, .15 + .15 * slow, 1.47 + .05 * beat, .68);
@@ -688,23 +737,8 @@ export function animateActivity(world, person, blend) {
     const { kind, id, progress } = interaction;
     const p = person.displayInteraction = lerp(person.startInteraction, progress, blend);
     if (id.startsWith('room/')) return animateIndoors(person, interaction, time);
-    if (kind === 'fight') {
-        // The two neighbors alternately lunge and recoil on the same beat.
-        // Keep their feet at the assigned pavement marks.
-        const rhythm = p * Math.PI * 10 + (id.endsWith('/1') ? Math.PI : 0);
-        const sway = Math.sin(rhythm), lean = Math.max(0, sway);
-        torso.rotation.x = .07 + .3 * sway;
-        torso.position.y = .85 - .06 * Math.abs(sway);
-        person.head.rotation.set(.04 - .21 * sway, Math.cos(rhythm) * .36, 0);
-        for (let side = 0; side < 2; side++) {
-            const forward = (side ? 1 : -1) * Math.sin(rhythm / 2);
-            reach(person, side, (side ? 1 : -1) * .23, 1.31 + .16 * forward,
-                .29 + .29 * lean * Math.max(0, forward));
-            person.legs[side].rotation.x = (side ? -.24 : .24) + .08 * sway;
-            person.shins[side].rotation.x = .16;
-        }
-        return;
-    }
+    if (kind === 'fight' || kind === 'knockout' || kind === 'recovering' || kind === 'standingback' || kind === 'spectator')
+        return fightPose(person, p, time, reach);
     if (kind === 'arrest' || kind === 'detained') {
         const officer = kind === 'arrest';
         const gesture = Math.sin(p * Math.PI);

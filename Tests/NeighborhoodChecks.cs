@@ -54,7 +54,8 @@ public static class NeighborhoodChecks
         foreach (var resident in brain.Residents.Where(r => r.Id >= 12 && r.Role != "postal" && r.Appearance!.Category != "child"))
         {
             var oldSlot = oldWorkplaceSlots[resident.Id % oldWorkplaceSlots.Length];
-            var expected = resident.Role == "officer" ? brain.Site("police") : oldSlot.Id switch
+            var expected = resident.Id == TownStaff.Publican ? brain.Site("tavern") :
+                resident.Role == "officer" ? brain.Site("police") : oldSlot.Id switch
             {
                 "hall" => schoolPlace, "police" => brain.Site("market"), _ => oldSlot
             };

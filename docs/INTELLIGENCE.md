@@ -126,9 +126,10 @@ Optional appended fields `ActionProgress` (0–1) and nullable `MailboxIndex`
 (0–5) expose authoritative performance. `delivering` at an actual mailbox
 publishes progress only after observed arrival; completion publishes one frame
 at progress 1 (with `Inside = false`) before returning to idle. The host may use
-that completion edge to deposit a letter exactly once. A postal work shift is
-`work/sorting` at Maplewood Post, not a mailbox deposit. The `delivering` gesture
-is emitted only with a valid actual `MailboxIndex` in 0–5.
+that completion edge to deposit a letter exactly once. Postal work at Maplewood
+Post shows sorting. The scheduled carrier uses a separate `daypost` appointment
+with a physical stop for each residential building. `TownLayout.MailBanks`
+supplies the six court locations and facing directions to the renderer.
 Planned actions contain `Name`, `AffordanceId`, `Preconditions`, `Effects`.
 Destinations are actor stands/door approaches, not building centers.
 
@@ -199,8 +200,9 @@ Personal routines are seed-derived and job-specific rather than shared
 7/9/18/22 loops. Bakery staff start early; bookshop staff later; diner, gas,
 station, pharmacy and theater workers can have different day/evening shifts.
 Original street occupations have their own work windows. Quarter-hour stagger
-and duration variation come from each resident's seeded RNG. Commercial shifts
-stay within the real building's opening hours.
+and duration variation come from each resident's seeded RNG. The market, diner,
+hardware and Night Owl owners have a private preparation hour before the public
+opening. The Night Owl owner also stays past last call for cleanup until 3:30 AM.
 
 The same `ScheduleEntry` work interval initializes private shift `Opens/Closes`,
 scores scheduled work utility and governs continuously evolving work obligation.
@@ -273,7 +275,13 @@ An interior activity requests `Inside = true` on observed arrival and waits for
 observed `Inside` before starting its dwell. Completion sets `Inside = false`.
 Host entry/exit animation remains authoritative.
 
-For a distant goal (>35 units), an owner may request its active, nonbroken car:
+When the clock runs, the town schedules work trips for eligible sedan and bicycle
+owners. The owner walks to the vehicle, parks at the destination, walks to the
+workplace and returns for the same vehicle after the shift. Departure times
+account for the trip and the worker’s individual shift. A held hour still allows
+ordinary errands.
+
+For a distant discretionary goal (>35 units), an owner may request an active car in good repair.
 
 `Walk to vehicle → Board vehicle → Drive / park → Exit vehicle → Walk last leg`
 
@@ -464,6 +472,12 @@ officer 14 overnight. The department reserves vehicle 1 for dispatch and
 closing patrols. Its historical ownership index is retained for saved towns.
 At 2–2:30 AM the patrol can arrest nearby walkers with three completed drinks.
 Clock changes alone cannot produce this evidence.
+
+`TownFight.cs` reserves space on the pavement for both participants. Up to
+eight bystanders gather around them, keeping a path clear for the officer.
+The exchange lasts 30 town minutes. One participant then stays down for
+another 30 minutes. The bystanders disperse as the fallen resident gets up.
+The officer waits for recovery before escorting both residents to the wagon.
 
 Custody starts when the officer and passengers enter the station. The optional
 save register stores release times in elapsed simulation seconds. Fighters

@@ -70,11 +70,11 @@ internal static class NightChecks
         Watch(7);
         Watch(9);
         town.Configure("dayCycle", true);
-        for (int i = 0; i < 700; i++)
+        for (int i = 0; i < 24 / TownSimulation.TownHoursPerSecond; i++)
         {
             var s = town.Advance(.25);
             CheckRooms(s);
-            if (s.Time % 1 < .035) Report(s);
+            if (s.Time % 1 == 0) Report(s);
         }
         Check(CountStreets(day) > CountStreets(midnight) && CountStreets(night) < 35, "Overnight street crowd.");
         Check(dusk.Neighbors.Any(p => p.Interaction?.Kind == "balcony"), "No balcony visits.");

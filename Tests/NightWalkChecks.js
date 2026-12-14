@@ -14,7 +14,7 @@ export async function runNightWalkChecks() {
         el.dispatchEvent(new Event(kind,{bubbles:true}));
     };
     choose('#bubbles','all');
-    choose('#time',0,'input');
+    ui('.clock-presets button').click();
     await until(() => state.snapshot.time === 0 && state.snapshot.moments.some(m=>m.kind === 'nightowl'), 'Midnight show did not start');
     ui('.icon-button').click();
     choose('.places-control select','tavern');

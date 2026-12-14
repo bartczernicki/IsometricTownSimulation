@@ -29,6 +29,12 @@ public sealed partial class TownSimulation
             "toast" => "Raised a glass at the Night Owl.",
             "piano" => "Played boogie-woogie at the Night Owl.",
             "bartender" => "Tended the bar at the Night Owl.",
+            "barsetup" => "Polished the glasses before opening the Night Owl.",
+            "barclean" => "Cleaned up after last call at the Night Owl.",
+            "stocking" => "Set out the morning produce at Parker’s.",
+            "arranging" => "Prepared Harris Hardware for the first customers.",
+            "breakfast" => "Prepared breakfast at Zofia’s Diner.",
+            "sorting" => "Sorted the morning mail at Maplewood Post.",
             "nightmail" => "Sorted the overnight mail from Chicago.",
             "film" => "Caught the Saturday feature at the Bijou.",
             "typing" => "Typed up a story at the Daily News.",
@@ -63,6 +69,8 @@ public sealed partial class TownSimulation
         }
         var resident = intelligence!.Residents[id];
         var first = resident.Name.Split(' ', 2)[0];
+        if (id == TownStaff.Publican)
+            return $"{first} closes up at 3:30 AM, sleeps through the morning and leaves for the Night Owl at 3 PM.";
         var home = homes[id];
         if (home.Return >= 36)
             return $"{first} is one of the few neighbors still out when the rest of the block goes dark.";
@@ -83,6 +91,21 @@ public sealed partial class TownSimulation
     {
         var person = neighbors[id];
         var activity = intelligence!.GetCurrentIntent(id);
+        if (homes[id].Commute is { } commute && ReferenceEquals(commute.Intent, activity))
+        {
+            var resident = intelligence.Residents[id];
+            var destination = commute.Phase == CommutePhase.Returning ? resident.Home : resident.Workplace;
+            var doing = commute.Phase switch
+            {
+                CommutePhase.Working => "At work",
+                _ when activity.Inside => person.State,
+                _ when activity.VehicleId is null => "On foot",
+                _ when activity.VehicleId is int vehicle && cars[vehicle].Kind == "bicycle" =>
+                    person.VehicleId.HasValue ? "Cycling" : "Walking to the rack",
+                _ => person.VehicleId.HasValue ? "Driving" : "Walking to the car"
+            };
+            return report with { Behavior = doing, Destination = destination.Name, StoryReason = activity.Narrative };
+        }
         var heading = activity.Activity switch
         {
             "evening" => activity.Gesture switch
@@ -97,6 +120,8 @@ public sealed partial class TownSimulation
             "tavern" => activity.Gesture switch
             {
                 "bartender" => "Behind the bar",
+                "barsetup" => "Opening the Night Owl",
+                "barclean" => "Cleaning after last call",
                 "piano" => "At the piano",
                 "toast" => "At the counter",
                 "supper" => "At supper",
@@ -119,6 +144,8 @@ public sealed partial class TownSimulation
                 _ => "On foot"
             },
             "nightpost" => "Night shift",
+            "daypost" => activity.Gesture == "sorting" ? "Sorting the mail" : "Neighborhood mail route",
+            "shopkeeper" => activity.Gesture == "worker" ? "Serving customers" : "Preparing to open",
             "usher" => "On the door",
             "moviegoer" => person.VisitStage == "inside" ? "At the pictures" : "In line for the show",
             "garden" => "Victory garden",

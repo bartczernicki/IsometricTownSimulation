@@ -132,13 +132,7 @@ try
         if (await page.Locator("#time").CountAsync() == 0)
             await page.Locator(".icon-button").ClickAsync();
         await page.Locator("#time").WaitForAsync();
-        await page.EvaluateAsync("""
-            () => {
-                const clock = document.querySelector('#time');
-                clock.value = '0';
-                clock.dispatchEvent(new Event('input', { bubbles: true }));
-            }
-            """);
+        await page.Locator(".clock-presets button").First.ClickAsync();
         const string midnight = """
             () => window.__renderState().snapshot.time === 0 &&
                 window.__renderState().snapshot.strays?.length === 4 &&
@@ -152,7 +146,12 @@ try
         if (await other.Locator("#blazor-error-ui").IsVisibleAsync()) throw new InvalidOperationException("Conflict raised a fatal error");
         await other.ReloadAsync();
         await other.WaitForFunctionAsync("() => window.maplewood?.diagnostics().ready && !document.querySelector('.scene-loading')");
-        await other.WaitForFunctionAsync(midnight, null, new() { Timeout = 10000 });
+        // The saved hour is restored, then the default moving clock resumes.
+        await other.WaitForFunctionAsync("""
+            () => window.__renderState().snapshot.time < .25 &&
+                window.__renderState().snapshot.strays?.length === 4 &&
+                document.querySelector('.header-clock')?.textContent.includes('12:')
+            """, null, new() { Timeout = 10000 });
         if (args.Contains("--local"))
         {
             var fallback = other.Locator(".memory-notice").Filter(new() { HasText = "running in the main window" });

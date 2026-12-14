@@ -2,6 +2,17 @@ namespace Americana.Simulation;
 
 public sealed partial class TownSimulation
 {
+    internal const double StartHour = 7;
+    internal const bool StartDayCycle = true;
+
+    // Both browser hosts start the same way. A saved hour or a seed switch
+    // can replace this opening before the first snapshot is requested.
+    internal static TownSimulation CreateGame(int seed, bool worker = false) => new(seed, true)
+    {
+        hour = StartHour, dayCycle = StartDayCycle, manualTimeChange = true,
+        openingMorning = true, ThrottleWorkerDebug = worker
+    };
+
     private readonly Random random;
     private readonly List<Node> streets = [];
     private readonly List<Node> walks = [];
@@ -155,7 +166,11 @@ public sealed partial class TownSimulation
     {
         switch (key)
         {
-            case "time": hour = Convert.ToDouble(value); manualTimeChange = dayChanged = true; break;
+            case "time":
+                hour = Convert.ToDouble(value);
+                openingMorning = false;
+                manualTimeChange = dayChanged = true;
+                break;
             case "speed": speed = Math.Clamp(Convert.ToDouble(value), .5, 4); break;
             case "paused": paused = Convert.ToBoolean(value); break;
             case "dayCycle": dayCycle = Convert.ToBoolean(value); dayChanged = true; break;
@@ -183,6 +198,17 @@ public sealed partial class TownSimulation
         if (autonomous && (key is "traffic" or "people")) RetireInactivePairs();
     }
 
+    private void AdvanceClock(double seconds)
+    {
+        if (!dayCycle) return;
+        // Snap only floating-point noise at minute boundaries. This keeps a
+        // 20-tick minute from delaying openings or midnight by one frame.
+        var minutes = hour * 60 + seconds * TownHoursPerSecond * 60;
+        var nearest = Math.Round(minutes);
+        if (Math.Abs(minutes - nearest) < 1e-9) minutes = nearest;
+        hour = minutes / 60 % 24;
+    }
+
     public Snapshot Advance(double realSeconds)
     {
         if (autonomous) return AdvanceSociety(realSeconds);
@@ -194,7 +220,7 @@ public sealed partial class TownSimulation
         {
             var slice = dt / steps;
             elapsed += slice;
-            if (dayCycle) hour = (hour + slice * TownHoursPerSecond) % 24;
+            AdvanceClock(slice);
             count = hour < 5.5 || hour > 21 ? (int)Math.Ceiling(population * .45) : population;
             PrepareActiveAgents(count);
             foreach (var neighbor in neighbors.Take(count)) MoveNeighbor(neighbor, slice);
@@ -467,6 +493,7 @@ public sealed partial class TownSimulation
             n.DetourGoal = null;
         }
         else if (purposeful && n.Detour.Count > 0 && WalkDetour(n, target, dt)) return;
+        if (purposeful && !crossing && AvoidFight(n, target, dt)) return;
         var delta = target - n.Position;
         if (crossing && !n.Crossing)
         {
@@ -726,7 +753,8 @@ public sealed partial class TownSimulation
         public double ConcertPace;
         public double BriskPace => 1.15 + .44 * Pace;
         public double WalkingPace => Activity == "band" ? Math.Max(BriskPace, ConcertPace) :
-            Activity is "evening" or "police" or "pupil" or "escort" or "recess"
+            Activity is "evening" or "police" or "pupil" or "escort" or "recess" or "daypost" or "shopkeeper" ||
+                Id == TownStaff.Publican && Activity == Club
             ? BriskPace : Pace;
         // Cached node arrays are shared and must stay unchanged. Each walker
         // advances its own slice in constant time. The lens and diagnostics

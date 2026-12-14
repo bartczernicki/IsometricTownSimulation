@@ -26,6 +26,7 @@ export async function runGardenChecks() {
     const event = () => state.snapshot.moments.find(m => m.kind === 'garden');
     const actor = kind => life.people.find(a => a.interaction?.kind === kind &&
         a.interaction.id.startsWith('day/allotment/') && a.group.visible && a.activityProp?.visible);
+    ui('.cycle-button[aria-pressed="true"]')?.click();
     await clock(9.4);
     check(!event(), 'The garden opened early');
     ui('.speed button:last-child').click();

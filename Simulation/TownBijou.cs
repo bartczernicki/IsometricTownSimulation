@@ -22,7 +22,7 @@ public sealed partial class TownSimulation
 
     private void PlanPictureShow(IntelligenceWorld brain, double h, bool skipped)
     {
-        var booking = h >= (dayCycle ? 17.6 : 19) && h < 20;
+        var booking = h >= 19 - TravelLead(40) && h < 20;
         if (!booking) { windows.Remove("bijou"); return; }
         if (windows.Contains("bijou"))
         {
@@ -63,7 +63,7 @@ public sealed partial class TownSimulation
     private void AdvanceAdmissions(double h)
     {
         if (usher == null) return;
-        if (h < (dayCycle ? 17.6 : 19) || h >= 20 || !StillExpected(usher) || elapsed - usher.Started > 145)
+        if (h < 19 - TravelLead(40) || h >= 20 || !StillExpected(usher) || elapsed - usher.Started > 145)
         {
             ClearLine();
             return;

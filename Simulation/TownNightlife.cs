@@ -113,7 +113,7 @@ public sealed partial class TownSimulation
             var n = neighbors[id];
             var home = homes[id];
             var r = brain.Residents[id];
-            if (r.Appearance!.Category == "child" || r.Role is "postal" or "officer" or "mechanic" ||
+            if (r.Appearance!.Category == "child" || r.Role is "postal" or "officer" or "mechanic" || TownStaff.Roster.ContainsKey(id) ||
                 duties.ContainsKey(id) || diners.ContainsKey(id) || n.Crossing || inspections.ContainsKey(id) ||
                 n.VehicleId.HasValue || n.VisitStage is "entering" or "exiting" or "retreating" ||
                 home.Phase == HomePhase.Away && !brain.CanAttend(id) ||
@@ -164,11 +164,24 @@ public sealed partial class TownSimulation
 
     private void PlanNightlife(IntelligenceWorld brain, double hour, bool skipped, int firstNewResident)
     {
+        // A small population may have borrowed a bartender. Hand the single
+        // counter station back to the owner when the population is restored.
+        if (firstNewResident <= TownStaff.Publican && population > TownStaff.Publican &&
+            duties.Values.FirstOrDefault(d => d.Site == Club && d.Slot == 0 && d.Actor != TownStaff.Publican) is { } relief)
+        {
+            duties.Remove(relief.Actor);
+            brain.ReleaseDuty(relief.Actor);
+            var n = neighbors[relief.Actor];
+            if (n.VisitStage == "inside" && n.Node == venues[0].Door) ResumeDayOut(brain, n);
+            servingGuest = -1;
+            pourStarted = -1;
+        }
         foreach (var place in venues)
         {
             var demand = Demand(place, hour);
             if (demand == 0) continue;
-            var filled = 0;
+            // Leave the counter clear even if the owner is still on his way.
+            var filled = place.Id == Club && TownStaff.Publican < population ? 1 : 0;
             foreach (var d in duties.Values)
                 if (d.Site == place.Id && d.Actor < population) filled |= 1 << d.Slot;
             for (int slot = 0; slot < demand; slot++)
@@ -204,6 +217,8 @@ public sealed partial class TownSimulation
     {
         "piano" => "Playing a boogie-woogie number at the Night Owl.",
         "bartender" => "Polishing the glasses and tending bar.",
+        "barsetup" => "Polishing glassware and setting up the Night Owl.",
+        "barclean" => "Wiping down the counter and closing up the Night Owl.",
         "toast" => "Raising a glass with the regulars.",
         "supper" => "Sharing a late supper at the Night Owl.",
         "swingdance" => "Swing dancing to the piano.",
@@ -216,13 +231,19 @@ public sealed partial class TownSimulation
     {
         var v = d.Visit!;
         var place = v.Building;
+        var owner = n.Id == TownStaff.Publican && place.Id == Club;
+        var ownerShift = TownStaff.Roster[TownStaff.Publican];
         var throughDoor = n.Node == place.Door && n.VisitStage == "inside";
         var arrived = throughDoor && v.Leg == v.Route.Length;
         var age = d.Arrived < 0 ? 0 : elapsed - d.Arrived;
+        // The last two stools linger for the closing music. They still have
+        // to finish all three actual rounds, including on a held clock.
+        var lastCall = dayCycle && h is >= 1 and < 2 && d.Slot is 2 or 3;
         // Stagger departures. Keep the pianist, bartender and one dancing
         // couple for the full set, even with the clock held at midnight.
-        if (d.Slot >= Demand(place, h) || v.Station.Task == "supper" && age >= 92 + d.Slot * 8 + n.Id % 37 ||
-            v.Drinks == 3 && elapsed - v.FinishedAt >= 3 + n.Id % 4)
+        if ((owner ? !ownerShift.Active(h, dayCycle) : d.Slot >= Demand(place, h)) ||
+            v.Station.Task == "supper" && age >= 92 + d.Slot * 8 + n.Id % 37 ||
+            v.Drinks == 3 && !lastCall && elapsed - v.FinishedAt >= 3 + n.Id % 4)
         {
             if (!throughDoor) return false;
             if (!v.Leaving)
@@ -233,12 +254,16 @@ public sealed partial class TownSimulation
             }
         }
         if (v.Leaving && v.Leg < 0) return false;
-        d.Inside = throughDoor || place.IsOpen(h) && n.Node == place.Door && (n.VisitStage == "entering" ||
+        d.Inside = throughDoor || (owner ? ownerShift.Active(h, false) : place.IsOpen(h)) &&
+            n.Node == place.Door && (n.VisitStage == "entering" ||
             n.VisitStage == "" && n.Position.Distance(place.Doorstep) < .3);
         d.Pose = arrived && !v.Leaving ? v.Station.Task : "";
+        if (owner && d.Pose == "bartender" && !place.IsOpen(h))
+            d.Pose = h >= ownerShift.Start ? "barsetup" : "barclean";
         var title = v.Leaving ? place.Id == Club ? "Leaving the Night Owl." : "Finishing the morning shift." : d.Pose.Length > 0 ? AtWork(d.Pose) :
             place.Id == Club ? "Heading to the Night Owl." : "Heading to the Daily News.";
-        if (d.Pose == "toast") title = v.Drinks == 3 ? "Feeling unsteady after three drinks. Time to walk home." :
+        if (d.Pose == "toast") title = v.Drinks == 3 && lastCall ? "Listening to the last songs before closing." :
+            v.Drinks == 3 ? "Feeling unsteady after three drinks. Time to walk home." :
             v.ServedAt >= 0 ? DrinkStories[v.Drinks] : WaitingStories[v.Drinks];
         if (d.Pose == "bartender" && servingGuest >= 0) title = pourStarted < 0
             ? "Moving along the bar to the next stool." : "Sliding a fresh glass across the counter.";
@@ -260,9 +285,11 @@ public sealed partial class TownSimulation
         {
             n.Yaw = v.Station.Yaw;
             if (d.Arrived < 0) d.Arrived = elapsed;
-            if (v.Station.Task == "bartender" && servingGuest >= 0)
+            if (d.Pose is "barsetup" or "barclean" || v.Station.Task == "bartender" && servingGuest >= 0)
             {
-                var dx = neighbors[servingGuest].Position.X - n.Position.X;
+                var target = d.Pose == "bartender" ? neighbors[servingGuest].Position.X :
+                    v.Route[^1].X + 1.66 * Math.Sin((elapsed - d.Arrived) * .47);
+                var dx = target - n.Position.X;
                 n.Walking = Math.Abs(dx) > .01;
                 n.Position += new Point(Math.Clamp(dx, -1.6 * dt, 1.6 * dt), 0);
             }
@@ -286,7 +313,8 @@ public sealed partial class TownSimulation
 
     private ActivityPose? VenuePose(Neighbor n, Appointment d, Visit v)
     {
-        if (n.Node != v.Building.Door || n.VisitStage != "inside" || !v.Building.IsOpen(ClockHour)) return null;
+        if (n.Node != v.Building.Door || n.VisitStage != "inside" ||
+            !v.Building.IsOpen(ClockHour) && n.Id != TownStaff.Publican) return null;
         var progress = (elapsed + (v.Station.Task == "swingdance" ? 0 : n.Id * .84)) % 6 / 6;
         if (d.Pose == "toast") progress = v.ServedAt < 0 ? 0 : Math.Clamp((elapsed - v.ServedAt) / DrinkDuration, 0, 1);
         if (d.Pose == "bartender") progress = pourStarted < 0 ? 0 : Math.Clamp((elapsed - pourStarted) / ServiceDuration, 0, 1);

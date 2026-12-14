@@ -123,8 +123,11 @@ public sealed partial class TownSimulation
 
         // After two full signal cycles without a gap, a driver still parked
         // at the original curb can release the unused space and walk instead.
+        // Give a homebound commuter one more cycle before leaving the car
+        // downtown overnight. The car stays parked until a safe gap opens.
         if (car.AwaitingSince < 0) car.AwaitingSince = elapsed;
-        if (elapsed - car.AwaitingSince < 92) return;
+        var cycles = homes[car.OwnerId].Commute?.Phase == CommutePhase.Returning ? 3 : 2;
+        if (elapsed - car.AwaitingSince < 46 * cycles) return;
         parkingBays[car.TargetBay].CarId = -1;
         car.TargetBay = car.BlockedBy = -1;
         car.AwaitingSince = -1; car.StopTime = 0;
@@ -144,12 +147,30 @@ public sealed partial class TownSimulation
         var stop = car.Route.Stops[^1];
         if (target.IsService || Math.Abs(stop.Distance - car.Distance - StopGap) > .3) return;
         car.RetryAt = elapsed + 3;
-        if (!brokenVehicles.Any(id => cars[id] is { Pending: false, Broken: true, Velocity: < .05 } stalled &&
-            CorridorHits(car, car.Distance, car.Route.Length, stalled.Position, stalled.Yaw, stalled.Kind))) return;
-
         var heading = new Point(Math.Sin(car.Yaw), Math.Cos(car.Yaw));
         var inbound = lanes.FirstOrDefault(l => l.To == stop.Node && l.Direction.Distance(heading) < .01);
         if (inbound is null) return;
+
+        // Two long vehicles making their last turns can each block the other's
+        // parking curve from opposite stop lines. One circles the block while
+        // retaining its destination. The new turn still needs normal admission.
+        if (car.StopTime >= 30 && NearbyCars(streets[stop.Node].Position, 12).Any(other =>
+            other != car && other.Trip && !other.Broken && other.StopTime >= 8 && other.TargetBay >= 0 &&
+            other.Route.Stops[^1].Node == stop.Node && ReferenceEquals(UpcomingStop(other), other.Route.Stops[^1]) &&
+            other.ManeuverUntil <= other.Distance &&
+            CorridorHits(car, car.Distance, car.Route.Length, other.Position, other.Yaw, other.Kind) &&
+            CorridorHits(other, other.Distance, other.Route.Length, car.Position, car.Yaw, car.Kind)))
+        {
+            var alternate = laneSuccessors[inbound.Id].Where(next => next.Id != target.LaneId)
+                .MinBy(next => next.Direction.Distance(heading));
+            if (alternate is not null)
+            {
+                FollowLanes(car, [inbound.Id, .. FindLanePath(alternate.Id, target.LaneId)], target, null);
+                return;
+            }
+        }
+        if (!brokenVehicles.Any(id => cars[id] is { Pending: false, Broken: true, Velocity: < .05 } stalled &&
+            CorridorHits(car, car.Distance, car.Route.Length, stalled.Position, stalled.Yaw, stalled.Kind))) return;
         // Keep the original destination within a single block of the new space.
         var destination = new Point(car.TripX, car.TripZ);
         foreach (var bay in parkingBays.Where(b => b.CarId < 0 && CanUseBay(car, b) && b.Position.Distance(destination) <= 40)

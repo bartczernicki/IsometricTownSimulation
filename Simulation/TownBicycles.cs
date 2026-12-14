@@ -28,7 +28,8 @@ public sealed partial class TownSimulation
         new("Diner", 9, 10, -4.3),
         new("School and playground", 21, 17, 75.5),
         new("Maple Court", 17, 21, 79.8),
-        new("Elm Court", 22, 18, 79.8)
+        new("Elm Court", 22, 18, 79.8),
+        new("North Elm Court", 27, 23, 100)
     ];
     private BikeRack[] bikeRacks = [];
     private readonly Dictionary<Point, int> bikeApproaches = [];
@@ -116,6 +117,10 @@ public sealed partial class TownSimulation
     // street can be much farther on foot than the next one on the same side.
     private ParkingBay? NearestBikeSpace(Car car, Point destination)
     {
+        // A rider who left a suitable space near home this morning tries it
+        // first. This keeps riders with a choice of two racks from filling the
+        // only rail accessible to a neighbor living farther down the block.
+        var preferred = homes[car.OwnerId].Commute is { Phase: CommutePhase.Returning } trip ? trip.HomeBay : -1;
         var goal = NearestWalkNode(destination);
         var best = double.PositiveInfinity;
         ParkingBay? result = null;
@@ -132,8 +137,9 @@ public sealed partial class TownSimulation
                 var distance = stand.Distance(walks[start].Position) + destination.Distance(walks[goal].Position);
                 for (var i = 1; i < path.Length; i++)
                     distance += walks[path[i - 1]].Position.Distance(walks[path[i]].Position);
-                if (distance >= best || cars.Take(traffic).Any(c => c != car && !c.Pending &&
+                if (bay.Id != preferred && distance >= best || cars.Take(traffic).Any(c => c != car && !c.Pending &&
                     VehicleFootprintsOverlap(bay.Position, bay.Yaw, c.Position, c.Yaw, car.Kind, c.Kind))) continue;
+                if (bay.Id == preferred) return bay;
                 best = distance;
                 result = bay;
             }

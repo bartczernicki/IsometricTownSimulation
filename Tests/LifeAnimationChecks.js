@@ -411,7 +411,7 @@ export async function runActivityPoseChecks() {
     world.finishStatics();
     const roots = world.dynamic.children.filter(object => object.isGroup);
     const batches = batchAnimatedModels(scene, roots);
-    const frame = (p) => {
+    const frame = (p, opponent = 'fight') => {
         const next = structuredClone(snapshot);
         next.paused = true;
         next.elapsed = p * 10;
@@ -422,8 +422,9 @@ export async function runActivityPoseChecks() {
         };
         pose(3, 'event-1/-1', 'arrest', -3, 4);
         pose(4, 'event-1/0', 'detained', -3, 5, Math.PI);
-        pose(5, 'event-2/0', 'fight', 0, 4, Math.PI / 2);
-        pose(6, 'event-2/1', 'fight', 1.2, 4, -Math.PI / 2);
+        pose(5, 'event-2/0', opponent === 'fight' ? 'fight' : 'standingback', 0, 4, Math.PI / 2);
+        pose(6, 'event-2/1', opponent, 1.2, 4, -Math.PI / 2);
+        pose(1, 'event-2/watch/1', 'spectator', .6, 6.8, Math.PI);
         pose(23, 'day/gazebo/23', 'trumpet', 6, -9);
         pose(24, 'day/gazebo/24', 'drum', 7, -10);
         pose(25, 'day/gazebo/25', 'trombone', 8, -9);
@@ -486,9 +487,30 @@ export async function runActivityPoseChecks() {
     check(people[18].activityProp?.folds?.length === 2 && !people[18].carried.get('newspaper').visible,
         'Open newspaper replaces the folded copy');
     frame(.056);
-    check(people[5].torso.rotation.x > .3 && people[6].torso.rotation.x < 0, 'Paired scuffle');
     check(world.catchBall.visible && world.catchBall.position.y > 2 && Math.abs(world.catchBall.position.x - 13.2) < .05,
         'One ball in flight between the two players');
+    frame(3.48 / 24);
+    check(people[5].torso.rotation.x > .3 && people[6].torso.rotation.x < 0, 'First adult lunges');
+    frame(4.48 / 24);
+    check(people[6].torso.rotation.x > .3 && people[5].torso.rotation.x < 0, 'Second adult lunges');
+    frame(.3, 'knockout');
+    const down = people[6], stars = down.activityProp, head = down.head.getWorldPosition(new THREE.Vector3());
+    check(head.y < .9 && stars?.visible && stars.children.length === 3 && stars.position.y > head.y + .35 &&
+        Math.hypot(stars.position.x - head.x, stars.position.z - head.z) < .01, 'Knockout stars follow head');
+    const previousStar = stars.children[0].position.clone();
+    const camera = new THREE.OrthographicCamera();
+    camera.position.set(-8, 12, -9);
+    camera.lookAt(head);
+    check(life.faceStars(camera) && stars.children.every(star =>
+        star.getWorldDirection(new THREE.Vector3()).dot(camera.getWorldDirection(new THREE.Vector3())) < -.999),
+        'Stars turned edge-on after orbiting the camera');
+    life.animate(.1, 1, 0);
+    check(previousStar.equals(stars.children[0].position), 'Paused knockout moved');
+    frame(.32, 'knockout');
+    check(!previousStar.equals(stars.children[0].position) &&
+        head.distanceTo(down.head.getWorldPosition(new THREE.Vector3())) < .001, 'Orbit or prone pivot drift');
+    frame(1, 'recovering');
+    check(!stars.visible && !life.faceStars(camera) && down.head.getWorldPosition(new THREE.Vector3()).y > 1.5, 'Knockout did not clear');
     frame(.1);
     check(world.catchBall.position.distanceTo(people[20].hand) < .01, 'Ball meets the receiver');
     frame(1.5 / 36);

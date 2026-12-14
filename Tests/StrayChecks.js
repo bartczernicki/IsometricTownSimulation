@@ -26,7 +26,7 @@ function checkPoseBoundaries(check) {
         }
     }
     let time = 0;
-    for (const action of ['walk', 'trot', 'stretch', 'sniff', 'groom', 'play', 'nap', 'sit', 'drink']) {
+    for (const action of ['walk', 'trot', 'stretch', 'sniff', 'groom', 'play', 'nap', 'sit', 'drink', 'swat', 'feint', 'chase', 'flee']) {
         for (const progress of [0, .15, .5, .85, 1]) {
             const poses = animals.map(a => ({ id: a.id, action, progress }));
             strays.apply(poses, .2, target);
@@ -69,6 +69,7 @@ export async function runStrayChecks() {
             animals.filter(a => a.group.visible).length === count, 'Wrong number of strays at hour ' + hour);
     }
     check(animals.length === 4 && animals.every(a => !a.group.visible), 'Unexpected daytime animals');
+    ui('.cycle-button[aria-pressed="true"]')?.click();
     await clock(22, 1);
     await clock(23, 3);
     await clock(0, 4);
@@ -76,7 +77,7 @@ export async function runStrayChecks() {
     await until(night, 'No midnight event');
     ui('.speed button:last-child').click();
     const seen = new Set(), first = animals.map(a => a.group.position.clone());
-    const actions = ['walk', 'trot', 'sit', 'stretch', 'sniff', 'play', 'groom', 'nap', 'drink'];
+    const actions = ['walk', 'trot', 'sit', 'stretch', 'sniff', 'play', 'groom', 'nap', 'drink', 'swat', 'feint', 'chase', 'flee'];
     await until(() => {
         for (const a of animals) {
             const story = world.storiesById.get('stray-' + a.id);

@@ -6,7 +6,8 @@ export async function runMovingNightChecks() {
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const check = (ok, reason) => { if (!ok) throw new Error(reason); };
     const until = async (test, label) => {
-        const deadline = performance.now() + 30000;
+        // Midnight to closing alone takes 30 seconds at 4×.
+        const deadline = performance.now() + 60000;
         while (!test()) {
             check(performance.now() < deadline, 'No ' + label);
             await wait(40);
@@ -23,6 +24,7 @@ export async function runMovingNightChecks() {
         lit: state.snapshot.apartments.filter(r => r.lit).length,
         asleep: state.snapshot.apartments.filter(r => r.sleeping).length
     });
+    ui('.cycle-button[aria-pressed="true"]')?.click();
     input('eventFrequency', 0);
     input('time', 23.6);
     await until(() => state.snapshot.time === 23.6 && live('nightowl'), 'late performance');

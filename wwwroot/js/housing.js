@@ -179,13 +179,18 @@ export function createHousing(world, { box, cylinder, sphere, beam, canvasTextur
         balcony(p, id, 0, 3.9, front);
         balcony(p, id, 1, 9.9, front);
 
-        // Two banks of brass post boxes flank the shared front door.
+        // Mount the brass boxes at the physical delivery stop. The bottom
+        // letter slot has the same reach and height as each cottage mailbox.
+        const bank = world.layout.mailBanks.find(b => b.home === id);
+        const slot = new THREE.Vector3(bank.x, 1.68, bank.z);
+        world.mailboxes.push(slot);
+        const local = p.worldToLocal(slot.clone());
         for (const side of [-1, 1]) {
-            const x = side * 1.72;
-            box(p, copper, x, 1.85, front + .09, 1.12, 1.35, .18);
+            const x = side * Math.abs(local.x);
+            box(p, copper, x, local.y + .5, local.z - .23, 1.12, 1.35, .34);
             for (let i = 0; i < 6; i++) {
-                box(p, '#c19d65', x, 1.32 + .21 * i, front + .2, .99, .18, .055);
-                box(p, iron, x, 1.35 + .21 * i, front + .24, .73, .032, .025);
+                box(p, '#c19d65', x, local.y - .03 + .21 * i, local.z - .04, .99, .18, .055);
+                box(p, iron, x, local.y + .21 * i, local.z, .73, .032, .025);
             }
         }
     }

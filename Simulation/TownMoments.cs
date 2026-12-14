@@ -107,7 +107,7 @@ public sealed partial class TownSimulation
                 "bijou" => "The usher tears each ticket as the line moves under the marquee. Balcony seats are 35¢.",
                 "nightowl" => "Live piano and dancing until 2 AM.",
                 "strays" => Wet ? "Two cats and two dogs are sheltering under the laundry roof." :
-                    "The cats have the tubs to themselves. Two stray dogs share the water bowl.",
+                    "Watch for a swat by the tubs and a chase through the side gate.",
                 "edition" => info.Where + " · Printing and bundling the morning papers",
                 "garden" => info.Where + " · Watering cabbages and picking tomatoes for the diner",
                 "concert" => info.Where + " · Trumpet, trombone, clarinet and snare drum",

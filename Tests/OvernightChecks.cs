@@ -27,7 +27,7 @@ internal static class OvernightChecks
         var totalTeenTrips = 0;
         var steps = 0;
         var earlyHour = 0;
-        for (var step = 0; step < 733; step++)
+        for (var step = 0; step < 25.5 / TownSimulation.TownHoursPerSecond; step++)
         {
             var s = town.Advance(.25);
             foreach (var m in s.Moments!) groups.Add(m.Kind);
@@ -47,7 +47,11 @@ internal static class OvernightChecks
                 if (past.VehicleId is null && n.VehicleId is null && past.Revision == n.Revision)
                 {
                     var delta = Math.Sqrt(Math.Pow(n.X - past.X, 2) + Math.Pow(n.Z - past.Z, 2));
-                    if (delta > 3.5 && jumps++ < 5)
+                    // A late musician may dash for the bandstand in the last
+                    // half hour. Each sample spans one simulation second at 4×.
+                    var limit = past.Activity == "band" && n.Activity == "band" && prev.Time is >= 15.5 and < 16
+                        ? TownSimulation.MaxConcertPace : 3.5;
+                    if (delta > limit + 1e-8 && jumps++ < 5)
                         Console.WriteLine($"JUMP seed={seed} t={step} #{n.Id} {past.Activity}/{past.State} {past.X:F2},{past.Z:F2} → {n.Activity}/{n.State} {n.X:F2},{n.Z:F2}.");
                 }
                 if (n.Inside) continue;
@@ -61,7 +65,7 @@ internal static class OvernightChecks
             }
             if (s.Time < .05) outsiders = feet;
             if (s.Time is >= 2.95 and < 3.05) earlyHour = feet;
-            if (s.Time % 1 < .035 && (s.Time > 17 || s.Time < 8))
+            if (s.Time % 1 == 0 && (s.Time > 17 || s.Time < 8))
                 Console.WriteLine($"{s.Time:F0}h {feet} outside ({young} children), {s.Apartments!.Count(a => a.Lit)} lit, {s.Apartments!.Count(a => a.Sleeping)} asleep.");
             prev = s;
             steps++;

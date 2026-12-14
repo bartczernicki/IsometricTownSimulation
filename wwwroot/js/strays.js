@@ -14,7 +14,9 @@ const activities = {
     sit: 'Listening to the night', sniff: 'Following a scent',
     stretch: 'Taking a long stretch', groom: 'Washing a paw',
     play: 'Pouncing at shadows', nap: 'Taking a little nap',
-    drink: 'Lapping water from the tin bowl'
+    drink: 'Lapping water from the tin bowl',
+    swat: 'Swatting at the dog', feint: 'Dodging a quick paw',
+    flee: 'Dashing for the side gate', chase: 'Chasing the cat around the fence'
 };
 
 // A little reflected color keeps the fur legible between pools of lamplight.
@@ -140,16 +142,22 @@ function poseAnimal(animal, time, blend) {
     const drink = action === 'drink' ? weight * (1 - smoothstep(progress, .6, .72)) : 0;
     const lap = .5 - .5 * Math.cos(phase * 12);
     const play = action === 'play' ? weight : 0;
-    const bow = action === 'stretch' ? weight : play * (.5 + .5 * Math.sin(phase * 2));
-    const trot = action === 'trot', moving = trot || action === 'walk';
+    // The dog ducks on each swat and leans back into the gap between them.
+    const beat = .5 - .5 * Math.cos(phase * 3);
+    const swat = action === 'swat' ? weight * beat : 0;
+    const feint = action === 'feint' ? weight : 0;
+    const flinch = feint * beat;
+    const bow = action === 'stretch' ? weight : play * (.5 + .5 * Math.sin(phase * 2)) + .64 * flinch;
+    const running = action === 'chase' || action === 'flee';
+    const trot = running || action === 'trot', moving = trot || action === 'walk';
     // Match paw travel to the route speed even on the longer-legged hound.
     const stance = trot ? .45 : .58;
-    const step = time * (trot ? 2.25 : 1.15) * stance / animal.stride + id * .217;
-    const bounce = moving ? .018 * Math.sin(tau * 2 * step) : .008 * Math.sin(phase * 3);
+    const step = time * (running ? 2.75 : trot ? 2.25 : 1.15) * stance / animal.stride + id * .217;
+    const bounce = moving ? (running ? .043 : .018) * Math.sin(tau * 2 * step) : .008 * Math.sin(phase * 3);
     const rear = .466 + bounce - sit * .242 + bow * .11 - nap * .252;
-    const front = .466 + bounce + sit * .105 - bow * .246 - nap * .238 - sniff * .14 - drink * .108;
+    const front = .466 + bounce + sit * .105 - bow * .246 - nap * .238 - sniff * .14 - drink * .108 + swat * .11;
     const half = .249 - sit * .063;
-    body.position.set(0, (rear + front) / 2, -.06 * sit);
+    body.position.set(0, (rear + front) / 2, -.06 * sit + .12 * swat + feint * .08 - .22 * flinch);
     body.rotation.x = Math.atan2(rear - front, 2 * half);
     const shoulderZ = body.position.z + half;
     const nod = Math.sin(phase * 5);
@@ -158,12 +166,12 @@ function poseAnimal(animal, time, blend) {
         shoulderZ + .158 + .106 * (sniff + bow + drink));
     head.rotation.set(.035 + .44 * sniff + .13 * bow + groom * (.44 + .13 * nod) - .17 * sit + drink * (.285 + .015 * lap),
         (moving ? .08 * Math.sin(time * 1.82) : .3 * Math.sin(phase * 2) * (1 - drink)) + groom * .38 - nap * .52,
-        -.24 * play * Math.sin(phase * 3) + .14 * sit * Math.sin(phase) + .19 * nap);
+        -.24 * play * Math.sin(phase * 3) + .14 * sit * Math.sin(phase) + .19 * nap + .35 * flinch - .16 * swat);
     link(neck, 0, front - .018, shoulderZ, head.position.y, head.position.z);
     const blink = smoothstep(Math.cos(time * 2.15 + id), .983, .999);
     for (let i = 0; i < 2; i++) {
         eyes[i].scale.y = 1 - .94 * Math.max(blink, nap, groom * .6);
-        ears[i].rotation.z = sides[i] * (.26 + .11 * Math.sin(time * 3 + i) + nap * .48);
+        ears[i].rotation.z = sides[i] * (.26 + .11 * Math.sin(time * 3 + i) + nap * .48 + .5 * (swat + flinch));
         ears[i].rotation.x = moving ? (cat ? .06 : .35) * Math.sin(step * tau + i) : .1 * nod;
     }
     tongue.visible = drink > .8 || groom > .2 || !cat && (play > .2 || trot);
@@ -185,6 +193,10 @@ function poseAnimal(animal, time, blend) {
             const lift = side > 0 ? groom * (.91 + .08 * nod) : play * (.5 + .5 * Math.sin(phase * 3));
             footZ += .355 * bow + .256 * nap + .09 * sit + .059 * (sniff + drink) + .107 * lift;
             footY += lift * (groom ? .46 : .14);
+            if (side === (Math.floor(progress * 3) % 2 ? 1 : -1)) {
+                footZ += swat * .44;
+                footY += swat * .48;
+            }
         } else footZ += .151 * sit + .141 * nap - .075 * bow;
         placeLeg(leg, fore ? front : rear, baseZ, footY, footZ);
     }
@@ -215,7 +227,8 @@ export function createStrays(world) {
                     continue;
                 }
                 const pos = animal.group.position;
-                const reset = !duration || !animal.group.visible || Math.hypot(pose.x - pos.x, pose.z - pos.z) > 2;
+                const reset = !duration || !animal.group.visible ||
+                    Math.hypot(pose.x - pos.x, pose.z - pos.z) > Math.max(2, 11 * duration + .1);
                 movementTarget(animal, pose, reset);
                 const starting = animal.action !== pose.action || animal.progress > pose.progress;
                 animal.fromProgress = reset ? pose.progress : starting ? 0 : animal.progress;

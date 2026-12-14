@@ -38,11 +38,14 @@ export async function runTownLifeChecks() {
     clock(.115, 23.57);
     check(spray.instanceMatrix.version > frame, 'Fountain did not animate');
     clock(10, 23.57, 1);
-    clock(10, 28.56, 1);
+    clock(10, 29.57, 1);
+    check(spray.visible && top() > 5, 'Fountain crown faded too soon');
+    clock(10, 31.56, 1);
     check(spray.visible, 'Water display cut short on a held hour');
-    clock(10, 28.57, 1);
+    clock(10, 31.57, 1);
+    check(!spray.visible, 'Water display lasted longer than eight seconds');
     clock(10, 32, 1);
-    check(!spray.visible, 'Held hour restarted a five-second display');
+    check(!spray.visible, 'Held hour restarted the display');
     clock(8, 32, 2);
     check(spray.visible, 'Clock preset missed the display');
     clock(8.5, 32, 3);

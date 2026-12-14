@@ -102,6 +102,7 @@ export async function runBijouChecks() {
     const actor = kind => life.people.find(a => a.interaction?.kind === kind && a.group.visible && a.activityProp?.visible);
     const { marquee } = world;
     check(state.lampLights.includes(marquee.light), 'Marquee added an independent lamp');
+    selector('.cycle-button[aria-pressed="true"]')?.click();
     await time(12.9);
     check(!world.venues.get('theater').open && marquee.bulbs.emissiveIntensity === 0 &&
         marquee.panels.every(p => p.emissiveIntensity === 0), 'Marquee lit before opening');

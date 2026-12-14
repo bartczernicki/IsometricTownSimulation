@@ -5,7 +5,7 @@ import { buildNightBlock } from './night-block.js';
 import { createHousing } from './housing.js';
 import { buildMarquee } from './bijou.js';
 import { addInteriorPick, prepareInteriors } from './interiors.js';
-import { classroomWindows, cottageWindows, glazedWall, shopWindows, windowGlass } from './shopfront.js';
+import { classroomWindows, cottageWindows, glazedWall, marketWindows, shopWindows, streetWindows, windowGlass } from './shopfront.js';
 import { buildGarage } from './garage.js';
 import { createFountainDisplay } from './fountain.js';
 
@@ -399,24 +399,37 @@ export function createWorld(scene, layout) {
         const p = building(x, z, width, height, 8.5, rotation, color, name, subtitle);
         const front = 4.4;
         roofProps(p, width, 8.5, height);
-        for (let i = -width / 2 + 1.6; i < width / 2; i += 2.6) {
-            window(p, i, 6.3, front, 1.35, 2.3); flowerBox(p, i, 4.95, front + .2, 1.6);
-        }
-        window(p, -width / 4, 1.9, front, width / 3, 2.5);
         door(p, width / 3, front);
+        const singleStory = height < 6;
+        if (singleStory) {
+            streetWindows(world.envelopes.get(p), awningColor, [[-2.56, 2.79], [.58, 2.79]]);
+            // Recessed wood panels and a small corner placard leave the view
+            // to the counter and the reading table open from the sidewalk.
+            for (const x of [-2.56, .58]) {
+                box(p, awningColor, x, .41, 4.285, 2.91, .77, .103);
+                for (const dx of [-.69, .69])
+                    box(p, palette.cream, x + dx, .41, 4.345, 1.19, .49, .051);
+            }
+            text(p, notice, -3.27, 2.35, 4.42, 1.06, .59, '#f4dfa8', awningColor, { border: false });
+        } else {
+            for (let i = -width / 2 + 1.6; i < width / 2; i += 2.6) {
+                window(p, i, 6.3, front, 1.35, 2.3); flowerBox(p, i, 4.95, front + .2, 1.6);
+            }
+            window(p, -width / 4, 1.9, front, width / 3, 2.5);
+            text(p, notice, -width / 4, 1.78, front + .24, width / 3 - .45, .78, '#f4dfa8', awningColor, { border: false });
+            for (let k = 0; k < 3; k++) box(p, choose(['#daae60', '#b5714e', '#f0d6a0']), -width / 4 - .75 + k * .75, .75, front + .18, .55, .65, .3);
+        }
         text(p, name.toUpperCase(), 0, 4.1, front + .19, width - .6, .9, palette.cream, awningColor, { serif: true, size: 43 });
         // The top crate on a delivery truck reaches y=3.63 as it turns out.
         awning(p, width - .35, front + .17, 3.6, awningColor, .35);
-        text(p, notice, -width / 4, 1.78, front + .24, width / 3 - .45, .78, '#f4dfa8', awningColor, { border: false });
-        for (let k = 0; k < 3; k++) box(p, choose(['#daae60', '#b5714e', '#f0d6a0']), -width / 4 - .75 + k * .75, .75, front + .18, .55, .65, .3);
         return p;
     }
     const barber = shop(-33.2, -10, 'Frank’s Barber', 'Frank returned from the Pacific last fall. A haircut is 35 cents; the conversation is always free.', '#a95e4c', '#436e71', Math.PI / 2, 9, 8.7, 'HAIRCUTS\n35¢');
     shop(-33.2, 0, 'Maplewood Pharmacy', 'A cherry phosphate at the soda counter, a prescription wrapped in brown paper. Dr. Ellis knows everyone by name.', '#ba8058', '#648169', Math.PI / 2, 9, 10.2, 'SODA\nFOUNTAIN');
     shop(-33.2, 10, 'Rose’s Bakery', 'Fresh peach pies cool in the window. Rose has been up since five, baking for the Saturday picnic.', '#b5634b', '#b54e46', Math.PI / 2, 9, 8.8, 'FRESH\nPEACH PIES');
-    shop(-10, -32, 'Harris Hardware', 'Nails by the pound, seed packets, and advice on anything that needs mending. A new shipment arrives on the afternoon train.', '#995d46', '#b48645', 0, 9.2, 8.8, 'GARDEN\nSEEDS');
-    shop(0, -32, 'The Book Nook', 'Adventure stories and a quiet corner. The window still carries a handwritten WELCOME HOME for returning servicemen.', '#b98161', '#456f64', 0, 9.2, 10.4, 'WELCOME\nHOME');
-    shop(10, -32, 'Maplewood Post', 'Letters cross the country for three cents. Saturday’s delivery includes a postcard from a brother in California.', '#ad624c', '#6d8380', 0, 9.2, 8.8, 'LETTERS\n3¢');
+    shop(-10, -32, 'Harris Hardware', 'Nails by the pound, seed packets, and advice on anything that needs mending. A new shipment arrives on the afternoon train.', '#995d46', '#b48645', 0, 9.2, 5.36, 'GARDEN\nSEEDS');
+    shop(0, -32, 'The Book Nook', 'Adventure stories and a quiet corner. The window still carries a handwritten WELCOME HOME for returning servicemen.', '#b98161', '#456f64', 0, 9.2, 5.58, 'WELCOME\nHOME');
+    shop(10, -32, 'Maplewood Post', 'Letters cross the country for three cents. Saturday’s delivery includes a postcard from a brother in California.', '#ad624c', '#6d8380', 0, 9.2, 5.36, 'LETTERS\n3¢');
     // Preserve place-6, the original lot and the sidewalk approach at (13, 37.1).
     const police = building(9, 32, 12, 5.5, 8.5, 0, '#ad6f54', 'Maplewood Police Station',
         'The desk faces Main Street. Behind the brass rail, the duty officer keeps the station log and looks after the four places in the holding cell.', 'POLICE STATION');
@@ -593,8 +606,9 @@ export function createWorld(scene, layout) {
 
     const station = building(-33, -33, 16, 5.4, 8.5, 0, '#ae7355', 'Maplewood Station', 'The 3:15 from Chicago brings mail, market crates, and someone coming home. Listen for the whistle at the crossing.', 'RAILWAY');
     pitchedRoof(station, 17.5, 9.5, 5.4, '#55766b', .32);
-    for (const x of [-5, 5]) window(station, x, 2.8, 4.35, 2.5, 2.3);
     door(station, 0, 4.35);
+    streetWindows(world.envelopes.get(station), '#436557',
+        [[-5.64, 2.95], [-2.44, 2.61], [2.44, 2.61], [5.64, 2.95]]);
     text(station, 'M A P L E W O O D', 0, 4.7, 4.56, 13, .8, '#eee0b5', '#436557', { serif: true, size: 46 });
     const platformStart = station.children.length;
     box(station, '#cbb997', 0, .2, -14.5, 22, .4, 2.2);
@@ -895,9 +909,8 @@ export function createWorld(scene, layout) {
             'Peaches, cold lemonade and paper-wrapped lunches. Hungry neighbors who see the open store can interrupt an errand, come inside and eat.', 'MARKET');
         roofProps(market, 13, 10, 7.6);
         door(market, 0, 5.18, '#6b8065');
-        for (const x of [-5.5, -2.8, 2.8, 5.5]) window(market, x, 2.1, 5.13, 2, 2.5);
-        for (const x of [-5, 0, 5]) window(market, x, 5.8, 5.13, 1.5, 1.65);
-        awning(market, 13.2, 5.22, 3.7, '#597e65');
+        marketWindows(world.envelopes.get(market));
+        awning(market, 13.2, 5.22, 3.7, '#597e65', .5);
         text(market, 'PARKER’S FRESH MARKET', 0, 4.33, 5.46, 12.5, .82, '#f4dfb4', '#446954', { serif: true });
         for (const x of [-5.8, 5.8]) {
             crate(market, x, .1, 6.4);

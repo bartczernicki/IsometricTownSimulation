@@ -111,7 +111,8 @@ internal static class AfterDarkChecks
         Check(full.Moments!.Single(m => m.Kind == "nightowl").Id == show.Id, "Population change repeated announcement");
         InRoom(Clock(1.75), "tavern", 6);
         var closed = Clock(2);
-        InRoom(closed, "tavern", 0);
+        Check(InRoom(closed, "tavern", 1).Single().Interaction?.Kind == "barclean",
+            "Only the owner should stay after closing");
         Check(!closed.Moments!.Any(m => m.Kind == "nightowl"), "Closed Night Owl in bulletin");
         var dawn = Clock(5);
         InRoom(dawn, "press", 5);
@@ -228,8 +229,79 @@ internal static class AfterDarkChecks
         Check(relief.Id == 11 && reduced.Elapsed == 0, "A paused overnight shift must retain eligible postal coverage");
     }
 
+    internal static void Workdays(bool traffic = false)
+    {
+        var town = Town(48);
+        town.Configure("traffic", 0);
+        town.Configure("paused", true);
+        TownSimulation.Snapshot Clock(double h)
+        {
+            town.Configure("time", h);
+            var frame = town.Advance(0);
+            Check(frame.Elapsed == 0, "Scrubbing a shift advanced time.");
+            return frame;
+        }
+        foreach (var (id, site, start, prep) in new[]
+        {
+            (TownStaff.Market, "market", 5, "stocking"), (TownStaff.Diner, "diner", 5, "breakfast"),
+            (TownStaff.Hardware, "hardware", 6, "arranging"), (TownStaff.Publican, "tavern", 16, "barsetup")
+        })
+        {
+            var shift = Clock(start);
+            var owner = shift.Neighbors[id];
+            Check(owner.Inside && owner.Interaction?.Kind == prep && !shift.Apartments![id].Occupied &&
+                !shift.Places!.Single(s => s.Id == site).Open && town.Inspect($"person-{id}")!.Occupation.Contains("owner"),
+                $"Missing pre-opening shift at {site}: {owner.State}");
+            var open = Clock(start + 1);
+            Check(open.Places!.Single(s => s.Id == site).Open &&
+                open.Neighbors[id].Interaction?.Kind == (site == "tavern" ? "bartender" : "worker"),
+                $"Opening lost its owner at {site}.");
+        }
+        Check(InRoom(Clock(3.49), "tavern", 1).Single().Id == TownStaff.Publican, "Night Owl closed too early.");
+        InRoom(Clock(3.5), "tavern", 0);
+        town.Configure("people", 16);
+        Clock(0);
+        town.Configure("people", 48);
+        Check(town.Advance(0).Neighbors.Single(n => n.Active && n.Interaction?.Kind == "bartender").Id == TownStaff.Publican,
+            "The Night Owl counter was double-booked after restoring the owner's household.");
+        Check(Clock(9).Apartments![TownStaff.Publican].Sleeping, "The owner did not sleep after closing.");
+        Check(Clock(9.5).Neighbors[TownStaff.Carrier].Interaction is { Id: "room/place-5", Kind: "sorting" },
+            "The carrier missed the sorting shift.");
+        var late = Clock(15.7);
+        Check(late.Neighbors[TownStaff.Carrier].State == "Delivering a letter" &&
+            town.Inspect("person-11")!.RecentMemories!.All(s => !s.Contains("Delivered mail")),
+            "A skipped route must not credit unseen deposits.");
+        var day = Town(traffic ? 240 : 48);
+        if (!traffic) day.Configure("traffic", 0);
+        day.Configure("time", 3.5);
+        day.Configure("dayCycle", true);
+        var drops = new List<(double X, double Z)>();
+        var duties = new HashSet<string>();
+        var frame = day.Advance(0);
+        while (frame.Time < 20)
+        {
+            frame = day.Advance(.25);
+            foreach (var shift in TownStaff.Roster.Values)
+                if (frame.Neighbors[shift.Id].Interaction?.Kind is string pose) duties.Add(pose);
+            var alice = frame.Neighbors[TownStaff.Carrier];
+            if (frame.Time is >= 16.05 and < 17)
+                Check(alice.Activity == "evening", "The carrier did not head directly home at four.");
+            if (alice.State == "Delivering a letter")
+            {
+                Check(frame.Time is >= 10 and < 16 && !alice.Inside, "Delivery outside the daytime route.");
+                if (drops.Count == 0 || drops[^1] != (alice.X, alice.Z)) drops.Add((alice.X, alice.Z));
+            }
+        }
+        Check(duties.IsSupersetOf(["stocking", "arranging", "breakfast", "barsetup", "sorting"]),
+            $"Missing moving shift: {string.Join(", ", duties)}");
+        Check(drops.Count == 9 && drops.Distinct().Count() == 9, $"Wrong residential stops: {string.Join(", ", drops)}");
+        Check(frame.Apartments![TownStaff.Carrier].Occupied, "Alice did not come home after the route.");
+        Console.WriteLine("Daytime staff, delivery route, opening and closing shifts passed.");
+    }
+
     public static void Run()
     {
+        Workdays();
         NewSeedAfterMidnight();
         CrossingAtBedtime();
         ClockAndPopulation();

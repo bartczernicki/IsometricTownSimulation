@@ -5,7 +5,9 @@ const descriptions = {
     study: 'Working on a lesson', haircut: 'Getting a haircut', browse: 'Browsing the shelves',
     serve: 'Serving customers', prepare: 'Preparing food', teach: 'Teaching the summer class',
     barber: 'Giving a trim', repair: 'At the workbench', pack: 'Packing orders', asleep: 'Asleep',
-    aisle: 'Walking inside', leafing: 'Leafing through a book', waiting: 'Waiting to be served'
+    aisle: 'Walking inside', leafing: 'Leafing through a book', waiting: 'Waiting to be served',
+    stocking: 'Setting out fresh produce', arranging: 'Unpacking supplies', breakfast: 'Preparing breakfast',
+    sorting: 'Sorting the morning mail'
 };
 
 // The simulation owns admissions, completed visits and the direction of travel.
@@ -45,7 +47,9 @@ export function updateRoster(world, snapshot) {
             world.placeState = null;
         }
         const home = snapshot.apartments[n.id];
-        const staff = n.interaction?.kind === 'worker';
+        const job = n.interaction?.kind;
+        visit.preparing = job === 'stocking' || job === 'arranging' || job === 'breakfast' || job === 'sorting';
+        const staff = job === 'worker' || visit.preparing;
         const prisoner = n.interaction?.kind === 'prisoner';
         if (visit.slot && !!visit.slot.station.cell !== prisoner) {
             visit.slot.actor = null;
@@ -60,7 +64,8 @@ export function updateRoster(world, snapshot) {
         }
         const station = visit.slot?.station;
         visit.progress = home.occupied ? 1 : n.interaction.progress;
-        visit.kind = home.sleeping && station?.bed ? 'asleep' : visit.progress < 1 ? 'aisle' : station?.kind;
+        visit.kind = home.sleeping && station?.bed ? 'asleep' : visit.progress < 1 ? 'aisle' :
+            visit.preparing ? job : station?.kind;
         visit.status = visit.kind === 'aisle' ? descriptions.aisle :
             station?.status || descriptions[visit.kind] || (staff ? 'Working inside' : 'Inside');
     }

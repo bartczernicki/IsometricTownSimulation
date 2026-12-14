@@ -232,8 +232,16 @@ public static class ActivityChecks
                     continue;
                 }
                 Check(occupied.Add(pose.Id), "Physical slot cannot be occupied twice");
+                if (pose.Id == "tavern/0")
+                {
+                    Check(person.Id == TownStaff.Publican && person.Inside && person.VehicleId == null &&
+                        pose.Kind == "barsetup" && person.X == pose.X && person.Z == pose.Z && person.Yaw == pose.Yaw &&
+                        !frame.Places!.Single(site => site.Id == "tavern").Open,
+                        "Only the Night Owl owner should be setting up at the counter before opening");
+                    continue;
+                }
                 Check(!person.Inside && !person.Walking && person.X == pose.X && person.Z == pose.Z && person.Yaw == pose.Yaw,
-                    "Pose follows a stationary visitor at the physical anchor");
+                    $"Pose {pose.Id} must follow stationary visitor {person.Id} at the physical anchor");
                 if (pose.Kind == "reading" && person.CarriedItem == "newspaper") newspaper = true;
                 if (pose.Kind is "catch" or "hopscotch" or "slide" or "swing" or "sandbox")
                     Check(person.Appearance!.Category == "child", "Only children occupy play equipment");

@@ -218,6 +218,8 @@ public sealed partial class IntelligenceWorld
             var appearance = ComposeAppearance(seed, id, role, vehicleId.HasValue);
             var student = expanded && appearance.Category == "child" && id > 12;
             var workplace = student ? byAffordance["school"] : role == "postal" ? byAffordance["post"] : workplaces[id % workplaces.Length];
+            var staff = expanded ? TownStaff.Roster.GetValueOrDefault(id) : null;
+            if (staff != null) workplace = byAffordance[staff.Site];
             if (expanded && role == "mechanic") workplace = byAffordance["gas"];
             if (expanded && role == "officer") workplace = byAffordance["police"];
             var work = role == "postal" || expanded && role is "mechanic" or "officer"
@@ -227,7 +229,7 @@ public sealed partial class IntelligenceWorld
                 : new SemanticAddress(workplace.PlaceId, workplace.Name, workplace.X, workplace.Z);
             var identity = new ResidentIdentity(id, $"{names[id % names.Length]} {surnames[id / 7 % surnames.Length]}",
                 id < 12 ? occupations[id] : student ? "Student" : role == "postal" ? "Postal carrier" :
-                    role == "officer" ? "Police officer" : $"{workplace.Name} employee", home, work, p, vehicleId, role,
+                    role == "officer" ? "Police officer" : staff != null ? $"{workplace.Name} owner" : $"{workplace.Name} employee", home, work, p, vehicleId, role,
                 expanded ? homeStand.Id : homeStand.PlaceId, unit, appearance);
             residents.Add(identity);
             var mind = minds[id] = new(identity, rng)
@@ -375,7 +377,8 @@ public sealed partial class IntelligenceWorld
                     mind.NextThink = now + 1;
                     Perceive(mind, observation);
                     Decay(mind);
-                    if (mind.Intent.Activity is not ("nightwalk" or "pupil" or "recess" or "band" or "police" or "custody") &&
+                    if (mind.Intent.Activity is not ("nightwalk" or "pupil" or "recess" or "band" or "police" or "custody" or "daypost" or "shopkeeper") &&
+                        mind.Identity.Id != TownStaff.Publican &&
                         !observation.Inside && TryEmergency(mind, observation)) mind.OnDuty = false;
                 }
                 continue;
@@ -767,18 +770,29 @@ public sealed partial class IntelligenceWorld
         var closes = commercial ? workplace.Closes : 24;
         var jitter = mind.Random.Between(-.6, .6);
         var length = end - start + mind.Random.Between(-.35, .35);
-        start = Math.Clamp(Math.Round((start + jitter) * 4) / 4, opens, closes - 2);
-        end = Math.Min(closes, Math.Round((start + length) * 4) / 4);
+        var staff = expanded ? TownStaff.Roster.GetValueOrDefault(identity.Id) : null;
+        if (staff != null) (start, end) = (staff.Start, staff.End);
+        else
+        {
+            start = Math.Clamp(Math.Round((start + jitter) * 4) / 4, opens, closes - 2);
+            end = Math.Min(closes, Math.Round((start + length) * 4) / 4);
+        }
         if (expanded && identity.Role == "mechanic") (start, end) = (workplace.Opens, workplace.Closes);
         if (expanded && identity.Role == "officer") (start, end) = identity.Id == 14 ? (19, 7) : (7, 19);
         var work = new ScheduleEntry(start, end, "work", identity.Role == "seated" ? .3 : .75);
         var breakfast = start >= 12 ? mind.Random.Between(7.2, 9.2) : Math.Clamp(start - 1.1 + mind.Random.Between(-.25, .25), 5, 10);
         var social = start >= 12 ? Math.Clamp(start - 2.4, 10, 17.5) : Math.Clamp(end + .75, 16, 21.75);
         var bedtime = Math.Clamp(Math.Max(21.5, end + .75) + mind.Random.Between(-.45, .45), 21, 23.85);
-        mind.Schedule.AddRange([new(breakfast, breakfast + .8, "eat", .65), work,
-            new(social, social + 1.5, "socialize", .7), new(bedtime, breakfast - .6, "rest", 1.25)]);
+        if (staff != null)
+        {
+            breakfast = staff.Leave - .5;
+            bedtime = identity.Id == TownStaff.Publican ? 4.25 : 21.5;
+            if (identity.Id == TownStaff.Publican) social = 13;
+        }
+        mind.Schedule.AddRange([new(breakfast, breakfast + (staff == null ? .8 : .5), "eat", .65), work,
+            new(social, social + 1.5, "socialize", .7), new(bedtime, staff == null ? breakfast - .6 : breakfast, "rest", 1.25)]);
         if (identity.Role == "postal")
-            mind.Schedule.Add(new(start + .8, end - .8, "deliver", .7));
+            mind.Schedule.Add(staff != null ? new(10, 16, "deliver", .7) : new(start + .8, end - .8, "deliver", .7));
         return work;
     }
 

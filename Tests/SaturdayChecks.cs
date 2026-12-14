@@ -7,8 +7,43 @@ internal static class SaturdayChecks
         if (!condition) throw new InvalidOperationException(message);
     }
 
+    private static void ClockRate()
+    {
+        foreach (var autonomous in new[] { false, true })
+        {
+            var town = new TownSimulation(1946, autonomous);
+            town.Configure("people", 0);
+            town.Configure("traffic", 0);
+            town.Configure("eventFrequency", 0);
+            town.Configure("dayCycle", true);
+            foreach (var speed in new[] { .5, 1, 2, 4 })
+            {
+                town.Configure("time", 23.5);
+                town.Configure("speed", speed);
+                var before = town.Advance(0);
+                for (int i = 0; i < 4; i++) town.Advance(.25);
+                var after = town.Advance(0);
+                Check(Math.Abs((after.Time - before.Time) * 60 - speed) < 1e-8 &&
+                    Math.Abs(after.Elapsed - before.Elapsed - speed) < 1e-8,
+                    $"Expected {speed} town minutes and unchanged motion per real second at {speed}×");
+            }
+            town.Configure("speed", 1);
+            town.Configure("time", 23 + 59.0 / 60);
+            for (int i = 0; i < 4; i++) town.Advance(.25);
+            var midnight = town.Advance(0);
+            Check(midnight.Time == 0, "Midnight must occur on the minute boundary");
+            town.Configure("paused", true);
+            Check(town.Advance(.25).Elapsed == midnight.Elapsed, "Pause advanced the town");
+            town.Configure("paused", false);
+            town.Configure("dayCycle", false);
+            var held = town.Advance(.25);
+            Check(held.Time == 0 && held.Elapsed > midnight.Elapsed, "Holding the hour stopped motion");
+        }
+    }
+
     public static void Run()
     {
+        ClockRate();
         var town = new TownSimulation(1946, true);
         town.Configure("eventFrequency", 0);
         town.Configure("traffic", 0);
@@ -74,7 +109,7 @@ internal static class SaturdayChecks
             Console.WriteLine($"{hour}h · {string.Join(", ", poses)}");
             return step;
         }
-        // Let the normal 3:30 PM startup book the class before moving the slider back.
+        // Let the held afternoon book the class before moving the slider back.
         for (int i = 0; i < 15; i++) town.Advance(.25);
         Watch(7.25, 28);
         Check(announcements.ContainsKey("schoolrun") && actions.Contains("escort"), "School walk missing");
@@ -82,7 +117,8 @@ internal static class SaturdayChecks
         Check(together && pupils.Count >= 16 && poses.Contains("opening"), $"Class attendance ({pupils.Count}) or shop opening missing");
         var after = Watch(10, 151);
         Check(announcements.ContainsKey("recess") && recess.Count >= 16, $"Only {recess.Count} pupils made it to recess");
-        Check(recess.Values.All(t => t.Last - t.First is >= 27 and <= 29), "Recess includes travel time");
+        Check(recess.Values.All(t => Math.Abs(t.Last - t.First + 1 - 1 / TownSimulation.TownHoursPerSecond) <= 1),
+            "Recess should include a full town hour of play after arrival");
         Check(recess.Keys.All(id => pupils.Contains(id) && after.Neighbors[id] is { Inside: true, Activity: "pupil" }),
             "Pupils must return to the same class after playing");
         Check(!after.Moments!.Any(m => m.Kind == "recess"), "Held clock started a second recess");
@@ -120,14 +156,14 @@ internal static class SaturdayChecks
         town.Configure("time", 11.2);
         town.Configure("dayCycle", true);
         var moving = false;
-        for (int i = 0; i < 56; i++)
+        for (int i = 0; i < 1.8 / TownSimulation.TownHoursPerSecond; i++)
             moving |= town.Advance(.25).Moments!.Any(m => m.Kind == "lunch");
         Check(moving, "Running clock missed lunch");
         var inClass = new HashSet<int>();
         var sameClass = false;
         var shows = new HashSet<string>();
         var live = new HashSet<string>();
-        for (int i = 0; i < 190; i++)
+        for (int i = 0; i < 5 / TownSimulation.TownHoursPerSecond; i++)
         {
             var step = town.Advance(.25);
             if (step.Time < 16)
@@ -162,7 +198,7 @@ internal static class SaturdayChecks
         var quartet = new HashSet<int>();
         var dinner = false;
         var fullBand = 0;
-        for (int i = 0; i < 372; i++)
+        for (int i = 0; i < 13 / TownSimulation.TownHoursPerSecond; i++)
         {
             var step = day.Advance(.25);
             if (step.Time is >= 16 and < 17 &&
@@ -186,7 +222,7 @@ internal static class SaturdayChecks
         }
         Console.WriteLine($"Moving day · {pupils.Count} at school, {playing.Count} at recess, {returned.Count} returned, {coming.Count} musicians left home, {quartet.Count} performed, {fullBand} seconds together");
         Check(playing.Count > 7 && playing.IsSubsetOf(pupils) && returned.SetEquals(playing), "School trip did not return its pupils");
-        Check(fullBand >= 28 && quartet.SetEquals(coming), "Musicians missed their performance on the moving clock");
+        Check(fullBand >= 1 / TownSimulation.TownHoursPerSecond - 1 && quartet.SetEquals(coming), "Musicians missed their performance on the moving clock");
         Check(dinner, "Dinner missing on the moving clock");
     }
 
@@ -197,7 +233,7 @@ internal static class SaturdayChecks
         day.Advance(.25); // Let the first held 3:30 PM frame start the walk.
         day.Configure("dayCycle", true);
         var samples = 0;
-        for (int i = 0; i < 44; i++)
+        for (int i = 0; i < 1.5 / TownSimulation.TownHoursPerSecond; i++)
         {
             var frame = day.Advance(.25);
             if (frame.Time is < 16 or >= 17) continue;
@@ -205,7 +241,7 @@ internal static class SaturdayChecks
             Check(frame.Neighbors.Count(n => n.Activity == "band" &&
                 n.Interaction?.Id.StartsWith("day/gazebo/") == true) == 4, "Quartet late after a 3:30 PM start");
         }
-        Check(samples >= 28, "Afternoon clock did not cover the concert");
+        Check(samples >= 1 / TownSimulation.TownHoursPerSecond - 1, "Afternoon clock did not cover the concert");
     }
 
     private static void RecessClockChanges()

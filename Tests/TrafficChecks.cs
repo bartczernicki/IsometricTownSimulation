@@ -36,6 +36,8 @@ public static class TrafficChecks
             Check(TownSimulation.ClearOfBuildings(center, center, bay.Yaw, "delivery"), $"Parking bay {bay.Id} intersects a wall");
         }
         town.CheckParkingPaths();
+        new TownSimulation(1946, true).CheckBlockedParkingTurns();
+        new TownSimulation(1946, true).CheckCommutes();
         town.CheckDistrictConnections();
         town.Configure("people", 300);
         town.Configure("traffic", 80);
@@ -239,10 +241,14 @@ namespace Americana.Simulation
                     throw new InvalidOperationException($"{id} needs a connected doorway and a legal crossing from downtown");
             }
             var links = extension.Where(l => l.Length == 20).ToArray();
-            var bays = parkingBays.Where(b => links.Contains(lanes[b.LaneId])).ToArray();
+            var bays = parkingBays.Where(b => !b.IsBicycle && links.Contains(lanes[b.LaneId])).ToArray();
             if (links.Length != 8 || bays.Length == 0 || bays.Any(b => b.Position.Z != 100) ||
                 bays.Select(b => b.LaneId).Distinct().Count() != bays.Length)
                 throw new InvalidOperationException("Only one mid-block bay fits per short lane beside the courts");
+            var rail = bikeRacks.Single(r => r.Name == "North Elm Court");
+            if (rail.Z != 100 || rail.Spaces.Length != 2 ||
+                rail.Spaces.Any(s => bays.Any(b => b.LaneId == parkingBays[s.Id].LaneId)))
+                throw new InvalidOperationException("The North Elm Court rack needs its own curb");
             var garden = Layout.Garden!;
             foreach (var (a, b) in garden.Path.Zip(garden.Path.Skip(1)))
             {
@@ -343,6 +349,38 @@ namespace Americana.Simulation
             return false;
         }
 
+        internal void CheckBlockedParkingTurns()
+        {
+            // Reproduce the delivery trucks at the southwest approach to the
+            // market. Each truck's final turn clips the other's stopped nose.
+            Configure("traffic", 0);
+            traffic = 16;
+            var pair = cars.Take(traffic).Where(c => c.Kind == "delivery" && c.Id != Wrecker).Take(2).ToArray();
+            void StageTruck(Car truck, int from, Point destination)
+            {
+                var inbound = lanes.Single(l => l.From == from && l.To == 13);
+                var bay = parkingBays.Single(b => b.Position.Distance(destination) < .01);
+                var direction = inbound.Direction;
+                truck.Position = streets[13].Position - direction * 8.41 + new Point(-direction.Z, direction.X) * LaneOffset;
+                truck.Yaw = Math.Atan2(direction.X, direction.Z);
+                truck.Pending = truck.Parking = false;
+                truck.StopTime = 32;
+                FollowLanes(truck, [inbound.Id, bay.LaneId], bay, null);
+            }
+            StageTruck(pair[0], 17, new(-5.85, 47.4));
+            StageTruck(pair[1], 14, new(-24.4, 57.7));
+            RebuildSpatialIndex();
+            if (pair.Any(t => HasExitRoom(t, t.Route.Stops.Single())))
+                throw new InvalidOperationException("Expected two conflicting parking turns");
+            var first = pair[0];
+            var position = first.Position;
+            var target = first.TargetBay;
+            foreach (var truck in pair) TryAlternateParking(truck);
+            if (first.Position != position || first.TargetBay != target || parkingBays[target].CarId != first.Id ||
+                first.Route.Stops.Count < 2 || !HasExitRoom(first, first.Route.Stops[0]) || pair[1].Route.Stops.Count != 1)
+                throw new InvalidOperationException("One truck should take a legal circuit while keeping its reserved bay");
+        }
+
         internal void CheckClockTraffic()
         {
             Configure("people", 300);
@@ -395,7 +433,8 @@ namespace Americana.Simulation
             {
                 Step();
                 if (hour < start) wrapped = true;
-                if (elapsed > 900) throw new InvalidOperationException("The moving clock did not complete a day");
+                if (elapsed > 24 / TownHoursPerSecond + 1)
+                    throw new InvalidOperationException("The moving clock did not complete a day");
             }
             if (!crossed || !drove) throw new InvalidOperationException("Residents and drivers should use the new street");
 

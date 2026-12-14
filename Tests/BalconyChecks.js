@@ -17,6 +17,7 @@ export async function runBalconyChecks() {
         input.value = value;
         input.dispatchEvent(new Event('input', { bubbles: true }));
     };
+    document.querySelector('.cycle-button[aria-pressed="true"]')?.click();
     set('people', 300);
     await until(() => state.snapshot.neighbors.filter(n => n.active).length === 300, 'Population change failed');
     set('time', 20);

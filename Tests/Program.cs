@@ -7,9 +7,16 @@ if (Array.IndexOf(args, "--overnight") is var overnight && overnight >= 0)
     catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
     return;
 }
+if (args.Contains("--morning"))
+{
+    try { TownSimulation.CreateGame(1946).CheckMorningStart(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+if (args.Contains("--workdays")) { AfterDarkChecks.Workdays(traffic: true); return; }
 if (args.Contains("--night"))
 {
-    try { NightChecks.Run(); AfterDarkChecks.Run(); }
+    try { new TownSimulation(1946, true).CheckStrayRounds(); NightChecks.Run(); AfterDarkChecks.Run(); }
     catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
     return;
 }

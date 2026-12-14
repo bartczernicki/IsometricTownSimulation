@@ -107,6 +107,7 @@ function atHome(neighbor, room) {
 }
 
 const roles = {
+    barsetup: 'Polishing the glassware', barclean: 'Cleaning up after last call',
     bartender: 'Tending bar', piano: 'At the piano', toast: 'At the bar', supper: 'Having supper',
     swingdance: 'Dancing', printing: 'Running the press', typing: 'Typing', bundling: 'Stacking papers'
 };

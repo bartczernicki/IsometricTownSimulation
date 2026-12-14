@@ -3,10 +3,16 @@ export async function runRoomLifeChecks() {
     const state = window.__renderState();
     const { world, life } = state;
     const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
+    document.querySelector('.cycle-button[aria-pressed="true"]')?.click();
+    const clock = document.querySelector('#time');
+    clock.value = '15.5';
+    clock.dispatchEvent(new Event('input', { bubbles: true }));
     const slider = document.querySelector('#people');
     slider.value = 300;
     slider.dispatchEvent(new Event('input',{bubbles:true}));
-    for (let i = 0; i < 160 && !state.snapshot.neighbors[299].active; i++) await wait(30);
+    const ready = () => state.snapshot.time === 15.5 && state.snapshot.neighbors[299].active;
+    for (let i = 0; i < 160 && !ready(); i++) await wait(30);
+    if (!ready()) throw new Error('Afternoon population did not settle');
     document.querySelector('.icon-button').click();
     const api = await import('/js/town.js');
     const activities = new Set(), buildings = new Set(), overflow = new Set();

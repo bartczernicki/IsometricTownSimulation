@@ -1,4 +1,4 @@
-// Start in a fresh daytime profile. This fixture instruments the real WebGL
+// This fixture instruments the real WebGL
 // renderer, including the fallback on devices without parallel compilation.
 export async function runLampPreparationChecks() {
     const state = window.__renderState(), { renderer, lampLights } = state;
@@ -20,6 +20,10 @@ export async function runLampPreparationChecks() {
     const pause = document.querySelector('[aria-label="Pause or resume simulation"]');
     pause.click();
     await until(() => state.snapshot.paused, 'Could not pause');
+    // Dawn already uses lamps. Begin in daylight with preparation pending.
+    await setTime(12);
+    await until(() => !state.lampsCompiling, 'Dawn lighting never settled');
+    state.lampsPrepared = false;
     const allowed = renderer.extensions.has('KHR_parallel_shader_compile');
     const compile = renderer.compile, has = renderer.extensions.has;
     const target = renderer.getRenderTarget(), planes = renderer.clippingPlanes;

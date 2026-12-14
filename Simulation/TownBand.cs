@@ -5,6 +5,7 @@ namespace Americana.Simulation;
 public sealed partial class TownSimulation
 {
     private static readonly string[] Instruments = ["trumpet", "drum", "clarinet", "trombone"];
+    internal const double MaxConcertPace = 4;
     // Reserve a trip back home before the lunch crowd disperses. At the
     // initial held 3:30 PM start the musicians can already set out on foot.
     private double BandCall => dayCycle ? 10 : 15.5;
@@ -82,7 +83,7 @@ public sealed partial class TownSimulation
         {
             var remaining = (16 - h) / TownHoursPerSecond;
             var distance = Math.Abs(n.Position.X - d.Target.X) + Math.Abs(n.Position.Z - d.Target.Z);
-            n.ConcertPace = Math.Min(4, distance / Math.Max(.5, remaining - 4));
+            n.ConcertPace = Math.Min(MaxConcertPace, distance / Math.Max(.5, remaining - 4));
         }
         if (ready && h >= 16)
         {

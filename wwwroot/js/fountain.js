@@ -4,7 +4,7 @@ import * as THREE from 'three';
 // one pool of droplets traces a crown above the finial and a ring of fans
 // around the bottom basin. Both ends of every jet remain over water.
 export function createFountainDisplay(parent, origin, story) {
-    const jets = 24, samples = 31;
+    const jets = 24, samples = 31, duration = 8;
     const spray = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4),
         new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), jets * samples);
     spray.position.copy(origin);
@@ -19,8 +19,8 @@ export function createFountainDisplay(parent, origin, story) {
     const drop = new THREE.Object3D(), up = new THREE.Vector3(0, 1, 0), tangent = new THREE.Vector3();
     const smooth = THREE.MathUtils.smoothstep;
     function draw(age) {
-        const rise = smooth(age, 0, .86) * (1 - smooth(age, 4.14, 5));
-        const flourish = smooth(age, 2.7, 3.7);
+        const rise = smooth(age, 0, .86) * (1 - smooth(age, duration - .86, duration));
+        const flourish = smooth(age, duration * .54, duration * .74);
         spray.material.opacity = .78 * rise;
         for (let i = 0; i < jets; i++) {
             const crown = i >= 16;
@@ -63,7 +63,7 @@ export function createFountainDisplay(parent, origin, story) {
             clockRevision = revision;
         }
         const age = elapsed - started;
-        const active = age >= 0 && age < 5;
+        const active = age >= 0 && age < duration;
         if (active !== spray.visible) {
             spray.visible = active;
             story.status = active ? 'Hourly water display' : normal;

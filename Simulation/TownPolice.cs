@@ -29,7 +29,9 @@ public sealed partial class TownSimulation
         public int[] People = [];
         public Point OfficerMark;
         public Point[] Marks = [];
-        public double Ready = -1, FightStart = -1;
+        public double Ready = -1, FightStart = -1, NextAudience;
+        public int KnockedOut = -1;
+        public readonly Dictionary<int, Point> Spectators = [];
         public void Begin(PoliceStage stage) { Stage = stage; Ready = -1; }
         public bool Held(bool together, double now, double seconds)
         {
@@ -66,8 +68,8 @@ public sealed partial class TownSimulation
     private bool OnShift(int id) => id == BeatOfficer ? DayShift : id == (policeRun?.Officer ?? ScheduledDriver);
 
     private bool IsPoliceDuty(int id) => OnShift(id) || intelligence!.Custody.ContainsKey(id) || releasing.Contains(id) ||
-        policeRun is { } run && (run.Officer == id || Array.IndexOf(run.People, id) >= 0) ||
-        waitingFight is { } queued && Array.IndexOf(queued.People, id) >= 0;
+        policeRun is { } run && (run.Officer == id || Array.IndexOf(run.People, id) >= 0 || run.Spectators.ContainsKey(id)) ||
+        waitingFight is { } queued && (Array.IndexOf(queued.People, id) >= 0 || queued.Spectators.ContainsKey(id));
 
     private void UpdatePolice(IntelligenceWorld brain, bool skipShift, bool refreshOnly = false)
     {
@@ -154,13 +156,13 @@ public sealed partial class TownSimulation
         if (policeRun != null) AdvanceRun(brain, policeRun, wagon);
     }
 
-    private static bool AtPoliceMark(Neighbor n, Point target) => n.VisitStage == "" && !n.Crossing &&
-        !n.VehicleId.HasValue && n.CourtesyPoint == null && n.Position.Distance(target) < .3;
+    private static bool AtPoliceMark(Neighbor n, Point target, bool precise = false) => n.VisitStage == "" && !n.Crossing &&
+        !n.VehicleId.HasValue && n.CourtesyPoint == null && n.Position.Distance(target) < (precise ? .06 : .3);
 
-    private void PoliceOrder(Neighbor n, Point goal, string story, string pose = "", bool inside = false)
+    private void PoliceOrder(Neighbor n, Point goal, string story, string pose = "", bool inside = false, bool precise = false)
     {
         var brain = intelligence!;
-        var arrived = AtPoliceMark(n, goal) || inside && n.VisitStage.Length > 0 && n.Node == policeDoor;
+        var arrived = AtPoliceMark(n, goal, precise) || inside && n.VisitStage.Length > 0 && n.Node == policeDoor;
         var previous = brain.GetCurrentIntent(n.Id);
         var entering = inside && arrived;
         if (brain.Assigned(n.Id) && previous.Narrative == story && previous.Gesture == pose &&
@@ -170,7 +172,7 @@ public sealed partial class TownSimulation
             !arrived, entering, false, n.VehicleId, null, "police", pose, elapsed + 3600, []));
     }
 
-    // Form a short face-to-face scuffle on the pavement. If either resident
+    // Form a face-to-face scuffle on the pavement. If either resident
     // has a crossing, reservation, or a vehicle in the way, leave both alone.
     private void StartFight(IntelligenceWorld brain, int a, int b, int officer)
     {
@@ -182,19 +184,13 @@ public sealed partial class TownSimulation
         var p = neighbors[a].Position;
         var q = neighbors[b].Position;
         if (p.Distance(q) > 4 || OnRoad(p) || OnRoad(q)) return;
-        var midpoint = (p + q) * .5;
-        var axis = (q - p).Length < .01 ? new Point(1, 0) : (q - p).Normalized;
-        var left = midpoint - axis * .6;
-        var right = midpoint + axis * .6;
-        var local = NearbyCars(midpoint, 8).ToArray();
-        if (!WalkingSegmentClear(p, left, local) || !WalkingSegmentClear(q, right, local) ||
-            !WalkingSegmentClear(left, right, local) || ResponseBay(midpoint) is not { } curb ||
-            ArrestMark(midpoint, axis) is not { } mark) return;
+        if (FightSpace(p, q, (a + b + (int)elapsed) & 1) is not { } space ||
+            ResponseBay(space.Center) is not { } curb) return;
         brain.CommitFight(a, b);
         var fight = new PoliceRun(officer, curb)
         {
-            People = [a, b], Marks = [left, right], OfficerMark = mark,
-            Incident = brain.NotifyEvent("fight", $"Fight between {neighbors[a].Name} and {neighbors[b].Name}", midpoint.X, midpoint.Z, 3600)
+            People = [a, b], Marks = [space.Left, space.Right], OfficerMark = space.Officer, KnockedOut = space.Down,
+            Incident = brain.NotifyEvent("fight", $"Fight between {neighbors[a].Name} and {neighbors[b].Name}", space.Center.X, space.Center.Z, 3600)
         };
         if (policeRun == null) policeRun = fight;
         else waitingFight = fight;
@@ -207,7 +203,7 @@ public sealed partial class TownSimulation
             axis * 1.15 + side * .4, axis * -1.15 + side * .4, axis * 1.15 - side * .4, axis * -1.15 - side * .4 })
         {
             var mark = center + offset;
-            if (OnRoad(mark) || TownLayout.Obstacles.Any(w => mark.X > w.MinX - .2 && mark.X < w.MaxX + .2 &&
+            if (OnRoad(mark) || !StandingRoom(mark) || TownLayout.Obstacles.Any(w => mark.X > w.MinX - .2 && mark.X < w.MaxX + .2 &&
                 mark.Z > w.MinZ - .2 && mark.Z < w.MaxZ + .2)) continue;
             if (WalkingBodyClear(center, mark, NearbyCars(center, 6), .35)) return mark;
         }
@@ -261,7 +257,8 @@ public sealed partial class TownSimulation
     {
         var together = AtScene(run);
         if (run.FightStart < 0 && together && run.Incident?.Kind == "fight") run.FightStart = elapsed;
-        var fighting = run.FightStart >= 0 && together && elapsed - run.FightStart < 5;
+        var phase = ScenePhase(run);
+        if (run.Incident?.Kind == "fight") GatherSpectators(run, phase);
         for (int i = 0; i < run.People.Length; i++)
         {
             var n = neighbors[run.People[i]];
@@ -269,9 +266,16 @@ public sealed partial class TownSimulation
                 neighbors[run.People[1 - i]] : neighbors[run.Officer];
             var direction = other.Position - n.Position;
             n.Yaw = Math.Atan2(direction.X, direction.Z);
-            PoliceOrder(n, run.Marks[i], fighting ? "Scuffling with a neighbor." :
-                run.Stage == PoliceStage.Arrest ? "Under arrest." : "Waiting for the officer.",
-                fighting ? "fight" : run.Stage == PoliceStage.Arrest ? "detained" : "");
+            var (story, pose) = phase switch
+            {
+                FightPhase.Exchange => ("Scuffling with a neighbor.", "fight"),
+                FightPhase.Down when i == run.KnockedOut => ("Knocked out on the pavement.", "knockout"),
+                FightPhase.Recovery when i == run.KnockedOut => ("Getting back on my feet.", "recovering"),
+                FightPhase.Down or FightPhase.Recovery => ("Backing away from the fight.", "standingback"),
+                _ when run.Stage == PoliceStage.Arrest => ("Under arrest.", "detained"),
+                _ => ("Waiting for the officer.", "")
+            };
+            PoliceOrder(n, run.Marks[i], story, pose, precise: run.Incident?.Kind == "fight");
         }
     }
 
@@ -312,7 +316,7 @@ public sealed partial class TownSimulation
             case PoliceStage.Approach:
                 PoliceOrder(officer, run.OfficerMark, "Approaching the disturbance.");
                 if (AtPoliceMark(officer, run.OfficerMark) && AtScene(run) &&
-                    (run.Incident?.Kind != "fight" || run.FightStart >= 0 && elapsed - run.FightStart >= 5))
+                    (run.Incident?.Kind != "fight" || ScenePhase(run) == FightPhase.Finished))
                     run.Begin(PoliceStage.Arrest);
                 break;
             case PoliceStage.Arrest:
@@ -368,7 +372,7 @@ public sealed partial class TownSimulation
     private bool AtScene(PoliceRun run)
     {
         for (int i = 0; i < run.People.Length; i++)
-            if (!AtPoliceMark(neighbors[run.People[i]], run.Marks[i])) return false;
+            if (!AtPoliceMark(neighbors[run.People[i]], run.Marks[i], precise: run.Incident?.Kind == "fight")) return false;
         return true;
     }
 
@@ -414,14 +418,7 @@ public sealed partial class TownSimulation
         }
         var goal = new Point(intent.DestinationX, intent.DestinationZ);
         var delta = goal - n.Position;
-        if (delta.Length > 9 || CrossesRoad(n.Position, goal) ||
-            !WalkingBodyClear(n.Position, goal, NearbyCars(n.Position, 13))) return false;
-        foreach (var wall in TownLayout.Obstacles)
-        {
-            var center = new Point((wall.MinX + wall.MaxX) / 2, (wall.MinZ + wall.MaxZ) / 2);
-            if (SegmentRectangle(n.Position - center, goal - center,
-                (wall.MaxX - wall.MinX) / 2 - .01, (wall.MaxZ - wall.MinZ) / 2 - .01)) return false;
-        }
+        if (delta.Length > 9 || !ClearScenePath(n.Position, goal)) return false;
         if (n.Path.Count > 0 || n.Detour.Count > 0) ResetJourney(n);
         n.Position += delta.Normalized * Math.Min(delta.Length, dt * n.WalkingPace);
         n.Yaw = Math.Atan2(delta.X, delta.Z);
@@ -440,14 +437,28 @@ public sealed partial class TownSimulation
                 return new("room/place-6", "prisoner", n.Position.X, n.Position.Z, n.Yaw, n.Aisle);
             if (n.Role == "officer") return new("room/place-6", "worker", n.Position.X, n.Position.Z, n.Yaw, n.Aisle);
         }
-        var run = waitingFight is { } waiting && Array.IndexOf(waiting.People, n.Id) >= 0 ? waiting : policeRun;
-        if (run?.Incident is not { } e || n.VisitStage.Length > 0 || n.Walking ||
-            n.Id != run.Officer && Array.IndexOf(run.People, n.Id) < 0) return null;
+        var run = waitingFight is { } waiting &&
+            (Array.IndexOf(waiting.People, n.Id) >= 0 || waiting.Spectators.ContainsKey(n.Id)) ? waiting : policeRun;
+        if (run?.Incident is not { } e || n.VisitStage.Length > 0 || n.Walking) return null;
+        if (run.Spectators.TryGetValue(n.Id, out var mark))
+            return AtPoliceMark(n, mark, precise: true) ? new($"{e.Id}/watch/{n.Id}", "spectator", n.Position.X, n.Position.Z,
+                n.Yaw, Math.Clamp((elapsed - run.FightStart) / ExchangeDuration, 0, 1)) : null;
+        var index = Array.IndexOf(run.People, n.Id);
+        if (n.Id != run.Officer && index < 0) return null;
         var pose = intelligence!.GetCurrentIntent(n.Id).Gesture;
-        if (pose is not ("fight" or "arrest" or "detained")) return null;
-        var progress = pose == "fight" ? (elapsed - run.FightStart) / 5 :
-            run.Stage == PoliceStage.Arrest && run.Ready >= 0 ? (elapsed - run.Ready) / 3 : 1;
-        return new($"{e.Id}/{Array.IndexOf(run.People, n.Id)}", pose, n.Position.X, n.Position.Z, n.Yaw, Math.Clamp(progress, 0, 1));
+        var age = elapsed - run.FightStart;
+        var progress = pose switch
+        {
+            "fight" => age / ExchangeDuration,
+            "knockout" or "standingback" => (age - ExchangeDuration) / KnockoutDuration,
+            "recovering" => (age - ExchangeDuration - KnockoutDuration) / RecoveryDuration,
+            "arrest" or "detained" => run.Stage == PoliceStage.Arrest && run.Ready >= 0 ? (elapsed - run.Ready) / 3 : 1,
+            _ => -1
+        };
+        if (progress < -1e-8) return null;
+        // Choreography uses the same two roles even when the other adult loses.
+        if (pose == "fight") index = index == run.KnockedOut ? 1 : 0;
+        return new($"{e.Id}/{index}", pose, n.Position.X, n.Position.Z, n.Yaw, Math.Clamp(progress, 0, 1));
     }
 
     private (string Title, Point Position, int? Car, int? Person, int? Partner) PoliceTarget(TownEvent e)
@@ -460,7 +471,9 @@ public sealed partial class TownSimulation
             PoliceStage.Arrest => "Making an arrest",
             PoliceStage.Boarding => "Walking to the police wagon",
             PoliceStage.Booking => "Booking at the police station",
-            _ when run.FightStart >= 0 && elapsed - run.FightStart >= 5 => "Police responding to a fight",
+            _ when ScenePhase(run) == FightPhase.Down => $"{neighbors[run.People[run.KnockedOut]].Name} is knocked out",
+            _ when ScenePhase(run) == FightPhase.Recovery => "Getting back on their feet",
+            _ when ScenePhase(run) == FightPhase.Finished => "Police responding to a fight",
             _ => e.Title
         };
         var subject = neighbors[run.People[0]];
@@ -469,13 +482,17 @@ public sealed partial class TownSimulation
 
     private void RetirePoliceCall()
     {
+        if (waitingFight != null) ReleaseSpectators(waitingFight, inactiveOnly: true);
+        if (policeRun != null) ReleaseSpectators(policeRun, inactiveOnly: true);
         if (waitingFight is { } waiting && (Wagon >= traffic || waiting.People.Any(id => id >= population)))
         {
+            ReleaseSpectators(waiting);
             intelligence!.ClosePoliceEvent(waiting.Incident!, "The patrol was stood down.");
             foreach (var id in waiting.People) intelligence.ReleaseDuty(id);
             waitingFight = null;
         }
         if (policeRun is not { } run || Wagon < traffic && run.Officer < population && run.People.All(id => id < population)) return;
+        ReleaseSpectators(run);
         if (run.Incident != null) intelligence!.ClosePoliceEvent(run.Incident, "The patrol was stood down.");
         foreach (var id in run.People) intelligence!.ReleaseDuty(id);
         if (Wagon < traffic && run.Officer < population && !cars[Wagon].Pending &&

@@ -67,7 +67,9 @@ export async function runExperienceChecks() {
     await until(() => maplewood.diagnostics().people === 240, 'Density did not restore');
     const t = maplewood.diagnostics().elapsed;
     const cycle = () => ui('.cycle-button').getAttribute('aria-pressed') === 'true';
-    check(!cycle(), 'Expected initially held clock');
+    check(cycle(), 'Expected the clock to run by default');
+    ui('.cycle-button').click();
+    await until(() => !cycle(), 'Could not hold the clock');
     ui('.cycle-button').click();
     await until(cycle, 'Could not start the clock');
     for (const hour of [2.2, 18.3, 15.1, 11.5]) change('time', hour);

@@ -66,6 +66,27 @@ export function classroomWindows(envelope) {
             [[-2.53, 2.06], [0, 2.06], [2.53, 2.06]]);
 }
 
+// The market has two rows of openings above the same shop floor. Split
+// the wall between them so neither row has any solid backing.
+export function marketWindows(envelope) {
+    const { p, w, d, h, material, openings } = envelope;
+    const glass = envelope.glass = windowGlass();
+    const style = { paint: material, frame: '#f1d9af', rail: '#466c5d', glass, sill: .91, head: 3.15 };
+    const split = 4.75;
+    glazedWall(p, 0, d / 2, 0, w, split, style,
+        [[-4.87, 2.07], [-2.27, 2.38], [2.27, 2.38], [4.87, 2.07]], openings);
+    const upper = glazedWall(p, 0, d / 2, 0, w, h - split,
+        { ...style, sill: .29, head: 1.94 }, [[-4.87, 1.5], [0, 1.5], [4.87, 1.5]]);
+    upper.position.y = split;
+}
+
+export function streetWindows(envelope, rail, slots) {
+    const { p, w, d, h, material, openings } = envelope;
+    const glass = envelope.glass = windowGlass();
+    const style = { paint: material, frame: '#f3dfb1', rail, glass, sill: .91, head: 3.14 };
+    glazedWall(p, 0, d / 2, 0, w, h, style, slots, openings);
+}
+
 export function cottageWindows(envelope, addressPane) {
     const { p, w, d, material, openings, walls } = envelope;
     const h = envelope.bottom + envelope.h;

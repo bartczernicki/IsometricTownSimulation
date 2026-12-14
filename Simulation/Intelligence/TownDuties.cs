@@ -10,7 +10,8 @@ public sealed partial class IntelligenceWorld
     internal bool CanAttend(int id, bool scheduled = false)
     {
         var m = minds[id];
-        return Inspecting?.Invoke(id) != true && !m.OnDuty && (scheduled || m.Partner is null && m.Slot is null) && m.Goal?.Activity != "assist" &&
+        return !(expanded && TownStaff.Roster.ContainsKey(id)) && Inspecting?.Invoke(id) != true &&
+            !m.OnDuty && (scheduled || m.Partner is null && m.Slot is null) && m.Goal?.Activity != "assist" &&
             m.Stage != "Acquire" && m.Identity.Role is not ("postal" or "mechanic" or "officer");
     }
 

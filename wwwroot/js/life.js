@@ -419,6 +419,7 @@ function createTrain(world) {
 
 const lerp = THREE.MathUtils.lerp;
 const angleDelta = (to, from) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+const offsetPoses = new Set(['asleep', 'fight', 'knockout', 'recovering', 'standingback']);
 
 function movementTarget(actor, pose, reset) {
     const group = actor.group;
@@ -587,6 +588,20 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
     rainGeo.attributes.position.setUsage(THREE.DynamicDrawUsage);
     const life = { cars, people, parked, train, dog, birds, rain, puddles, spray, ripples, droplets, exhaust, sparkles, smoke, headlight, tailLight, snapshot, interpolation: 1, elapsed: snapshot.elapsed,
         gpu: { status: 'idle', dispatches: 0 } };
+    // Keep the stars legible when circling a paused scene. Only their faces
+    // rotate with the view. The orbit stays attached to the resident's head.
+    life.faceStars = camera => {
+        let visible = false;
+        for (const orbit of props.knockout) {
+            if (!orbit.visible) continue;
+            visible = true;
+            for (const star of orbit.children) {
+                star.quaternion.copy(camera.quaternion);
+                star.rotateZ(star.spin);
+            }
+        }
+        return visible;
+    };
     let gpuRain = null, disposed = false;
     function cpuRain(delta) {
         advanceRain(rainPoints, delta);
@@ -684,13 +699,12 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
             // Keep a single actor in the room throughout the facade lift.
             person.indoor = visit?.slot && (visit.room.windowed || visit.id === world.revealed) ? visit.room : null;
             if (person.indoor) pose = interiorPose(visit, pose);
-            const asleep = pose.interaction?.kind === 'asleep';
-            const sleepChange = (person.interaction?.kind === 'asleep') !== asleep;
-            if (sleepChange || asleep) person.group.rotation.set(0, pose.yaw, 0);
-            const reset = sleepChange || !duration || !person.initialized || !person.group.visible || person.revision !== pose.revision || person.vehicleId !== pose.vehicleId;
-            // A sleeper's rendered pivot is at the heels, away from the
-            // mattress center. Never use that offset as a new walk origin.
-            movementTarget(person, pose, reset || asleep);
+            const offset = offsetPoses.has(pose.interaction?.kind);
+            const offsetChange = offsetPoses.has(person.interaction?.kind) !== offset;
+            if (offsetChange || offset) person.group.rotation.set(0, pose.yaw, 0);
+            const reset = offsetChange || !duration || !person.initialized || !person.group.visible || person.revision !== pose.revision || person.vehicleId !== pose.vehicleId;
+            // Never carry a heel pivot or a lunge over to the next step.
+            movementTarget(person, pose, reset || offset);
             startGesture(person, pose, reset || person.displayPhase === undefined);
             setActivity(person, pose, reset, props, counts);
             person.vehicleId = pose.vehicleId;
@@ -760,8 +774,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         }
         people.forEach(person => {
             if (!person.group.visible) return;
-            // A sleeper's pose is relative to the bed, not last frame's tilt.
-            if (person.interaction?.kind === 'asleep') person.group.rotation.set(0, person.yaw, 0);
+            if (offsetPoses.has(person.interaction?.kind)) person.group.rotation.set(0, person.yaw, 0);
             interpolateMovement(person, blend);
             const u = person.resetPose ? 1 : blend, walk = person.walking;
             const phase = person.displayPhase = lerp(person.fromPhase, person.phase, u);

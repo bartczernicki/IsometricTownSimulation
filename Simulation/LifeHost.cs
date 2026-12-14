@@ -16,7 +16,7 @@ public sealed class LifeHost : IAsyncDisposable
 
     public bool IsWorker => worker is not null;
     public IJSObjectReference? Worker => worker;
-    public static LifeHost Local(int seed) => new(new TownSimulation(seed, true), null);
+    public static LifeHost Local(int seed) => new(TownSimulation.CreateGame(seed), null);
 
     public static async Task<LifeHost> CreateWorkerAsync(IJSObjectReference module, int seed)
     {

@@ -23,6 +23,13 @@ export async function runNightlifeChecks() {
             choice.getAttribute('aria-pressed') === 'true', 'Clock did not change to ' + label);
         await panel(false);
     };
+    const scrub = async hour => {
+        await panel(true);
+        const input = ui('#time');
+        input.value = hour;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await until(() => state.snapshot.time === hour && state.environmentSnapshot === state.snapshot, 'Stale hour ' + hour);
+    };
     const place = async (id, card = true) => {
         const dock = ui('.places-control select');
         dock.value = id;
@@ -88,11 +95,45 @@ export async function runNightlifeChecks() {
     await place('northend', false);
     await preset('12 AM', 0);
     check(moment('nightowl').id === announcement, 'Repeat announcement');
+    const bartender = patrons('tavern').find(p => p.interaction.kind === 'bartender').id;
+    await scrub(2.5);
+    const cleaning = patrons('tavern');
+    check(cleaning.length === 1 && cleaning[0].id === bartender && cleaning[0].interaction.kind === 'barclean' &&
+        !club.open && !moment('nightowl') && club.light.intensity > 0 && state.life.people[bartender].activityProp?.visible,
+        'The closed Night Owl should have one owner wiping the counter');
+    await scrub(3.5);
+    check(!patrons('tavern').length && !club.light.intensity, 'The bar did not close after cleanup');
     await preset('5 AM', 5);
     checkRoom('tavern', 'club', 0, []);
     checkRoom('press', 'press', 5, ['printing', 'typing', 'bundling']);
+    for (const [id, kind] of [['market', 'stocking'], ['place-8', 'breakfast']]) {
+        const owner = state.snapshot.neighbors.find(n => n.active && n.interaction?.kind === kind);
+        const room = world.interiors.get(id);
+        check(owner && state.life.people[owner.id].group.visible && world.visits.get(owner.id)?.slot?.station.staff &&
+            !world.venues.get(room.site).open && room.lamps.emissiveIntensity > 0, 'Missing private opening shift at ' + id);
+    }
+    check(world.layout.mailBanks.length === 6 && world.mailboxes.length === 12, 'Missing court mail banks');
     check(!moment('nightowl') && !moment('strays') && moment('edition') && world.nightBlock.press.sheet.visible, 'Edition unavailable');
+    await scrub(6.5);
+    check(state.snapshot.neighbors.some(n => n.interaction?.kind === 'arranging' &&
+        state.life.people[n.id].activityProp?.visible), 'Hardware supplies are missing');
+    await scrub(9.5);
+    const carrier = state.snapshot.neighbors.find(n => n.interaction?.kind === 'sorting');
+    check(carrier?.name === 'Alice Bennett' && carrier.interaction.id === 'room/place-5' &&
+        state.life.people[carrier.id].activityProp?.visible, 'The Post has no sorting shift');
+    for (const hour of [10.2, 12.4, 15.7]) {
+        await scrub(hour);
+        const n = state.snapshot.neighbors[carrier.id];
+        const slot = world.mailboxes.find(p => Math.hypot(p.x - n.x - .61 * Math.sin(n.yaw),
+            p.z - n.z - .61 * Math.cos(n.yaw)) < .03);
+        check(slot && n.state === 'Delivering a letter' && state.life.people[n.id].prop.visible,
+            'Carrier is not facing a mailbox at ' + hour);
+    }
     await preset('4 PM', 16);
+    const setup = patrons('tavern');
+    check(setup.length === 1 && setup[0].interaction.kind === 'barsetup' && !club.open &&
+        club.light.intensity > 0 && state.life.people[setup[0].id].group.visible,
+        'The Night Owl should have one owner preparing the closed bar');
     check(state.snapshot.apartments.filter(a => a.occupied).length < 60 && !moment('edition'), 'Stale overnight occupancy');
     check(!world.nightBlock.press.sheet.visible, 'Press still running');
     await preset('8 PM', 20);

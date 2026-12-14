@@ -17,16 +17,50 @@ public sealed partial class TownSimulation
         Advance(0);
         Check(wagon.CurrentBay == policeBase && wagon.OwnerId == 81, "The station must have one dedicated wagon");
         Check(Officers.Count(OnShift) == 2 && OnShift(DeskOfficer) && OnShift(BeatOfficer), "Day roster");
-        var pair = PrepareFighters(new(-1.2, 4));
+        // Start on the open path clear of the fountain and flower beds.
+        var pair = PrepareFighters(new(-2.4, 6.6));
+        var bystanders = PrepareFighters(new(-4.7, 7.55), pair[1].Id + 1);
         StartFight(brain, pair[0].Id, pair[1].Id, DeskOfficer);
         var call = policeRun ?? throw new Exception("Eligible pair ignored");
         var incident = call.Incident!;
         var stages = new HashSet<PoliceStage>();
         var poses = new HashSet<string>();
+        var watchers = new HashSet<int>();
+        var downAt = -1.0;
+        var recoveredAt = -1.0;
         for (int k = 0; k < 2200 && !incident.Resolved; k++)
         {
             var frame = Advance(.2);
             if (k % 5 == 0) SocietyChecks.VerifyFootprints(frame);
+            foreach (var spectator in frame.Neighbors.Where(n => n.Interaction?.Kind == "spectator"))
+            {
+                watchers.Add(spectator.Id);
+                var position = new Point(spectator.X, spectator.Z);
+                var center = new Point(incident.X, incident.Z);
+                Check(position.Distance(center) is > 2.4 and < 3.2 && !OnRoad(position) &&
+                    spectator.Appearance?.Category != "child", "Unsafe spectator spot");
+            }
+            Check(call.Spectators.Count <= 8, "Overcrowded fight");
+            var knocked = frame.Neighbors.Where(n => n.Interaction?.Kind == "knockout").ToArray();
+            if (knocked.Length > 0)
+            {
+                Check(knocked.Length == 1 && knocked[0].Id == call.People[call.KnockedOut] &&
+                    call.Stage <= PoliceStage.Approach && knocked[0].VehicleId == null, "Invalid knockout");
+                if (downAt < 0)
+                {
+                    downAt = frame.Elapsed;
+                    Check(Math.Abs((downAt - call.FightStart) * TownHoursPerSecond - .5) < .004, "Fight length");
+                    Configure("paused", true);
+                    Check(Advance(.25).Neighbors[knocked[0].Id].Interaction == knocked[0].Interaction, "Knockout changed while paused");
+                    Configure("paused", false);
+                }
+            }
+            if (recoveredAt < 0 && frame.Neighbors.Any(n => n.Interaction?.Kind == "recovering"))
+            {
+                recoveredAt = frame.Elapsed;
+                Check(Math.Abs((recoveredAt - downAt) * TownHoursPerSecond - .5) < .004, "Knockout length");
+                Check(call.Spectators.Count == 0, "Spectators remained on duty");
+            }
             stages.Add(call.Stage);
             foreach (var id in call.People.Append(call.Officer))
             {
@@ -49,7 +83,8 @@ public sealed partial class TownSimulation
         Check(incident.Resolved && brain.Custody.Count == 2 && wagon.CurrentBay == policeBase, $"Intake failed at {call.Stage}");
         Check(stages.IsSupersetOf([PoliceStage.Dispatch, PoliceStage.Outward, PoliceStage.Approach, PoliceStage.Arrest,
             PoliceStage.Boarding, PoliceStage.Return, PoliceStage.Booking]), "A response step was skipped");
-        Check(poses.IsSupersetOf(["fight", "arrest", "detained", "prisoner"]), "Police activity poses");
+        Check(poses.IsSupersetOf(["fight", "knockout", "standingback", "recovering", "arrest", "detained", "prisoner"]), "Police activity poses");
+        Check(bystanders.All(n => watchers.Contains(n.Id)), "Free adults did not make space around the fight");
         Check(PauseForMoment(incident.Id) == null, "Resolved call still selectable");
         var saved = ExportMemory();
         var loaded = new TownSimulation(1946, true);
@@ -159,7 +194,7 @@ public sealed partial class TownSimulation
         evening.Configure("speed", 4);
         evening.Configure("dayCycle", true);
         var served = new HashSet<int>();
-        for (int i = 0; i < 200; i++)
+        for (int i = 0; i < 6.5 / TownHoursPerSecond; i++)
         {
             var frame = evening.Advance(.25);
             foreach (var d in evening.duties.Values)

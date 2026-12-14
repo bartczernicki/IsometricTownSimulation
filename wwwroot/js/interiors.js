@@ -40,7 +40,7 @@ export function addInteriorPick(world, record, size) {
     boundsTransform.elements[13] = floor;
     world.interiors.set(record.id, {
         ...layout, id: record.id, model, box: bounds.applyMatrix4(boundsTransform), proxy, pad, wall, lid,
-        windowed: ['diner', 'theater', 'gas', 'school', 'police'].includes(layout.site) || layout.site.startsWith('home-'),
+        windowed: false,
         revealed: false, progress: 0
     });
 }
@@ -138,7 +138,8 @@ export function batchFurniture(source, model, paint) {
 
 function illuminate(world, room) {
     const home = world.apartments.get(room.site);
-    const on = home ? home.lit > 0 : !!world.venues?.get(room.site)?.open;
+    const on = home ? home.lit > 0 : !!world.venues?.get(room.site)?.open ||
+        !!room.occupants && Array.from(room.occupants.values()).some(guest => guest.preparing);
     if (!room.display?.visible) return;
     const night = world.lightLevel ?? 0;
     if (room.glass) room.glass.emissiveIntensity = on ? .05 + .34 * night : 0;
@@ -162,6 +163,7 @@ export function prepareInteriors(world, scene) {
         const { model, site, centerZ, height, depth } = room;
         const envelope = world.envelopes.get(model);
         if (!envelope || envelope.cutaway) continue;
+        room.windowed = !!envelope.glass;
         if (room.windowed) {
             room.glass = envelope.glass;
             buildRoom(scene, room);

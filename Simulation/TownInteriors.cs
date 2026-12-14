@@ -24,7 +24,10 @@ public sealed partial class TownSimulation
     {
         if (n.VisitStage != "inside" || n.VehicleId.HasValue || !indoorDoors.TryGetValue(n.Node, out var room))
             return null;
-        return new(room, n.AtWorkstation ? "worker" : "visitor", n.Position.X, n.Position.Z, n.Yaw, n.Aisle);
+        var pose = n.AtWorkstation ? "worker" : "visitor";
+        if (duties.GetValueOrDefault(n.Id) is { Kind: "shopkeeper" or "daypost", Inside: true } job)
+            pose = job.Pose;
+        return new(room, pose, n.Position.X, n.Position.Z, n.Yaw, n.Aisle);
     }
 
     // A change of destination may interrupt a short visit before the person
@@ -33,7 +36,7 @@ public sealed partial class TownSimulation
     {
         if (!indoorDoors.ContainsKey(n.Node)) return false;
         if (n.Aisle == 0)
-            n.AtWorkstation = (intent.Activity == "work" || intent.AffordanceId?.StartsWith("shift-", StringComparison.Ordinal) == true)
+            n.AtWorkstation = (intent.Activity is "work" or "daypost" or "shopkeeper" || intent.AffordanceId?.StartsWith("shift-", StringComparison.Ordinal) == true)
                 && intelligence!.Residents[n.Id].Appearance!.Category != "child";
         n.Aisle = Math.Clamp(n.Aisle + dt * (leaving ? -.35 : .27), 0, 1);
         if (n.Aisle is > 0 and < 1)

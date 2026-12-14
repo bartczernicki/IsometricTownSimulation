@@ -170,6 +170,11 @@ public sealed partial class TownSimulation
             manualTimeChange = false;
             if (skipped) CloseMissedVisits(brain, h);
             WakeHouseholds(brain, h, skipped);
+            // Establish who is still at home before a shop, school escort or
+            // commute can recruit a resident from their initial pavement node.
+            if (openingMorning && skipped) PlanHomes(brain, h, wet, skipped, firstNewResident);
+            UpdateCommutes(brain, h, skipped);
+            PlanWorkdays(brain, h, skipped, firstNewResident);
             PlanDay(brain, h, wet, skipped);
             PlanPictureShow(brain, h, skipped);
             PlanNightlife(brain, h, skipped, firstNewResident);
@@ -207,10 +212,13 @@ public sealed partial class TownSimulation
         }
     }
 
+    // Walks take the same physical time at any calendar rate. A held clock
+    // starts the walk when the player selects the event.
+    private double TravelLead(double seconds) => dayCycle ? seconds * TownHoursPerSecond : 0;
+
     private void PlanDay(IntelligenceWorld brain, double h, bool wet, bool skipped)
     {
-        // At .035 town hours per second even a short walk can span an hour.
-        var lead = dayCycle ? 1.5 : 0;
+        var lead = TravelLead(45);
         foreach (var id in ShopDoors)
         {
             var store = brain.Site(id);
@@ -228,13 +236,13 @@ public sealed partial class TownSimulation
                 var target = door.Position + outwards * .92 + new Point(outwards.Z, -outwards.X) * .64;
                 Book(keeper, kind, id, target, Math.Atan2(-outwards.X, -outwards.Z));
             }
-            Shift("opening", store.Opens);
+            if (!TownStaff.HasOwner(id, population)) Shift("opening", store.Opens);
             Shift("closing", store.Closes);
         }
 
         var startClass = Enter("classes", h >= 7 && h < 16);
         var schoolWalk = Enter("schoolrun", h >= 7 && h < 8.5);
-        // Scrubbing back from the default 3:30 PM stays within class hours.
+        // Scrubbing back from the afternoon stays within class hours.
         // Start a fresh walk with escorts even if today's pupils were already inside.
         if (schoolWalk && !startClass)
         {
@@ -316,7 +324,7 @@ public sealed partial class TownSimulation
                 if (spectator is not null && !brain.RequestActivity(spectator.Id, "bench-2", true)) break;
             }
         }
-        if (Enter("garden", !wet && h >= 9.5 - (dayCycle ? 1.1 : 0) && h < 11 &&
+        if (Enter("garden", !wet && h >= 9.5 - TravelLead(32) && h < 11 &&
             performances.GetValueOrDefault("garden")?.Resolved != true))
         {
             Book(NearbyResident(CabbageRow), "garden", "allotment", CabbageRow, -Math.PI / 2);
@@ -325,7 +333,7 @@ public sealed partial class TownSimulation
         ManageMeals(brain, h, wet);
     }
 
-    private bool MealWindow(double h, int start) => h >= start - (dayCycle ? .75 : 0) && h < start + 1;
+    private bool MealWindow(double h, int start) => h >= start - TravelLead(22) && h < start + 1;
 
     private void ManageMeals(IntelligenceWorld brain, double h, bool wet)
     {
@@ -496,7 +504,9 @@ public sealed partial class TownSimulation
 
     private ActivityPose? AppointmentPose(Neighbor n)
     {
-        if (!duties.TryGetValue(n.Id, out var d) || (n.Walking && d.Kind != "server") || d.Pose.Length == 0 ||
+        // Postal deliveries already use the articulated envelope and handoff in life.js.
+        if (!duties.TryGetValue(n.Id, out var d) || d.Kind == "daypost" ||
+            (n.Walking && d.Kind != "server") || d.Pose.Length == 0 ||
             n.VisitStage.Length > 0 || paused && !VisibleAtClock(d)) return null;
         return new($"day/{d.Site}/{n.Id}", d.Pose, n.Position.X, n.Position.Z, n.Yaw, d.Progress);
     }
@@ -544,6 +554,7 @@ public sealed partial class TownSimulation
     {
         if (d.Visit != null) return DirectVisit(d, n, h);
         if (d.WalkHome != null) return DirectWalkHome(d, n, d.WalkHome);
+        if (d.Kind is "shopkeeper" or "daypost") return DirectWorkday(d, n, h);
         if (d.Kind == "recess") return DirectRecess(d, n, h, wet);
         if (d.Kind == "band") return DirectMusician(d, n, h, wet);
         if (d.Kind is "pupil" or "escort") SchoolWalk(d, n, h);
@@ -562,7 +573,7 @@ public sealed partial class TownSimulation
                 var shop = intelligence!.Site(d.Site);
                 var opening = d.Kind == "opening";
                 var edge = opening ? shop.Opens : shop.Closes;
-                if (h < edge - (dayCycle ? 1.5 : 0) || h >= edge + .5 || elapsed - d.Started > 145) return false;
+                if (h < edge - TravelLead(45) || h >= edge + .5 || elapsed - d.Started > 145) return false;
                 title = (opening ? "Opening " : "Closing ") + shop.Name + ".";
                 if (h < edge) d.Arrived = -1;
                 else if (at)
@@ -575,7 +586,7 @@ public sealed partial class TownSimulation
             case "escort":
             case "pickup":
                 var escort = d.Kind == "escort";
-                if (escort ? h < 7 || h >= 9.5 : h < (dayCycle ? 14.5 : 16) || h >= 17) return false;
+                if (escort ? h < 7 || h >= 9.5 : h < 16 - TravelLead(45) || h >= 17) return false;
                 title = escort ? "Walking children to summer classes." : "Meeting children after summer classes.";
                 if (at && !d.Meeting.HasValue && h >= (escort ? 7 : 16) &&
                     (escort || duties.Values.Any(p => p.Kind == "leaving" && !p.Inside && neighbors[p.Actor].Position.Distance(SchoolGate) < 4) || elapsed - d.Started > 55))
@@ -631,7 +642,7 @@ public sealed partial class TownSimulation
                 title = atTheatre;
                 break;
             case "garden":
-                if (wet || h < (dayCycle ? 8.4 : 9.5) || h >= 11) return false;
+                if (wet || h < 9.5 - TravelLead(32) || h >= 11) return false;
                 title = !at ? "Walking to the victory plots at Maple Court." :
                     d.Slot == 0 ? "Watering cabbages in the victory garden." : "Picking ripe tomatoes for the diner.";
                 if (at && h >= 9.5)
@@ -641,7 +652,7 @@ public sealed partial class TownSimulation
                 }
                 break;
             case "audience":
-                if (wet || h < (dayCycle ? 14.5 : 16) || h >= 17) return false;
+                if (wet || h < 16 - TravelLead(45) || h >= 17) return false;
                 title = "Enjoying the concert in the square.";
                 if (at && h >= 16)
                 {
