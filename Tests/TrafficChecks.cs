@@ -35,6 +35,7 @@ public static class TrafficChecks
         town.Configure("people", 300);
         town.Configure("traffic", 80);
         Check(town.Advance(0).Cars.Count(c => c.Active) == 80, "All vehicles fit when fully populated");
+        town.CheckWalkingClearance();
         town.CheckSignalTraffic();
         new TownSimulation(1946, true).CheckClockTraffic();
         Console.WriteLine($"PASS · {layout.ParkingBays.Length} bays including two pumps, clear entry and exit paths, two working signals.");
@@ -47,6 +48,43 @@ namespace Americana.Simulation
     // simulated curves and admissions without exposing mutable state to the UI.
     public sealed partial class TownSimulation
     {
+        internal void CheckWalkingClearance()
+        {
+            RebuildSpatialIndex();
+            // Compare with a full fleet scan, including points on either side
+            // of grid boundaries and a driver stepping out beside their own car.
+            foreach (var car in cars.Where(c => !c.Pending))
+            {
+                Verify(car.Position, car.Position, null);
+                Verify(car.Position, car.Position, car);
+                for (var angle = 0; angle < 16; angle++)
+                {
+                    var direction = new Point(Math.Cos(angle * Math.PI / 8), Math.Sin(angle * Math.PI / 8));
+                    foreach (var distance in new[] { 1.1, 2.4, 3.1, 4.1 })
+                    {
+                        var next = car.Position + direction * distance;
+                        Verify(next - direction * .1, next, null);
+                    }
+                }
+            }
+
+            void Verify(Point origin, Point next, Car? except)
+            {
+                // Use the original strict padded bounds. Subtracting half-length
+                // before comparing to .15 rounds differently on the boundary.
+                var expected = cars.Take(traffic).Any(car =>
+                {
+                    if (car.Pending || car == except) return false;
+                    var hull = VehicleHull(car.Position, car.Yaw, car.Kind);
+                    var delta = next - hull.Center;
+                    return Math.Abs(delta.X * hull.Forward.X + delta.Z * hull.Forward.Z) < hull.Length + .15 &&
+                        Math.Abs(delta.X * hull.Side.X + delta.Z * hull.Side.Z) < hull.Width + .15;
+                });
+                if (VehicleBlocksStep(origin, next, except) != expected)
+                    throw new InvalidOperationException($"Vehicle blocked-step query disagrees with full footprint scan at ({next.X}, {next.Z})");
+            }
+        }
+
         internal void CheckDistrictConnections()
         {
             // All four previous end-of-road intersections now lead to the

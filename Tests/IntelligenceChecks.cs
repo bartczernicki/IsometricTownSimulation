@@ -36,6 +36,8 @@ public static class IntelligenceChecks
         assertions = 0;
         ReplayAndTraits();
         ObservationActivity();
+        InactiveResidentsAndViews();
+        InactiveConversation();
         PlaceCorrespondence();
         AuthoredCompletionEffects();
         IndoorArrivalObservation();
@@ -67,6 +69,89 @@ public static class IntelligenceChecks
         world.Step(.1, .2, 14, "clear", 3, observations, []);
         Check(world.GetPerceptionRange(1) == 8 && world.GetPerceptionRange(2) == 0,
             "Increasing population reactivates eligible observations without activating inactive actors");
+    }
+
+    private static void InactiveResidentsAndViews()
+    {
+        var world = New(capacity: 1, vehicles: 1);
+        var residents = world.Residents;
+        var places = world.Affordances;
+        var events = world.Events;
+        var barber = places.Single(p => p.Id == "barber");
+        var chairs = barber.Reservations;
+        var actor = At(0, 5, 8);
+        world.Step(0, 0, 12, "clear", 1, [actor], []);
+        Check(world.RequestActivity(0, "barber", true), "Barber visit starts");
+        var plan = world.GetIntent(0).Plan;
+        var reservation = chairs.Single();
+        world.Step(1, 1, 12, "clear", 1, [actor], []);
+        Check(chairs.Single().Until == 31 && reservation.Until == 30,
+            "A live view reflects renewal without changing a captured reservation");
+        var saved = Snapshot(world);
+        Check(saved.Affordances.Single(a => a.Id == "barber").Reservations.Single() == chairs.Single(),
+            "Saving materializes the current reservation, including its renewed expiry");
+
+        world.Step(1, 2, 12, "clear", 0, [actor], []);
+        var idle = world.GetIntent(0);
+        Check(chairs.Count == 0 && idle.Plan.Count == 0 && plan.Count > 0 && plan[^1].AffordanceId == "barber",
+            "Deactivation clears the live claim while the old plan remains readable");
+        world.Step(1, 3, 12, "clear", 0, [actor], []);
+        var current = world.GetCurrentIntent(0);
+        Check(ReferenceEquals(idle.Plan, current.Plan) && idle.CommitmentUntil == 2 &&
+            current.CommitmentUntil == 3 && world.GetIntent(0).CommitmentUntil == 3,
+            "Repeated inactivity reuses an empty plan and publishes the latest timestamp");
+        world.Step(1, 4, 12, "clear", 0, [actor with { X = 42, VehicleId = 0 }], []);
+        Check(world.GetIntent(0) is { DestinationX: 42, DestinationZ: 8, VehicleId: 0 } && idle.DestinationX == 5,
+            "Inactive positions and occupants refresh without mutating earlier intents");
+        world.Step(1, 5, 12, "clear", 0, [], []);
+        Check(world.GetIntent(0) is { VehicleId: null } absent && absent.DestinationX == residents[0].Home.X &&
+            absent.DestinationZ == residents[0].Home.Z && world.InspectVehicle(0).Behavior == "Not observed",
+            "Missing observations use home coordinates and never imply a parked car");
+
+        // A host can assign an errand after deactivation even without an observation.
+        Check(world.RequestActivity(0, "barber", true) && chairs.Count == 1, "Inactive host errand reserves a chair");
+        world.Step(1, 6, 12, "clear", 0, [], []);
+        var inactive = Snapshot(world).Residents.Single();
+        Check(chairs.Count == 0 && inactive.GoalId is null && inactive.Plan.Count == 0 &&
+            inactive.CommitmentUntil == 6 && inactive.Needs.Hunger > saved.Residents.Single().Needs.Hunger,
+            "A newly assigned errand is released on the next inactive step and needs still age");
+
+        var response = world.NotifyEvent("gathering", "New destination", 5, 8, 60);
+        Check(ReferenceEquals(residents, world.Residents) && ReferenceEquals(places, world.Affordances) &&
+            ReferenceEquals(events, world.Events) && ReferenceEquals(chairs, barber.Reservations) &&
+            events.Contains(response) && places.Any(p => p.EventId == response.Id),
+            "Cached views reflect newly registered events and destinations");
+        Check(residents is not IList<ResidentIdentity> { IsReadOnly: false } &&
+            places is not IList<SemanticAffordance> { IsReadOnly: false } &&
+            events is not IList<TownEvent> { IsReadOnly: false } && chairs is not IList<Reservation> { IsReadOnly: false },
+            "Collection views do not expose mutable lists");
+    }
+
+    private static void InactiveConversation()
+    {
+        var world = New(capacity: 2);
+        var pair = new[] { At(0, 2, 2), At(1, 2, 2) };
+        world.Configure("sociability", 3);
+        for (var t = 0; t < 140; t += 7)
+        {
+            world.Step(0, t, 12, "clear", 2, pair, []);
+            world.NotifyInterrupted(0, "Meeting at the square");
+            world.NotifyInterrupted(1, "Meeting at the square");
+            if (!world.OfferConversation(0, 1)) continue;
+            world.Step(1, t + 1, 12, "clear", 0, pair, []);
+            var first = Snapshot(world);
+            world.Step(1, t + 2, 12, "clear", 0, pair, []);
+            var second = Snapshot(world);
+            foreach (var id in new[] { 0, 1 })
+            {
+                Check(world.GetIntent(id) is { Activity: "idle", PartnerId: null } &&
+                    first.Residents[id].Cooldowns[1 - id] == t + 16 &&
+                    second.Residents[id].Cooldowns[1 - id] == t + 16,
+                    "Both partners disengage once without extending their cooldown on later inactive ticks");
+            }
+            return;
+        }
+        throw new InvalidOperationException("Unable to start a conversation for the inactivity check");
     }
 
     private static void SharedTrainTransitions()
@@ -665,6 +750,12 @@ public static class IntelligenceChecks
         incompatible = JsonNode.Parse(saved)!.AsObject();
         incompatible["residents"]![0]!["needs"]!["comfort"] = 2;
         Reject(() => restored.ImportMemory(incompatible.ToJsonString()), "out of range comfort rejected");
+        foreach (var field in new[] { "needs", "emotion" })
+        {
+            incompatible = JsonNode.Parse(saved)!.AsObject();
+            incompatible["residents"]![0]![field] = null;
+            Reject(() => restored.ImportMemory(incompatible.ToJsonString()), $"null {field} rejected before converting to internal state");
+        }
         incompatible = JsonNode.Parse(saved)!.AsObject();
         incompatible["residents"]![0]!["relationships"] = new JsonArray((JsonNode?)null);
         Reject(() => restored.ImportMemory(incompatible.ToJsonString()), "null collection entries explicitly rejected");

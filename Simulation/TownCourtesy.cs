@@ -26,6 +26,9 @@ public sealed partial class TownSimulation
             if (elapsed < n.CourtesyUntil) return true;
             n.CourtesyPoint = null; n.GoalNode = -1;
         }
+        // New yielding decisions happen in the vehicle phase, after all walkers
+        // move. Continue any retreat above even if the driver has moved on.
+        if (!hasYieldingDriver) return false;
         Car? blocker = null;
         foreach (var candidate in NearbyCars(n.Position, 8))
             if (candidate.Trip && candidate.Status == "Yielding to a neighbor" &&

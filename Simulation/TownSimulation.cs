@@ -507,7 +507,9 @@ public sealed partial class TownSimulation
         n.State = crossing ? "crossing" : walks[targetId].Entrance && n.Path.Count == 1 && delta.Length < 1.4 ? DoorAction(n, targetId, true) : n.Role == "postal" ? "On the afternoon mail route" : n.Role == "dogowner" ? "Walking with Pepper" : "walking";
         n.Walking = true; n.Yaw = Math.Atan2(delta.X, delta.Z);
         var step = n.WalkingPace * dt * (weather == "rain" ? 1.15 : 1);
-        if (purposeful && NearbyCars(n.Position, 6).Any(c => InsideVehicle(n.Position + delta.Normalized * Math.Min(delta.Length, step), c)))
+        // Compute the proposed step once for all nearby cars. If it is blocked
+        // mid-crossing, check the whole route back to the curb before retreating.
+        if (purposeful && VehicleBlocksStep(n.Position, n.Position + delta.Normalized * Math.Min(delta.Length, step)))
         {
             if (crossing && n.Position.Distance(walks[n.Node].Position) > .12)
             {
@@ -515,8 +517,10 @@ public sealed partial class TownSimulation
                 var samples = Math.Max(1, (int)Math.Ceiling(back.Length / .15));
                 var clear = true;
                 for (var i = 1; i <= samples; i++)
-                    if (NearbyCars(n.Position + back * (i / (double)samples), 6).Any(c => InsideVehicle(n.Position + back * (i / (double)samples), c)))
-                    { clear = false; break; }
+                {
+                    var point = n.Position + back * (i / (double)samples);
+                    if (VehicleBlocksStep(point, point)) { clear = false; break; }
+                }
                 n.ReturningToCurb = clear;
             }
             if (!crossing && WalkDetour(n, target, dt)) return;

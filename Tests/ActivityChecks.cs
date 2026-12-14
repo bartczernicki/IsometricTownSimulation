@@ -146,7 +146,10 @@ public static class ActivityChecks
 
     private static void PairRounds()
     {
-        foreach (var game in new[] { "catch", "hopscotch" })
+        foreach (var (game, interruption) in new[]
+        {
+            ("catch", "host"), ("hopscotch", "rain"), ("catch", "population")
+        })
         {
             var world = NewWorld(10);
             var people = new[] { At(0, 0, 0), At(1, 0, 0), At(7, 0, 0) };
@@ -164,8 +167,9 @@ public static class ActivityChecks
             Check(world.PlayPartner(0) == 7 && world.PlayPartner(7) == 0 &&
                 world.GetIntent(0).ActionProgress > 0 && world.GetIntent(0).ActionProgress == world.GetIntent(7).ActionProgress,
                 "Reciprocal play with one clock");
-            if (game == "catch") world.NotifyInterrupted(7, "Leaving the lawn");
-            else world.SetClockWhilePaused(16, "rain");
+            if (interruption == "host") world.NotifyInterrupted(7, "Leaving the lawn");
+            else if (interruption == "rain") world.SetClockWhilePaused(16, "rain");
+            else world.Step(1, 11, 16, "clear", 7, people, []);
             Check(world.PlayPartner(0) is null && world.PlayPartner(7) is null &&
                 world.Affordances.Single(x => x.Id == game).Reservations.Count == 0, "Rain or a departing playmate ends both turns");
             world.Step(1, 12, 0, "clear", 10, people, []);

@@ -35,7 +35,7 @@ public sealed partial class IntelligenceWorld
         // step. Release those reservations without advancing needs or motion.
         foreach (var m in minds)
             if (m.Goal is { Available: false } goal && !m.OnDuty)
-                LeaveUnavailableGoal(m, goal.Id, observations.GetValueOrDefault(m.Identity.Id));
+                LeaveUnavailableGoal(m, goal.Id, ObservationOf(m.Identity.Id));
     }
 
     internal void ResumeFromPavement(int id, double x, double z, string narrative)
@@ -75,7 +75,7 @@ public sealed partial class IntelligenceWorld
         if (!m.OnDuty) return;
         m.OnDuty = false;
         m.Reason = "Finished a stop and deciding where to go next.";
-        m.Intent = Idle(m, observations.GetValueOrDefault(id));
+        m.Intent = Idle(m, ObservationOf(id));
         m.NextThink = now;
     }
 

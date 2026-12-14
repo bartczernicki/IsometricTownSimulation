@@ -10,8 +10,8 @@ public sealed partial class IntelligenceWorld
     {
         public ResidentIdentity Identity { get; } = identity;
         public SeededRandom Random { get; } = random;
-        public Needs Needs { get; set; } = new(.2, .2, .3, .2, .05);
-        public Emotion Emotion { get; set; } = new(.1, .2, .1);
+        public NeedState Needs = new(.2, .2, .3, .2, .05);
+        public EmotionState Emotion = new(.1, .2, .1);
         public Dictionary<string, double> Preferences { get; } = [];
         public List<ScheduleEntry> Schedule { get; } = [];
         public Dictionary<int, Relationship> Relationships { get; } = [];
@@ -20,7 +20,7 @@ public sealed partial class IntelligenceWorld
         public HashSet<string> Discovered { get; } = [];
         public Dictionary<int, double> Cooldowns { get; } = [];
         public List<ChoiceEstimate> Choices { get; set; } = [];
-        public Predicate<Reservation> OwnsSlot { get; } = slot => slot.ResidentId == identity.Id;
+        public Predicate<ReservationSlot> OwnsSlot { get; } = slot => slot.ResidentId == identity.Id;
         public SemanticAffordance? Goal { get; set; }
         public TownLayout.ActivitySlot? Slot { get; set; }
         public string? SlotGesture { get; set; }
@@ -29,6 +29,8 @@ public sealed partial class IntelligenceWorld
         private IReadOnlyList<PlannedAction>? planView;
         private string? narrativeStage, narrativeReason;
         private string goalNarrative = "";
+        // Multiple intents can share one read-only view while the plan is current.
+        // Replacing the list gives the next plan its own view and keeps old intents intact.
         public IReadOnlyList<PlannedAction> PlanView
         {
             get
@@ -74,7 +76,16 @@ public sealed partial class IntelligenceWorld
         public int? Partner { get; set; }
         public double GreetingUntil { get; set; }
         public string Reason { get; set; } = "Discovering the neighborhood.";
-        public AgentIntent Intent { get; set; } = new("idle", "Awaiting physical observation", 0, 0, false, false, false, null, null, null, "", 0, []);
+        // An inactive resident's idle intent usually changes only in timestamp.
+        // Keep the latest time separately until a caller requests the full record.
+        // A new assignment (including a host duty) always ends this reuse.
+        public double? InactiveAt { get; set; }
+        public AgentIntent Intent
+        {
+            get;
+            set { field = value; InactiveAt = null; }
+        } = new("idle", "Awaiting physical observation", 0, 0, false, false, false, null, null, null, "", 0, []);
+        public double IntentUntil => InactiveAt ?? Intent.CommitmentUntil;
     }
 
     private readonly int seed;
@@ -86,12 +97,13 @@ public sealed partial class IntelligenceWorld
     private readonly List<TownEvent> events = [];
     private readonly List<SemanticAffordance> publicAffordances = [];
     private readonly Dictionary<string, SemanticAffordance> byAffordance = [];
-    private readonly Dictionary<int, AgentObservation> observations = [];
-    private readonly Dictionary<int, VehicleObservation> vehicleObservations = [];
+    private readonly Dictionary<int, AgentSample> observations = [];
+    private readonly Dictionary<int, VehicleSample> vehicleObservations = [];
     private readonly Dictionary<int, double> stopped = [];
+    private readonly List<(double X, double Z)> queuedCars = [];
     private readonly SpatialHash spatial = new();
     private readonly Mind[] minds;
-    private sealed record CognitionContext(Mind Mind, AgentObservation Observation);
+    private readonly record struct CognitionContext(Mind Mind, AgentSample Observation);
     private readonly BehaviorNode<CognitionContext> cognitionTree;
     private double now;
     private double hour = 15.5;
@@ -132,6 +144,9 @@ public sealed partial class IntelligenceWorld
         if (capacity is < 1 or > 2000) throw new ArgumentOutOfRangeException(nameof(capacity));
         if (vehicleCapacity < 0 || vehicleCapacity > 2000) throw new ArgumentOutOfRangeException(nameof(vehicleCapacity));
         vehicleCapacity = Math.Min(vehicleCapacity, capacity);
+        // Snapshot generation reads Residents once per person. Create each wrapper
+        // once for the whole world. Changes to the underlying lists remain visible
+        // through these views, including new events and imported destinations.
         Residents = residents.AsReadOnly();
         Affordances = affordances.AsReadOnly();
         Events = events.AsReadOnly();
@@ -207,6 +222,8 @@ public sealed partial class IntelligenceWorld
             }
             mind.Intent = Idle(mind, null);
         }
+        // The first running branch wins. An emergency can preempt a commitment,
+        // but an ordinary errand is scored only after existing duties are checked.
         cognitionTree = new ReactiveSelector<CognitionContext>("Society reactive root",
             new BehaviorLeaf<CognitionContext>("Emergency assistance", c => TryEmergency(c.Mind, c.Observation) ? BehaviorStatus.Running : BehaviorStatus.Failure),
             new BehaviorLeaf<CognitionContext>("Reciprocal social commitment", c => c.Mind.Partner is not null ? BehaviorStatus.Running : BehaviorStatus.Failure),
@@ -231,13 +248,33 @@ public sealed partial class IntelligenceWorld
         }
     }
 
+    /// <summary>Observe the physical world, then update needs and choose intentions in resident order.</summary>
     public void Step(double dt, double elapsed, double hour, string weather, int population,
         IReadOnlyList<AgentObservation> agents, IReadOnlyList<VehicleObservation> vehicles, IReadOnlyList<int>? crowdCounts = null)
     {
-        if (!double.IsFinite(dt) || dt < 0 || dt > 60 || !double.IsFinite(elapsed) || elapsed < now ||
-            !double.IsFinite(hour)) throw new ArgumentOutOfRangeException(nameof(dt), "Finite dt in [0,60], monotonic elapsed, and finite hour required.");
         ArgumentNullException.ThrowIfNull(agents);
         ArgumentNullException.ThrowIfNull(vehicles);
+        var previousElapsed = BeginStep(dt, elapsed, hour, weather, population, crowdCounts);
+        foreach (var agent in agents) Observe(AgentSample.From(agent));
+        foreach (var vehicle in vehicles) Observe(VehicleSample.From(vehicle));
+        UpdateMinds(dt, previousElapsed, crowdCounts);
+    }
+
+    // The town already captured value samples. Use the same validation and
+    // decisions as Step without building public observation objects for every tick.
+    internal void StepSamples(double dt, double elapsed, double hour, string weather, int population,
+        AgentSample[] agents, VehicleSample[] vehicles, IReadOnlyList<int>? crowdCounts)
+    {
+        var previousElapsed = BeginStep(dt, elapsed, hour, weather, population, crowdCounts);
+        foreach (var agent in agents) Observe(agent);
+        foreach (var vehicle in vehicles) Observe(vehicle);
+        UpdateMinds(dt, previousElapsed, crowdCounts);
+    }
+
+    private double BeginStep(double dt, double elapsed, double hour, string weather, int population, IReadOnlyList<int>? crowdCounts)
+    {
+        if (!double.IsFinite(dt) || dt < 0 || dt > 60 || !double.IsFinite(elapsed) || elapsed < now ||
+            !double.IsFinite(hour)) throw new ArgumentOutOfRangeException(nameof(dt), "Finite dt in [0,60], monotonic elapsed, and finite hour required.");
         if (crowdCounts is not null && (crowdCounts.Count != minds.Length || crowdCounts.Any(c => c is < 0 or > 9)))
             throw new ArgumentException("Crowding counts must cover all residents and range from zero to nine.", nameof(crowdCounts));
         var previousElapsed = now;
@@ -247,15 +284,28 @@ public sealed partial class IntelligenceWorld
         this.population = Math.Clamp(population, 0, minds.Length);
         observations.Clear();
         vehicleObservations.Clear();
-        foreach (var a in agents)
-        {
-            if (a.Id < 0 || a.Id >= minds.Length || !double.IsFinite(a.X) || !double.IsFinite(a.Z)) continue;
-            observations[a.Id] = a.Active && a.Id >= this.population ? a with { Active = false } : a;
-        }
-        foreach (var v in vehicles)
-            if (v.Id >= 0 && v.Id < vehicleCapacity && double.IsFinite(v.X) && double.IsFinite(v.Z) &&
-                double.IsFinite(v.Speed) && double.IsFinite(v.Yaw))
-                vehicleObservations[v.Id] = v;
+        return previousElapsed;
+    }
+
+    private void Observe(AgentSample a)
+    {
+        if (a.Id < 0 || a.Id >= minds.Length || !double.IsFinite(a.X) || !double.IsFinite(a.Z)) return;
+        observations[a.Id] = a.Active && a.Id >= population ? a with { Active = false } : a;
+    }
+
+    private void Observe(VehicleSample v)
+    {
+        if (v.Id >= 0 && v.Id < vehicleCapacity && double.IsFinite(v.X) && double.IsFinite(v.Z) &&
+            double.IsFinite(v.Speed) && double.IsFinite(v.Yaw))
+            vehicleObservations[v.Id] = v;
+    }
+
+    // A missing resident id means the host supplied no position. A default
+    // value sample would incorrectly put that resident at the town origin.
+    private AgentSample? ObservationOf(int id) => observations.TryGetValue(id, out var sample) ? sample : null;
+
+    private void UpdateMinds(double dt, double previousElapsed, IReadOnlyList<int>? crowdCounts)
+    {
         spatial.Rebuild(observations.Values);
         UpdateEvents(dt, previousElapsed);
         UpdateAvailability();
@@ -264,11 +314,13 @@ public sealed partial class IntelligenceWorld
         // Execute current intentions every step; perception and new decisions can run less often at a distance.
         foreach (var mind in minds)
         {
-            UpdateNeeds(mind, dt, crowdCounts?[mind.Identity.Id], raining, emotionBlend);
-            if (!observations.TryGetValue(mind.Identity.Id, out var observation) || !observation.Active)
+            // Needs age even off-screen or outside the population limit. Read
+            // the previous intent before releasing any work from the last step.
+            var present = observations.TryGetValue(mind.Identity.Id, out var observation);
+            UpdateNeeds(mind, in observation, dt, crowdCounts?[mind.Identity.Id], raining, emotionBlend);
+            if (!present || !observation.Active)
             {
-                Interrupt(mind, "Inactive physical actor; reservations released.", false);
-                mind.Intent = Idle(mind, observation);
+                SetInactive(mind, present ? observation : null);
                 continue;
             }
             if (Inspecting?.Invoke(mind.Identity.Id) == true) continue;
@@ -312,12 +364,44 @@ public sealed partial class IntelligenceWorld
         }
     }
 
+    private void SetInactive(Mind mind, AgentSample? observation)
+    {
+        const string reason = "Inactive physical actor; reservations released.";
+        // UpdateAvailability already removed inactive residents' reservations.
+        // Interrupt once on deactivation to end plans and shared activities.
+        // Repeat only if new work arrived between ticks, even at zero population.
+        if (mind.InactiveAt is null || mind.Goal is not null || mind.Partner is not null ||
+            mind.Playmate is not null || mind.Slot is not null || mind.SlotGesture is not null ||
+            mind.Lunch || mind.Plan.Count != 0 || mind.PlanIndex != 0 || mind.Stage != "Idle")
+            Interrupt(mind, reason, false);
+        else
+        {
+            mind.CommitmentUntil = now;
+            mind.Reason = reason;
+        }
+
+        // Most inactive ticks change only the time. Reuse the immutable intent
+        // until its destination, vehicle or plan changes. IntentUntil supplies
+        // the latest timestamp when a caller asks for that resident's intent.
+        var idle = mind.Intent;
+        if (mind.InactiveAt is null || idle.DestinationX != (observation?.X ?? mind.Identity.Home.X) ||
+            idle.DestinationZ != (observation?.Z ?? mind.Identity.Home.Z) ||
+            idle.VehicleId != observation?.VehicleId || !ReferenceEquals(idle.Plan, mind.PlanView))
+            mind.Intent = Idle(mind, observation);
+        mind.InactiveAt = now;
+    }
+
     public AgentIntent GetIntent(int id)
     {
         var mind = GetMind(id);
-        return mind.Intent with { CarriedItem = Carrying(mind) };
+        return mind.Intent with { CommitmentUntil = mind.IntentUntil, CarriedItem = Carrying(mind) };
     }
-    internal AgentIntent GetCurrentIntent(int id) => GetMind(id).Intent;
+    internal AgentIntent GetCurrentIntent(int id)
+    {
+        var mind = GetMind(id);
+        return mind.IntentUntil == mind.Intent.CommitmentUntil
+            ? mind.Intent : mind.Intent with { CommitmentUntil = mind.IntentUntil };
+    }
     internal string GetCarriedItem(int id) => Carrying(GetMind(id));
     public IReadOnlyList<ScheduleEntry> GetSchedule(int id) => GetMind(id).Schedule.AsReadOnly();
     public double GetPerceptionRange(int id)
@@ -328,7 +412,7 @@ public sealed partial class IntelligenceWorld
     public IReadOnlyList<ChoiceEstimate> EvaluateChoices(int residentId)
     {
         var m = GetMind(residentId);
-        var o = observations.GetValueOrDefault(residentId) ?? new(residentId, m.Identity.Home.X, m.Identity.Home.Z, true, false, false, null, "unknown");
+        var o = ObservationOf(residentId) ?? new(residentId, m.Identity.Home.X, m.Identity.Home.Z, true, false, false, null, "unknown");
         return Evaluate(m, o).AsReadOnly();
     }
 
@@ -357,7 +441,7 @@ public sealed partial class IntelligenceWorld
         {
             Interrupt(player, why, true);
             player.NextThink = now + 1;
-            player.Intent = Idle(player, observations.GetValueOrDefault(player.Identity.Id));
+            player.Intent = Idle(player, ObservationOf(player.Identity.Id));
         }
     }
 
@@ -371,8 +455,8 @@ public sealed partial class IntelligenceWorld
             Distance(oa.X, oa.Z, ob.X, ob.Z) > 3 || a.Partner is not null || b.Partner is not null ||
             a.Goal is not null && now < a.CommitmentUntil || b.Goal is not null && now < b.CommitmentUntil ||
             a.Cooldowns.GetValueOrDefault(recipientId) > now || b.Cooldowns.GetValueOrDefault(initiatorId) > now) return false;
-        var ap = DecisionPolicy.SocialAcceptance(a.Identity.Personality, a.Needs, a.Emotion, a.Relationships.GetValueOrDefault(recipientId)?.Trust ?? .1, sociability);
-        var bp = DecisionPolicy.SocialAcceptance(b.Identity.Personality, b.Needs, b.Emotion, b.Relationships.GetValueOrDefault(initiatorId)?.Trust ?? .1, sociability);
+        var ap = DecisionPolicy.SocialAcceptanceCore(a.Identity.Personality, in a.Needs, in a.Emotion, a.Relationships.GetValueOrDefault(recipientId)?.Trust ?? .1, sociability);
+        var bp = DecisionPolicy.SocialAcceptanceCore(b.Identity.Personality, in b.Needs, in b.Emotion, b.Relationships.GetValueOrDefault(initiatorId)?.Trust ?? .1, sociability);
         if (a.Random.Next() > ap || b.Random.Next() > bp)
         {
             a.Cooldowns[recipientId] = b.Cooldowns[initiatorId] = now + 6;
@@ -475,7 +559,7 @@ public sealed partial class IntelligenceWorld
             new("Information", m.Information.Values.Select(i => new InspectorRow(i.EventId,
                 $"source {i.SourceId?.ToString() ?? "witness"}; confidence {i.Confidence:F2}; learned {i.Learned:F1}", i.Confidence)).ToArray()),
             new("Destination and perception", [new("Stand position", $"{m.Intent.DestinationX:F2}, {m.Intent.DestinationZ:F2}"),
-                new("Travel", m.Intent.Travelling.ToString()), new("Physical observation", observations.GetValueOrDefault(residentId)?.MotionState ?? "Absent"),
+                new("Travel", m.Intent.Travelling.ToString()), new("Physical observation", ObservationOf(residentId)?.MotionState ?? "Absent"),
                 new("Discovered affordances", m.Discovered.Count.ToString(CultureInfo.InvariantCulture)), new("Reasoning", m.Reason)])
         ] };
     }
@@ -540,7 +624,7 @@ public sealed partial class IntelligenceWorld
     {
         var owner = residents.FirstOrDefault(r => r.VehicleId == vehicleId) ?? throw new ArgumentOutOfRangeException(nameof(vehicleId));
         var m = minds[owner.Id];
-        var v = vehicleObservations.GetValueOrDefault(vehicleId);
+        VehicleSample? v = vehicleObservations.TryGetValue(vehicleId, out var vehicle) ? vehicle : null;
         var ownerReport = Inspect(owner.Id, detailed);
         var story = ownerReport with { Id = $"car-{vehicleId}", Name = $"{owner.Name}'s vehicle", Behavior = v?.State ?? "Not observed" };
         if (!detailed) return story;
@@ -551,7 +635,7 @@ public sealed partial class IntelligenceWorld
                 Row("Risk tolerance", owner.Personality.RiskTolerance), Row("Punctuality", owner.Personality.Punctuality),
                 Row("Patience", owner.Personality.Patience)]),
             new("Transport intent", [new("Stage", m.Stage), new("Wants vehicle", m.Intent.WantsVehicle.ToString()),
-                new("Observed occupant", observations.GetValueOrDefault(owner.Id)?.VehicleId?.ToString() ?? "Walking"),
+                new("Observed occupant", ObservationOf(owner.Id)?.VehicleId?.ToString() ?? "Walking"),
                 new("Parked", v?.Parked.ToString() ?? "Unknown"), new("Broken", v?.Broken.ToString() ?? "Unknown"),
                 new("Destination", $"{m.Intent.DestinationX:F2}, {m.Intent.DestinationZ:F2}"),
                 new("Physical route", "Host owns A*, road path, parking and IDM; cognition owns errand and transport stages.")]),
@@ -734,6 +818,8 @@ public sealed partial class IntelligenceWorld
 
     private void UpdateAvailability()
     {
+        // Free expired or vacated spots before anyone chooses a destination.
+        // This lets earlier residents claim a seat a later resident just left.
         var rain = EffectiveRain;
         foreach (var a in affordances)
         {
@@ -772,18 +858,28 @@ public sealed partial class IntelligenceWorld
         return BehaviorStatus.Failure;
     }
 
-    private List<ChoiceEstimate> Evaluate(Mind m, AgentObservation o)
+    private List<ChoiceEstimate> Evaluate(Mind m, AgentSample o)
     {
         var choices = new List<ChoiceEstimate>();
         var raining = EffectiveRain;
+        // Choose maps one seeded draw onto the cumulative probabilities below.
+        // Sorting by site id keeps that mapping stable after a save and reload.
         foreach (var id in m.Discovered.Order(StringComparer.Ordinal))
         {
             if (!byAffordance.TryGetValue(id, out var a) || !Eligible(m, a)) continue;
             var distance = Distance(o.X, o.Z, a.X, a.Z);
-            var schedule = m.Schedule.Where(s => InHours(hour, s.StartHour, s.EndHour) && s.Activity == a.Activity).Sum(s => s.Importance);
-            var familiarity = m.Memories.Count(e => e.Kind == "activity" && e.Text.Contains(a.Id, StringComparison.Ordinal)) / 8d;
-            var utility = DecisionPolicy.Utility(m.Identity.Personality, m.Needs, a.Activity, distance,
-                m.Preferences.GetValueOrDefault(a.Activity), schedule, raining, Math.Min(1, familiarity), sociability);
+            // Score each candidate without capturing it in two new predicates.
+            // Familiarity saturates at eight visits, so older matches add nothing.
+            var schedule = 0d;
+            foreach (var entry in m.Schedule)
+                if (entry.Activity == a.Activity && InHours(hour, entry.StartHour, entry.EndHour))
+                    schedule += entry.Importance;
+            var visits = 0;
+            foreach (var memory in m.Memories)
+                if (memory.Kind == "activity" && memory.Text.Contains(a.Id, StringComparison.Ordinal) && ++visits == 8)
+                    break;
+            var utility = DecisionPolicy.UtilityCore(m.Identity.Personality, in m.Needs, a.Activity, distance,
+                m.Preferences.GetValueOrDefault(a.Activity), schedule, raining, visits / 8d, sociability);
             if (raining && !a.Indoor) utility -= .8 * (1 + m.Identity.Personality.Neuroticism);
             if (a.Activity == "assist") utility += 1.2;
             if (expanded) utility += ActivityUtility(m, a, distance, raining);
@@ -794,7 +890,7 @@ public sealed partial class IntelligenceWorld
         return choices;
     }
 
-    private void Choose(Mind m, AgentObservation o)
+    private void Choose(Mind m, AgentSample o)
     {
         m.Choices = Evaluate(m, o);
         if (m.Choices.Count == 0) { m.Reason = "No discovered, open, compatible, unreserved affordance."; return; }
@@ -835,7 +931,7 @@ public sealed partial class IntelligenceWorld
         return true;
     }
 
-    private void LeaveUnavailableGoal(Mind m, string site, AgentObservation? o)
+    private void LeaveUnavailableGoal(Mind m, string site, AgentSample? o)
     {
         var shelter = site switch
         {
@@ -852,7 +948,7 @@ public sealed partial class IntelligenceWorld
         }
     }
 
-    private void Execute(Mind m, AgentObservation o)
+    private void Execute(Mind m, AgentSample o)
     {
         if (m.Partner is int partner)
         {
@@ -891,6 +987,9 @@ public sealed partial class IntelligenceWorld
             LeaveUnavailableGoal(m, m.Goal.Id, o);
             return;
         }
+        // A resident renews the same claim every tick. Replacing its value in
+        // the list avoids allocating a Reservation and leaves earlier snapshots
+        // unchanged. If the claim expired, check capacity before reclaiming it.
         var ownReservation = m.Goal.Slots.FindIndex(m.OwnsSlot);
         if (ownReservation < 0)
         {
@@ -969,17 +1068,15 @@ public sealed partial class IntelligenceWorld
         }
     }
 
-    private bool Navigate(Mind m, AgentObservation o, SemanticAffordance target)
+    private bool Navigate(Mind m, AgentSample o, SemanticAffordance target)
     {
         // A slide rider moves with the action. Validate the previous physical pose before
         // advancing the next frame rather than repeatedly walking back to the ladder.
         var (x, z) = Destination(m, target, m.Stage == "Perform" ? m.Intent.ActionProgress : 0);
         var distance = Distance(o.X, o.Z, x, z);
-        var vehicle = m.Identity.VehicleId is int vehicleId ? vehicleObservations.GetValueOrDefault(vehicleId) : null;
         if (o.VehicleId is int observedVehicle)
         {
-            var occupied = vehicleObservations.GetValueOrDefault(observedVehicle);
-            if (occupied is null || occupied.OwnerId != m.Identity.Id)
+            if (!vehicleObservations.TryGetValue(observedVehicle, out var occupied) || occupied.OwnerId != m.Identity.Id)
             {
                 m.Stage = "Await vehicle observation";
                 m.Intent = Intent(m, target, true, false, true, observedVehicle, "driving");
@@ -1011,8 +1108,9 @@ public sealed partial class IntelligenceWorld
             m.Intent = Intent(m, target, false, target.Indoor, false, null, "arrived");
             return true;
         }
-        if (m.HasRidden || m.Stage is "Exit vehicle" or "Walk last leg" || distance <= 35 || vehicle is null || !vehicle.Active || vehicle.Broken ||
-            vehicle.OwnerId != m.Identity.Id)
+        if (m.HasRidden || m.Stage is "Exit vehicle" or "Walk last leg" || distance <= 35 ||
+            m.Identity.VehicleId is not int vehicleId || !vehicleObservations.TryGetValue(vehicleId, out var vehicle) ||
+            !vehicle.Active || vehicle.Broken || vehicle.OwnerId != m.Identity.Id)
         {
             m.Stage = m.HasRidden || m.Stage is "Exit vehicle" or "Walk last leg" ? "Walk last leg" : "Navigate";
             m.Intent = Intent(m, target, true, false, false, null, "walking");
@@ -1039,7 +1137,7 @@ public sealed partial class IntelligenceWorld
         m.CommitmentUntil = now;
         m.NextThink = Math.Max(m.NextThink, now + .7);
         m.Reason = "Goal completed through observed navigation and timed performance; free to reconsider.";
-        m.Intent = Idle(m, observations.GetValueOrDefault(m.Identity.Id));
+        m.Intent = Idle(m, ObservationOf(m.Identity.Id));
         if (purchasedPaper) FindReadingSeat(m);
     }
 
@@ -1086,12 +1184,15 @@ public sealed partial class IntelligenceWorld
         }
     }
 
-    private void UpdateNeeds(Mind m, double dt, int? crowdCount, bool raining, double blend)
+    // Every resident reaches this code 20 times per simulated second. Needs
+    // and emotions live directly on the mind as values, so updating both here
+    // avoids creating two short-lived objects per resident on every tick.
+    private void UpdateNeeds(Mind m, in AgentSample observed, double dt, int? crowdCount, bool raining, double blend)
     {
         var p = m.Identity.Personality;
         var n = m.Needs;
-        var observed = observations.GetValueOrDefault(m.Identity.Id);
-        var sheltered = observed?.Inside == true;
+        // A missing observation supplies false for both Inside and Active.
+        var sheltered = observed.Inside;
         var crowding = observed is { Active: true, Inside: false } ? (crowdCount ?? spatial.CountCrowd(observed.X, observed.Z)) / 9d : 0;
         var workingHours = false;
         foreach (var entry in m.Schedule)
@@ -1105,18 +1206,20 @@ public sealed partial class IntelligenceWorld
             Clamp(n.WorkObligation + dt * (workingHours
                 ? .0012 + .0008 * p.Conscientiousness : -.0003)),
             Clamp(n.Comfort + dt * (sheltered ? -.0025 : raining ? .004 : .0015 * crowding - .0004)));
+        // Emotion responds to this tick's updated needs. Using the previous values shifts later decisions.
         var pressure = (m.Needs.Hunger + m.Needs.Fatigue + m.Needs.Safety + m.Needs.Comfort + m.Needs.WorkObligation * .5) / 4.5;
         m.Emotion = new(Math.Clamp(m.Emotion.Valence + ((.4 - pressure) - m.Emotion.Valence) * blend, -1, 1),
             Clamp(m.Emotion.Arousal + (pressure - m.Emotion.Arousal) * blend),
             Clamp(m.Emotion.Stress + (pressure * (.3 + .7 * p.Neuroticism) - m.Emotion.Stress) * blend));
     }
 
-    private void Perceive(Mind m, AgentObservation o)
+    private void Perceive(Mind m, AgentSample o)
     {
         foreach (var a in publicAffordances)
             if (Distance(o.X, o.Z, a.X, a.Z) <= 18 && a.EventId is null) m.Discovered.Add(a.Id);
-        foreach (var e in events.Where(e => !e.Resolved && (e.Kind is "rain" or "train" || Distance(o.X, o.Z, e.X, e.Z) <= 18)))
-            Learn(m, e, null, 1);
+        foreach (var e in events)
+            if (!e.Resolved && (e.Kind is "rain" or "train" || Distance(o.X, o.Z, e.X, e.Z) <= 18))
+                Learn(m, e, null, 1);
         foreach (var other in spatial.Nearby(o.X, o.Z, 8))
         {
             perceptionCandidates++;
@@ -1125,7 +1228,7 @@ public sealed partial class IntelligenceWorld
         }
     }
 
-    private bool TrySocial(Mind m, AgentObservation o)
+    private bool TrySocial(Mind m, AgentSample o)
     {
         if (o.Inside || o.Moving || o.VehicleId is not null || m.Needs.Social < .35 || sociability == 0) return false;
         foreach (var other in spatial.Nearby(o.X, o.Z, 3).Where(n => n.Id != o.Id).OrderBy(n => n.Id))
@@ -1133,7 +1236,7 @@ public sealed partial class IntelligenceWorld
         return false;
     }
 
-    private bool TryEmergency(Mind m, AgentObservation o)
+    private bool TryEmergency(Mind m, AgentSample o)
     {
         // A witness with tools can go straight to the motor. Give them a chance to
         // volunteer before the response slots fill with long trips to the supply shop.
@@ -1149,8 +1252,16 @@ public sealed partial class IntelligenceWorld
                 return StartGoal(m, repair, "Heard about a nearby breakdown and already have the tools to help.");
             }
         }
-        var emergency = events.FirstOrDefault(e => !e.Resolved && e.Kind == "emergency" &&
-            m.Information.ContainsKey(e.Id) && Distance(o.X, o.Z, e.X, e.Z) < 22);
+        // Scan in event order and stop at the first known emergency in range.
+        // This preserves which call gets priority and avoids a predicate per resident.
+        TownEvent? emergency = null;
+        foreach (var e in events)
+        {
+            if (e.Resolved || e.Kind != "emergency" || !m.Information.ContainsKey(e.Id) ||
+                Distance(o.X, o.Z, e.X, e.Z) >= 22) continue;
+            emergency = e;
+            break;
+        }
         if (emergency is null || m.Goal?.EventId == emergency.Id || m.Identity.Personality.Generosity + m.Identity.Personality.RiskTolerance < .6) return false;
         var goal = byAffordance["respond-" + emergency.Id];
         if (!Eligible(m, goal) || !m.HasTools && !byAffordance["hardware"].Available) return false;
@@ -1196,7 +1307,7 @@ public sealed partial class IntelligenceWorld
             m.Stage = "Idle";
             m.CommitmentUntil = now;
             m.NextThink = now + 1;
-            m.Intent = Idle(m, observations.GetValueOrDefault(m.Identity.Id));
+            m.Intent = Idle(m, ObservationOf(m.Identity.Id));
         }
         if (!QuietHours && eventFrequency > 0 && events.Count(e => !e.Resolved) < 16 &&
             observations.TryGetValue(a.Identity.Id, out var observation) && spatial.Nearby(observation.X, observation.Z, 8).Count() >= 4 &&
@@ -1226,7 +1337,7 @@ public sealed partial class IntelligenceWorld
             other.CommitmentUntil = now;
             other.Cooldowns[m.Identity.Id] = now + 15;
             other.Reason = reason;
-            other.Intent = Idle(other, observations.GetValueOrDefault(partner));
+            other.Intent = Idle(other, ObservationOf(partner));
             m.Cooldowns[partner] = now + 15;
             m.Partner = null;
         }
@@ -1234,6 +1345,8 @@ public sealed partial class IntelligenceWorld
             Remember(m, "interruption", reason, null, m.Goal?.EventId, .8);
         Release(m);
         m.Goal = null;
+        // Existing intents can retain the old plan view. Replace a populated
+        // plan without clearing its contents, and leave an empty plan alone.
         if (m.Plan.Count > 0) m.Plan = [];
         m.PlanIndex = 0;
         m.Stage = "Idle";
@@ -1247,7 +1360,8 @@ public sealed partial class IntelligenceWorld
         m.Playmate = null;
         m.Slot = null;
         m.SlotGesture = null;
-        // The only reservations are the goal and the tool shop prerequisite.
+        // Only the current goal and its tool shop prerequisite can hold claims.
+        // Check those two lists directly to keep release independent of town size.
         if (m.Goal is null) return;
         m.Goal.Slots.RemoveAll(m.OwnsSlot);
         byAffordance["hardware"].Slots.RemoveAll(m.OwnsSlot);
@@ -1288,6 +1402,25 @@ public sealed partial class IntelligenceWorld
 
     private bool QuietHours => expanded && (hour >= 22 || hour < 6);
 
+    // A car still reporting a fault after repair must not reopen that incident.
+    // A new random fault only needs to exclude cars with an active breakdown.
+    private bool HasBreakdown(int vehicleId, bool includeResolved)
+    {
+        foreach (var e in events)
+            if (e.Kind == "breakdown" && e.TargetId == vehicleId && (includeResolved || !e.Resolved)) return true;
+        return false;
+    }
+
+    // Three stopped cars are enough to establish congestion. Stop counting
+    // there and include the candidate car when testing its own position.
+    private bool HasQueueNear(double x, double z, double radius)
+    {
+        var count = 0;
+        foreach (var car in queuedCars)
+            if (Distance(x, z, car.X, car.Z) < radius && ++count == 3) return true;
+        return false;
+    }
+
     private void UpdateEvents(double dt, double previousElapsed)
     {
         foreach (var e in events.Where(e => !e.Resolved && now >= e.Expires))
@@ -1315,9 +1448,12 @@ public sealed partial class IntelligenceWorld
             if (!QuietHours && eventFrequency > 0 && events.Count(e => !e.Resolved) < 16)
                 NotifyEvent("gathering", "Families gather at Maplewood Station", -33, -47.5, 60);
         }
-        foreach (var v in vehicleObservations.Values.OrderBy(v => v.Id))
+        // Resolve faults in id order for deterministic replays, without sorting
+        // and copying the entire fleet into a temporary array on every step.
+        for (var id = 0; id < vehicleCapacity; id++)
         {
-            if (v.Active && v.Broken && !events.Any(e => e.Kind == "breakdown" && e.TargetId == v.Id))
+            if (!vehicleObservations.TryGetValue(id, out var v)) continue;
+            if (v.Active && v.Broken && !HasBreakdown(v.Id, includeResolved: true))
             {
                 if (events.Count(e => !e.Resolved) >= 16) break;
                 var e = NotifyEvent("breakdown", "A stalled motor needs a neighbor's help", v.X, v.Z, 240, v.Id);
@@ -1327,16 +1463,27 @@ public sealed partial class IntelligenceWorld
             }
             stopped[v.Id] = v.Active && !v.Parked && Math.Abs(v.Speed) < .2 ? stopped.GetValueOrDefault(v.Id) + dt : 0;
         }
-        foreach (var id in stopped.Keys.Where(id => !vehicleObservations.ContainsKey(id)).ToArray()) stopped.Remove(id);
-        var jam = vehicleObservations.Values.Where(v => stopped.GetValueOrDefault(v.Id) >= 8).OrderBy(v => v.Id).ToArray();
-        if (jam.Length >= 3 && !events.Any(e => e.Kind == "congestion" && !e.Resolved) &&
+        // Refill the same position list in vehicle ID order. The first matching
+        // car sets the incident location, so ordering matters for replays.
+        // This pass still runs if the incident limit stopped fault processing.
+        queuedCars.Clear();
+        for (var id = 0; id < vehicleCapacity; id++)
+        {
+            if (!vehicleObservations.TryGetValue(id, out var v)) stopped.Remove(id);
+            else if (stopped.GetValueOrDefault(id) >= 8) queuedCars.Add((v.X, v.Z));
+        }
+        if (queuedCars.Count >= 3 && !events.Any(e => e.Kind == "congestion" && !e.Resolved) &&
             events.Count(e => !e.Resolved) < 16)
         {
-            var center = jam.FirstOrDefault(v => jam.Count(other => Distance(v.X, v.Z, other.X, other.Z) < 14) >= 3);
-            if (center is not null) NotifyEvent("congestion", "Stopped traffic backs up near the crossing", center.X, center.Z, 35);
+            foreach (var center in queuedCars)
+            {
+                if (!HasQueueNear(center.X, center.Z, 14)) continue;
+                NotifyEvent("congestion", "Stopped traffic backs up near the crossing", center.X, center.Z, 35);
+                break;
+            }
         }
         foreach (var e in events.Where(e => e.Kind == "congestion" && !e.Resolved))
-            if (jam.Count(v => Distance(v.X, v.Z, e.X, e.Z) < 18) < 3) Resolve(e, "Observed traffic started moving again.");
+            if (!HasQueueNear(e.X, e.Z, 18)) Resolve(e, "Observed traffic started moving again.");
         if (eventFrequency > 0 && dt > 0 && events.Count(e => !e.Resolved) < 8 && random.Next() < 1 - Math.Exp(-dt * eventFrequency / 100))
         {
             var a = publicAffordances[randomIndex(publicAffordances.Count)];
@@ -1349,7 +1496,7 @@ public sealed partial class IntelligenceWorld
             else if (hazard < .60)
             {
                 var candidates = vehicleObservations.Values.Where(v => v.Active && !v.Broken && (!QuietHours || !v.Parked) &&
-                    !events.Any(e => e.Kind == "breakdown" && e.TargetId == v.Id && !e.Resolved))
+                    !HasBreakdown(v.Id, includeResolved: false))
                     .GroupBy(v => FaultPriority?.Invoke(v.Id) ?? 1)
                     .Where(group => group.Key > 0).MaxBy(group => group.Key)?.OrderBy(v => v.Id).ToArray() ?? [];
                 if (candidates.Length > 0)
@@ -1459,10 +1606,10 @@ public sealed partial class IntelligenceWorld
             m.Partner, target.Id, target.Id.StartsWith("bed-", StringComparison.Ordinal) && m.Stage == "Perform" ? "sleeping" : gesture,
             m.CommitmentUntil, m.PlanView, progress, mailbox);
     }
-    private AgentIntent SocialIntent(Mind m, AgentObservation o) =>
+    private AgentIntent SocialIntent(Mind m, AgentSample o) =>
         new(m.Stage == "Greeting" ? "greeting" : "conversation", m.Reason, o.X, o.Z, false, false, false, null,
             m.Partner, null, m.Stage == "Greeting" ? "greeting" : "talking", m.CommitmentUntil, []);
-    private AgentIntent Idle(Mind m, AgentObservation? o) =>
+    private AgentIntent Idle(Mind m, AgentSample? o) =>
         new("idle", m.Reason, o?.X ?? m.Identity.Home.X, o?.Z ?? m.Identity.Home.Z, false, false, false,
             o?.VehicleId, null, null, "idle", now, m.PlanView);
     private static string Gesture(Mind m, string activity) => activity switch

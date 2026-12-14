@@ -4,22 +4,38 @@ using Americana.Simulation;
 
 public static class ReplayChecks
 {
+    // Keep the same 300 resident identities in every world. Only the active
+    // population changes, exposing work that scales with inactive residents.
+    private static readonly (int People, int Cars)[] Densities = [(300, 80), (240, 60), (120, 30), (0, 0)];
+
+    private static TownSimulation CreateTown(int seed, int people, int cars)
+    {
+        var town = new TownSimulation(seed, true);
+        town.Configure("people", people);
+        town.Configure("traffic", cars);
+        town.Configure("time", 14);
+        return town;
+    }
+
     public static void Allocation()
     {
-        var town = new TownSimulation(2046, true);
-        town.Configure("people", 300); town.Configure("traffic", 80); town.Configure("time", 14);
-        for (var i = 0; i < 400; i++) town.Advance(.05);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++) town.Advance(.05);
-        Console.WriteLine($"Allocated bytes in 1000 steps: {GC.GetAllocatedBytesForCurrentThread() - before}");
+        foreach (var (people, cars) in Densities)
+        {
+            var town = CreateTown(2046, people, cars);
+            for (var i = 0; i < 400; i++) town.Advance(.05);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 1000; i++) town.Advance(.05);
+            var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Console.WriteLine($"{people}/{cars} allocated bytes in 1000 steps: {bytes}");
+        }
     }
 
     public static void Run()
     {
         foreach (var seed in new[] { 1946, 2046 })
+        foreach (var (people, cars) in Densities)
         {
-            var town = new TownSimulation(seed, true);
-            town.Configure("people", 300); town.Configure("traffic", 80); town.Configure("time", 14);
+            var town = CreateTown(seed, people, cars);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             for (var i = 0; i < 6000; i++)
             {
@@ -27,7 +43,7 @@ public static class ReplayChecks
                 if (i % 10 == 0) hash.AppendData(Encoding.UTF8.GetBytes(SnapshotJson.Serialize(snapshot)));
                 if (i % 1000 == 999) hash.AppendData(Encoding.UTF8.GetBytes(town.ExportMemory()));
             }
-            Console.WriteLine($"{seed}: {Convert.ToHexString(hash.GetHashAndReset())}");
+            Console.WriteLine($"{seed} {people}/{cars}: {Convert.ToHexString(hash.GetHashAndReset())}");
         }
     }
 }

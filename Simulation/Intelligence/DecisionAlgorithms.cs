@@ -56,14 +56,41 @@ internal sealed class SeededRandom(ulong seed)
     public double Between(double low, double high) => low + Next() * (high - low);
 }
 
+// A mind owns these values inline. Replacing both on each tick allocates no objects.
+// Keep the public records at the API and save boundaries, including the original defaults.
+internal readonly record struct NeedState(double Hunger, double Fatigue, double Social, double Stimulation,
+    double Safety, double WorkObligation = .2, double Comfort = .2)
+{
+    public NeedState(Needs source) : this(source.Hunger, source.Fatigue, source.Social, source.Stimulation,
+        source.Safety, source.WorkObligation, source.Comfort) { }
+
+    public Needs ToRecord() => new(Hunger, Fatigue, Social, Stimulation, Safety, WorkObligation, Comfort);
+}
+
+internal readonly record struct EmotionState(double Valence, double Arousal, double Stress)
+{
+    public EmotionState(Emotion source) : this(source.Valence, source.Arousal, source.Stress) { }
+
+    public Emotion ToRecord() => new(Valence, Arousal, Stress);
+}
+
 public static class DecisionPolicy
 {
     public static double SocialAcceptance(Personality p, Needs needs, Emotion emotion, double trust, double sociability = 1) =>
+        SocialAcceptanceCore(p, new NeedState(needs), new EmotionState(emotion), trust, sociability);
+
+    internal static double SocialAcceptanceCore(Personality p, in NeedState needs, in EmotionState emotion,
+        double trust, double sociability) =>
         Math.Clamp((.08 + .43 * p.Extraversion + .19 * p.Agreeableness + .24 * needs.Social +
             .13 * trust - .3 * emotion.Stress - .16 * needs.Fatigue) * sociability, .01, .98);
 
     public static double Utility(Personality p, Needs n, string activity, double distance, double preference,
-        double schedule, bool rain, double familiarity, double sociality = 1)
+        double schedule, bool rain, double familiarity, double sociality = 1) =>
+        UtilityCore(p, new NeedState(n), activity, distance, preference, schedule, rain, familiarity, sociality);
+
+    // Score all candidates against the same state without copying seven doubles per candidate.
+    internal static double UtilityCore(Personality p, in NeedState n, string activity, double distance, double preference,
+        double schedule, bool rain, double familiarity, double sociality)
     {
         var value = activity switch
         {
@@ -139,9 +166,9 @@ internal static class GoapPlanner
 internal sealed class SpatialHash
 {
     private const double Cell = 8;
-    private readonly Dictionary<(int X, int Z), List<AgentObservation>> cells = [];
+    private readonly Dictionary<(int X, int Z), List<AgentSample>> cells = [];
     private static (int, int) Key(double x, double z) => ((int)Math.Floor(x / Cell), (int)Math.Floor(z / Cell));
-    public void Rebuild(IEnumerable<AgentObservation> observations)
+    public void Rebuild(IEnumerable<AgentSample> observations)
     {
         foreach (var list in cells.Values) list.Clear();
         foreach (var observation in observations)
@@ -169,7 +196,7 @@ internal sealed class SpatialHash
                     }
         return count;
     }
-    public IEnumerable<AgentObservation> Nearby(double x, double z, double radius)
+    public IEnumerable<AgentSample> Nearby(double x, double z, double radius)
     {
         var (cx, cz) = Key(x, z);
         var range = (int)Math.Ceiling(radius / Cell);

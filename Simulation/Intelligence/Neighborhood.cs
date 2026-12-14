@@ -83,7 +83,7 @@ public sealed partial class IntelligenceWorld
             (int)(rng.Next() * 3), (int)(rng.Next() * 4), (int)(rng.Next() * 5));
     }
 
-    private bool TryVisibleFood(Mind mind, AgentObservation observation)
+    private bool TryVisibleFood(Mind mind, AgentSample observation)
     {
         if (!expanded || observation.Inside || observation.VehicleId is not null || mind.Needs.Hunger < .68 ||
             mind.Goal?.Activity == "eat" || mind.Goal?.Id == "cafe" || mind.Stage == "Perform" || mind.Goal?.Activity == "assist") return false;

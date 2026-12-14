@@ -15,10 +15,16 @@ public sealed partial class TownSimulation
     private string debugMode = "none";
     private readonly Dictionary<(bool Road, int Start, int Goal), int[]> pathCache = [];
     private readonly Dictionary<(int X, int Z), List<Car>> carCells = [];
+    private bool hasYieldingDriver;
     private readonly Dictionary<(int X, int Z), List<Neighbor>> residentCells = [];
     private readonly HashSet<int> brokenVehicles = [];
-    private AgentObservation[] observedPeople = [];
-    private VehicleObservation[] observedVehicles = [];
+    // These fixed-capacity value buffers belong to this town. No published snapshot
+    // or public callback may retain a reference to the slots we overwrite next tick.
+    private AgentSample[] observedPeople = [];
+    private VehicleSample[] observedVehicles = [];
+    private AgentObservation[]? callbackObservations;
+    private double[]? crowdingTriples;
+    private bool awaitingCrowding;
     private const double FixedStep = .05;
     private const double CellSize = 8;
     private static readonly Point[] PropCarPositions = TownLayout.ParkedScenery.Select(c => new Point(c.X, c.Z)).ToArray();
@@ -30,8 +36,8 @@ public sealed partial class TownSimulation
             FaultPriority = FaultPriority,
             Inspecting = inspections.ContainsKey
         };
-        observedPeople = new AgentObservation[neighbors.Count];
-        observedVehicles = new VehicleObservation[cars.Count];
+        observedPeople = new AgentSample[neighbors.Count];
+        observedVehicles = new VehicleSample[cars.Count];
         // Curb exclusions must see every doorway before any bay is allocated.
         foreach (var (position, outward) in new[]
         {
@@ -190,12 +196,21 @@ public sealed partial class TownSimulation
         if (double.IsFinite(x) && double.IsFinite(z)) intelligence?.SetFocus(x, z);
     }
 
-    private Snapshot AdvanceSociety(double realSeconds)
+    private IntelligenceWorld PrepareSocietyAdvance(double realSeconds)
     {
+        // The worker queues commands. Reject re-entry from a C# callback before
+        // it can change the clock or overwrite the step awaiting helper results.
+        if (awaitingCrowding) throw new InvalidOperationException("A crowding calculation is still in progress.");
         var brain = intelligence ?? throw new InvalidOperationException("The society has not been initialized.");
         // Keep fractional time between calls so physical and cognitive updates always use complete fixed steps.
         motionRemainder += paused ? 0 : Math.Clamp(realSeconds, 0, .35) * speed;
         PrepareActiveAgents(population);
+        return brain;
+    }
+
+    private Snapshot AdvanceSociety(double realSeconds)
+    {
+        var brain = PrepareSocietyAdvance(realSeconds);
         while (motionRemainder + 1e-9 >= FixedStep)
         {
             BeginSocietyStep();
@@ -204,19 +219,56 @@ public sealed partial class TownSimulation
         return SocietySnapshot(brain);
     }
 
-    public async Task<Snapshot> AdvanceParallel(double realSeconds, Func<AgentObservation[], Task<int[]?>> calculateCrowding)
+    /// <summary>
+    /// Advance one fixed step at a time. Each callback owns its observation array
+    /// and may keep it. Return null to count nearby residents locally for that step.
+    /// </summary>
+    public Task<Snapshot> AdvanceParallel(double realSeconds, Func<AgentObservation[], Task<int[]?>> calculateCrowding) =>
+        AdvanceWithHelpers(realSeconds, calculateCrowding, static town => town.CopyCallbackObservations());
+
+    private AgentObservation[] CopyCallbackObservations()
+    {
+        // External callers can retain or replace array entries. Share unchanged
+        // immutable records, but give each invocation its own array of references.
+        var cache = callbackObservations ??= new AgentObservation[observedPeople.Length];
+        for (var i = 0; i < cache.Length; i++)
+        {
+            ref readonly var sample = ref observedPeople[i];
+            if (cache[i] is not { } previous || AgentSample.From(previous) != sample)
+                cache[i] = sample.ToObservation();
+        }
+        return (AgentObservation[])cache.Clone();
+    }
+
+    // Only the internal worker borrows the packed buffer. It must finish reading
+    // before completing the task, so no per-step observation snapshot is needed.
+    internal Task<Snapshot> AdvancePacked(double realSeconds, Func<double[], Task<int[]?>> calculateCrowding) =>
+        AdvanceWithHelpers(realSeconds, calculateCrowding, static town => town.PackCrowding());
+
+    private double[] PackCrowding()
+    {
+        var buffer = crowdingTriples ??= new double[observedPeople.Length * Crowding.Stride];
+        Crowding.Pack(observedPeople, buffer);
+        return buffer;
+    }
+
+    private async Task<Snapshot> AdvanceWithHelpers<T>(double realSeconds, Func<T[], Task<int[]?>> calculateCrowding,
+        Func<TownSimulation, T[]> prepareInput)
     {
         ArgumentNullException.ThrowIfNull(calculateCrowding);
         if (!autonomous) return Advance(realSeconds);
-        var brain = intelligence ?? throw new InvalidOperationException("The society has not been initialized.");
-        motionRemainder += paused ? 0 : Math.Clamp(realSeconds, 0, .35) * speed;
-        PrepareActiveAgents(population);
+        var brain = PrepareSocietyAdvance(realSeconds);
         while (motionRemainder + 1e-9 >= FixedStep)
         {
             BeginSocietyStep();
-            // A helper may retain this step's array. The observation records are immutable.
-            var people = (AgentObservation[])observedPeople.Clone();
-            var counts = await calculateCrowding(people);
+            int[]? counts;
+            // A second advance would overwrite this step's observations while
+            // the helper reads them. Keep the guard set across the await and
+            // release it even if the helper throws or the request is canceled.
+            awaitingCrowding = true;
+            try { counts = await calculateCrowding(prepareInput(this)); }
+            finally { awaitingCrowding = false; }
+            // A null result uses this same step's local spatial index.
             FinishSocietyStep(brain, counts);
         }
         return SocietySnapshot(brain);
@@ -228,27 +280,21 @@ public sealed partial class TownSimulation
         elapsed += FixedStep;
         if (dayCycle) hour = (hour + FixedStep * .035) % 24;
         PrepareActiveAgents(population);
-        // Capture the physical state before cognition chooses intents for this step.
+        // Everyone decides from the same pre-movement positions. Moving even one
+        // resident here would make later decisions depend on update order.
         RebuildSpatialIndex();
-        // Most parked cars and indoor residents are unchanged across many 20 Hz steps.
+        // Fill every slot, including inactive residents, so cognition sees changes
+        // in density and can age needs without allocating a record for each actor.
         foreach (var n in neighbors)
         {
             var active = n.Id < population;
             var inside = n.VisitStage == "inside";
-            var last = observedPeople[n.Id];
-            if (last is not null && last.X == n.Position.X && last.Z == n.Position.Z &&
-                last.Active == active && last.Moving == n.Walking && last.Inside == inside &&
-                last.VehicleId == n.VehicleId && last.MotionState == n.State) continue;
             observedPeople[n.Id] = new(n.Id, n.Position.X, n.Position.Z, active, n.Walking, inside, n.VehicleId, n.State);
         }
         foreach (var c in cars)
         {
             var active = c.Id < traffic && !c.Pending;
             var parked = c.Parking && c.Velocity < .1 && !c.AwaitingBay && c.Id != serviceCar;
-            var last = observedVehicles[c.Id];
-            if (last is not null && last.X == c.Position.X && last.Z == c.Position.Z && last.Yaw == c.Yaw &&
-                last.Speed == c.Velocity && last.OwnerId == c.OwnerId && last.Active == active &&
-                last.Parked == parked && last.Broken == c.Broken && last.State == c.Status) continue;
             observedVehicles[c.Id] = new(c.Id, c.OwnerId, c.Position.X, c.Position.Z, c.Velocity, active, parked, c.Broken, c.Status, c.Yaw);
         }
     }
@@ -256,7 +302,7 @@ public sealed partial class TownSimulation
     private void FinishSocietyStep(IntelligenceWorld brain, int[]? crowdCounts)
     {
         UpdateFuelService(brain);
-        brain.Step(FixedStep, elapsed, hour, weather, population, observedPeople, observedVehicles, crowdCounts);
+        brain.StepSamples(FixedStep, elapsed, hour, weather, population, observedPeople, observedVehicles, crowdCounts);
         UpdateDay(brain);
         foreach (var n in neighbors.Take(population)) MoveResident(n, FixedStep);
         // Vehicles must check clearance against resident positions after their movement.
@@ -287,6 +333,8 @@ public sealed partial class TownSimulation
         else if (paused && dayChanged && performances.Count > 0)
             UpdateProgram(ClockHour, Wet, refreshOnly: true);
         var visibleWeather = brain.Events.Any(e => e.Kind == "rain" && !e.Resolved && e.Expires > elapsed) ? "rain" : weather;
+        // The renderer and worker delta encoder can both hold the previous frame.
+        // Copy moving poses and occupants here. Only stable identity data is shared.
         return new(hour, elapsed, visibleWeather, paused, speed,
             cars.Select(c => new CarPose(c.Id, c.Kind, c.Position.X, c.Position.Z, c.Yaw, c.Reversing ? -c.Velocity : c.Velocity, c.Status,
                 c.Id < traffic && !c.Pending, c.Turn, c.OwnerId, c.Occupants.ToArray(), c.Broken, c.Revision, inspections.GetValueOrDefault(c.OwnerId)?.Hood ?? 0)).ToArray(),
@@ -328,7 +376,7 @@ public sealed partial class TownSimulation
             if (!vehicle.Trip && !vehicle.AwaitingBay && vehicle.Velocity < .1 && elapsed > vehicle.StayUntil)
             {
                 var exit = VehicleDoorStand(vehicle);
-                if (NearbyCars(exit, 6).Any(c => c != vehicle && InsideVehicle(exit, c))) return;
+                if (VehicleBlocksStep(exit, exit, vehicle)) return;
                 vehicle.Occupants.Remove(n.Id); n.VehicleId = null; n.Position = exit;
                 n.Node = NearestWalkNode(exit);
                 n.GoalNode = -1; n.Path.Clear(); n.State = "Leaving the vehicle";
@@ -391,7 +439,7 @@ public sealed partial class TownSimulation
                 n.State = DoorAction(n, n.Node, false); n.Walking = true;
                 n.Yaw = Math.Atan2(door.Outward.X, door.Outward.Z);
                 var exiting = door.Position - door.Outward * ((1 - n.ActionProgress) * 1.15);
-                if (NearbyCars(exiting, 6).Any(c => InsideVehicle(exiting, c)))
+                if (VehicleBlocksStep(exiting, exiting))
                 { n.VisitStage = "retreating"; n.Walking = false; n.State = "Waiting for a vehicle to clear the doorway"; return; }
                 n.Position = exiting;
                 if (n.Wait == 0) { n.VisitStage = ""; n.Position = door.Position; n.GoalNode = -1; }
@@ -473,7 +521,7 @@ public sealed partial class TownSimulation
         var next = n.Position + delta.Normalized * Math.Min(delta.Length, n.WalkingPace * dt);
         var tolerance = slot is not null || n.Id == Mechanic ||
             intent.Activity is "nightpost" or "usher" or "moviegoer" or "opening" or "closing" or "leaving" or "band" or "audience" or "garden" ? .01 : .25;
-        if (delta.Length > tolerance && !NearbyCars(next, 6).Any(c => InsideVehicle(next, c)))
+        if (delta.Length > tolerance && !VehicleBlocksStep(next, next))
         {
             n.Walking = true; n.State = car is null ? "walking" : "Walking to the vehicle";
             n.Yaw = Math.Atan2(delta.X, delta.Z); n.Position = next;
@@ -694,6 +742,9 @@ public sealed partial class TownSimulation
     }
     private static bool PointInsideVehicle(Point point, Point position, double yaw, string kind)
     {
+        // Even the delivery van's furthest padded corner is within 3.4 units
+        // of its pivot. Only nearby points need the rotated footprint test.
+        if (Math.Abs(point.X - position.X) > 4 || Math.Abs(point.Z - position.Z) > 4) return false;
         var hull = VehicleHull(position, yaw, kind); var delta = point - hull.Center;
         return Math.Abs(delta.X * hull.Forward.X + delta.Z * hull.Forward.Z) < hull.Length + .15 &&
             Math.Abs(delta.X * hull.Side.X + delta.Z * hull.Side.Z) < hull.Width + .15;
@@ -738,11 +789,40 @@ public sealed partial class TownSimulation
 
     private void RebuildSpatialIndex()
     {
-        // Cells limit nearby candidates; right-of-way and exact footprint checks still decide clearance.
+        // Rebuild twice per tick, before walkers move and again before cars move.
+        // Clearing each cell keeps its storage for the next pass. Record yielding
+        // drivers here so walkers can skip the courtesy search when none exist.
         foreach (var items in carCells.Values) items.Clear();
         foreach (var items in residentCells.Values) items.Clear();
-        foreach (var c in cars.Take(traffic).Where(c => !c.Pending)) AddCell(carCells, c.Position, c);
-        foreach (var n in neighbors.Take(population).Where(n => !n.VehicleId.HasValue && n.VisitStage != "inside")) AddCell(residentCells, n.Position, n);
+        hasYieldingDriver = false;
+        for (var i = 0; i < traffic; i++)
+        {
+            var car = cars[i];
+            if (car.Pending) continue;
+            AddCell(carCells, car.Position, car);
+            if (car.Status == "Yielding to a neighbor") hasYieldingDriver = true;
+        }
+        for (var i = 0; i < population; i++)
+        {
+            var n = neighbors[i];
+            if (!n.VehicleId.HasValue && n.VisitStage != "inside") AddCell(residentCells, n.Position, n);
+        }
+    }
+
+    // Scan the same cells as NearbyCars(origin, 6) and stop at the first
+    // obstruction. This avoids a query and predicate allocation per walking step.
+    // Test the proposed position against each car, even across a cell boundary.
+    private bool VehicleBlocksStep(Point origin, Point next, Car? except = null)
+    {
+        var lastX = (int)Math.Floor((origin.X + 6) / CellSize);
+        var lastZ = (int)Math.Floor((origin.Z + 6) / CellSize);
+        var firstZ = (int)Math.Floor((origin.Z - 6) / CellSize);
+        for (var x = (int)Math.Floor((origin.X - 6) / CellSize); x <= lastX; x++)
+            for (var z = firstZ; z <= lastZ; z++)
+                if (carCells.TryGetValue((x, z), out var nearby))
+                    foreach (var car in nearby)
+                        if (car != except && InsideVehicle(next, car)) return true;
+        return false;
     }
     private static void AddCell<T>(Dictionary<(int, int), List<T>> cells, Point point, T value)
     {

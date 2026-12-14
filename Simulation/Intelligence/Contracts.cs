@@ -24,6 +24,12 @@ public sealed record AgentIntent(string Activity, string Narrative, double Desti
     double ActionProgress = 0, int? MailboxIndex = null, string CarriedItem = "");
 public sealed record ChoiceEstimate(string AffordanceId, string Activity, double Utility, double Probability, string Reason);
 public sealed record Reservation(int ResidentId, double Until);
+// The engine renews these every tick. Store them inline and copy to immutable
+// public records only when a caller inspects a reservation or saves the town.
+internal readonly record struct ReservationSlot(int ResidentId, double Until)
+{
+    public Reservation Snapshot() => new(ResidentId, Until);
+}
 public sealed record ScheduleEntry(double StartHour, double EndHour, string Activity, double Importance);
 public sealed record DecisionMemory(string SelectedAffordanceId, string Activity, double Utility, double Probability,
     string Reason, IReadOnlyList<ChoiceEstimate> Candidates);
@@ -59,8 +65,24 @@ public sealed class SemanticAffordance
     public int? ResidentId { get; init; }
     public string? EventId { get; init; }
     public bool Enabled { get; internal set; } = true;
-    internal List<Reservation> Slots { get; } = [];
-    public IReadOnlyList<Reservation> Reservations => Slots.AsReadOnly();
+    internal List<ReservationSlot> Slots { get; } = [];
+    // Most destinations are never inspected. Create the read-only wrapper
+    // on first access and keep it attached to the same list across renewals.
+    private ReservationView? reservationView;
+    public IReadOnlyList<Reservation> Reservations => reservationView ??= new(Slots);
+
+    // A retained view follows arrivals and departures. An individual reservation
+    // read from that view keeps the expiry it had when it was read.
+    private sealed class ReservationView(List<ReservationSlot> slots) : IReadOnlyList<Reservation>
+    {
+        public int Count => slots.Count;
+        public Reservation this[int index] => slots[index].Snapshot();
+        public IEnumerator<Reservation> GetEnumerator()
+        {
+            foreach (var slot in slots) yield return slot.Snapshot();
+        }
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
 }
 
 public sealed class TownEvent

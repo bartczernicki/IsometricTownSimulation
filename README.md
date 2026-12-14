@@ -155,6 +155,25 @@ The North End groups static objects with different paint colors into shared draw
 
 `MovingNightChecks` runs from 11:36 PM to the first edition using the visible clock controls. It checks that midnight preserves the same piano performance at the Night Owl, four animals arrive, the club closes, the streets get quieter, bedroom lights go out, children are inside by 3 AM and the newspaper presses start.
 
+### Fixed-step allocation checks
+
+The town reuses buffers for resident observations, vehicle observations and worker input. Needs, emotions and reservation expiry times are stored as values. Inactive residents' needs still change, and an errand assigned while inactive is released on the next tick. Walkers check nearby vehicles directly against the street grid. The renderer, external callbacks and saved towns retain independent data.
+
+These figures compare cumulative managed allocations on the native .NET 11 simulation thread before (`e92955c`) and after optimization. Each case used seed 2046 at 2 PM, 400 warmup steps and 1,000 measured steps of 50 ms, including a fresh snapshot at every step. The garbage collector can reclaim this memory during the run.
+
+| Residents / cars | Before | After | Reduction |
+|---|---:|---:|---:|
+| 300 / 80 | 376.2 MiB | 276.8 MiB | 26.4% |
+| 240 / 60 | 326.1 MiB | 237.8 MiB | 27.1% |
+| 120 / 30 | 222.1 MiB | 141.3 MiB | 36.4% |
+| 0 / 0 | 128.7 MiB | 56.3 MiB | 56.3% |
+
+All eight replay hashes matched across the two builds. Each hash combines 600 serialized town snapshots and six memory exports over 6,000 steps.
+
+With both versions published using AOT, median simulation time in Chrome fell from 3.00 to 2.78 ms per step (7.2%). Serialization stayed near 0.31 ms per step. The frame rates overlapped across runs, with medians of 79.2 and 79.7 FPS and a 95th percentile frame gap of 14.3 ms for both versions. Each version ran three uncapped 10-second samples after a three-second warmup at 1280 × 800 on an RTX 4090, with Auto tier 0, one worker, 240 residents, 60 cars and 1× speed.
+
+The separate Efficient graphics check used one worker and a single 3.5-second sample per setting. At 300 residents, 80 cars and 4× speed, simulation time fell from 3.13 to 2.73 ms per step. Both builds sustained 3.99× speed, with 79.6 FPS before and 78.4 FPS after. With no active residents or cars at 1× speed, simulation time fell from 0.61 to 0.43 ms per step.
+
 ### Release AOT measurements
 
 The town spent 56% less time per simulation step and 86% less time serializing worker snapshots in the AOT version. The desktop frame rate changed little. Both versions kept up with 1× speed.
@@ -212,9 +231,9 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 | `--incidents` | A 1,000-second run with repairs matched to their exact incident and completed action before expiry |
 | `--society` | Two 900-second runs at 300 residents and 80 vehicles, including journeys, clearance, congestion, density changes and reload |
 | `--neighborhood` | District bounds, school, playground, shops, carrying, apartments and lights. Append an older save path to check migration |
-| `--workers` | Serial and parallel parity, fallback, compact updates and overlay refresh |
-| `--replay` | Snapshot and memory hashes for two seeds |
-| `--allocation` | Managed bytes allocated in 1,000 full-density steps |
+| `--workers` | Serial and parallel parity, delayed callbacks, retained snapshots, fallback, compact updates and overlay refresh |
+| `--replay` | Snapshot and memory hashes for seeds 1946 and 2046 at all four densities |
+| `--allocation` | Managed bytes allocated in 1,000 steps at 300/80, 240/60, 120/30 and 0/0 |
 | `--engine output.json` | Native workload timings, state hashes and a companion memory export |
 
 ### Browser

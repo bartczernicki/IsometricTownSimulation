@@ -30,9 +30,10 @@ public static partial class LifeWorker
     public static async Task<string> Advance(double seconds, bool useHelpers)
     {
         var start = Stopwatch.GetTimestamp();
-        // A sole owner already has the spatial index. Skip packing and interop entirely.
+        // A single worker can count neighbors in the town's existing spatial grid.
+        // Pack positions and flags only when other workers share the calculation.
         var result = useHelpers
-            ? await Current.AdvanceParallel(seconds, CalculateCounts)
+            ? await Current.AdvancePacked(seconds, CalculateCounts)
             : Current.Advance(seconds);
         advanceMilliseconds += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         advanceCalls++;
@@ -42,10 +43,13 @@ public static partial class LifeWorker
         return json;
     }
 
-    private static async Task<int[]?> CalculateCounts(AgentObservation[] people)
+    private static async Task<int[]?> CalculateCounts(double[] triples)
     {
         var helperStart = Stopwatch.GetTimestamp();
-        var response = await CalculateCrowding(Serialize(Crowding.Pack(people)), people.Length);
+        // Packing has already happened inside AdvancePacked. Helper time covers
+        // serialization and the round trip to JS. Only the JSON leaves this worker,
+        // so the town can safely overwrite its numeric buffer on the next step.
+        var response = await CalculateCrowding(Serialize(triples), triples.Length / Crowding.Stride);
         helperMilliseconds += Stopwatch.GetElapsedTime(helperStart).TotalMilliseconds;
         helperSteps++;
         // A pool can disappear mid-step. The simulation computes that step locally.

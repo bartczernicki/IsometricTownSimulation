@@ -12,7 +12,7 @@ public static class WorkerChecks
         var points = Enumerable.Range(0, 40).Select(i => new AgentObservation(i,
             i < 12 ? 0 : (i - 20) * 4, i == 13 ? 4 : 0,
             i != 3, false, i == 4, i == 5 ? 2 : null, "idle")).ToArray();
-        var spatial = new SpatialHash(); spatial.Rebuild(points);
+        var spatial = new SpatialHash(); spatial.Rebuild(points.Select(AgentSample.From));
         var results = Crowding.Calculate(points, 0, 13)
             .Concat(Crowding.Calculate(points, 13, 27)).Concat(Crowding.Calculate(points, 27, points.Length)).ToArray();
         foreach (var p in points)
@@ -77,7 +77,90 @@ public static class WorkerChecks
             Check(JsonSerializer.Serialize(baseline.Advance(.1)) ==
                 JsonSerializer.Serialize(await fallback.AdvanceParallel(.1, _ => Task.FromResult<int[]?>(null))),
                 "Unavailable helpers use the exact serial calculation");
-        Console.WriteLine("Worker checks passed: capped crowding edge cases, three-part simulation parity, memory and serial fallback.");
+        await CheckObservationOwnership();
+        Console.WriteLine("Worker checks passed: crowding, observation ownership, density changes, simulation parity, memory and serial fallback.");
+    }
+
+    private static async Task CheckObservationOwnership()
+    {
+        var serial = new TownSimulation(1946, true);
+        var external = new TownSimulation(1946, true);
+        var worker = new TownSimulation(1946, true);
+        var expectedInputs = new Queue<double[]>();
+        AgentObservation[]? retained = null;
+        string? retainedJson = null;
+        double[]? scratch = null;
+        var ticks = 0;
+
+        async Task<int[]?> PublicHelper(AgentObservation[] agents)
+        {
+            var data = Crowding.Pack(agents);
+            expectedInputs.Enqueue(data);
+            await Task.Yield();
+            if (retained is null)
+            {
+                retained = agents;
+                retainedJson = JsonSerializer.Serialize(agents);
+            }
+            else
+            {
+                Check(!ReferenceEquals(agents, retained), "Each callback owns its array");
+                // A caller replacing its copy must not alter the step cognition sees.
+                agents[0] = agents[0] with { Active = !agents[0].Active, X = 999 };
+            }
+            return Crowding.Calculate(data, 0, agents.Length);
+        }
+
+        async Task<int[]?> PackedHelper(double[] data)
+        {
+            if (scratch is null)
+            {
+                scratch = data;
+                var rejected = false;
+                try { worker.Advance(.05); }
+                catch (InvalidOperationException) { rejected = true; }
+                Check(rejected, "Do not overwrite a pending parallel step");
+            }
+            await Task.Yield();
+            Check(ReferenceEquals(data, scratch) && expectedInputs.Dequeue().SequenceEqual(data),
+                "The same worker buffer holds exactly this step's public crowding triples through await");
+            // Exercise loss and recovery of the helper during a multi-step advance.
+            return ++ticks % 5 == 0 ? null : Crowding.Calculate(data, 0, data.Length / Crowding.Stride);
+        }
+
+        var prior = worker.Advance(.1);
+        var priorJson = SnapshotJson.Serialize(prior);
+        serial.Advance(.1);
+        external.Advance(.1);
+        foreach (var (people, cars) in new[] { (300, 80), (240, 60), (120, 30), (0, 0), (240, 60) })
+        {
+            foreach (var town in new[] { serial, external, worker })
+            {
+                town.Configure("people", people);
+                town.Configure("traffic", cars);
+            }
+            for (var i = 0; i < 12; i++)
+            {
+                var expected = SnapshotJson.Serialize(serial.Advance(.1));
+                var callback = await external.AdvanceParallel(.1, PublicHelper);
+                var packed = await worker.AdvancePacked(.1, PackedHelper);
+                Check(expected == SnapshotJson.Serialize(callback) && expected == SnapshotJson.Serialize(packed),
+                    $"Delayed and packed helpers preserve snapshots at {people}/{cars}, sample {i}");
+            }
+            var memory = serial.ExportMemory();
+            Check(memory == worker.ExportMemory() && memory == external.ExportMemory(), $"Helper memory parity at {people}/{cars}");
+        }
+        Check(ticks == 120 && expectedInputs.Count == 0, "Two helper calls per advance at every density");
+        Check(retained is not null && retainedJson == JsonSerializer.Serialize(retained), "Earlier callback observations stay immutable");
+        Check(priorJson == SnapshotJson.Serialize(prior), "Earlier snapshots survive subsequent steps and density changes");
+
+        try
+        {
+            await worker.AdvancePacked(.05, _ => Task.FromException<int[]?>(new OperationCanceledException()));
+            throw new InvalidOperationException("Helper cancellation was swallowed");
+        }
+        catch (OperationCanceledException) { }
+        Check(worker.Advance(.05).Elapsed > prior.Elapsed, "A failed helper releases the observation buffer");
     }
 
     private static void CheckTransport()

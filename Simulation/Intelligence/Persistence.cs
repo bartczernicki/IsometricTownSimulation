@@ -6,6 +6,9 @@ public sealed partial class IntelligenceWorld
 {
     public string ExportMemory()
     {
+        // Convert needs, emotions and reservations to the existing save records
+        // here. This keeps the JSON format stable and moves those allocations
+        // out of the simulation loop.
         var data = new WorldMemory
         {
             Version = 2, Seed = seed, Capacity = minds.Length, VehicleCapacity = vehicleCapacity, Elapsed = now,
@@ -13,12 +16,12 @@ public sealed partial class IntelligenceWorld
             Weather = weather, Randomness = randomness, Sociability = sociability, EventFrequency = eventFrequency,
             TrainUntil = trainUntil, ConversationCount = conversationCount, Stopped = new(stopped), CascadeCooldown = new(cascadeCooldown),
             Affordances = affordances.Where(a => a.Slots.Count > 0).OrderBy(a => a.Id, StringComparer.Ordinal)
-                .Select(a => new AffordanceMemory { Id = a.Id, Reservations = [.. a.Slots] }).ToList(),
+                .Select(a => new AffordanceMemory { Id = a.Id, Reservations = a.Slots.ConvertAll(static slot => slot.Snapshot()) }).ToList(),
             Events = events.Select(e => new EventMemory { Id = e.Id, Kind = e.Kind, Title = e.Title, X = e.X, Z = e.Z,
                 Started = e.Started, Expires = e.Expires, TargetId = e.TargetId, Resolved = e.Resolved, Resolution = e.Resolution }).ToList(),
             Residents = minds.Select(m => new ResidentMemory
             {
-                Id = m.Identity.Id, RandomState = m.Random.State, Needs = m.Needs, Emotion = m.Emotion,
+                Id = m.Identity.Id, RandomState = m.Random.State, Needs = m.Needs.ToRecord(), Emotion = m.Emotion.ToRecord(),
                 Memories = [.. m.Memories], Relationships = [.. m.Relationships.Values], Information = [.. m.Information.Values],
                 Discovered = m.Discovered.Order(StringComparer.Ordinal).ToList(), Preferences = new(m.Preferences), Cooldowns = new(m.Cooldowns),
                 CommitmentUntil = m.CommitmentUntil, NextThink = m.NextThink, HasTools = m.HasTools, GoalId = m.Goal?.Id,
@@ -204,9 +207,9 @@ public sealed partial class IntelligenceWorld
         {
             var m = minds[r.Id];
             m.Random.State = r.RandomState;
-            m.Needs = r.Needs;
+            m.Needs = new(r.Needs);
             m.CarriedItem = r.CarriedItem; m.CarryUntil = r.CarryUntil;
-            m.Emotion = r.Emotion;
+            m.Emotion = new(r.Emotion);
             m.Memories.Clear(); m.Memories.AddRange(r.Memories);
             m.Relationships.Clear(); foreach (var relation in r.Relationships) m.Relationships.Add(relation.OtherId, relation);
             m.Information.Clear(); foreach (var information in r.Information) m.Information.Add(information.EventId, information);
@@ -237,7 +240,7 @@ public sealed partial class IntelligenceWorld
             m.LastDecay = r.LastDecay;
             m.Reason = retiredGoal ? retiredDistrict : r.Reason;
             m.Choices.Clear();
-            var observation = observations.GetValueOrDefault(r.Id);
+            var observation = ObservationOf(r.Id);
             m.Intent = Idle(m, observation);
         }
         foreach (var a in affordances) { a.Slots.Clear(); a.Occupancy = 0; }
