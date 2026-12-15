@@ -311,6 +311,7 @@ internal static class AfterDarkChecks
         VisitAndRemember();
         Town().CheckNightWalks();
         Town(72).CheckLastCall();
+        TownSimulation.CheckClosingShortcut();
         BoxOffice();
         PausedStaffing();
         Console.WriteLine("After-dark checks passed.");

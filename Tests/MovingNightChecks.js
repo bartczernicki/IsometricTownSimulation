@@ -41,7 +41,13 @@ export async function runMovingNightChecks() {
     const start = performance.now(), first = maplewood.diagnostics();
     check(live('nightowl')?.id === show && block.club.open && block.club.closed.visible && state.snapshot.strays.length === 4,
         'Midnight interrupted the club or lost an animal');
-    await until(() => state.snapshot.time >= 2 && !live('nightowl') && !block.club.open && block.club.closed.visible, 'last call');
+    await until(() => live('barclose') && !live('nightowl') && !block.club.open && block.club.closed.visible, 'last call');
+    const closing = live('barclose');
+    check(state.snapshot.time >= 2 && closing.id !== show && closing.x === -8 && closing.person == null &&
+        state.snapshot.neighbors.some(n => n.active && n.interaction?.kind === 'barclean'),
+        'Natural closing was not separate from the piano show and owner cleanup');
+    await until(() => !live('barclose'), 'the crowd to clear the entrance');
+    check(state.snapshot.time < 3, 'The closing stayed live after the crowd cleared');
     await until(() => state.snapshot.time >= 3, '3 AM');
     const quiet = census();
     check(quiet.street < 45 && quiet.asleep > 180 && quiet.lit < after.lit, 'Unexpected 3 AM population or lights');

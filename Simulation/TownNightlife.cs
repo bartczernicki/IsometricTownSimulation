@@ -37,6 +37,8 @@ public sealed partial record TownLayout
 
 public sealed partial class TownSimulation
 {
+    internal const string BarClosing = "barclose";
+    private const int BarCloseHour = 2;
     private const string Club = "tavern", Newsroom = "press";
     private sealed class Venue(string id, TownLayout.Station[] stations, int open, int close)
     {
@@ -92,18 +94,26 @@ public sealed partial class TownSimulation
         public int Leg;
         public bool Leaving;
         public int Drinks;
-        public bool? Stagger;
-        public bool Sick;
+        public bool? ClosingUnsteady;
+        public bool StagedClosing;
         public double SleepDuration;
         public double ServedAt = -1, FinishedAt = -1, LeaveAt = -1;
     }
 
-    private readonly Venue[] venues = [new(Club, TownLayout.Club, 17, 2), new(Newsroom, TownLayout.Newsroom, 4, 14), new("studio", TownLayout.Studio, 14, 15)];
+    private readonly Venue[] venues = [new(Club, TownLayout.Club, 17, BarCloseHour), new(Newsroom, TownLayout.Newsroom, 4, 14), new("studio", TownLayout.Studio, 14, 15)];
     private readonly Dictionary<int, double> lastNightOut = [];
+    private readonly HashSet<int> closingGuests = [];
+    private bool closingSeek, closingPlanned;
+
+    private static bool ClosingWindow(double h) => h is >= BarCloseHour and < 2.5;
+    private bool ClosingCrowdAtDoor => closingGuests.Any(id => id < population && neighbors[id].Node == venues[0].Door &&
+        neighbors[id].VisitStage is "inside" or "exiting" or "retreating");
 
     private void SetUpVenues()
     {
         lastNightOut.Clear();
+        closingSeek = closingPlanned = false;
+        closingGuests.Clear();
         servingGuest = -1;
         pourStarted = -1;
         nightDepartures = nextMark = 0;
@@ -112,7 +122,7 @@ public sealed partial class TownSimulation
             place.Door = walks.Single(w => w.Entrance && w.Position == place.Doorstep).Id;
     }
 
-    private Neighbor? ChooseVisitor(IntelligenceWorld brain, Venue place)
+    private Neighbor? ChooseVisitor(IntelligenceWorld brain, Venue place, bool staging = false)
     {
         // Keep children, on-duty responders and occupied cars out of the selection.
         // Prefer a nearby adult, a sociable patron, or an early riser on the press.
@@ -126,6 +136,9 @@ public sealed partial class TownSimulation
             if (r.Appearance!.Category == "child" || r.Role is "postal" or "officer" or "mechanic" || TownStaff.Roster.ContainsKey(id) ||
                 duties.ContainsKey(id) || diners.ContainsKey(id) || n.Crossing || inspections.ContainsKey(id) ||
                 n.VehicleId.HasValue || n.VisitStage is "entering" or "exiting" or "retreating" ||
+                home.Hangover || staging && (n.Walking || n.Path.Count != 0 || n.WaitingCrossing >= 0 ||
+                    n.CourtesyPoint.HasValue || home.Commute?.Intent != null || IsRecoveryDuty(id) ||
+                    IsPoliceDuty(id) || impact?.Person == n || OnRoad(n.Position)) ||
                 home.Phase == HomePhase.Away && !brain.CanAttend(id) ||
                 elapsed - lastNightOut.GetValueOrDefault(id, -1000) < 80) continue;
             var merit = n.Position.Distance(place.Doorstep);
@@ -142,26 +155,57 @@ public sealed partial class TownSimulation
         return best;
     }
 
-    private void CloseMissedVisits(IntelligenceWorld brain, double hour)
+    private void CloseMissedVisits(IntelligenceWorld brain, double hour, bool stageClosing)
     {
         // Scrubbing time never completes a round or spends part of a walk.
         // Release the transient appointment so the new clock can place its guest.
         servingGuest = -1;
         pourStarted = -1;
+        closingPlanned = false;
+        closingGuests.Clear();
+        performances.Remove(BarClosing);
         foreach (var d in duties.Values.Where(d => d.WalkHome != null).ToArray())
         {
             duties.Remove(d.Actor);
-            brain.ReleaseDuty(d.Actor);
+            if (ReferenceEquals(d.LastIntent, brain.GetCurrentIntent(d.Actor))) brain.ReleaseDuty(d.Actor);
         }
         foreach (var d in duties.Values.Where(d => d.Visit != null).ToArray())
         {
             var v = d.Visit!;
             if (v.Building.IsOpen(hour) && d.Slot < v.Building.StaffAndGuests(hour)) continue;
             var n = neighbors[d.Actor];
+            if (stageClosing && v.Building.Id == Club && (IsClosingGuest(d) || v.Leaving))
+            {
+                v.StagedClosing = true;
+                continue;
+            }
             duties.Remove(n.Id);
             brain.ReleaseDuty(n.Id);
             if (n.Id < population && n.Node == v.Building.Door && n.VisitStage == "inside")
                 ResumeDayOut(brain, n);
+        }
+    }
+
+    private bool IsClosingGuest(Appointment d) => d.Actor < population && d.Site == Club && d.Slot >= 2 &&
+        d.Visit is { Leaving: false } && neighbors[d.Actor] is { VisitStage: "inside" } n && n.Node == venues[0].Door &&
+        intelligence!.Residents[d.Actor].Appearance!.Category != "child" && StillExpected(d);
+
+    private void StageClosingCrowd(IntelligenceWorld brain)
+    {
+        var club = venues[0];
+        var occupied = duties.Values.Where(d => d.Visit?.Building == club).Select(d => d.Slot).ToHashSet();
+        for (var slot = 2; slot < club.Stations.Length; slot++)
+        {
+            if (occupied.Contains(slot)) continue;
+            if (ChooseVisitor(brain, club, staging: true) is not { } guest) break;
+            EndStay(brain, guest.Id);
+            var duty = Book(guest, Club, Club, club.Doorstep, Math.PI, slot)!;
+            var visit = duty.Visit = new(club, slot);
+            ArriveDuringClockJump(guest, club.Door);
+            visit.Leg = visit.Route.Length;
+            guest.Position = visit.Route[^1];
+            guest.Yaw = visit.Station.Yaw;
+            duty.Arrived = elapsed;
         }
     }
 
@@ -173,10 +217,20 @@ public sealed partial class TownSimulation
         return place.StaffAndGuests(hour);
     }
 
-    private void PlanNightlife(IntelligenceWorld brain, double hour, bool skipped, int firstNewResident)
+    private void PlanNightlife(IntelligenceWorld brain, double hour, bool skipped, int firstNewResident, bool stageClosing)
     {
-        if (Enter("last-call", hour is >= 2 and < 2.5) && !skipped && dayCycle)
-            PlanClosingCrowd();
+        var atClosing = ClosingWindow(hour);
+        var started = Enter(BarClosing, atClosing);
+        if (!atClosing && !ClosingCrowdAtDoor)
+        {
+            closingPlanned = false;
+            closingGuests.Clear();
+        }
+        if (!closingPlanned && (stageClosing || started && !skipped && dayCycle))
+        {
+            if (stageClosing) StageClosingCrowd(brain);
+            PlanClosingCrowd(stageClosing);
+        }
         // A small population may have borrowed a bartender. Hand the single
         // counter station back to the owner when the population is restored.
         if (firstNewResident <= TownStaff.Publican && population > TownStaff.Publican &&
@@ -255,8 +309,8 @@ public sealed partial class TownSimulation
         var lastCall = dayCycle && h is >= 1 and < 2 && place.Id == Club;
         // Let successive pairs start down the aisle three seconds apart.
         // The two pairs of counter stools are separated by a supper table.
-        // Clock jumps bypass the queue in CloseMissedVisits.
-        if (place.Id == Club && !owner && arrived && !place.IsOpen(h))
+        // The schedule shortcut uses the same queue as a live closing.
+        if (place.Id == Club && !owner && throughDoor && !v.Leaving && !place.IsOpen(h))
         {
             if (v.LeaveAt < 0) v.LeaveAt = elapsed + 3 * (d.Slot < 2 ? 5 : d.Slot / 2 - 1);
         }

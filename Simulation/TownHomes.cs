@@ -16,7 +16,7 @@ public sealed partial class TownSimulation
         public HomePhase Phase;
         public double Changed, NextOutside, Departure;
         public int Rail = -1;
-        public bool AtDoor, FinishCrossing;
+        public bool AtDoor, FinishCrossing, Hangover;
         public Commute? Commute;
     }
 
@@ -145,11 +145,13 @@ public sealed partial class TownSimulation
 
     private void EndStay(IntelligenceWorld brain, int id)
     {
-        if (homes[id].Phase == HomePhase.Away) return;
+        var home = homes[id];
+        if (home.Phase == HomePhase.Away) return;
         LeaveBalcony(id);
-        homes[id].Phase = HomePhase.Away;
-        homes[id].AtDoor = false;
-        brain.ReleaseDuty(id);
+        home.Phase = HomePhase.Away;
+        home.AtDoor = false;
+        if (!home.Hangover || brain.GetCurrentIntent(id).Activity == "evening") brain.ReleaseDuty(id);
+        home.Hangover = false;
     }
 
     // Scrubbing from night to a busy afternoon skips hundreds of individual
@@ -183,6 +185,11 @@ public sealed partial class TownSimulation
         {
             var now = HouseholdHour(id, h);
             var home = homes[id];
+            if (home.Hangover)
+            {
+                if (!skipped && h < 12 && id < population && brain.GetCurrentIntent(id).Activity == "evening") continue;
+                EndStay(brain, id);
+            }
             var leave = openingMorning ? home.FirstLeave : home.Leave;
             if (skipped || id >= population || now < home.Return || now >= leave) home.FinishCrossing = false;
             if (home.Phase == HomePhase.Away) continue;
@@ -242,7 +249,8 @@ public sealed partial class TownSimulation
             }
             var deferred = home.FinishCrossing;
             home.FinishCrossing = false;
-            if (now < home.Departure || now >= (openingMorning ? home.FirstLeave : home.Leave) || duties.ContainsKey(id) || n.VehicleId.HasValue ||
+            if (home.Hangover || now < home.Departure || now >= (openingMorning ? home.FirstLeave : home.Leave) ||
+                duties.ContainsKey(id) || n.VehicleId.HasValue ||
                 MealWindow(h, 18) && diners.ContainsKey(id) ||
                 inspections.ContainsKey(id) || IsRecoveryDuty(id) || id == Mechanic && serviceCar >= 0) continue;
             var missedJourney = deferred || (skipped || id >= firstNewResident) && now - home.Return > .35;
@@ -306,27 +314,45 @@ public sealed partial class TownSimulation
                 }
             }
             if (phase == home.Phase && home.AtDoor == atDoor) continue;
-            if (phase != HomePhase.Balcony) LeaveBalcony(id);
-            home.Phase = phase;
-            home.AtDoor = atDoor;
-            home.Changed = elapsed;
-            var (story, gesture) = phase switch
-            {
-                HomePhase.Balcony => ("Taking the evening air on the balcony.", "balcony"),
-                HomePhase.Asleep => ("Asleep at home with the lights out.", "sleeping"),
-                HomePhase.Waking => ("The lamp is on. Getting ready for the day.", "waking"),
-                HomePhase.Settling => ("Hanging up a coat and getting ready for bed.", "settling"),
-                HomePhase.Reading => ((id % 3) switch
-                {
-                    0 => "Reading by the window before bed.",
-                    1 => "Listening to the radio at home.",
-                    _ => "Enjoying a quiet evening at home."
-                }, "relaxing"),
-                _ => ("Heading home for the evening.", "walking")
-            };
-            brain.Assign(id, new("evening", story, door.X, door.Z, !atDoor, atDoor,
-                false, null, null, "bed-" + id, gesture, elapsed + 3600, [], phase == HomePhase.Asleep ? .5 : 0));
+            SetHouseholdPhase(brain, id, phase, atDoor);
         }
+    }
+
+    private bool SleepOffHangover(IntelligenceWorld brain, int id, NightWalk walk, double h)
+    {
+        var home = homes[id];
+        if (!walk.Severe || walk.PastNoon || h >= 12 || id >= population ||
+            neighbors[id].Node != home.Door || neighbors[id].VisitStage != "inside") return false;
+        home.Hangover = true;
+        SetHouseholdPhase(brain, id, HomePhase.Asleep, atDoor: true);
+        return true;
+    }
+
+    private void SetHouseholdPhase(IntelligenceWorld brain, int id, HomePhase phase, bool atDoor)
+    {
+        var home = homes[id];
+        if (phase != HomePhase.Balcony) LeaveBalcony(id);
+        home.Phase = phase;
+        home.AtDoor = atDoor;
+        home.Changed = elapsed;
+        var (story, gesture) = phase switch
+        {
+            HomePhase.Balcony => ("Taking the evening air on the balcony.", "balcony"),
+            HomePhase.Asleep when home.Hangover => ("Sleeping off a hangover at home until noon.", "sleeping"),
+            HomePhase.Asleep => ("Asleep at home with the lights out.", "sleeping"),
+            HomePhase.Waking => ("The lamp is on. Getting ready for the day.", "waking"),
+            HomePhase.Settling => ("Hanging up a coat and getting ready for bed.", "settling"),
+            HomePhase.Reading => ((id % 3) switch
+            {
+                0 => "Reading by the window before bed.",
+                1 => "Listening to the radio at home.",
+                _ => "Enjoying a quiet evening at home."
+            }, "relaxing"),
+            _ => ("Heading home for the evening.", "walking")
+        };
+        var door = walks[home.Door].Position;
+        brain.Assign(id, new("evening", story, door.X, door.Z, !atDoor, atDoor,
+            false, null, null, "bed-" + id, gesture, elapsed + 3600, [], phase == HomePhase.Asleep ? .5 : 0));
     }
 
     private ActivityPose? BalconyPose(Neighbor n)

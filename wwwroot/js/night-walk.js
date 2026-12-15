@@ -4,9 +4,8 @@ import { fall } from './fight.js';
 
 const { smoothstep } = THREE.MathUtils;
 
-// The same two sets of letters follow the guests through a whole night.
-// Their faces stay readable during an orbit, even while time is paused.
-export function sleepingSigns(world) {
+// The letters face the camera throughout an orbit, even while time is paused.
+export function sleepingSigns(world, capacity) {
     const letter = new THREE.Shape();
     letter.moveTo(-.11, .14);
     for (const [x,y] of [[.11,.14],[.11,.08],[-.043,-.08],[.11,-.08],[.11,-.14],
@@ -14,7 +13,7 @@ export function sleepingSigns(world) {
     letter.closePath();
     const shape = new THREE.ExtrudeGeometry(letter, { depth: .025, bevelEnabled: false });
     const ivory = new THREE.MeshBasicMaterial({ color: '#bde6f9' });
-    return Array.from({ length: 2 }, () => {
+    return Array.from({ length: capacity }, () => {
         const sign = new THREE.Group();
         for (let i = 0; i < 3; i++) sign.add(new THREE.Mesh(shape, ivory));
         sign.visible = false;
@@ -50,7 +49,7 @@ function sleeping(person, p, time) {
     }
 }
 
-// The simulation reserves one curb stop at a time. Keep its small burst of
+// Each reserved curb stop reuses a small burst of
 // droplets in the activity pool so changing speed never reallocates meshes.
 export function curbDrops(world) {
     const drops = new THREE.Group();

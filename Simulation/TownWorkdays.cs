@@ -38,6 +38,7 @@ public sealed partial class TownSimulation
             var n = neighbors[id];
             var active = shift.Active(h, dayCycle);
             var previous = duties.GetValueOrDefault(id);
+            if (previous?.Kind == "evacuation") continue;
             if (skipped && previous != null && (previous.Kind != "nightpost" || active))
             {
                 duties.Remove(id);

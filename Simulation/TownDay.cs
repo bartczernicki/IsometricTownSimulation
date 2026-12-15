@@ -11,6 +11,7 @@ public sealed partial class TownSimulation
     public static readonly DailyScene[] Saturday =
     [
         new("strays", "Midnight in the wash yard", 0, 4, "Elm Court laundry"),
+        new(BarClosing, "Ott’s Bar lets out", BarCloseHour, 2.5, "Ott’s Bar"),
         new("edition", "The first edition", 4.5, 6.5, "Maplewood Daily News"),
         new("produce", "Fresh produce for Parker’s", 5, 6, "Parker’s Fresh Market"),
         new("provisions", "Breakfast supplies for Zofia’s", 5, 6, "Zofia’s Diner"),
@@ -161,6 +162,7 @@ public sealed partial class TownSimulation
         // clock in a single batch. Only an explicit clock setting skips trips.
         var skipped = manualTimeChange && previousClock != h;
         var firstNewResident = previousPopulation ?? population;
+        var stageClosing = closingSeek;
         if (refresh)
         {
             plannedHalfHour = halfHour;
@@ -172,7 +174,8 @@ public sealed partial class TownSimulation
             // appointment. Nearby live crossings and car trips keep moving.
             previousPopulation = null;
             manualTimeChange = false;
-            if (skipped) CloseMissedVisits(brain, h);
+            closingSeek = false;
+            if (skipped) CloseMissedVisits(brain, h, stageClosing);
             WakeHouseholds(brain, h, skipped);
             // Establish who is still at home before a shop, school escort or
             // commute can recruit a resident from their initial pavement node.
@@ -181,7 +184,7 @@ public sealed partial class TownSimulation
             PlanWorkdays(brain, h, skipped, firstNewResident);
             PlanDay(brain, h, wet, skipped);
             PlanPictureShow(brain, h, skipped);
-            PlanNightlife(brain, h, skipped, firstNewResident);
+            PlanNightlife(brain, h, skipped, firstNewResident, stageClosing);
             PlanMailShift(brain, skipped);
         }
 
@@ -200,6 +203,12 @@ public sealed partial class TownSimulation
         {
             var d = duties[id];
             duties.Remove(id);
+            if (d.WalkHome is { } walk)
+            {
+                if (ReferenceEquals(d.LastIntent, brain.GetCurrentIntent(id)) &&
+                    !SleepOffHangover(brain, id, walk, h)) brain.ReleaseDuty(id);
+                continue;
+            }
             if (StartWalkHome(brain, d)) continue;
             brain.ReleaseDuty(id);
             if (id >= population || brain.CurrentGoal(id) is not null || !brain.CanAttend(id)) continue;
@@ -401,8 +410,10 @@ public sealed partial class TownSimulation
         {
             // Deliveries follow their actual trucks and finish when the last crate is received.
             if (show.Kind is "produce" or "provisions" or "liquor") continue;
-            var during = show.Includes(h) || show.Kind == "recess" && duties.Values.Any(d => d.Kind == "recess");
             performances.TryGetValue(show.Kind, out var prior);
+            var closingCrowd = show.Kind == BarClosing && ClosingCrowdAtDoor;
+            var during = show.Includes(h) || show.Kind == "recess" && duties.Values.Any(d => d.Kind == "recess") ||
+                show.Kind == BarClosing && (closingCrowd || prior != null && !venues[0].IsOpen(h));
             if (!during)
             {
                 if (prior != null) performances.Remove(show.Kind);
@@ -441,6 +452,7 @@ public sealed partial class TownSimulation
                 _ when person.HasValue => neighbors[person.Value].Position,
                 "concert" => Bandstand,
                 "bijou" => (TicketStand + TicketPosition(0)) * .5,
+                BarClosing => venues[0].Doorstep,
                 "strays" => WashYard,
                 "garden" => (TomatoRow + CabbageRow) * .5,
                 "nightowl" or "edition" or "studio" when actor?.Visit is { } v => v.Building.Center,
@@ -449,14 +461,15 @@ public sealed partial class TownSimulation
             };
             var available = show.Kind is "lunch" or "dinner"
                 ? diners.Keys.Any(id => id < population) || duties.Values.Any(d => d.Actor < population && d.Kind == "server")
-                : show.Kind == "strays" || actor is not null;
+                : show.Kind == "strays" || closingCrowd || actor is not null;
             if (prior is null && !available && !cancelled) continue;
             var live = prior ?? new SocietyIncident($"event-day-{++occurrence}", show.Kind, null, false, "",
                 elapsed, double.MaxValue, show.Title);
             var finished = cancelled || !available;
             performances[show.Kind] = live with { X = target.X, Z = target.Z,
                 TargetId = person,
-                Resolved = finished, Resolution = cancelled ? "Cancelled because of rain." : finished ? "Finished" : "" };
+                Resolved = finished, Resolution = cancelled ? "Cancelled because of rain." :
+                    !finished ? "" : show.Kind == BarClosing ? "The guests cleared the bar." : "Finished" };
         }
     }
 

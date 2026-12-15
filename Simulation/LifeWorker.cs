@@ -119,7 +119,8 @@ public static partial class LifeWorker
             _ => throw new ArgumentException("Unsupported configuration value.")
         };
         Current.Configure(key, value);
-        if (key is "debug" or "traffic" or "people" or "time" or "weather" or "clearWeather") Current.InvalidateWorkerDebug();
+        if (key is "debug" or "traffic" or "people" or "time" or TownSimulation.BarClosing or "weather" or "clearWeather")
+            Current.InvalidateWorkerDebug();
     }
 
     private static TownSimulation Current => simulation ?? throw new InvalidOperationException("Life worker is not initialized.");

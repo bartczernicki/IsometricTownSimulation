@@ -11,7 +11,11 @@
             <option value="@scene.Kind">@StartTime(scene) · @scene.Title</option>
         }
     </select>
-    @if (Paused) { <p class="day-hint">Resume to let neighbors arrive.</p> }
+    @if (Paused)
+    {
+        <p class="day-hint">@(Items.Any(e => e.Kind == TownSimulation.BarClosing && !e.Resolved)
+            ? "Resume to watch the guests leave." : "Resume to let neighbors arrive.")</p>
+    }
     <FireControl Status="@FireStatus" OnStart="OnStartFire" />
     @{
         var live = Items.Where(e => !e.Resolved).OrderByDescending(e => e.Started).ToArray();
@@ -32,7 +36,8 @@
         <summary>Today · Summer Saturday</summary>
         @foreach (var scene in TownSimulation.Saturday)
         {
-            var item = scene.Includes(Hour % 24) || scene.Kind == "recess" ? Items.FirstOrDefault(i => i.Kind == scene.Kind) : null;
+            var item = scene.Includes(Hour % 24) || scene.Kind is "recess" or TownSimulation.BarClosing
+                ? Items.FirstOrDefault(i => i.Kind == scene.Kind) : null;
             var now = item is { Resolved: false };
             var status = now ? "Visit ↗" : item?.Resolution ?? (scene.Includes(Hour % 24)
                 ? scene.Kind is "concert" or "garden" or "recess" && Weather == "rain" ? "Rain" : "Scheduled"
@@ -47,7 +52,7 @@
         <summary>What can happen?</summary>
         <p>At ten the class walks to Iza’s for an hour of play. Look for the quartet arriving before four and a water display on the hour. Rain keeps pupils inside, moves lunch and dinner indoors and cancels the concert.</p>
         <p>Look for the white WALK sign at a green light. When the amber DONT WALK sign comes on, people hurry to finish crossing. Follow both trucks from the western firehouse to watch a ladder rescue and a two-hour firefighting effort.</p>
-        <p>Arguments can turn into fights. Follow the police wagon to the station or peek inside the holding cells. At 2 AM the night officer may come across unsteady guests leaving Ott’s Bar.</p>
+        <p>Arguments can turn into fights. Follow the police wagon to the station or peek inside the holding cells. Let the evening play out for a chance to see the night officer stop someone who finished three rounds at Ott’s Bar.</p>
         <p>Miller’s tow truck collects stalled cars for a five-hour repair. Three or four neighbors can gather to catch up for an hour. Choose Everyday Life to spot balcony visits and shopkeepers turning their signs.</p>
         <p>At 1× event frequency, expect a random incident about every 30 town minutes when conditions allow. Scheduled activities, trains, congestion and weather you choose can still appear at 0×.</p>
     </details>
@@ -72,10 +77,10 @@
     [Parameter] public bool Paused { get; set; }
     [Parameter] public string FireStatus { get; set; } = "";
     [Parameter] public EventCallback<string> OnStartFire { get; set; }
-    [Parameter] public EventCallback<double> OnSetTime { get; set; }
+    [Parameter] public EventCallback<TownSimulation.DailyScene> OnChooseScene { get; set; }
     private Task ChooseScene(string? kind) =>
         TownSimulation.Saturday.FirstOrDefault(scene => scene.Kind == kind) is { } scene
-            ? OnSetTime.InvokeAsync(scene.Start) : Task.CompletedTask;
+            ? OnChooseScene.InvokeAsync(scene) : Task.CompletedTask;
 
     private static string StartTime(TownSimulation.DailyScene scene) =>
         $"{Clock(scene.Start)} {(scene.Start < 12 ? "AM" : "PM")}";
@@ -85,7 +90,7 @@
 
     private static string Range(TownSimulation.DailyScene scene)
     {
-        if (scene.Kind == "recess") return StartTime(scene);
+        if (scene.Kind is "recess" or TownSimulation.BarClosing) return StartTime(scene);
         var first = (scene.Start < 12) == (scene.End < 12) ? "" : scene.Start < 12 ? " AM" : " PM";
         return $"{Clock(scene.Start)}{first}–{Clock(scene.End)} {(scene.End < 12 ? "AM" : "PM")}";
     }
@@ -104,6 +109,7 @@
         "bijou" => "Box office", "garden" => "Victory garden", "nightowl" => "Live piano", "strays" => "Strays", "edition" => "Morning papers",
         "schoolrun" => "Summer school", "dismissal" => "Dismissal", "lunch" => "Lunch", "concert" => "Concert",
         "recess" => "Recess", "dinner" => "Dinner", "fight" => "Street fight", "arrest" => "Night patrol",
+        TownSimulation.BarClosing => "Last call",
         "breakdown" => "Breakdown", "congestion" => "Traffic jam", "emergency" => "Emergency",
         "train" => "Train arrival", "gathering" => "Gathering", "rain" => "Rain", _ => kind
     };

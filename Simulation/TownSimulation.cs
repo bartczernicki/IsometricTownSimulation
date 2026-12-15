@@ -211,13 +211,22 @@ public sealed partial class TownSimulation
     {
         switch (key)
         {
+            case BarClosing when autonomous:
+                if (closingPlanned && (ClosingWindow(ClockHour) || ClosingCrowdAtDoor))
+                {
+                    if (ClockHour == BarCloseHour) break;
+                    hour = BarCloseHour;
+                }
+                else
+                {
+                    if (ClockHour != BarCloseHour) SeekClock(BarCloseHour, preserveTrips: true);
+                    closingSeek = true;
+                }
+                dayChanged = true;
+                break;
             case "time":
-                double newHour = Convert.ToDouble(value);
-                if (autonomous && newHour % 24 != ClockHour) { ResetIncidents(); ResetOutsideTraffic(); }
-                hour = newHour;
-                ResetPepper();
-                openingMorning = false;
-                manualTimeChange = dayChanged = true;
+                closingSeek = false;
+                SeekClock(Convert.ToDouble(value));
                 break;
             case "speed": speed = Math.Clamp(Convert.ToDouble(value), .5, 4); break;
             case "paused": paused = Convert.ToBoolean(value); break;
@@ -248,6 +257,15 @@ public sealed partial class TownSimulation
             case "debug": debugMode = Convert.ToString(value) ?? "none"; break;
         }
         if (autonomous && (key is "traffic" or "people")) RetireInactivePairs();
+    }
+
+    private void SeekClock(double newHour, bool preserveTrips = false)
+    {
+        if (autonomous && !preserveTrips && newHour % 24 != ClockHour) { ResetIncidents(); ResetOutsideTraffic(); }
+        hour = newHour;
+        ResetPepper();
+        openingMorning = false;
+        manualTimeChange = dayChanged = true;
     }
 
     private void AdvanceClock(double seconds)

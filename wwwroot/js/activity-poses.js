@@ -195,7 +195,8 @@ export function createActivityProps(world) {
     const pools = createAdmissionProps(world), pages = [newspaperPage(false), newspaperPage(true)];
     pools.nightmail = [mailCart(world)];
     pools.sick = Array.from({ length: 3 }, () => curbDrops(world));
-    pools.passedout = sleepingSigns(world);
+    // At most five of the ten guest seats can pass out at closing.
+    pools.passedout = sleepingSigns(world, 5);
     pools.knockout = knockoutProps(world);
     for (const [kind, capacity] of Object.entries({ barclean: 1, barsetup: 1, sorting: 1, stocking: 1, arranging: 1,
         reading: 12, newspaper: 12, eating: 18, drinking: 6, balcony: 12, toast: 4, tabletoast: 4, dancetoast: 2, bartender: 1, sandbox: 2,

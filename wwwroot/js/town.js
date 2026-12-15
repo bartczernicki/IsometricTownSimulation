@@ -1236,6 +1236,11 @@ export function configure(key, value) {
                 const target = new THREE.Vector3(value.x, yard ? .86 : 1.98, value.z);
                 transition(target, 12, new THREE.Vector3(yard ? -7 : 10, yard ? 55 : 51, 103),
                     town.world.storiesById.get(site).momentArea);
+            } else if (value.kind === 'barclose') {
+                const target = new THREE.Vector3(value.x, 1.4, value.z + .55);
+                const sidewalk = new THREE.Box3(new THREE.Vector3(value.x - 4.5, 0, value.z - .1),
+                    new THREE.Vector3(value.x + 4.5, 2.4, value.z + 1.5));
+                transition(target, 10, momentAngle(town.world, target, value.facing, false, 50), { box: sidewalk });
             } else if (['produce', 'provisions', 'liquor'].includes(value.kind)) {
                 const target = new THREE.Vector3(value.x, 1.4, value.z);
                 transition(target, 9, momentAngle(town.world, target, value.facing, false, 63));

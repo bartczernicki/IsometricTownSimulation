@@ -130,14 +130,25 @@ public sealed partial class TownSimulation
         Configure("time", 1);
         Configure("speed", 4);
         Configure("eventFrequency", 0);
+        Configure("dayCycle", true);
+        var frame = Advance(0);
+        while (frame.Time < 2) frame = Advance(.25);
+        var crowd = closingGuests.ToHashSet();
+        var (unsteady, severe) = CheckClosingSelection(crowd);
         var walkers = new HashSet<int>();
-        for (int tick = 0; tick < 119; tick++)
+        var sick = new HashSet<int>();
+        for (int tick = 0; tick < 88; tick++)
         {
             Advance(.25);
             foreach (var d in duties.Values)
-                if (d.WalkHome != null) walkers.Add(d.Actor);
+                if (d.WalkHome != null && crowd.Contains(d.Actor))
+                {
+                    walkers.Add(d.Actor);
+                    if (d.Pose == "sick") sick.Add(d.Actor);
+                }
         }
-        Console.WriteLine($"Closing · {walkers.Count} staggered, {curbMarks.Count} marks");
-        if (walkers.Count is < 7 or > 8 || curbMarks.Count is < 2 or > 3) throw new Exception("Missing closing crowd");
+        Console.WriteLine($"Closing · {walkers.Count}/{unsteady.Count} staggered, {sick.Count}/{severe.Count} sick, {curbMarks.Count} marks");
+        if (unsteady.Count == 0 || !walkers.SetEquals(unsteady) || !sick.SetEquals(severe) || curbMarks.Count != severe.Count)
+            throw new Exception("Closing crowd did not walk out and leave one curb mark per severe patron.");
     }
 }
