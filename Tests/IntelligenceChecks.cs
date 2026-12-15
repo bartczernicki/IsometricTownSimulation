@@ -39,6 +39,7 @@ public static class IntelligenceChecks
         SparseObservations();
         ChoiceCaching();
         EventCaching();
+        GeneratedIntentReuse();
         InactiveResidentsAndViews();
         InactiveConversation();
         PlaceCorrespondence();
@@ -145,6 +146,35 @@ public static class IntelligenceChecks
         w.ImportMemory(clear);
         Check(w.WeatherOverride is null && w.Metrics.UnresolvedEvents == 0 && w.Site("cafe").Available,
             "An empty import clears cached event references and weather");
+    }
+
+    private static void GeneratedIntentReuse()
+    {
+        var world = New(capacity: 1);
+        var outside = At(0, 5, 8);
+        world.Step(0, 0, 12, "clear", 1, [outside], []);
+        Check(world.RequestActivity(0, "barber", true), "Barber visit starts");
+        world.Step(.05, .05, 12, "clear", 1, [outside], []);
+        var walking = world.GetCurrentIntent(0);
+        world.Step(.05, .1, 12, "clear", 1, [outside], []);
+        Check(walking.Travelling && ReferenceEquals(walking, world.GetCurrentIntent(0)),
+            "Unchanged travel reuses its immutable intent");
+
+        var barber = world.Site("barber");
+        var inside = At(0, barber.X, barber.Z, inside: true);
+        world.Step(.05, .15, 12, "clear", 1, [inside], []);
+        world.Step(.05, .2, 12, "clear", 1, [inside], []);
+        var arrived = world.GetCurrentIntent(0);
+        world.Step(.05, .25, 12, "clear", 1, [inside], []);
+        var performing = world.GetCurrentIntent(0);
+        Check(walking.Travelling && arrived.Inside && !arrived.Travelling &&
+            performing.ActionProgress > arrived.ActionProgress, "Arrival and progress publish new intents without modifying retained ones");
+
+        var hostDuty = performing with { };
+        world.Assign(0, hostDuty);
+        world.Step(.05, .3, 12, "clear", 1, [inside], []);
+        Check(ReferenceEquals(hostDuty, world.GetCurrentIntent(0)),
+            "A value-equal host assignment keeps its own identity");
     }
 
     private static void InactiveResidentsAndViews()

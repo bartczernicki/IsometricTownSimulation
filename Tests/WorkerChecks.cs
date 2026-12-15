@@ -22,14 +22,14 @@ public static class WorkerChecks
         var points = Enumerable.Range(0, 40).Select(i => new AgentObservation(i,
             i < 12 ? 0 : (i - 20) * 4, i == 13 ? 4 : 0,
             i != 3, false, i == 4, i == 5 ? 2 : null, "idle")).ToArray();
-        var spatial = new SpatialHash(); spatial.Rebuild(points.Select(AgentSample.From));
+        var spatial = new SpatialHash();
+        var samples = points.Select(AgentSample.From).ToArray();
+        spatial.Rebuild(samples);
         var results = Crowding.Calculate(points, 0, 13)
             .Concat(Crowding.Calculate(points, 13, 27)).Concat(Crowding.Calculate(points, 27, points.Length)).ToArray();
-        foreach (var p in points)
-        {
-            var expected = p.Active && !p.Inside ? spatial.Nearby(p.X, p.Z, 4).Take(9).Count() : 0;
-            Check(results[p.Id] == expected, $"Crowding parity for resident {p.Id}: {results[p.Id]} != {expected}");
-        }
+        var counts = new int[points.Length];
+        spatial.FillCrowds(counts, samples);
+        Check(counts.SequenceEqual(results) && counts[0] == 9, "Pairwise counting matches capped worker queries");
         var random = new Random(1946);
         var sparse = Enumerable.Range(0, 300).Select(i => new AgentObservation(i,
             i < 15 ? -8 + (i % 5) * 4 : random.NextDouble() * 94 - 47,
@@ -37,17 +37,22 @@ public static class WorkerChecks
             i % 9 != 0, false, i % 13 == 0, i % 11 == 0 ? 1 : null, "idle")).ToArray();
         var packed = Crowding.Pack(sparse);
         var actual = Crowding.Calculate(packed, 0, 300);
+        samples = sparse.Select(AgentSample.From).ToArray();
+        spatial.Rebuild(samples);
+        counts = new int[sparse.Length];
+        spatial.FillCrowds(counts, samples);
         for (var i = 0; i < sparse.Length; i++)
         {
             var p = sparse[i];
             var expected = p.Active && !p.Inside ? Math.Min(9, sparse.Count(o => o.Active && !o.Inside &&
                 o.VehicleId is null && Math.Pow(o.X - p.X, 2) + Math.Pow(o.Z - p.Z, 2) <= 16)) : 0;
-            Check(actual[i] == expected, $"Sparse query matches original scan at {i}");
+            Check(actual[i] == expected && counts[i] == expected, $"Local and helper sparse queries match the original scan at {i}");
         }
         Check(actual.SequenceEqual(Crowding.Calculate(packed, 0, 101).Concat(Crowding.Calculate(packed, 101, 300))),
             "Partition boundaries preserve negative coordinates, exact radius and caps");
         var boundary = new double[] { 0, 0, 1, 4, 0, 1, Math.BitIncrement(4), 0, 1, Math.BitDecrement(-4), 0, 1 };
         Check(Crowding.Calculate(boundary, 0, 1)[0] == 2, "Exactly four units is included; adjacent representable values outside the radius are excluded");
+        CheckSpatialBoundaries(spatial);
         foreach (var coordinate in new[] { double.MaxValue, double.NaN, double.NegativeInfinity })
         {
             try { Crowding.Calculate([coordinate, 0, 1], 0, 1); throw new InvalidOperationException("Invalid coordinate accepted"); }
@@ -89,6 +94,32 @@ public static class WorkerChecks
                 "Unavailable helpers use the exact serial calculation");
         await CheckObservationOwnership();
         Console.WriteLine("Worker checks passed: crowding, observation ownership, density changes, simulation parity, memory and serial fallback.");
+    }
+
+    private static void CheckSpatialBoundaries(SpatialHash spatial)
+    {
+        AgentObservation[] observations =
+        [
+            new(0, 128, -128, true, false, false, null, "idle"),
+            new(1, 124, -128, true, false, false, null, "idle"),
+            new(2, Math.BitDecrement(124), -128, true, false, false, null, "idle"),
+            new(3, 128, -132, true, false, false, null, "idle"),
+            new(4, 124, -128, true, false, false, 1, "driving"),
+            new(5, 128, -127, true, false, true, null, "inside"),
+            new(6, 127, -129, true, false, false, null, "idle")
+        ];
+        var samples = observations.Select(AgentSample.From).ToArray();
+        var counts = new int[samples.Length];
+        spatial.Rebuild(samples);
+        spatial.FillCrowds(counts, samples);
+        Check(counts.SequenceEqual(Crowding.Calculate(observations, 0, observations.Length)) &&
+            counts[0] == 4 && counts[4] == 4 && counts[5] == 0,
+            "Exact radius, diagonal pairs and riders agree across both edges of the direct grid");
+
+        AgentSample[] driverOnly = [samples[4]];
+        spatial.Rebuild(driverOnly);
+        spatial.FillCrowds(counts, driverOnly);
+        Check(counts.All(count => count == 0), "A rebuild clears both direct and overflow cells");
     }
 
     private static async Task CheckObservationOwnership()

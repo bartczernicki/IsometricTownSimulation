@@ -683,8 +683,10 @@ owner work, helper wait, serialization and decoding. Additional workers must
 reduce cost by more than 12%. The preferred count is cached for up to seven
 days for the same reported core count. Users can choose 1–8 manually.
 
-A single owner commits physical and cognitive state in fixed order. With one
-worker it uses the local spatial index and skips helper serialization. With
+A single owner commits physical and cognitive state in fixed order. Its spatial
+indexes use direct cell lookups inside the town and retain a sparse fallback
+outside it. With one worker it checks each nearby pedestrian pair once and
+credits both people; riders receive a count but do not add to the crowd. With
 helpers, it partitions crowding queries over immutable coordinate and flag
 triples. Both paths count up to nine eligible neighbors within four units,
 including the subject when eligible. The renderer computes each visible
@@ -713,8 +715,10 @@ The renderer uses that same slice for the navigation overlay.
 
 Each mind caches its discoveries in ordinal order until membership changes.
 The world reuses numeric storage while scoring a choice and copies the
-probabilities into the decision record. Event changes invalidate the active
-count and rain summary immediately so later residents see the change.
+probabilities into the decision record. Identical generated intentions are
+reused without changing retained intentions or the identity of host assignments.
+Event changes invalidate the active count and rain summary immediately so
+later residents see the change.
 
 One outstanding request at a time targets roughly ten updates per real second
 independently of rendering. The physical step stays at 50 simulated milliseconds.
