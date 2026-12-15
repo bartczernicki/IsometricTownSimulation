@@ -47,7 +47,7 @@ public sealed partial class TownSimulation
         if (n.Detour.Count == 0) return false;
         var delta = n.Detour[0] - n.Position;
         var nextPoint = n.Position + delta.Normalized * Math.Min(delta.Length, n.WalkingPace * dt);
-        if (!WalkingSegmentClear(n.Position, nextPoint, NearbyCars(nextPoint, 6).ToArray()))
+        if (SleeperBlocks(n, nextPoint) || !WalkingSegmentClear(n.Position, nextPoint, NearbyCars(nextPoint, 6).ToArray()))
         { n.Detour.Clear(); n.DetourRetry = elapsed + .5; return false; }
         n.Position = nextPoint; n.Yaw = Math.Atan2(delta.X, delta.Z); n.Walking = true;
         n.State = "Walking around a parked vehicle";

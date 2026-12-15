@@ -18,7 +18,7 @@ const labels = {
     dinner: 'Dinner', recess: 'Recess', fight: 'Fight', arrest: 'Patrol',
     schoolrun: 'School', lunch: 'Lunch', concert: 'Band', dismissal: 'Dismissal',
     fire: 'Fire', accident: 'Accident', studio: 'Dance class', garden: 'Garden', balcony: 'Balcony', nightowl: 'Ott’s Bar', edition: 'Press', strays: 'Strays', bijou: 'Bijou',
-    opening: 'Opening', closing: 'Closing', escort: 'Walk', serving: 'Service',
+    opening: 'Opening', closing: 'Closing', barclose: 'Last call', escort: 'Walk', serving: 'Service',
     catch: 'Catch', hopscotch: 'Hopscotch', fuel: 'Fuel', stagger: 'Unsteady'
 };
 const symbols = {
@@ -28,7 +28,7 @@ const symbols = {
     schoolrun: '▤', lunch: '♨', concert: '♫', dismissal: '⚑',
     dinner: '♨', recess: '☀', fight: '!', arrest: '★',
     fire: '♨', accident: '!', studio: '♫', garden: '❧', balcony: '☕', nightowl: '♫', edition: '▤', strays: '☾', bijou: '★',
-    opening: '☀', closing: '☾', escort: '⚑', serving: '♨', stagger: '∿',
+    opening: '☀', closing: '☾', barclose: '☾', escort: '⚑', serving: '♨', stagger: '∿',
     catch: '●', hopscotch: '⚄', slide: '↘', sandbox: '⚑', swing: '♢'
 };
 const { clamp } = MathUtils;

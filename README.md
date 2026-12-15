@@ -72,7 +72,7 @@ The workflow installs the SDK in `global.json` and its `wasm-tools` workload, pu
 - **Space** pauses or resumes the town. **+** and **−** zoom. **Escape** closes the open help, bulletin, story or controls. Shortcuts leave input fields alone. You can still explore and change settings while paused.
 - On small screens, open Town Controls from the top-right menu. Controls, stories and events take turns using the available space. Hover over a circled **i** for help, or pin it with a tap, click, Enter or Space. Use **Got it** or tap elsewhere to dismiss it.
 - **Cinematic orbit** sits directly below the Town Controls heading. Turn it on to circle the model slowly. Moving the camera yourself stops the orbit.
-- Drag the time slider to change daylight and daily routines. If **Let the day unfold** is on, the clock keeps running from the new time. If it is off, the hour stays fixed. The time presets and **Town Events → Set the clock for…** hold the chosen hour.
+- Drag the time slider or choose **Town Events → Set the clock for…** to jump to a new hour without changing **Let the day unfold**. If it’s on, the clock keeps running from the new time. If it’s off, the hour stays fixed. Clock presets still hold the chosen hour.
 - The town starts with **Windy** selected. Watch gusts lift small leaves and roll twigs along the dry streets all the way to the tunnel blocks. Switch to **Clear**, **Cloudy** or **Rain** at any time. Rain brings umbrellas, puddles and a bulletin entry. Choosing a dry sky clears the rain immediately, even while paused.
 - Change the pace and population. Under **The artificial society**, adjust the seed, randomness, sociability and event frequency. **Developer lens** shows navigation, traffic, social links, perception, occupancy, intentions or the spread of news.
 
@@ -84,7 +84,8 @@ The workflow installs the SDK in `global.json` and its `wasm-tools` workload, pu
 - Follow the streets past the press and Ott’s Bar to the new garden. Find four seats on the garden path and six apartment courts. Follow the through road west to the fire station, newsstand and dance studio, or east to the tree-lined paths. Both tunnels are a block farther out. Hover over the fire station or dance studio to lift the roof, or select either building from **Places** to keep the interior in view.
 - At **8 PM** on a dry evening, visit **Maple Court** or **Elm Court**. Neighbors take turns on the balconies. Open **Residents** to see apartment numbers, bedrooms, lamps and current activity. Select a name or tap a window at close range to open a 3D dollhouse. Drag to orbit and pinch or scroll to zoom. A resident's own card also offers **Find window** and **Look inside**. All 300 addresses stay the same.
 - From **10 PM** look for animals near the wash tubs at Elm Court. All four gather between midnight and 4 AM. Watch for a cat swatting at a dog or a chase out of the wash yard. In the rain they shelter under the laundry roof. A night clerk still works the Chicago mail train when it stops at the station.
-- At **Ott’s Bar**, open 5 PM to 2 AM, use **Inside now** to meet the pianist, dancers, bartender and diners. Let the clock run from 1 AM to see last call. About three quarters of the closing crowd stagger home. In a group of ten patrons, seven or eight stagger and two or three of those stop at the curb to be sick. The splashes fade over the last half hour of their four town hours on the pavement. On about half of nights, one or two patrons pass out on the sidewalk, wake up three to four hours later and stagger home. Choose **Town Events + Everyday Life** to spot an **Unsteady** bubble nearby.
+- At **Ott’s Bar**, open 5 PM to 2 AM, use **Inside now** to meet the pianist, dancers, bartender and diners. Let the clock run from 1 AM for last call, or choose **Town Events → Set the clock for… → 2 AM · Ott’s Bar lets out** to stage the closing crowd without playing the evening. **Visit** pauses at the entrance. Resume to watch the crowd leave. With **Let the day unfold** on, the clock continues past 2 AM.
+- Each closing, 50–90% of the guests still inside leave unsteadily. Half of those guests get sick once, walk farther along the sidewalk, and pass out for two to five elapsed town hours. After waking, they walk home and sleep with the lights out until noon. The rest of the unsteady guests walk straight home. Curb splashes fade over the last half hour of their four town hours on the pavement. Choose **Town Events + Everyday Life** to spot an **Unsteady** bubble nearby.
 - The **Daily News** runs from 4 AM until 2 PM. Watch the rollers carry the first edition off the press while the staff type and bundle papers.
 - Follow Pepper and the dog walker on the morning trip to the square. Pepper trots ahead, falls behind and occasionally sniffs and marks a tree or hydrant while the owner waits.
 - At 10 AM, watch the children leave Kamila Elementary in small groups. They adjust their strides to the classmates ahead of them and walk back after an hour of play.
@@ -119,6 +120,7 @@ The number beside **Town Events** counts live incidents and scheduled scenes. **
 | Town time | What to watch for |
 | --- | --- |
 | Midnight–4 AM | Two cats and two dogs share the Elm Court wash yard. |
+| 2 AM | Ott’s Bar lets out. Visit the sidewalk as the guests file out. The owner stays to clean up until 3:30 AM. |
 | 4:30–6:30 AM | The first edition rolls off the press at the Maplewood Daily News. |
 | 5–6 AM | Separate trucks bring produce to Parker’s Fresh Market and breakfast supplies to Zofia’s Diner. Watch each driver carry one to four crates to the owner, one at a time. |
 | 7–8:30 AM | Pupils walk to Kamila Elementary, alone or with an adult. Summer classes start at 8 AM. |
@@ -137,7 +139,7 @@ The road past Parker’s continues through two hillside tunnels. One or two visi
 
 Two officers work from 7 AM to 7 PM and a third covers the night shift. They share one police wagon. A fight takes priority over routine patrols. The daytime beat officer can intervene on foot while the wagon responds. The first officer to reach the scene breaks up the fight and detains both participants. If the fight lasts 30 town minutes, one fighter falls and stays down for another 30 minutes. The officer waits for recovery before transport. Follow the arrest in **Town Events**. Both fighters spend four town hours at the station after booking.
 
-From 2 to 2:30 AM, the night officer can also pick up nearby walkers who finished three drinks at Ott’s Bar. Their stay lasts two town hours. For a chance to see this, let the evening play out. Jumping to 2 AM skips the drinks. Both kinds of stay start at booking, and residents walk out on release.
+From 2 to 2:30 AM, the night officer can also pick up nearby walkers who actually finished three drinks at Ott’s Bar. Guests who get sick and pass out are excluded. The 2 AM bulletin shortcut stages the crowd but does not serve drinks or generate a patrol arrest. Both kinds of jail stay start at booking; a patrol stay lasts two town hours, and residents walk out on release.
 
 Follow a commuter from their doorstep to the car or bicycle they use for work and back home. Jumping to another hour reconstructs trips that would already be over. Vehicles and pedestrians in a crossing finish their live journeys. Some participants still need time to walk to the scene. If paused, resume to let them arrive. Each group gets one announcement per time window. Holding the clock at noon keeps lunch service going with different diners. At 4 PM the band keeps playing after dismissal ends. With Everyday Life enabled, watch individual shopkeepers turn the hanging signs at the posted opening and closing hours.
 
@@ -201,7 +203,7 @@ The North End groups static objects with different paint colors into shared draw
 
 `MorningChecks` follows a fresh town from 6 to 10 AM. It checks both morning deliveries and how many households are waking up, counts moving commuters, verifies that cyclists are visible on their bicycles and compares the clock to elapsed simulation time.
 
-`MovingNightChecks` runs from 11:36 PM to the first edition using the visible clock controls. It checks that midnight preserves the same piano performance at Ott’s Bar, four animals arrive, the club closes, the streets get quieter, bedroom lights go out, children are inside by 3 AM and the newspaper presses start.
+`MovingNightChecks` runs from 11:36 PM to the first edition using the visible clock controls. It checks that midnight preserves the piano performance, last call has its own live event, four animals arrive, children are inside by 3 AM and the newspaper presses start. `ScheduleChecks` covers the held 2 AM shortcut and its exterior Visit with both the worker and the local fallback.
 
 ### Residential expansion and room rendering
 
@@ -328,7 +330,7 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 | `--workdays` | Shop preparation, Ott’s Bar cleanup, postal sorting and nine residential deliveries |
 | `--tow` | Two simultaneous calls, hood checks, towing clearance, garage doors, paused and held clocks, owner collection and density changes |
 | `--service` | Two seeded runs with occupied cars, a present mechanic, completed fills, onward trips and closing time |
-| `--night` | Household lights, bedtime, balconies, cinema admissions, the club, press, mail, weather and paused clock edits |
+| `--night` | Household lights, balconies, cinema, press, mail, ordinary bar service, natural and staged last call, and sidewalk and noon recovery |
 | `--overnight 1946` | A full day at 300 residents and 80 cars, with overnight headcounts, lamp changes and foot travel. Add `--incidents` to include random incidents. |
 | `--saturday` | School attendance, recess and return, lunch and dinner, rain, dismissal and the quartet’s trip and full performance |
 | `--police` | Shifts, wagon dispatch and boarding, actual Ott’s Bar rounds, booking, custody and release |
@@ -375,6 +377,7 @@ dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot -
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot LifeAnimationChecks WindChecks TownLifeChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot PepperChecks StrayChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --compact ScheduleChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --compact --local ScheduleChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile AddressChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --tablet PlaceNameChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot NightlifeChecks

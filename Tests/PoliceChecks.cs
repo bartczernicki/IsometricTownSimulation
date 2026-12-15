@@ -253,6 +253,17 @@ public sealed partial class TownSimulation
             if (PoliceResponding || intelligence!.Custody.Count != 0)
                 throw new Exception("Seeking to closing time must not invent completed drinks");
         }
+        Configure(BarClosing, true);
+        var closing = Advance(0).Moments!.Single(m => m.Kind == BarClosing);
+        for (int i = 0; i < 140; i++)
+        {
+            Advance(.25);
+            if (PoliceResponding || intelligence!.Custody.Count != 0 ||
+                duties.Values.Any(d => d.WalkHome is { Staged: true, CompletedRounds: > 0 }))
+                throw new Exception("The bulletin shortcut invented rounds or an arrest.");
+        }
+        if (!GetIncidents().Any(m => m.Id == closing.Id && m.Resolved))
+            throw new Exception("The staged crowd did not clear the bar during patrol.");
 
         // Follow an ordinary evening, with no further edits to the clock.
         var evening = new TownSimulation(1946, true);
@@ -261,14 +272,18 @@ public sealed partial class TownSimulation
         evening.Configure("speed", 4);
         evening.Configure("dayCycle", true);
         var served = new HashSet<int>();
+        var severe = new HashSet<int>();
         for (int i = 0; i < 6.5 / TownHoursPerSecond; i++)
         {
             var frame = evening.Advance(.25);
             foreach (var d in evening.duties.Values)
+            {
                 if (d.Visit?.Drinks == 3) served.Add(d.Actor);
+                if (d.Visit is { SleepDuration: > 0 } || d.WalkHome is { Severe: true }) severe.Add(d.Actor);
+            }
             if (evening.policeRun is not { Incident.Kind: "arrest" } run) continue;
             if (frame.Time is < 2 or >= 2.5 || run.Officer != NightOfficer || run.People.Length == 0 ||
-                run.People.Any(id => !served.Contains(id) ||
+                run.People.Any(id => !served.Contains(id) || severe.Contains(id) ||
                     evening.neighbors[id].Position.Distance(evening.neighbors[NightOfficer].Position) > 5.1))
                 throw new Exception("Closing arrest without a nearby officer or three completed rounds");
             Console.WriteLine("PASS · closing encounter on a moving clock and no arrest on a direct clock jump");
@@ -283,6 +298,7 @@ public sealed partial class TownSimulation
         Configure("time", 0);
         var wagon = cars[Wagon];
         var served = new HashSet<int>();
+        var severe = new HashSet<int>();
         var lastRound = false;
         var closing = false;
         var transported = false;
@@ -311,13 +327,15 @@ public sealed partial class TownSimulation
                 Configure("dayCycle", true);
                 closing = true;
             }
-            if (policeRun?.Incident != null && policeRun.People.Any(id => !served.Contains(id)))
-                throw new Exception("An unserved resident was detained");
+            foreach (var d in duties.Values)
+                if (d.Visit is { SleepDuration: > 0 } || d.WalkHome is { Severe: true }) severe.Add(d.Actor);
+            if (policeRun?.Incident != null && policeRun.People.Any(id => !served.Contains(id) || severe.Contains(id)))
+                throw new Exception("An unserved or severely unwell resident was detained");
             if (policeRun is { Incident.Kind: "arrest", Stage: PoliceStage.Return } run)
                 transported |= wagon.Occupants.SetEquals(run.People.Append(NightOfficer));
             if (intelligence!.Custody.Count > 0)
             {
-                if (!transported || intelligence.Custody.Count != 2 || intelligence.Custody.Any(entry => !served.Contains(entry.Key) ||
+                if (!transported || intelligence.Custody.Count is < 1 or > 2 || intelligence.Custody.Any(entry => !served.Contains(entry.Key) ||
                     Math.Abs(entry.Value - elapsed - 2 / TownHoursPerSecond) > .21))
                     throw new Exception("Invalid Ott’s Bar booking");
                 Console.WriteLine("PASS · night shift, real drinks, closing patrol and two-hour booking");

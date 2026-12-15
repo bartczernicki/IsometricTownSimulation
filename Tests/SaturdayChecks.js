@@ -41,7 +41,9 @@ export async function runSaturdayChecks() {
     await until(() => ui('.day-row:enabled'), 'No live row after expiry');
     const rows = document.querySelectorAll('.day-row');
     const rush = [...rows].find(row => row.innerText.includes('The lunch rush'));
-    if (rows.length !== 14 || !rush || rush.disabled || !rush.innerText.includes('12–1 PM') ||
+    const closing = [...rows].find(row => row.innerText.includes('Ott’s Bar lets out'));
+    if (rows.length !== 16 || !rush || rush.disabled || !rush.innerText.includes('12–1 PM') ||
+        !closing?.disabled || !closing.innerText.includes('2 AM') ||
         ![...rows].some(row => row.innerText.includes('Recess') && row.innerText.includes('10 AM')) ||
         ![...rows].some(row => row.innerText.includes('The dinner rush') && row.innerText.includes('6–7 PM')) ||
         [...rows].some(row => row.scrollWidth > row.clientWidth + 1 || row.getBoundingClientRect().right > innerWidth + 1))

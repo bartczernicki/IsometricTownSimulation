@@ -2,111 +2,325 @@ namespace Americana.Simulation;
 
 public sealed partial class TownSimulation
 {
+    private static void CheckNight(bool ok, string message)
+    {
+        if (!ok) throw new InvalidOperationException(message);
+    }
+
+    private (HashSet<int> Unsteady, HashSet<int> Severe) CheckClosingSelection(HashSet<int> eligible)
+    {
+        var classified = duties.Values.Where(d => d.Visit?.ClosingUnsteady != null).ToArray();
+        CheckNight(eligible.SetEquals(classified.Select(d => d.Actor)) && closingGuests.SetEquals(eligible),
+            "Last call included somebody other than the adults still inside as guests.");
+        var unsteady = classified.Where(d => d.Visit!.ClosingUnsteady == true).Select(d => d.Actor).ToHashSet();
+        var severe = classified.Where(d => d.Visit!.SleepDuration > 0).Select(d => d.Actor).ToHashSet();
+        CheckNight(unsteady.IsSubsetOf(eligible) && severe.IsSubsetOf(unsteady) &&
+            (eligible.Count == 1 || unsteady.Count * 2 >= eligible.Count && unsteady.Count * 10 <= eligible.Count * 9) &&
+            Math.Abs(severe.Count * 2 - unsteady.Count) <= 1, "The seeded shares are outside their integer bounds.");
+        return (unsteady, severe);
+    }
+
     internal void CheckLastCall()
     {
         Configure("time", 1);
         Configure("dayCycle", true);
-        var served = new HashSet<int>();
-        var walkers = new Dictionary<int, double>();
+        var frame = Advance(0);
+        while (frame.Time < 2 - TownHoursPerSecond) frame = Advance(.25);
+        var original = duties.Values.Where(d => d.Visit?.Building.Id == Club && d.Slot >= 2).ToArray();
+        CheckNight(original.Length >= 5, "Not enough natural patrons for the closing fixture.");
+        // A patron already leaving and another still entering must not be classified.
+        original[0].Visit!.Leaving = true;
+        original[0].Visit!.Leg = 0;
+        var arriving = neighbors[original[1].Actor];
+        arriving.VisitStage = "entering";
+        arriving.Wait = 1.2;
+        arriving.Position = venues[0].Doorstep;
+        var eligible = original.Skip(2).Where(d => neighbors[d.Actor].VisitStage == "inside" && !d.Visit!.Leaving)
+            .Select(d => d.Actor).ToHashSet();
+        while (frame.Time < 2) frame = Advance(FixedStep / speed);
+        var (unsteady, severe) = CheckClosingSelection(eligible);
+        var scene = frame.Moments!.Single(m => m.Kind == BarClosing);
+        CheckNight(scene.Person == null && new Point(scene.X, scene.Z) == venues[0].Doorstep &&
+            !frame.Moments!.Any(m => m.Kind == "nightowl"), "Closing reused the piano show or lost the entrance anchor.");
+        CheckNight(PauseForMoment(scene.Id) is { TownEvent: true, Facing: 0 } visit && visit.X == scene.X && visit.Z == scene.Z &&
+            Advance(.25).Elapsed == frame.Elapsed, "Visit from natural closing did not pause at the door.");
+        Configure("paused", false);
+
+        var walkers = new HashSet<int>();
         var waiting = new HashSet<int>();
         var inAisle = new HashSet<int>();
-        var poses = new HashSet<string>();
-        for (var i = 0; i < 88; i++)
+        for (var i = 0; i < 80; i++)
         {
-            var frame = Advance(.25);
+            frame = Advance(.25);
+            CheckNight(frame.Moments!.Where(m => m.Kind == BarClosing).All(m => m.Id == scene.Id),
+                "The moving clock announced the same closing twice.");
             foreach (var d in duties.Values)
             {
-                if (d.Visit?.Drinks == 3) served.Add(d.Actor);
-                if (frame.Time >= 2 && d.Visit?.Building.Id == Club && d.Actor != TownStaff.Publican &&
-                    neighbors[d.Actor].Node == venues[0].Door && neighbors[d.Actor].VisitStage == "inside")
+                if (!eligible.Contains(d.Actor)) continue;
+                if (d.Visit is { } v)
                 {
                     var guest = frame.Neighbors[d.Actor];
-                    if (guest.Activity != Club || guest.Interaction?.Id != $"{Club}/{d.Slot}" ||
-                        guest.Interaction.Kind != (d.Visit.Leaving ? "aisle" : d.Visit.Station.Task))
-                        throw new InvalidOperationException("Guest disappeared inside the closed bar.");
-                    if (d.Visit.Leaving) inAisle.Add(d.Actor);
-                    else waiting.Add(d.Actor);
+                    CheckNight(guest.Activity == Club && guest.Interaction?.Id == $"{Club}/{d.Slot}",
+                        "A closing guest disappeared before walking the aisle.");
+                    if (v.Leaving) inAisle.Add(d.Actor);
+                    if (d.Pose != "") waiting.Add(d.Actor);
                 }
-                if (d.WalkHome == null) continue;
-                if (d.WalkHome.SleepDuration > 0) poses.Add(d.Pose);
-                if (frame.Time < 2 || !served.Contains(d.Actor))
-                    throw new InvalidOperationException("A last-call patron left early or without finishing three rounds.");
-                walkers.TryAdd(d.Actor, frame.Elapsed);
+                if (d.WalkHome is not null) walkers.Add(d.Actor);
             }
+            if (frame.Time < 3.5)
+                CheckNight(frame.Neighbors[TownStaff.Publican].Interaction?.Kind == "barclean", "The owner lost his cleanup shift.");
         }
-        if (walkers.Count is < 7 or > 8 || walkers.Values.Max() - walkers.Values.Min() < 4)
-            throw new InvalidOperationException($"Expected 75% of last-call guests to stagger. Saw {walkers.Count} at {string.Join(", ", walkers.Values)}.");
-        if (waiting.Count(id => served.Contains(id)) < 4 || !walkers.Keys.All(inAisle.Contains))
-            throw new InvalidOperationException("Lost a last-call drinker while waiting for or walking down the aisle.");
-        Console.WriteLine("Three quarters of closing guests staggered out after three rounds.");
-        CheckSidewalkSleep(poses);
+        CheckNight(walkers.SetEquals(unsteady) && inAisle.SetEquals(eligible) && waiting.Count >= 3 &&
+            GetIncidents().Any(i => i.Id == scene.Id && i.Resolved) && PauseForMoment(scene.Id) == null && !paused,
+            "Closing did not resolve with the original crowd after the aisle cleared.");
+        Console.WriteLine($"Natural closing: {eligible.Count} guests, {unsteady.Count} unsteady, {severe.Count} with both stops.");
     }
 
-    private void CheckSidewalkSleep(HashSet<string> poses)
+    internal static void CheckClosingShortcut()
     {
-        var sleepers = duties.Values.Where(d => d.WalkHome?.SleepDuration > 0)
-            .ToDictionary(d => d.Actor, d => d.WalkHome!);
-        if (sleepers.Count != 2)
-            throw new Exception($"Expected two sleepers among the last-call guests, found {sleepers.Count}.");
-        var asleep = new Dictionary<int, double>();
-        var woke = new HashSet<int>();
-        var home = new HashSet<int>();
-        var start = elapsed;
-        while (elapsed - start < 660 && home.Count < sleepers.Count)
+        var sizes = new HashSet<int>();
+        TownSimulation? full = null;
+        HashSet<int>? unsteady = null, severe = null;
+        for (var seed = 1946; seed < 1964 && (full == null || sizes.Count < 3); seed++)
         {
-            // A late arrival can immediately head back out for work. Sample
-            // every tick at the door so even a very short visit is visible.
-            var arriving = sleepers.Keys.Any(id => !home.Contains(id) && neighbors[id].VisitStage == "entering");
-            var frame = Advance(arriving ? FixedStep / speed : .125);
-            foreach (var (id, walk) in sleepers)
+            var town = new TownSimulation(seed, true);
+            town.Configure("people", 120);
+            town.Configure("traffic", 0);
+            town.Configure("eventFrequency", 0);
+            town.Configure("speed", 4);
+            var unfolds = seed % 2 == 0;
+            town.Configure("dayCycle", unfolds);
+            town.Configure("paused", true);
+            // Direct configuration at the same hour is not a request for a crowd.
+            if (seed % 2 == 0)
             {
-                if (home.Contains(id)) continue;
-                var n = frame.Neighbors[id];
-                if (n.VehicleId.HasValue || intelligence!.Custody.ContainsKey(id) ||
-                    policeRun?.People.Contains(id) == true)
-                    throw new Exception("A sleeping guest was claimed by a vehicle or the closing patrol");
-                if (n.Inside && neighbors[id].Node == homes[id].Door) { home.Add(id); continue; }
-                if (n.Activity != "nightwalk")
-                    throw new Exception($"Guest {id} started {n.Activity} before reaching home");
-                if (n.Interaction is not { } pose) continue;
-                poses.Add(pose.Kind);
-                if (pose.Kind == "passedout")
+                town.Configure("time", 2);
+                CheckNight(!town.Advance(0).Moments!.Any(m => m.Kind == BarClosing), "Direct Configure(time) staged a crowd.");
+            }
+            town.Configure(BarClosing, true);
+            var staged = town.Advance(.25);
+            var guests = staged.Neighbors.Where(n => n.Inside && n.Interaction?.Id.StartsWith(Club + "/") == true &&
+                n.Id != TownStaff.Publican).Select(n => n.Id).ToHashSet();
+            var (dizzy, sleepy) = town.CheckClosingSelection(guests);
+            var scene = staged.Moments!.Single(m => m.Kind == BarClosing);
+            CheckNight(town.dayCycle == unfolds, "Selecting the closing scene changed whether the calendar runs.");
+            CheckNight(staged.Paused && staged.Time == 2 && staged.Elapsed == 0 && guests.Count == 10 &&
+                town.duties.Values.All(d => d.Visit is null or { Drinks: 0, ServedAt: < 0 }) &&
+                staged.Neighbors[TownStaff.Publican].Interaction?.Kind == "barclean",
+                "The shortcut did not stage ten guests and preserve the owner, or it spent time on service.");
+            town.Configure(BarClosing, true);
+            var repeat = town.Advance(.35);
+            var (sameDizzy, sameSleepy) = town.CheckClosingSelection(guests);
+            CheckNight(town.dayCycle == unfolds && repeat.Elapsed == staged.Elapsed &&
+                repeat.Moments!.Single(m => m.Kind == BarClosing) == scene &&
+                repeat.Neighbors.SequenceEqual(staged.Neighbors) && sameDizzy.SetEquals(dizzy) && sameSleepy.SetEquals(sleepy),
+                "Reselecting closing while paused changed the clock mode, rerolled the crowd or restarted the event.");
+            sizes.Add(dizzy.Count);
+            if (sleepy.Count == 5 && full == null) (full, unsteady, severe) = (town, dizzy, sleepy);
+        }
+        CheckNight(full != null && sizes.Count >= 3, "The seed sweep did not exercise varying shares and the five-sleeper case.");
+        full!.CheckSidewalkSleep(unsteady!, severe!);
+        CheckClosingRetirement();
+    }
+
+    private void CheckSidewalkSleep(HashSet<int> unsteady, HashSet<int> severe)
+    {
+        var scene = GetIncidents().Single(m => m.Kind == BarClosing);
+        CheckNight(PauseForMoment(scene.Id) is { TownEvent: true }, "Staged bulletin does not support Visit.");
+        Configure("dayCycle", false);
+        Configure("paused", false);
+        var sick = new Dictionary<int, Point>();
+        var recovered = new HashSet<int>();
+        var walkedFarther = new HashSet<int>();
+        var fell = new HashSet<int>();
+        var slept = new Dictionary<int, (Point Position, double Since)>();
+        var woke = new HashSet<int>();
+        var staggered = new HashSet<int>();
+        var home = new HashSet<int>();
+        var maxAsleep = 0;
+        var walkedDetour = false;
+        var marks = new HashSet<int>();
+        while (elapsed < 650 && home.Count < severe.Count)
+        {
+            var frame = Advance(.125);
+            var sleepers = new List<Point>();
+            foreach (var id in unsteady)
+            {
+                var guest = frame.Neighbors[id];
+                CheckNight(guest.VehicleId == null && !intelligence!.Custody.ContainsKey(id) &&
+                    policeRun?.People.Contains(id) != true, "Staged patron entered a vehicle or was arrested.");
+                if (frame.Apartments![id].Sleeping && homes[id].Hangover && home.Add(id))
+                    CheckNight(woke.Contains(id) && neighbors[id].Node == homes[id].Door && !frame.Apartments![id].Lit &&
+                        Inspect($"person-{id}", false)?.StoryReason?.Contains("hangover") == true,
+                        "Hangover sleep did not start physically at the patron's own darkened home.");
+                if (guest.Interaction is not { } pose || guest.Activity != "nightwalk") continue;
+                var point = new Point(guest.X, guest.Z);
+                switch (pose.Kind)
                 {
-                    if (walk.Curb is not { } spot || neighbors[id].Position.Distance(spot) > .03 || n.Walking ||
-                        OnRoad(spot) || neighbors[id].Crossing || n.Inside || Math.Abs(Math.Cos(n.Yaw)) > .01)
-                        throw new Exception("Unstable or unsafe resting position");
-                    if (asleep.TryAdd(id, walk.Stopped + Stumble + Fall))
-                    {
-                        var passerby = new Neighbor { Id = -1, Pace = 1, Position = spot - new Point(2.1, 0) };
-                        var end = spot + new Point(2.1, 0);
-                        for (var step = 0; step < 160 && passerby.Position.Distance(end) > .06; step++)
-                        {
-                            if (!SkirtSleeper(passerby, end, FixedStep))
-                                passerby.Position += (end - passerby.Position).Normalized * FixedStep;
-                            if (SceneClearance(spot - new Point(1.2, 0), spot + new Point(1.2, 0), passerby.Position) < .66 ||
-                                OnRoad(passerby.Position)) throw new Exception("A pedestrian stepped on the sleeper or into traffic");
-                        }
-                        if (passerby.Position.Distance(end) > .06) throw new Exception("The sleeping guest blocked foot traffic");
-                        Configure("paused", true);
-                        var held = Advance(.2);
-                        if (held.Elapsed != frame.Elapsed || held.Neighbors[id].Interaction != pose ||
-                            Inspect($"person-{id}", false)?.Behavior != "Passed out on the sidewalk")
-                            throw new Exception("Sleep changed during a pause or disappeared from the card");
-                        Configure("paused", false);
-                    }
+                    case "stagger" when guest.Walking:
+                        staggered.Add(id);
+                        if (recovered.Contains(id) && !fell.Contains(id) && point.Distance(sick[id]) > .3) walkedFarther.Add(id);
+                        break;
+                    case "sick":
+                        CheckNight(severe.Contains(id) && !OnRoad(point) && !guest.Walking && !guest.Inside &&
+                            (!sick.TryGetValue(id, out var first) || first == point && !recovered.Contains(id)),
+                            "Wrong patron, unsafe curb or multiple bouts of sickness.");
+                        sick.TryAdd(id, point);
+                        break;
+                    case "recover":
+                        CheckNight(sick.GetValueOrDefault(id) == point, "Recovery did not occur at the first curb.");
+                        recovered.Add(id);
+                        break;
+                    case "collapse":
+                        CheckNight(walkedFarther.Contains(id) && point.Distance(venues[0].Doorstep) >
+                            sick[id].Distance(venues[0].Doorstep) && point.Distance(sick[id]) > 1.5,
+                            "The patron did not walk farther to a distinct sidewalk mark before collapsing.");
+                        fell.Add(id);
+                        break;
+                    case "passedout":
+                        CheckNight(fell.Contains(id) && !OnRoad(point) && !guest.Walking && !guest.Inside &&
+                            !neighbors[id].Crossing && Math.Abs(Math.Cos(guest.Yaw)) < .01 &&
+                            (!slept.TryGetValue(id, out var nap) || nap.Position == point), "Unsafe or moving sidewalk sleeper.");
+                        slept.TryAdd(id, (point, elapsed));
+                        sleepers.Add(point);
+                        break;
+                    case "sittingup" when woke.Add(id):
+                        CheckNight(slept.TryGetValue(id, out var rest) && rest.Position == point &&
+                            (elapsed - rest.Since) * TownHoursPerSecond is >= 1.99 and <= 5.01,
+                            "A sidewalk nap lasted outside two to five elapsed town hours.");
+                        break;
                 }
-                if (pose.Kind == "sittingup" && woke.Add(id) &&
-                    (!asleep.TryGetValue(id, out var since) || Math.Abs(elapsed - since - walk.SleepDuration) > .51 ||
-                        walk.SleepDuration * TownHoursPerSecond is < 3 or > 4))
-                    throw new Exception("Guest did not sleep for three to four town hours");
-                if (walk.Woke && n.Walking && !n.Inside && neighbors[id].VisitStage == "" && pose.Kind != "stagger")
-                    throw new Exception("Guest lost the unsteady gait after waking");
+            }
+            foreach (var mark in frame.GroundMarks!) marks.Add(mark.Id);
+            maxAsleep = Math.Max(maxAsleep, sleepers.Count);
+            if (!walkedDetour && sleepers.Count == severe.Count)
+            {
+                CheckSleeperDetours(sleepers);
+                walkedDetour = true;
+                Configure("paused", true);
+                var held = Advance(0);
+                Configure(BarClosing, true);
+                var same = Advance(.25);
+                CheckNight(same.Time == 2 && same.Elapsed == held.Elapsed && same.Paused &&
+                    same.Neighbors.SequenceEqual(held.Neighbors) && same.GroundMarks!.SequenceEqual(held.GroundMarks!) &&
+                    GetIncidents().Single(m => m.Kind == BarClosing) is { Resolved: true } past && past.Id == scene.Id,
+                    "A paused or repeated Visit restarted the cleared crowd or moved the sleepers.");
+                Configure("paused", false);
             }
         }
-        if (home.Count != 2 || woke.Count != 2 || !poses.IsSupersetOf(["steady", "collapse", "passedout", "sittingup", "stagger"]))
-            throw new Exception($"Incomplete recovery. {woke.Count} woke and {home.Count} arrived. Saw {string.Join(", ", poses)}. " +
-                string.Join(", ", sleepers.Keys.Select(id => $"{id} {neighbors[id].State} {neighbors[id].Position.X}, {neighbors[id].Position.Z}")));
-        Console.WriteLine("Two last-call guests slept on clear pavement and staggered home after three to four hours.");
+        CheckNight(home.SetEquals(severe) && woke.SetEquals(severe) && sick.Keys.ToHashSet().SetEquals(severe) &&
+            marks.Count == severe.Count && staggered.SetEquals(unsteady) && maxAsleep == 5 && walkedDetour,
+            $"Incomplete sequence: {home.Count} home, {woke.Count} woke, {marks.Count} marks, {maxAsleep} concurrent sleepers");
+        for (var i = 0; i < 65; i++) Advance(.25);
+        CheckNight(ClockHour == 2 && severe.All(id => homes[id].Hangover), "Elapsed time released a held 2 AM hangover.");
+        Configure("dayCycle", true);
+        while (ClockHour < 12)
+        {
+            var frame = Advance(.25);
+            if (frame.Time < 12)
+                CheckNight(severe.All(id => frame.Apartments![id] is { Sleeping: true, Lit: false } && frame.Neighbors[id].VehicleId == null),
+                    $"A guest left the darkened bedroom before noon at {frame.Time}.");
+        }
+        CheckNight(severe.All(id => !homes[id].Hangover && !intelligence!.Assigned(id)),
+            "At noon, guests did not return to normal decision-making.");
+        Console.WriteLine("Bulletin closing: seeded shares, five simultaneous sleepers, clear detours, dark homes and noon release.");
+    }
+
+    private void CheckSleeperDetours(List<Point> sleepers)
+    {
+        var z = sleepers[0].Z;
+        foreach (var direction in new[] { -1, 1 })
+        {
+            var end = new Point(direction * 14.9, z);
+            var passer = new Neighbor { Id = -1, Pace = 1, Position = new(-end.X, end.Z) };
+            for (var tick = 0; tick < 800 && passer.Position.Distance(end) > .06; tick++)
+            {
+                if (!SkirtSleeper(passer, end, FixedStep))
+                    passer.Position += (end - passer.Position).Normalized * FixedStep;
+                CheckNight(!OnRoad(passer.Position) && sleepers.All(spot =>
+                    SceneClearance(spot - new Point(1.32, 0), spot + new Point(1.32, 0), passer.Position) >= .65),
+                    $"Detour {direction} at ({passer.Position.X:F3}, {passer.Position.Z:F3}) did not clear " +
+                    string.Join(", ", sleepers.Select(p => $"({p.X:F3}, {p.Z:F3})")) + ".");
+            }
+            CheckNight(passer.Position.Distance(end) <= .06, "Sleepers blocked foot traffic in one direction.");
+        }
+    }
+
+    private static void CheckClosingRetirement()
+    {
+        var town = CreateGame(1946);
+        town.Configure("eventFrequency", 0);
+        town.Configure("speed", 4);
+        Neighbor? crossing = null;
+        Car? moving = null;
+        for (var i = 0; i < 80 && (crossing == null || moving == null); i++)
+        {
+            town.Advance(.25);
+            crossing = town.neighbors.FirstOrDefault(n => n.Crossing);
+            moving = town.ActiveRoadUsers().FirstOrDefault(c => c.Trip && c.Velocity > 0);
+        }
+        CheckNight(crossing != null && moving != null, "Missing a real crossing or vehicle trip for the seek.");
+        var pedestrian = crossing!.Position;
+        var route = moving!.Route;
+        var carPosition = moving.Position;
+        town.Configure("paused", true);
+        town.Configure("dayCycle", false);
+        town.Configure(BarClosing, true);
+        town.Advance(.25);
+        CheckNight(crossing.Crossing && crossing.Position == pedestrian && moving.Trip && moving.Route == route &&
+            moving.Position == carPosition, "The bulletin shortcut interrupted a live crossing or vehicle trip.");
+
+        Snapshot StartNap()
+        {
+            town.Configure(BarClosing, true);
+            town.Configure("paused", false);
+            var frame = town.Advance(0);
+            for (var i = 0; i < 100 && !frame.Neighbors.Any(n => n.Interaction?.Kind == "passedout"); i++)
+                frame = town.Advance(.25);
+            CheckNight(frame.Neighbors.Any(n => n.Interaction?.Kind == "passedout"), "No sidewalk nap to retire.");
+            town.Configure("paused", true);
+            return frame;
+        }
+        static bool StaleWalk(Snapshot frame) => frame.Neighbors.Any(n => n.Active && n.Interaction?.Id.StartsWith("nightwalk/") == true);
+
+        StartNap();
+        town.Configure("time", 11);
+        var held = town.Advance(0);
+        CheckNight(!StaleWalk(held) && !held.Moments!.Any(m => m.Kind == BarClosing) && !town.homes.Any(h => h.Hangover),
+            "A different clock time retained closing poses or recovery.");
+        StartNap();
+        town.Configure("people", 0);
+        held = town.Advance(0);
+        CheckNight(!StaleWalk(held) && !town.duties.Values.Any(d => d.WalkHome != null),
+            "Inactive residents kept sidewalk reservations.");
+        town.Configure("people", 120);
+        town.Configure("time", 11);
+        town.Advance(0);
+        StartNap();
+        town.ImportMemory(town.ExportMemory());
+        held = town.Advance(0);
+        CheckNight(!StaleWalk(held) && !held.Moments!.Any(m => m.Kind == BarClosing) && !town.homes.Any(h => h.Hangover),
+            "A reload resurrected transient closing state.");
+
+        town.Configure("traffic", 0);
+        var snooze = StartNap();
+        var late = snooze.Neighbors.First(n => n.Interaction?.Kind == "passedout").Id;
+        // Model a delayed trip: cross noon on the forward calendar while the
+        // physical walker is still outside, then let that walk finish normally.
+        town.Configure("dayCycle", true);
+        town.AdvanceClock(10.5 / TownHoursPerSecond);
+        town.Configure("dayCycle", false);
+        town.Configure("paused", false);
+        var walker = town.neighbors[late];
+        var reachedDoor = false;
+        for (var i = 0; i < 600 && town.duties.ContainsKey(late); i++)
+        {
+            town.Advance(walker.VisitStage == "entering" ? FixedStep / town.speed : .25);
+            reachedDoor |= walker.Node == town.homes[late].Door && walker.VisitStage == "inside";
+            CheckNight(!town.homes[late].Hangover, "A late arrival slept until the following noon.");
+        }
+        CheckNight(reachedDoor && !town.duties.ContainsKey(late),
+            $"A late patron did not finish walking home: {walker.State}, {walker.Position.X:F2}, {walker.Position.Z:F2}.");
     }
 
     internal void CheckNightWalks()

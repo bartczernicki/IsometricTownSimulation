@@ -49,7 +49,7 @@
                 </div>
                 <div class="control-row">
                     <div class="time-heading"><span>@Period</span><strong>@TimeLabel</strong></div>
-                    <ControlHelp Id="time" Title="Time of day" Text="Drag to change the hour without changing Let the day unfold. Choose a preset or a scheduled activity to hold its time." />
+                    <ControlHelp Id="time" Title="Time of day" Text="Drag the slider or choose a scheduled activity to change the hour without changing Let the day unfold. Choose a clock preset to hold its time." />
                 </div>
                 <label class="sr-only" for="time">Time of day</label>
                 <input id="time" type="range" min="0" max="24" step="0.1" value="@Number(time)" @oninput="ChangeTime"
@@ -236,7 +236,7 @@
     }
     @if (eventsOpen)
     {
-        <TownEvents Items="incidents" Hour="time" Paused="paused" OnSetTime="SetClock" Weather="@stats.Weather" Elapsed="stats.Elapsed" OnClose="ToggleEvents" OnVisit="VisitEvent"
+        <TownEvents Items="incidents" Hour="time" Paused="paused" OnChooseScene="SetScene" Weather="@stats.Weather" Elapsed="stats.Elapsed" OnClose="ToggleEvents" OnVisit="VisitEvent"
                     FireStatus="@FireStatus" OnStartFire="StartApartmentFire" />
     }
     @if (notice is not null)
@@ -408,7 +408,8 @@
                 await Task.Delay(85);
                 if (simulation is null || module is null) break;
                 var settings = pendingSettings.ToArray();
-                var requestedClock = pendingSettings.ContainsKey("time") ? clockRevision : 0;
+                var requestedClock = pendingSettings.ContainsKey("time") || pendingSettings.ContainsKey(TownSimulation.BarClosing)
+                    ? clockRevision : 0;
                 pendingSettings.Clear();
                 foreach (var entry in settings) await simulation.Configure(entry.Key, entry.Value);
                 await module.InvokeVoidAsync("settingsChanged", requestedClock);
@@ -539,15 +540,16 @@
 
     private void EndClockDrag() => draggingClock = false;
 
-    // Scrubbing preserves the running clock. Presets and scheduled visits
-    // intentionally hold the selected time so the scene can be watched.
+    // The slider and Town Events picker preserve the running clock. Only clock presets hold the hour.
     private Task ChangeTime(ChangeEventArgs e)
     {
         return double.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var value)
             ? ChangeClock(value, false) : Task.CompletedTask;
     }
     private Task SetClock(double value) => ChangeClock(value, true);
-    private async Task ChangeClock(double value, bool hold)
+    private Task SetScene(TownSimulation.DailyScene scene) =>
+        ChangeClock(scene.Start, hold: false, closingScene: scene.Kind == TownSimulation.BarClosing);
+    private async Task ChangeClock(double value, bool hold, bool closingScene = false)
     {
         if (hold && dayCycle)
         {
@@ -555,7 +557,9 @@
             pendingSettings["dayCycle"] = false;
         }
         clockRevision++;
-        var setting = QueueSetting("time", time = value);
+        time = value;
+        pendingSettings.Remove(closingScene ? "time" : TownSimulation.BarClosing);
+        var setting = closingScene ? QueueSetting(TownSimulation.BarClosing, true) : QueueSetting("time", value);
         if (moment is not null) await CloseMoment();
         await setting;
     }

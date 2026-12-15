@@ -453,7 +453,7 @@ story again cannot inflate that count, and forgetting it reduces the count.
 nullable `TargetId`, `Resolved`, `KnownBy`, and explicit `Resolution`.
 Kinds are `breakdown`, `congestion`, `gathering`, `rain`, `train`, `emergency`.
 
-`TownSimulation.Saturday` adds fourteen scheduled scenes to the bulletin. The scheduler
+`TownSimulation.Saturday` lists the scheduled scenes in the bulletin. The scheduler
 in `TownDay.cs` tracks one occurrence per time window. The club wraps
 past midnight. Seated guests can turn over under a held clock. The press,
 ticket queue, night clerk and band use the same residents and walk network
@@ -480,20 +480,32 @@ brief stop, then resumes walking. The cooldown counts only time spent walking.
 The renderer uses distance traveled for the dog's paw cycle.
 
 Ott’s Bar keeps all 12 places available until 2 AM. On a running clock
-the counter patrons linger after 1 AM and diners and dancers join the final
-rounds. The closing crowd leaves in pairs, starting three seconds apart.
-The simulation selects about 75% of guests to stagger home, up to the
-number who finished three drinks. About a third of that group stop to be
-sick. On about half the nights, a seeded draw
-at closing reserves one or two three-drink patrons for a sidewalk collapse.
-These guests are exempt from the closing patrol. They sleep for three to
-four hours of elapsed town time, sit up, regain balance and stagger home.
-Changing the clock or reloading releases this temporary walking appointment.
-A sick walker's first splash creates
-one independent pavement mark in `Snapshot.GroundMarks`. It fades after
-3½ town hours and disappears at four. Both Pepper's current pose and the
-marks are temporary scene state. The worker sends them with each update,
-and omitting either field clears its previous value.
+counter patrons linger after 1 AM, and diners and dancers join the final
+rounds. At closing, the guests still inside leave in pairs starting three
+seconds apart. The bulletin gives that crowd one event at the entrance,
+separate from the piano show and the owner’s cleanup. The 2 AM shortcut
+stages adult guests without changing whether the clock runs, crediting
+service, or interrupting live crossings or vehicle trips. Selecting the
+scene again while the clock is held does not restart it.
+
+A seeded draw selects 50–90% of eligible guests, rounded within the
+integer bounds where possible. Half, rounded by the same seed for odd
+crowds, get sick once, recover and walk to a different reserved sidewalk
+spot. They sleep for two to five elapsed town hours, sit up and walk home.
+Up to five sleepers share the sidewalk without blocking its walking lane.
+Only observed three-round departures can be stopped by patrol, and neither
+staged departures nor the severe group are eligible. The usual held-hour
+counter service and ordinary three-round walks still run before closing.
+
+On arriving home, the severe group uses the normal household sleep pose and
+dark room until the town clock reaches noon. Arriving after noon does not
+start another sleep. A pause freezes the walks and both kinds of recovery;
+with the calendar held at 2 AM, only the sidewalk timer can finish. Clock
+jumps, reload and population changes can retire temporary appointments.
+The first splash creates one independent pavement mark in
+`Snapshot.GroundMarks`, fading after 3½ elapsed town hours and disappearing
+at four. Outdoor sleep uses the existing activity pose and pooled letters,
+not a separate worker snapshot field.
 
 The 10 AM outing in `TownRecess.cs` starts at the classroom. Each pupil gets
 one town hour of play after reaching the playground. Children leave in small

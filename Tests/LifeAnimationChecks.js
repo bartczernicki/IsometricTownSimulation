@@ -457,8 +457,8 @@ export async function runActivityPoseChecks() {
             pose(14, 'gathering/14', 'listening', -2, 4, -Math.PI / 2);
             pose(15, 'gathering/15', 'listening', -3, 6, -Math.PI * .85);
         }
-        if (nightWalk) for (const id of [10, 11])
-            pose(id, 'nightwalk/bed-' + id, nightWalk, id === 10 ? -11.1 : -4.9, 85.66, (id === 10 ? -1 : 1) * Math.PI / 2);
+        if (nightWalk) for (const [index, id] of [10, 11, 12, 13, 14].entries())
+            pose(id, 'nightwalk/bed-' + id, nightWalk, -12.33 + index * 5, 85.66, (index === 0 ? -1 : 1) * Math.PI / 2);
         Object.assign(next.neighbors[2], { state: 'Pumping gasoline', walking: false, yaw: 0,
             x: 30.76, z: 35.68, actionProgress: p, carriedItem: 'toolbox' });
         life.applySnapshot(next);
@@ -523,15 +523,17 @@ export async function runActivityPoseChecks() {
     const falling = height();
     frame(.22, 'fight', 'passedout');
     const sign = guest.activityProp, letter = sign.children[0].position.clone(), breath = guest.torso.rotation.x;
-    check(falling > height() && height() < .9 && sign.visible && people[11].activityProp !== sign &&
-        people[11].activityProp.visible && life.faceStars(camera), 'Two separate sidewalk sleepers');
+    const signs = people.slice(10, 15).map(n => n.activityProp);
+    check(falling > height() && height() < .9 && new Set(signs).size === 5 &&
+        signs.every((z, i) => z?.visible && z.position.distanceTo(people[10 + i].head.getWorldPosition(new THREE.Vector3())) < .001) &&
+        life.faceStars(camera), 'Five independent sets of sleep letters');
     life.animate(.1, 1, 0);
     check(letter.equals(sign.children[0].position) && breath === guest.torso.rotation.x, 'Sleep continued while paused');
     frame(.26, 'fight', 'passedout');
     check(!letter.equals(sign.children[0].position) && breath !== guest.torso.rotation.x &&
         sign.position.distanceTo(guest.head.getWorldPosition(new THREE.Vector3())) < .001, 'Breathing or rising sleep letters');
     frame(.47, 'fight', 'sittingup');
-    check(!sign.visible && height() > 1 && height() < 1.7, 'Guest should sit up before standing');
+    check(signs.every(z => !z.visible) && height() > 1 && height() < 1.7, 'Guests should sit up and lose their letters before standing');
     frame(.1, 'fight', 'stagger');
     check(height() > 1.55 && !life.faceStars(camera), 'Guest did not stand and resume walking');
     frame(.1);

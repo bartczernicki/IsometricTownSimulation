@@ -263,7 +263,8 @@ public sealed partial class TownSimulation
         PrepareActiveAgents(population);
         // Place households, commuters and the first supplier before the first
         // decision, even if the renderer's first frame already includes time.
-        if (openingMorning && manualTimeChange)
+        if (closingSeek) RefreshSchedule(brain);
+        else if (openingMorning && manualTimeChange)
         {
             RefreshSchedule(brain);
             UpdateDeliveries();
