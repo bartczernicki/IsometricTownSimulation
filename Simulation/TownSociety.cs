@@ -14,9 +14,9 @@ public sealed partial class TownSimulation
     private double cognitiveRandomness = .5, cognitiveSociability = 1, cognitiveEvents = 1;
     private string debugMode = "none";
     private readonly Dictionary<(bool Road, int Start, int Goal), int[]> pathCache = [];
-    private readonly Dictionary<(int X, int Z), List<Car>> carCells = [];
+    private readonly SpatialCells<Car> carCells = new();
     private bool hasYieldingDriver;
-    private readonly Dictionary<(int X, int Z), List<Neighbor>> residentCells = [];
+    private readonly SpatialCells<Neighbor> residentCells = new();
     private readonly HashSet<int> brokenVehicles = [];
     // These fixed-capacity value buffers belong to this town. No published snapshot
     // or public callback may retain a reference to the slots we overwrite next tick.
@@ -29,7 +29,7 @@ public sealed partial class TownSimulation
     // Only the calendar advances at one minute per simulation second. Motion,
     // signals, trains and animations continue to use elapsed simulation time.
     internal const double TownHoursPerSecond = 1.0 / 60;
-    private const double CellSize = 8;
+    private const double CellSize = SpatialCells<Car>.Size;
     private static readonly Point[] PropCarPositions = TownLayout.ParkedScenery.Select(c => new Point(c.X, c.Z)).ToArray();
 
     private void InitializeSociety(int seed)
@@ -1013,8 +1013,8 @@ public sealed partial class TownSimulation
         // Rebuild twice per tick, before walkers move and again before cars move.
         // Clearing each cell keeps its storage for the next pass. Record yielding
         // drivers here so walkers can skip the courtesy search when none exist.
-        foreach (var items in carCells.Values) items.Clear();
-        foreach (var items in residentCells.Values) items.Clear();
+        carCells.Clear();
+        residentCells.Clear();
         hasYieldingDriver = false;
         foreach (var car in ActiveRoadUsers())
         {
@@ -1038,22 +1038,22 @@ public sealed partial class TownSimulation
         var firstZ = (int)Math.Floor((origin.Z - 6) / CellSize);
         for (var x = (int)Math.Floor((origin.X - 6) / CellSize); x <= lastX; x++)
             for (var z = firstZ; z <= lastZ; z++)
-                if (carCells.TryGetValue((x, z), out var nearby))
+                if (carCells.Get(x, z) is { } nearby)
                     foreach (var car in nearby)
                         if (car != except && InsideVehicle(next, car)) return true;
         return false;
     }
-    private static void AddCell<T>(Dictionary<(int, int), List<T>> cells, Point point, T value)
+    private static void AddCell<T>(SpatialCells<T> cells, Point point, T value) =>
+        cells.Add((int)Math.Floor(point.X / CellSize), (int)Math.Floor(point.Z / CellSize), value);
+
+    private static IEnumerable<T> QueryCells<T>(SpatialCells<T> cells, Point point, double range)
     {
-        var key = ((int)Math.Floor(point.X / CellSize), (int)Math.Floor(point.Z / CellSize));
-        if (!cells.TryGetValue(key, out var items)) cells[key] = items = [];
-        items.Add(value);
-    }
-    private static IEnumerable<T> QueryCells<T>(Dictionary<(int, int), List<T>> cells, Point point, double range)
-    {
-        for (var x = (int)Math.Floor((point.X - range) / CellSize); x <= Math.Floor((point.X + range) / CellSize); x++)
-            for (var z = (int)Math.Floor((point.Z - range) / CellSize); z <= Math.Floor((point.Z + range) / CellSize); z++)
-                if (cells.TryGetValue((x, z), out var items)) foreach (var item in items) yield return item;
+        var lastX = (int)Math.Floor((point.X + range) / CellSize);
+        var lastZ = (int)Math.Floor((point.Z + range) / CellSize);
+        var firstZ = (int)Math.Floor((point.Z - range) / CellSize);
+        for (var x = (int)Math.Floor((point.X - range) / CellSize); x <= lastX; x++)
+            for (var z = firstZ; z <= lastZ; z++)
+                if (cells.Get(x, z) is { } items) foreach (var item in items) yield return item;
     }
     private IEnumerable<Car> NearbyCars(Point point, double range) => autonomous ? QueryCells(carCells, point, range) : cars.Take(traffic).Where(c => !c.Pending);
     private IEnumerable<Neighbor> NearbyResidents(Point point, double range) => autonomous ? QueryCells(residentCells, point, range) : neighbors.Take(population);

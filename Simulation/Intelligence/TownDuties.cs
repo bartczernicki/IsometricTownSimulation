@@ -60,6 +60,7 @@ public sealed partial class IntelligenceWorld
             Interrupt(m, intent.Narrative, false);
             m.OnDuty = true;
         }
+        m.GeneratedIntent = null;
         m.Intent = intent;
         m.Reason = intent.Narrative;
     }

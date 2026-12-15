@@ -94,6 +94,7 @@ public sealed partial class IntelligenceWorld
         public int? Partner { get; set; }
         public double GreetingUntil { get; set; }
         public string Reason { get; set; } = "Discovering the neighborhood.";
+        public AgentIntent? GeneratedIntent { get; set; }
         // An inactive resident's idle intent usually changes only in timestamp.
         // Keep the latest time separately until a caller requests the full record.
         // A new assignment (including a host duty) always ends this reuse.
@@ -118,6 +119,7 @@ public sealed partial class IntelligenceWorld
     private readonly List<SemanticAffordance> publicAffordances = [];
     private readonly Dictionary<string, SemanticAffordance> byAffordance = [];
     private readonly ObservationIndex<AgentSample> observations;
+    private readonly int[] localCrowds;
     private readonly ObservationIndex<VehicleSample> vehicleObservations;
     private readonly Dictionary<int, double> stopped = [];
     private readonly SpatialHash spatial = new();
@@ -176,6 +178,7 @@ public sealed partial class IntelligenceWorld
         this.expanded = expanded;
         this.vehicleCapacity = vehicleCapacity;
         observations = new(capacity);
+        localCrowds = new int[capacity];
         vehicleObservations = new(vehicleCapacity);
         random = new(unchecked((ulong)(long)seed));
         CreatePlaces();
@@ -342,6 +345,7 @@ public sealed partial class IntelligenceWorld
     private void UpdateMinds(double dt, double previousElapsed, IReadOnlyList<int>? crowdCounts)
     {
         spatial.Rebuild(observations.Values);
+        if (crowdCounts is null) spatial.FillCrowds(localCrowds, observations.Values);
         UpdateEvents(dt, previousElapsed);
         UpdateAvailability();
         var raining = EffectiveRain;
@@ -351,8 +355,9 @@ public sealed partial class IntelligenceWorld
         {
             // Needs age even off-screen or outside the population limit. Read
             // the previous intent before releasing any work from the last step.
-            var present = observations.TryGetValue(mind.Identity.Id, out var observation);
-            UpdateNeeds(mind, in observation, dt, crowdCounts?[mind.Identity.Id], raining, emotionBlend);
+            var id = mind.Identity.Id;
+            var present = observations.TryGetValue(id, out var observation);
+            UpdateNeeds(mind, in observation, dt, crowdCounts is null ? localCrowds[id] : crowdCounts[id], raining, emotionBlend);
             if (!present || !observation.Active)
             {
                 SetInactive(mind, present ? observation : null);
@@ -1149,7 +1154,8 @@ public sealed partial class IntelligenceWorld
             else m.Intent = Intent(m, target, false, false, false, null, "waiting");
             return;
         }
-        if (!Navigate(m, o, target)) return;
+        // A continuing performance replaces the temporary arrival intent in this step.
+        if (!Navigate(m, o, target, reportArrival: m.Stage != "Perform")) return;
         if (target.Indoor && !o.Inside) { m.Intent = Intent(m, target, false, true, false, null, "entering"); return; }
         if (m.Stage != "Perform")
         {
@@ -1180,7 +1186,7 @@ public sealed partial class IntelligenceWorld
 
     internal Func<int, double, double, bool>? BicycleUnhelpful { get; set; }
 
-    private bool Navigate(Mind m, AgentSample o, SemanticAffordance target)
+    private bool Navigate(Mind m, AgentSample o, SemanticAffordance target, bool reportArrival = true)
     {
         // A slide rider moves with the action. Validate the previous physical pose before
         // advancing the next frame rather than repeatedly walking back to the ladder.
@@ -1217,7 +1223,7 @@ public sealed partial class IntelligenceWorld
         if (distance < (m.Slot is not null ? .025 : target.Id == "shift-2" ? .12 : 1.25)
             && (!o.Moving || o.Inside && target.Indoor) && (!o.Inside || target.Indoor))
         {
-            m.Intent = Intent(m, target, false, target.Indoor, false, null, "arrived");
+            if (reportArrival) m.Intent = Intent(m, target, false, target.Indoor, false, null, "arrived");
             return true;
         }
         if (m.HasRidden || m.Stage is "Exit vehicle" or "Walk last leg" || distance <= 35 ||
@@ -1232,7 +1238,7 @@ public sealed partial class IntelligenceWorld
         var walkToCar = Distance(o.X, o.Z, vehicle.X, vehicle.Z);
         // Driver boards at the curb stand; the host owns the actual occupant transition.
         m.Stage = walkToCar <= 7 && vehicle.Parked && Math.Abs(vehicle.Speed) < .15 ? "Board vehicle" : "Walk to vehicle";
-        m.Intent = new(m.Goal?.Activity ?? target.Activity, m.GoalNarrative, x, z,
+        m.Intent = ReuseIntent(m, m.Goal?.Activity ?? target.Activity, m.GoalNarrative, x, z,
             true, false, true, vehicle.Id, null, target.Id, m.Stage == "Board vehicle" ? "boarding" : "walking", m.CommitmentUntil, m.PlanView);
         return false;
     }
@@ -1300,13 +1306,13 @@ public sealed partial class IntelligenceWorld
     // Every resident reaches this code 20 times per simulated second. Needs
     // and emotions live directly on the mind as values, so updating both here
     // avoids creating two short-lived objects per resident on every tick.
-    private void UpdateNeeds(Mind m, in AgentSample observed, double dt, int? crowdCount, bool raining, double blend)
+    private void UpdateNeeds(Mind m, in AgentSample observed, double dt, int crowdCount, bool raining, double blend)
     {
         var p = m.Identity.Personality;
         var n = m.Needs;
         // A missing observation supplies false for both Inside and Active.
         var sheltered = observed.Inside;
-        var crowding = observed is { Active: true, Inside: false } ? (crowdCount ?? spatial.CountCrowd(observed.X, observed.Z)) / 9d : 0;
+        var crowding = observed is { Active: true, Inside: false } ? crowdCount / 9d : 0;
         var workingHours = false;
         foreach (var entry in m.Schedule)
             if (entry.Activity == "work" && InHours(hour, entry.StartHour, entry.EndHour)) { workingHours = true; break; }
@@ -1699,12 +1705,31 @@ public sealed partial class IntelligenceWorld
             int.TryParse(target.Id.AsSpan(8), out var index) && index is >= 0 and < 6 ? index : null;
         if (gesture == "delivering" && mailbox is null) gesture = "sorting";
         var (x, z) = Destination(m, target, progress);
-        return new(m.Goal?.Activity ?? target.Activity, m.GoalNarrative, x, z, travelling, inside, vehicle, vehicleId,
+        return ReuseIntent(m, m.Goal?.Activity ?? target.Activity, m.GoalNarrative, x, z, travelling, inside, vehicle, vehicleId,
             m.Partner, target.Id, target.Id.StartsWith("bed-", StringComparison.Ordinal) && m.Stage == "Perform" ? "sleeping" : gesture,
             m.CommitmentUntil, m.PlanView, progress, mailbox);
     }
+
+    private static AgentIntent ReuseIntent(Mind m, string activity, string narrative, double x, double z,
+        bool travelling, bool inside, bool vehicle, int? vehicleId, int? partnerId, string? affordanceId,
+        string gesture, double until, IReadOnlyList<PlannedAction> plan, double progress = 0, int? mailbox = null)
+    {
+        if (m.GeneratedIntent is { } old && old.Activity == activity && old.Narrative == narrative &&
+            SameNumber(old.DestinationX, x) && SameNumber(old.DestinationZ, z) &&
+            old.Travelling == travelling && old.Inside == inside && old.WantsVehicle == vehicle &&
+            old.VehicleId == vehicleId && old.PartnerId == partnerId && old.AffordanceId == affordanceId &&
+            old.Gesture == gesture && SameNumber(old.CommitmentUntil, until) && ReferenceEquals(old.Plan, plan) &&
+            SameNumber(old.ActionProgress, progress) && old.MailboxIndex == mailbox)
+            return old;
+        return m.GeneratedIntent = new(activity, narrative, x, z, travelling, inside, vehicle, vehicleId,
+            partnerId, affordanceId, gesture, until, plan, progress, mailbox);
+
+        static bool SameNumber(double a, double b) =>
+            BitConverter.DoubleToInt64Bits(a) == BitConverter.DoubleToInt64Bits(b);
+    }
+
     private AgentIntent SocialIntent(Mind m, AgentSample o) =>
-        new(m.Stage == "Greeting" ? "greeting" : "conversation", m.Reason, o.X, o.Z, false, false, false, null,
+        ReuseIntent(m, m.Stage == "Greeting" ? "greeting" : "conversation", m.Reason, o.X, o.Z, false, false, false, null,
             m.Partner, null, m.Stage == "Greeting" ? "greeting" : "talking", m.CommitmentUntil, []);
     private AgentIntent Idle(Mind m, AgentSample? o) =>
         new("idle", m.Reason, o?.X ?? m.Identity.Home.X, o?.Z ?? m.Identity.Home.Z, false, false, false,
