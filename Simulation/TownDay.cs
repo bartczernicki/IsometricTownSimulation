@@ -60,21 +60,49 @@ public sealed partial class TownSimulation
         public string Key => $"{Kind}/{Site}/{Actor}/{Started:R}";
     }
 
-    // Time windows are edge-triggered. Holding the clock lets a performance or a
-    // lunch service continue without creating another occurrence every tick.
+    // Each resident ID maps to one current appointment to prevent double booking.
     private readonly Dictionary<int, Appointment> duties = [];
+
+    // HashSet.Add returns true only for a new window key, so lunch starts once even if
+    // the clock stays at noon. Removing the key when the window ends allows the next lunch.
     private readonly HashSet<string> windows = [];
+
+    // Keep each scene's incident by kind so updates preserve its ID and start time.
     private readonly Dictionary<string, SocietyIncident> performances = [];
+
+    // For each diner, true means the meal interrupted a shift they can resume afterward.
     private readonly Dictionary<int, bool> diners = [];
+
+    // Each resident's last meal end time in elapsed seconds. The 90-second wait between
+    // visits resets when a new meal service starts.
     private readonly Dictionary<int, double> lastMeal = [];
+
+    // Remember each shop's last key holder so the same employee can close up if available.
     private readonly Dictionary<string, int> keepers = [];
+
+    // Collect resident IDs here so we can remove finished duties after iterating over them.
     private readonly List<int> departing = [];
+
+    // Deadlines in elapsed simulation seconds for the next schedule check and diner invitations.
     private double nextProgram, nextMeal;
+
+    // The event counter gives each occurrence a unique ID. The last planned half-hour
+    // tells us when to refresh the schedule at the next boundary.
     private int occurrence, plannedHalfHour = -1;
+
+    // Force a schedule refresh on startup, after a reset, or when town settings change.
     private bool dayChanged = true;
+
+    // Population before the first change since the last refresh, used to identify new residents.
     private int? previousPopulation;
+
+    // Rain at the last refresh, so outdoor plans update as soon as rain starts or stops.
     private bool lastWet;
+
+    // Wrap the town clock into [0, 24) even when the hour is negative.
     private double ClockHour => (hour % 24 + 24) % 24;
+
+    // Rain can come from the selected weather or a temporary simulation event.
     private bool Wet => weather == "rain" || intelligence!.WeatherOverride == "rain";
 
     private void ResetDay()
