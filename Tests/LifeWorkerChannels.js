@@ -21,6 +21,9 @@ export async function runLifeWorkerChannels() {
         await module.configureLifeWorkers(4);
         let left, right;
         for (let i = 0; i < 40; i++) left = await parallel.advance(.05);
+        const metrics = await parallel.metrics();
+        check(metrics.activeWorkers === 4 && metrics.helperSteps === 40,
+            'Four-worker parity requires active helpers for all 40 steps');
         const memory = await parallel.exportMemory();
         await module.configureLifeWorkers(1);
         for (let i = 0; i < 40; i++) right = await serial.advance(.05);

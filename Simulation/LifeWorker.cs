@@ -12,7 +12,6 @@ public static partial class LifeWorker
 {
     private static TownSimulation? simulation;
     private static WorkerSnapshots snapshots = null!;
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static double helperMilliseconds, advanceMilliseconds, serializationMilliseconds;
     private static int helperSteps, advanceCalls;
 
@@ -49,22 +48,26 @@ public static partial class LifeWorker
         // Packing has already happened inside AdvancePacked. Helper time covers
         // serialization and the round trip to JS. Only the JSON leaves this worker,
         // so the town can safely overwrite its numeric buffer on the next step.
-        var response = await CalculateCrowding(Serialize(triples), triples.Length / Crowding.Stride);
+        var agents = JsonSerializer.Serialize(triples, WorkerJsonContext.Default.DoubleArray);
+        var response = await CalculateCrowding(agents, triples.Length / Crowding.Stride);
         helperMilliseconds += Stopwatch.GetElapsedTime(helperStart).TotalMilliseconds;
         helperSteps++;
         // A pool can disappear mid-step. The simulation computes that step locally.
-        return response.Length == 0 ? null : JsonSerializer.Deserialize<int[]>(response, Json)
+        return response.Length == 0 ? null : JsonSerializer.Deserialize(response, WorkerJsonContext.Default.Int32Array)
             ?? throw new InvalidOperationException("Life worker returned invalid crowding data.");
     }
 
     [JSExport]
-    public static string Metrics() => Serialize(new
+    public static string Metrics()
     {
-        advanceCalls, helperSteps, advanceMilliseconds, helperMilliseconds, serializationMilliseconds,
-        simulationMilliseconds = advanceMilliseconds - helperMilliseconds,
-        snapshots.FirstSnapshotBytes, snapshots.LastSnapshotBytes, snapshots.SnapshotBytes,
-        snapshots.MaxUpdateBytes, snapshots.DebugUpdates
-    });
+        // A named record lets the JSON generator preserve the fields read by worker tuning.
+        var metrics = new LifeWorkerMetrics(
+            advanceCalls, helperSteps, advanceMilliseconds, helperMilliseconds, serializationMilliseconds,
+            advanceMilliseconds - helperMilliseconds,
+            snapshots.FirstSnapshotBytes, snapshots.LastSnapshotBytes, snapshots.SnapshotBytes,
+            snapshots.MaxUpdateBytes, snapshots.DebugUpdates);
+        return JsonSerializer.Serialize(metrics, WorkerJsonContext.Default.LifeWorkerMetrics);
+    }
 
     [JSImport("calculateCrowding", "life-crowding")]
     private static partial Task<string> CalculateCrowding(string agents, int count);
@@ -72,22 +75,35 @@ public static partial class LifeWorker
     [JSExport]
     public static string Crowds(string agents, int start, int end)
     {
-        var observations = JsonSerializer.Deserialize<double[]>(agents, Json)
+        // Use generated metadata in both directions so Native AOT needs no reflection for helper messages.
+        var observations = JsonSerializer.Deserialize(agents, WorkerJsonContext.Default.DoubleArray)
             ?? throw new ArgumentException("Crowding observations are missing.");
-        return Serialize(Crowding.Calculate(observations, start, end));
+        var counts = Crowding.Calculate(observations, start, end);
+        return JsonSerializer.Serialize(counts, WorkerJsonContext.Default.Int32Array);
     }
 
     [JSExport]
-    public static string Inspect(string id, bool detailed) => Serialize(Current.Inspect(id, detailed));
+    public static string Inspect(string id, bool detailed)
+    {
+        // The client calls JSON.parse even when the selected object has no inspector.
+        var report = Current.Inspect(id, detailed);
+        return report is null ? "null" : JsonSerializer.Serialize(report, WorkerJsonContext.Default.InspectorReport);
+    }
 
     [JSExport]
-    public static string Incidents() => Serialize(Current.GetIncidents());
+    public static string Incidents() =>
+        JsonSerializer.Serialize(Current.GetIncidents(), WorkerJsonContext.Default.SocietyIncidentArray);
 
     [JSExport]
     public static bool StartApartmentFire(string buildingId) => Current.StartApartmentFire(buildingId);
 
     [JSExport]
-    public static string PauseForMoment(string id) => Serialize(Current.PauseForMoment(id));
+    public static string PauseForMoment(string id)
+    {
+        // A moment can expire after its bubble appears. JSON null tells the client to skip the visit.
+        var visit = Current.PauseForMoment(id);
+        return visit is null ? "null" : JsonSerializer.Serialize(visit, WorkerJsonContext.Default.MomentVisit);
+    }
 
     [JSExport]
     public static string ExportMemory() => Current.ExportMemory();
@@ -124,5 +140,4 @@ public static partial class LifeWorker
     }
 
     private static TownSimulation Current => simulation ?? throw new InvalidOperationException("Life worker is not initialized.");
-    private static string Serialize<T>(T value) => JsonSerializer.Serialize(value, Json);
 }

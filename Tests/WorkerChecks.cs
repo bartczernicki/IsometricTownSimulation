@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Americana.Simulation;
 using Americana.Simulation.Intelligence;
 
@@ -18,6 +19,7 @@ public static class WorkerChecks
         initial.Advance(0);
         Check(SnapshotJson.Serialize(initial.Advance(.2)) == SnapshotJson.Serialize(direct.Advance(.2)),
             "Requesting an opening frame changed the morning rush");
+        CheckWorkerJson();
         CheckTransport();
         var points = Enumerable.Range(0, 40).Select(i => new AgentObservation(i,
             i < 12 ? 0 : (i - 20) * 4, i == 13 ? 4 : 0,
@@ -94,6 +96,48 @@ public static class WorkerChecks
                 "Unavailable helpers use the exact serial calculation");
         await CheckObservationOwnership();
         Console.WriteLine("Worker checks passed: crowding, observation ownership, density changes, simulation parity, memory and serial fallback.");
+    }
+
+    private static void CheckWorkerJson()
+    {
+        // Use the former reflection-based serializer as the reference for the worker's exact JSON.
+        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var json = WorkerJsonContext.Default;
+        void CheckOutput(object? value, JsonTypeInfo type) =>
+            Check(JsonSerializer.Serialize(value, type) == JsonSerializer.Serialize(value, type.Type, web),
+                $"Worker JSON changed for {type.Type.Name}");
+
+        void CheckNumbers<T>(string mixed, JsonTypeInfo<T[]> type)
+        {
+            foreach (var text in new[] { "[]", mixed })
+            {
+                var expected = JsonSerializer.Deserialize<T[]>(text, web)!;
+                Check(expected.SequenceEqual(JsonSerializer.Deserialize(text, type)!),
+                    $"Worker numeric input changed for {type.Type.Name}");
+                CheckOutput(expected, type);
+            }
+            Check(JsonSerializer.Deserialize("null", type) is null, $"Worker null input changed for {type.Type.Name}");
+        }
+
+        CheckNumbers("""[-4.125,"2.5",1]""", json.DoubleArray);
+        CheckNumbers("""[0,"3",9]""", json.Int32Array);
+        CheckOutput(new InspectorReport("person-1", "Ada", "Clerk", "Walking", "Lunch",
+            [new("Needs", [new("Hunger", "Half", .5)])], RecentMemories: ["Coffee & toast"]), json.InspectorReport);
+        CheckOutput(null, json.InspectorReport);
+        CheckOutput(Array.Empty<TownSimulation.SocietyIncident>(), json.SocietyIncidentArray);
+        CheckOutput(new TownSimulation.SocietyIncident[] { new("r1", "rain", null, false, "", .25, 12) }, json.SocietyIncidentArray);
+        CheckOutput(new TownSimulation.MomentVisit("rain", "Shower", "Market", -3, 1.5, true, null), json.MomentVisit);
+        CheckOutput(null, json.MomentVisit);
+
+        var metrics = new LifeWorkerMetrics(7, 3, 12.5, 2.25, .5, 10.25, 500, 40, 3_000_000_000L, 80, 2);
+        var previous = new
+        {
+            advanceCalls = 7, helperSteps = 3, advanceMilliseconds = 12.5, helperMilliseconds = 2.25,
+            serializationMilliseconds = .5, simulationMilliseconds = 10.25, FirstSnapshotBytes = 500,
+            LastSnapshotBytes = 40, SnapshotBytes = 3_000_000_000L, MaxUpdateBytes = 80, DebugUpdates = 2
+        };
+        Check(JsonSerializer.Serialize(metrics, json.LifeWorkerMetrics) == JsonSerializer.Serialize(previous, web),
+            "Worker metrics must preserve the anonymous object's exact web JSON");
     }
 
     private static void CheckSpatialBoundaries(SpatialHash spatial)
