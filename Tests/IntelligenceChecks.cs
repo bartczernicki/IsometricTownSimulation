@@ -1,4 +1,5 @@
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Events.Scheduled;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -40,6 +41,7 @@ public static class IntelligenceChecks
         ObservationActivity();
         SparseObservations();
         ChoiceCaching();
+        ActivityDecisions();
         EventCaching();
         GeneratedIntentReuse();
         InactiveResidentsAndViews();
@@ -126,6 +128,35 @@ public static class IntelligenceChecks
         Check(retained.SequenceEqual(before) && updated.Any(c => c.AffordanceId == "barber") &&
             !w.EvaluateChoices(0).Any(c => c.AffordanceId == "barber"),
             "Further evaluations and imports preserve retained choices and replace the discovery cache");
+    }
+
+    private static void ActivityDecisions()
+    {
+        var random = new SeededRandom(1946);
+        var reference = new SeededRandom(1946);
+        Check(ActivitySelection.Sample([], random) is null && random.State == reference.State,
+            "An empty choice set leaves the resident's random stream untouched");
+
+        List<ChoiceEstimate> choices = [new("bench", "read", 0, 0, ""), new("cafe", "eat", 1.4, 0, "")];
+        var selector = new ActivitySelection();
+        selector.AssignProbabilities(choices, 1);
+        var expected = reference.Next() <= choices[0].Probability ? choices[0] : choices[1];
+        Check(ActivitySelection.Sample(choices, random) == expected && random.State == reference.State,
+            "Selection uses one draw and respects the order of the candidates");
+        Check(!ActivitySelection.ShouldReplan(choices, "bench") && ActivitySelection.ShouldReplan(choices, "closed"),
+            "A utility gain of exactly 1.4 preserves the current goal unless it is unavailable");
+
+        var shortVisit = ActivityDuration.Sample(random, 15, 0);
+        var longVisit = ActivityDuration.Sample(new SeededRandom(reference.State), 15, 1);
+        reference.Next();
+        reference.Next();
+        Check(shortVisit < longVisit && random.State == reference.State,
+            "Patience scales the same duration sample and sampling advances the stream twice");
+        Check(ActivityDuration.Sample(random, .001, .5) == 3 && ActivityDuration.Sample(random, 100000, .5) == 180,
+            "Ordinary activities stay within the three to 180 second range");
+        Check(ActivityDuration.Sample(random, 100000, .5, "slide") is >= 6 and <= 12 &&
+            ActivityDuration.Sample(random, .001, .5, "swing") is >= 9 and <= 17,
+            "Playground gestures use their own timing limits");
     }
 
     private static void EventCaching()

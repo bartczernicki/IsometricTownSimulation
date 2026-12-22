@@ -1,6 +1,6 @@
 # Cognitive society engine (.NET 11)
 
-`IsometricTownSimulation/Intelligence/*.cs` is a dependency-free, seeded cognitive simulation.
+The [Intelligence folder](../IsometricTownSimulation/Intelligence/) contains the dependency-free, seeded cognitive simulation.
 The engine and the public
 [`IsometricTownSimulation.Transportation.Rail.TrainSchedule`](../IsometricTownSimulation/Transportation/Rail/TrainSchedule.cs)
 API both use [`Events.Scheduled.Train`](../IsometricTownSimulation/Events/Scheduled/Train.cs)
@@ -63,7 +63,9 @@ A lamp is lit only for an awake resident at home. In dry weather two residents
 per court can spend the evening on the balconies. The directory, the window
 picker and the resident inspector all use the same assignment.
 
-All engine types belong to `IsometricTownSimulation.Intelligence`.
+Import `IsometricTownSimulation.Intelligence` for the engine and its resident models.
+Code that calls `DecisionPolicy` directly also needs the
+[`IsometricTownSimulation.Intelligence.DecisionMaking`](../IsometricTownSimulation/Intelligence/DecisionMaking/) namespace.
 
 ```csharp
 var brain = new IntelligenceWorld(seed: 1946, capacity: 300, vehicleCapacity: 80, expanded: true);
@@ -224,13 +226,21 @@ Postal residents work at the actual Maplewood Post. Their private shift is
 **work/sorting letters**; a separate delivery window encourages visits to real
 mailboxes. Sorting never emits a delivery gesture or mailbox completion.
 
-Utility uses need pressure, personality, individual preference, time-of-day
-schedule, travel distance, weather and remembered familiarity. Work/delivery
-explicitly score `WorkObligation`; shelter/rest score `Comfort`. Preferences
-reinforce slightly after completed activities. Choice is stable softmax:
-subtract the largest utility before exponentiation; temperature is
-`0.12 + 0.75 * randomness`. Setting randomness to zero makes choice sharp but
-does not eliminate seeded stochasticity or semi-Markov dwell variation.
+When the behavior tree reaches goal selection, `IntelligenceWorld` scores eligible
+activities in stable site ID order. There is no fixed transition matrix.
+Each score reflects current needs, personality, preferences, schedule,
+travel distance, weather and familiarity. Work and delivery account for
+`WorkObligation`, while shelter and rest account for `Comfort`. Completing an
+activity slightly reinforces the resident’s preference for it.
+
+[`DecisionPolicy`](../IsometricTownSimulation/Intelligence/DecisionMaking/DecisionPolicy.cs)
+converts scores to probabilities using softmax. It subtracts the largest score
+before exponentiation and uses a temperature of `0.12 + 0.75 * randomness`.
+[`ActivitySelection`](../IsometricTownSimulation/Intelligence/DecisionMaking/ActivitySelection.cs)
+assigns the probabilities and uses one draw from the resident’s seeded random
+stream to pick a goal. Inspecting the probabilities or finding no candidates
+consumes no draws. Setting randomness to zero still leaves a positive
+temperature and allows variation in both choices and durations.
 
 Actual typed behavior nodes implement `Failure / Running / Success`,
 `ReactiveSelector`, and `ReactiveSequence`. The cognitive hierarchy is:
@@ -310,9 +320,13 @@ For a distant discretionary goal (>35 units), an owner may request an active car
 * Ownership mismatches and missing vehicle observations do not assert success.
   A broken occupied vehicle waits for host-confirmed physical repair/exit.
 
-Dwell is a bounded lognormal sample using Box–Muller, activity duration and
-patience (3–180 seconds). This is semi-Markov state duration, not a periodic
-fixed-role timer. Time only completes **performance after observed arrival**.
+The semi-Markov timing comes from sampling how long a resident stays in an
+activity. For an ordinary visit, the performance timer starts after observed
+arrival. [`ActivityDuration`](../IsometricTownSimulation/Intelligence/DecisionMaking/ActivityDuration.cs)
+uses two seeded draws and the Box–Muller transform to sample a lognormal
+duration scaled by the activity’s baseline and the resident’s patience.
+It clamps the result to 3–180 simulation seconds. The slide and swing apply
+tighter limits of 6–12 and 9–17 seconds respectively.
 
 ## Places, discovery and reservations
 

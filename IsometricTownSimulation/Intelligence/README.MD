@@ -9,10 +9,14 @@ The [intelligence guide](../../docs/INTELLIGENCE.md) explains how these decision
 
 - [IntelligenceWorld](IntelligenceWorld.cs) — Processes observations and produces an [AgentIntent](AgentIntent.cs) for each resident.
 - [Mind](IntelligenceWorld.Mind.cs) — Tracks one resident’s needs, emotions, relationships and current goal.
-- [DecisionPolicy](DecisionPolicy.cs) and [GoapPlanner](GoapPlanner.cs) — Score possible activities and plan the steps to reach a goal.
+- [GoapPlanner](GoapPlanner.cs) — Plans the steps to reach a selected goal.
 - [SpatialHash](SpatialHash.cs) — Finds nearby pedestrians and counts crowds.
 - [TownEvent](TownEvent.cs) — Records incidents and how many residents know about them.
 - [WorldMemory](WorldMemory.cs) and [ResidentMemory](ResidentMemory.cs) — Hold town and resident data for saving and restoring memories.
+
+## Subfolders
+
+- [DecisionMaking](DecisionMaking/) — Scores activities, samples the next goal and determines how long the activity lasts.
 
 ## Related folders
 

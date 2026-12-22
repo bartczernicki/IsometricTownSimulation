@@ -1,4 +1,4 @@
-namespace IsometricTownSimulation.Intelligence;
+namespace IsometricTownSimulation.Intelligence.DecisionMaking;
 
 /// <summary>
 /// Calculates scores and probabilities for residents' activity choices and social invitations.

@@ -1,5 +1,6 @@
 using System.Globalization;
 using IsometricTownSimulation.Employment;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Services.Police;
 using ScheduledTrain = IsometricTownSimulation.Events.Scheduled.Train;
@@ -25,7 +26,7 @@ public sealed partial class IntelligenceWorld
     private readonly ObservationIndex<VehicleSample> vehicleObservations;
     private readonly Dictionary<int, double> stopped = [];
     private readonly SpatialHash spatial = new();
-    private double[] choiceWeights = new double[32];
+    private readonly ActivitySelection activitySelection = new();
     private readonly List<int> decayIds = [];
     private readonly List<string> informationIds = [];
     private readonly Mind[] minds;
@@ -420,7 +421,8 @@ public sealed partial class IntelligenceWorld
         }
         Interrupt(a, "Mutually accepted conversation.", false);
         Interrupt(b, "Mutually accepted conversation.", false);
-        var until = now + Duration(a, 9 + 8 * b.Identity.Personality.Patience);
+        var until = now + ActivityDuration.Sample(a.Random, 9 + 8 * b.Identity.Personality.Patience,
+            a.Identity.Personality.Patience);
         a.Partner = recipientId;
         b.Partner = initiatorId;
         a.CommitmentUntil = b.CommitmentUntil = until;
@@ -862,8 +864,7 @@ public sealed partial class IntelligenceWorld
         var m = context.Mind;
         if (now < m.CommitmentUntil || m.Slot is not null || expanded && m.Goal?.Activity == "assist") return BehaviorStatus.Running;
         m.Choices = Evaluate(m, context.Observation);
-        var current = m.Choices.FirstOrDefault(c => c.AffordanceId == m.Goal!.Id)?.Utility ?? double.NegativeInfinity;
-        if (m.Choices.Count == 0 || m.Choices.Max(c => c.Utility) <= current + 1.4) return BehaviorStatus.Running;
+        if (!ActivitySelection.ShouldReplan(m.Choices, m.Goal!.Id)) return BehaviorStatus.Running;
         Interrupt(m, "Commitment elapsed and a materially stronger need warrants replanning.", true);
         return BehaviorStatus.Failure;
     }
@@ -872,7 +873,7 @@ public sealed partial class IntelligenceWorld
     {
         var choices = new List<ChoiceEstimate>();
         var raining = EffectiveRain;
-        // Choose maps one seeded draw onto the cumulative probabilities below.
+        // ActivitySelection maps one seeded draw onto the cumulative probabilities below.
         // Sorting by site id keeps that mapping stable after a save and reload.
         foreach (var id in m.Discovered.Ordered)
         {
@@ -895,24 +896,15 @@ public sealed partial class IntelligenceWorld
             if (expanded) utility += ActivityUtility(m, a, distance, raining);
             choices.Add(new(a.Id, a.Activity, utility, 0, $"distance {distance:F1}; schedule {schedule:F2}; learned {m.Discovered.Contains(a.Id)}"));
         }
-        // Decisions run serially within one world. Reuse the numeric work space
-        // and copy each probability into its own immutable choice before it can
-        // be kept by the inspector or a resident's decision history.
-        if (choices.Count > choiceWeights.Length) choiceWeights = new double[choices.Count * 2];
-        var weights = choiceWeights.AsSpan(0, choices.Count);
-        for (var i = 0; i < choices.Count; i++) weights[i] = choices[i].Utility;
-        DecisionPolicy.SoftmaxInPlace(weights, .12 + .75 * randomness);
-        for (var i = 0; i < choices.Count; i++) choices[i] = choices[i] with { Probability = weights[i] };
+        activitySelection.AssignProbabilities(choices, randomness);
         return choices;
     }
 
     private void Choose(Mind m, AgentSample o)
     {
         m.Choices = Evaluate(m, o);
-        if (m.Choices.Count == 0) { m.Reason = "No discovered, open, compatible, unreserved affordance."; return; }
-        var sample = m.Random.Next();
-        var choice = m.Choices[^1];
-        foreach (var c in m.Choices) { sample -= c.Probability; if (sample <= 0) { choice = c; break; } }
+        var choice = ActivitySelection.Sample(m.Choices, m.Random);
+        if (choice is null) { m.Reason = "No discovered, open, compatible, unreserved affordance."; return; }
         if (StartGoal(m, byAffordance[choice.AffordanceId],
             $"Softmax selected {choice.Activity} (utility {choice.Utility:F2}, probability {choice.Probability:P1}); needs, traits, schedule and travel cost contributed."))
         {
@@ -1035,7 +1027,11 @@ public sealed partial class IntelligenceWorld
                 target.Slots.Add(new(m.Identity.Id, now + 12));
             }
             if (!o.Inside) { m.Intent = Intent(m, target, false, true, false, null, "entering"); return; }
-            if (m.Stage != "Acquire") { m.Stage = "Acquire"; m.PerformUntil = now + Duration(m, 4); }
+            if (m.Stage != "Acquire")
+            {
+                m.Stage = "Acquire";
+                m.PerformUntil = now + ActivityDuration.Sample(m.Random, 4, m.Identity.Personality.Patience);
+            }
             m.Intent = Intent(m, target, false, true, false, null, "shopping");
             if (now >= m.PerformUntil)
             {
@@ -1063,13 +1059,8 @@ public sealed partial class IntelligenceWorld
             m.Stage = "Perform";
             m.PerformStarted = now;
             if (m.Slot is not null) m.SlotGesture = SlotActivity(m, target);
-            var duration = m.SlotGesture switch
-            {
-                "slide" => Math.Clamp(Duration(m, 8), 6, 12),
-                "swing" => Math.Clamp(Duration(m, 13), 9, 17),
-                _ => Duration(m, target.Duration)
-            };
-            m.PerformUntil = now + duration;
+            m.PerformUntil = now + ActivityDuration.Sample(m.Random, target.Duration,
+                m.Identity.Personality.Patience, m.SlotGesture);
             if (m.SlotGesture == "reading" && Carrying(m) == "newspaper")
                 m.CarryUntil = Math.Max(m.CarryUntil, m.PerformUntil + .1);
             m.CommitmentUntil = Math.Max(m.CommitmentUntil, m.PerformUntil);
@@ -1589,14 +1580,6 @@ public sealed partial class IntelligenceWorld
         eventSummary = null;
         e.Resolution = resolution;
         if (byAffordance.TryGetValue("respond-" + e.Id, out var a)) { a.Available = false; a.Slots.Clear(); }
-    }
-
-    private double Duration(Mind m, double baseline)
-    {
-        // Lognormal dwell, with trait-scaled mean: duration depends on activity/state, not a periodic role phase.
-        var u = Math.Max(1e-12, m.Random.Next());
-        var normal = Math.Sqrt(-2 * Math.Log(u)) * Math.Cos(2 * Math.PI * m.Random.Next());
-        return Math.Clamp(baseline * (.7 + .6 * m.Identity.Personality.Patience) * Math.Exp(normal * .3 - .045), 3, 180);
     }
 
     private AgentIntent Intent(Mind m, SemanticAffordance target, bool travelling, bool inside, bool vehicle, int? vehicleId, string gesture)
