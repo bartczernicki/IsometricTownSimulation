@@ -1,3 +1,4 @@
+using IsometricTownSimulation.Intelligence.Perception;
 using IsometricTownSimulation.Layouts;
 
 namespace IsometricTownSimulation.Intelligence;
@@ -93,7 +94,7 @@ public sealed partial class IntelligenceWorld
         var shop = publicAffordances.Where(a => (a.Indoor && a.Activity == "eat" || a.Id == "cafe") && Eligible(mind, a) &&
             Distance(observation.X, observation.Z, a.X, a.Z) <= 18).MinBy(a => Distance(observation.X, observation.Z, a.X, a.Z));
         if (shop is null) return false;
-        mind.Discovered.Add(shop.Id);
+        mind.Memory.Discovered.Add(shop.Id);
         if (mind.Goal is not null) Interrupt(mind, "A hungry neighbor has noticed an open food store.", true);
         return StartGoal(mind, shop, $"Hungry ({mind.Needs.Hunger:P0}) and sees open {shop.Name}; walk there, purchase and eat.");
     }

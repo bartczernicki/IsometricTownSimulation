@@ -1,3 +1,5 @@
+using IsometricTownSimulation.Intelligence.Motivation;
+
 namespace IsometricTownSimulation.Intelligence.DecisionMaking;
 
 /// <summary>

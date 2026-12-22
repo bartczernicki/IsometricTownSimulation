@@ -1,10 +1,12 @@
-namespace IsometricTownSimulation.Intelligence;
+namespace IsometricTownSimulation.Intelligence.Perception;
 
-// IDs are bounded by world capacity, so a direct lookup replaces hashing.
-// Store one-based positions to keep zero available for missing observations.
-// The values list retains the input order used by perception and debug overlays.
+/// <summary>
+/// Looks up observations by resident or vehicle ID while preserving the order
+/// in which each ID first appeared during the current step.
+/// </summary>
 internal sealed class ObservationIndex<T>(int capacity) where T : struct
 {
+    // IDs are bounded by world capacity. One-based positions leave zero for missing IDs.
     private readonly int[] positions = new int[capacity];
     private readonly List<T> values = new(capacity);
     public IReadOnlyList<T> Values => values;

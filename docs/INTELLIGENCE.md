@@ -183,12 +183,13 @@ not high satisfaction. Valence ranges from -1 to 1.
   stream is avalanche-derived from seed/identity. Adjacent IDs are **not** shifted
   copies of one random stream. The world's incident stream is separate.
 
-Seven needs continuously evolve, including inactive residents. Hunger/fatigue
-accumulate; social and novelty pressure depend on extraversion/curiosity.
-Daytime work obligation grows with conscientiousness and falls after real work.
-Safety and comfort respond independently to observed indoor shelter, rain and
-local crowding. Completed activities produce bounded need reductions; emotion
-relaxes toward current pressure and responds to successful work/social contact.
+[`NeedDynamics`](../IsometricTownSimulation/Intelligence/Motivation/NeedDynamics.cs)
+updates seven needs each tick, including for inactive residents. Hunger and fatigue
+accumulate. Extraversion and curiosity influence the need for company and novelty.
+Work obligation grows during a scheduled shift and falls after completed work.
+Safety and comfort respond to shelter, rain and local crowding.
+[`EmotionDynamics`](../IsometricTownSimulation/Intelligence/Motivation/EmotionDynamics.cs)
+uses the newly updated needs to adjust mood, arousal and stress.
 
 Completion effects are executable catalogue data, not merely descriptions.
 `SemanticAffordance.NeedDeltas` is a typed
@@ -226,8 +227,10 @@ Postal residents work at the actual Maplewood Post. Their private shift is
 **work/sorting letters**; a separate delivery window encourages visits to real
 mailboxes. Sorting never emits a delivery gesture or mailbox completion.
 
-When the behavior tree reaches goal selection, `IntelligenceWorld` scores eligible
-activities in stable site ID order. There is no fixed transition matrix.
+When the [behavior tree](../IsometricTownSimulation/Intelligence/BehaviorTrees/)
+reaches goal selection, `IntelligenceWorld` checks eligibility in stable site ID order.
+[`ActivityEvaluation`](../IsometricTownSimulation/Intelligence/DecisionMaking/ActivityEvaluation.cs)
+scores each candidate. There is no fixed transition matrix.
 Each score reflects current needs, personality, preferences, schedule,
 travel distance, weather and familiarity. Work and delivery account for
 `WorkObligation`, while shelter and rest account for `Comfort`. Completing an
@@ -242,15 +245,16 @@ stream to pick a goal. Inspecting the probabilities or finding no candidates
 consumes no draws. Setting randomness to zero still leaves a positive
 temperature and allows variation in both choices and durations.
 
-Actual typed behavior nodes implement `Failure / Running / Success`,
-`ReactiveSelector`, and `ReactiveSequence`. The cognitive hierarchy is:
+The reactive selector tries each branch in priority order until one succeeds
+or reports that it is running. The sequence checks every prerequisite in order.
 
-1. reactive emergency assistance;
-2. a mutually accepted social commitment;
-3. a committed GOAP sequence, with guarded reconsideration;
-4. local mutual invitation;
-5. softmax selection and GOAP planning;
-6. idle fallback when nothing is eligible.
+1. Respond to a nearby emergency.
+2. Honor a mutually accepted conversation.
+3. Look for a visible open food store when hungry.
+4. Continue the current plan unless reconsideration is warranted.
+5. Invite a nearby resident to talk.
+6. Select a goal using softmax and [plan its steps](../IsometricTownSimulation/Intelligence/Planning/GoapPlanner.cs).
+7. Remain idle if nothing is eligible.
 
 An existing commitment is protected from incidental utility changes. After its
 minimum interval, a replacement utility must exceed the current goal by 1.4 to
@@ -441,13 +445,15 @@ reserves shop capacity rather than silently bypassing a full store.
 
 ## Social society and information
 
-Physical perception uses an eight-unit spatial hash. Conversations require
-active, outdoor, unoccupied residents within three units; a participant cannot
-accept another partner during a protected goal/conversation or pair cooldown.
-**Both** independently sample acceptance using extraversion, agreeableness,
-social pressure, stress, fatigue and prior trust. A rejection records an honest
-decline and adds a short cooldown; an accepted invitation creates reciprocal
-partner IDs and the same commitment deadline.
+[`SpatialHash`](../IsometricTownSimulation/Intelligence/Perception/SpatialHash.cs)
+groups nearby pedestrians in eight-unit cells.
+[`ConversationPolicy`](../IsometricTownSimulation/Intelligence/Social/ConversationPolicy.cs)
+checks that both residents are active, outside, on foot and within three units.
+A protected goal, current conversation or pair cooldown prevents a new commitment.
+Acceptance depends on extraversion, agreeableness, social pressure, stress,
+fatigue and prior trust. The world draws for the initiator first and samples the
+recipient only if the initiator accepts. A decline adds a short cooldown.
+Acceptance creates reciprocal partner IDs and a shared commitment deadline.
 
 Accepted partners first perform a real C# **greeting** phase (1.8 seconds for
 introductions, 1.2 when both recognize prior meetings). The intent exposes
@@ -456,15 +462,17 @@ Prior relationships produce explicit recognition narratives and persisted
 greeting episodes. Information exchange begins when the greeting progresses to
 talking, not at the initial invitation.
 
-Completion strengthens both relationships, relieves social pressure, improves
-emotion, records episodes and applies a 25–60 second pair cooldown. Separation,
+On completion, [`RelationshipDynamics`](../IsometricTownSimulation/Intelligence/Social/RelationshipDynamics.cs)
+increases trust and affinity on both sides. Each resident gets a mood boost,
+social relief, a memory of the conversation and a 25–60 second pair cooldown. Separation,
 inactivity or emergency interruption clears both partners without manufacturing
 a completed interaction. Completed gatherings of four or more nearby neighbors
 can spawn a new gathering incident with a cascade cooldown.
 
 Residents learn about rain and train arrivals town-wide. Other events require
 witnessing the incident within 18 units or hearing about it in a conversation.
-Residents share up to three active incidents in descending confidence order.
+[`KnowledgeSharing`](../IsometricTownSimulation/Intelligence/Memory/KnowledgeSharing.cs)
+passes on up to three active incidents in descending confidence order.
 Resolved events stay in memory without taking up those three slots. Recipients
 record who told them, when they learned it and 90% of the source's confidence.
 `KnownBy` counts residents who currently remember the event. Learning the same

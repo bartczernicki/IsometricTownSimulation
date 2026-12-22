@@ -1,4 +1,5 @@
 using IsometricTownSimulation.Employment;
+using IsometricTownSimulation.Intelligence.Perception;
 
 namespace IsometricTownSimulation.Intelligence;
 
@@ -71,7 +72,7 @@ public sealed partial class IntelligenceWorld
     {
         var mind = minds[id];
         Satisfy(mind, benefit);
-        Remember(mind, "saturday", text, companion, null, .73);
+        mind.Memory.Remember(now, "saturday", text, companion, null, .73);
     }
 
     internal void ReleaseDuty(int id)
@@ -89,8 +90,8 @@ public sealed partial class IntelligenceWorld
     {
         if (incident.Resolved) return;
         Resolve(incident, $"Assistance completed by {minds[mechanic].Identity.Name} at Miller’s Service Station.");
-        Remember(minds[mechanic], "activity", "Completed assist at the garage after a tow.", owner, incident.Id, .85);
-        Remember(minds[owner], "help", "Collected my repaired car from Miller’s.", mechanic, incident.Id, .9);
+        minds[mechanic].Memory.Remember(now, "activity", "Completed assist at the garage after a tow.", owner, incident.Id, .85);
+        minds[owner].Memory.Remember(now, "help", "Collected my repaired car from Miller’s.", mechanic, incident.Id, .9);
         UpdateRelationship(minds[owner], minds[mechanic], .2);
     }
 

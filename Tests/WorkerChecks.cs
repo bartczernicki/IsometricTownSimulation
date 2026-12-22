@@ -3,6 +3,7 @@ using System.Text.Json.Serialization.Metadata;
 using IsometricTownSimulation;
 using IsometricTownSimulation.Events;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.Perception;
 using IsometricTownSimulation.Snapshots;
 using IsometricTownSimulation.Workers;
 

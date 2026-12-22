@@ -4,6 +4,7 @@ using IsometricTownSimulation.Events.Scheduled;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Housing;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.Perception;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Services.Fuel;
 using IsometricTownSimulation.Services.Police;

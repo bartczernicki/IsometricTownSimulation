@@ -37,7 +37,7 @@ public sealed partial class IntelligenceWorld
             }
             var names = string.Join(", ", participants.Where(i => i != id).Select(i => residents[i].Name));
             Satisfy(speaker, new(Social: -.4, Stimulation: -.15));
-            Remember(speaker, "social", $"Caught up with {names}.", null, incident.Id, .75);
+            speaker.Memory.Remember(now, "social", $"Caught up with {names}.", null, incident.Id, .75);
         }
         conversationCount++;
     }

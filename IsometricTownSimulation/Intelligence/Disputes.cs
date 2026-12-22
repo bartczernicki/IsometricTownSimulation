@@ -1,3 +1,6 @@
+using IsometricTownSimulation.Intelligence.Motivation;
+using IsometricTownSimulation.Intelligence.Perception;
+
 namespace IsometricTownSimulation.Intelligence;
 
 public sealed partial class IntelligenceWorld
@@ -32,8 +35,8 @@ public sealed partial class IntelligenceWorld
         void Resent(Mind who, Mind other)
         {
             UpdateRelationship(who, other, -.09, conversation: false);
-            who.Emotion = who.Emotion with { Valence = Math.Min(-.25, who.Emotion.Valence), Stress = Clamp(who.Emotion.Stress + .18) };
-            Remember(who, "grievance", $"Exchanged angry words with {other.Identity.Name}.", other.Identity.Id, null, .72);
+            who.Emotion = EmotionDynamics.AfterGrievance(in who.Emotion);
+            who.Memory.Remember(now, "grievance", $"Exchanged angry words with {other.Identity.Name}.", other.Identity.Id, null, .72);
         }
     }
 
@@ -62,7 +65,7 @@ public sealed partial class IntelligenceWorld
         {
             UpdateRelationship(who, other, -.25, conversation: false);
             who.Cooldowns[other.Identity.Id] = now + 24 / TownSimulation.TownHoursPerSecond;
-            Remember(who, "grievance", $"A quarrel with {other.Identity.Name} turned into a fight.", other.Identity.Id, null, .95);
+            who.Memory.Remember(now, "grievance", $"A quarrel with {other.Identity.Name} turned into a fight.", other.Identity.Id, null, .95);
         }
     }
 

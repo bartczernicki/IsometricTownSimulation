@@ -9,7 +9,7 @@ using PhysicalTrainSchedule = IsometricTownSimulation.Transportation.Rail.TrainS
 public static class IntelligenceChecks
 {
     private static int assertions;
-    private static void Check(bool condition, string message)
+    internal static void Check(bool condition, string message)
     {
         assertions++;
         if (!condition) throw new InvalidOperationException("Intelligence check failed: " + message);
@@ -37,6 +37,10 @@ public static class IntelligenceChecks
     public static void Run()
     {
         assertions = 0;
+        MotivationChecks.Run();
+        ActivityEvaluationChecks.Run();
+        MemoryChecks.Run();
+        SocialChecks.Run();
         ReplayAndTraits();
         ObservationActivity();
         SparseObservations();

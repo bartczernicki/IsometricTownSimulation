@@ -1,0 +1,59 @@
+using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.Memory;
+
+/// <summary>Exercises bounded decision history, memory decay and the spread of event information.</summary>
+internal static class MemoryChecks
+{
+    internal static void Run()
+    {
+        var memory = new MemoryRetention();
+        for (var i = 0; i < 65; i++)
+            memory.Remember(i, "activity", "Completed reading at library.", null, null, .5);
+        IntelligenceChecks.Check(memory.Entries.Count == 64 && memory.Entries[0].At == 1 && memory.Familiarity("library") == 1,
+            "History evicts its oldest episode and familiarity saturates after eight visits");
+
+        var choices = Enumerable.Range(1, 13).Select(i => new ChoiceEstimate($"site-{i}", "rest", i, i / 91d, "")).ToList();
+        for (var i = 0; i < 17; i++)
+            memory.RememberDecision(65 + i, choices[0], choices, "Selected a seat", null);
+        var decisions = memory.Entries.Where(e => e.Decision is not null).ToList();
+        IntelligenceChecks.Check(decisions.Count == 16 && decisions[0].At == 66 && memory.Entries.Count == 64,
+            "The decision limit evicts an old decision before another episode");
+        var candidates = decisions[^1].Decision!.Candidates;
+        choices.Clear();
+        IntelligenceChecks.Check(candidates.Count == 12 && candidates[0].AffordanceId == "site-13" && candidates[^1].AffordanceId == "site-1",
+            "A decision keeps a snapshot of its strongest alternatives and low-probability winner");
+
+        var history = new MemoryRetention();
+        history.Remember(0, "activity", "expired", null, null, 1);
+        history.Remember(1799, "activity", "first", null, null, .5);
+        history.Remember(1800, "activity", "faint", null, null, .01);
+        history.Remember(1801, "activity", "last", null, null, 1);
+        history.Decay(1801, 60);
+        IntelligenceChecks.Check(history.Entries.Select(e => e.Text).SequenceEqual(["first", "last"]) &&
+            history.Entries[0].Salience == .5 * Math.Exp(-.1),
+            "Decay uses elapsed time while age and salience independently remove episodes in order");
+
+        var events = Enumerable.Range(0, 5).Select(i => new TownEvent
+            { Id = $"event-{i}", Kind = "gathering", Title = $"Story {i}", Resolved = i == 0 }).ToDictionary(e => e.Id);
+        var news = new KnowledgeSharing(events);
+        var speaker = new IntelligenceWorld(capacity: 1, vehicleCapacity: 0).Residents[0];
+        var source = new MemoryRetention();
+        var recipient = new MemoryRetention();
+        foreach (var incident in events.Values) news.Witness(source, incident, 0);
+        news.Share(speaker, source, recipient, 1);
+        news.Share(speaker, source, recipient, 2);
+        IntelligenceChecks.Check(recipient.Information.Keys.SequenceEqual(["event-1", "event-2", "event-3"]) &&
+            recipient.Entries.Count == 3 && recipient.Information["event-1"] == new KnownInformation("event-1", 1, speaker.Id, .9),
+            "Sharing skips resolved stories, keeps three in confidence order and ignores duplicates");
+        var first = events["event-1"];
+        news.Witness(recipient, first, 3);
+        IntelligenceChecks.Check(first.KnownBy == 2 && recipient.Information[first.Id] == new KnownInformation(first.Id, 3, null, 1),
+            "Direct observation improves confidence without counting a listener twice");
+        news.Expire(recipient, 1203);
+        IntelligenceChecks.Check(first.KnownBy == 2 && recipient.Information.Count == 1 && events["event-2"].KnownBy == 1,
+            "Event information survives exactly 1200 seconds from the most reliable observation");
+        news.Expire(recipient, 1204);
+        IntelligenceChecks.Check(first.KnownBy == 1 && recipient.Discovered.Count == 0 && source.Discovered.Count == 5,
+            "A listener forgetting a response site leaves the speaker's knowledge intact");
+    }
+}

@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using IsometricTownSimulation.Geometry;
 
-namespace IsometricTownSimulation.Intelligence;
+namespace IsometricTownSimulation.Intelligence.Perception;
 
 /// <summary>
 /// Indexes outdoor pedestrians by position for nearby-resident searches and crowd counts.

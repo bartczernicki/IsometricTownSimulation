@@ -1,3 +1,5 @@
+using IsometricTownSimulation.Intelligence.Perception;
+
 namespace IsometricTownSimulation.Intelligence;
 
 public sealed partial class IntelligenceWorld

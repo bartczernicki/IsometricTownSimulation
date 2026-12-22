@@ -1,8 +1,11 @@
-namespace IsometricTownSimulation.Intelligence;
+namespace IsometricTownSimulation.Intelligence.Planning;
 
+/// <summary>
+/// Uses uniform-cost search to find the least expensive sequence of actions that
+/// completes a resident's goal. A repair can require a detour to collect tools.
+/// </summary>
 internal static class GoapPlanner
 {
-    // Uniform-cost graph search, not an activity-to-script lookup. Repair prerequisites cause a supply detour.
     public static List<PlannedAction> Plan(SemanticAffordance goal, SemanticAffordance supply, bool tools, out int expanded)
     {
         var requiredTools = goal.Activity == "assist" ? Facts.Tools : Facts.None;

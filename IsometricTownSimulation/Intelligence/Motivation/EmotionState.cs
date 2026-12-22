@@ -1,4 +1,4 @@
-namespace IsometricTownSimulation.Intelligence;
+namespace IsometricTownSimulation.Intelligence.Motivation;
 
 /// <summary>
 /// Stores a resident's current emotional state during simulation updates.

@@ -139,7 +139,7 @@ public sealed partial class IntelligenceWorld
         for (var i = 0; i < result.Length; i++)
         {
             var a = postedHours[i];
-            var open = a.Enabled && InHours(localHour, a.Opens, a.Closes) && (!rain || !NeedsDryWeather(a.Id));
+            var open = a.Enabled && ScheduleEntry.InHours(localHour, a.Opens, a.Closes) && (!rain || !NeedsDryWeather(a.Id));
             var visitors = visitorCounts.GetValueOrDefault(a.Id);
             if (a.Indoor && a.Id != a.PlaceId) visitors += visitorCounts.GetValueOrDefault(a.PlaceId);
             var last = previousHours?[i];
@@ -187,33 +187,10 @@ public sealed partial class IntelligenceWorld
         {
             var bench = byAffordance["bench-" + i];
             if (!StartGoal(m, bench, "Bought the Daily News and found a place to read in the square.")) continue;
-            m.Discovered.Add(bench.Id);
+            m.Memory.Discovered.Add(bench.Id);
             m.CarryUntil = Math.Max(m.CarryUntil, now + 125);
             break;
         }
-    }
-
-    private double ActivityUtility(Mind m, SemanticAffordance a, double distance, bool raining)
-    {
-        // Don't tie up a seat for a cross-town journey if someone already nearby could use it.
-        var walkCost = Math.Max(0, distance - 32) * .075;
-        if (a.Id == "newsstand" && distance < 28 && !raining && m.CarryUntil <= now)
-            return 1.2 + m.Identity.Personality.Openness;
-        if (a.Id is "catch" or "hopscotch")
-            return (hour >= 15 || hour < 9 ? 2.05 : .55) + 1.6 * m.Needs.Stimulation +
-                (a.Slots.Count > 0 ? 1.5 : 0) - walkCost;
-        if (a.Id == "play")
-            return (hour >= 15 || hour < 9 ? 2.3 : .8) + 1.6 * m.Needs.Stimulation - walkCost;
-        if (a.Id == "station-wait")
-            return 1.1 + (distance < 28 ? 1.2 : 0) + (AtPlatform ? 0 : .7) - walkCost;
-        if (a.Id == "cafe") return 1.7 * m.Needs.Hunger - walkCost;
-        if (a.Id == "hall") return -walkCost;
-        if (a.Id.StartsWith("bed-", StringComparison.Ordinal))
-            return m.Needs.Fatigue * (distance < 35 ? 1.9 : 1.25) -
-                    (hour is >= 5 and < 12 && m.Needs.Fatigue < .7 ? 2.4 : 0);
-        if (!raining && a.Id.StartsWith("bench-", StringComparison.Ordinal))
-            return m.CarryUntil > now ? 3.5 : .65 - walkCost;
-        return 0;
     }
 
     private string SlotActivity(Mind m, SemanticAffordance a) => a.Id switch

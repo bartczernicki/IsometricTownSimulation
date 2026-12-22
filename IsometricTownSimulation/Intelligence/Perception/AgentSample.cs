@@ -1,4 +1,4 @@
-namespace IsometricTownSimulation.Intelligence;
+namespace IsometricTownSimulation.Intelligence.Perception;
 
 /// <summary>
 /// Captures a resident's position and physical state for a simulation step.

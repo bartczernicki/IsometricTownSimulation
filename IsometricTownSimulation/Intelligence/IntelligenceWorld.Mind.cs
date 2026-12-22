@@ -1,3 +1,5 @@
+using IsometricTownSimulation.Intelligence.Memory;
+using IsometricTownSimulation.Intelligence.Motivation;
 using IsometricTownSimulation.Layouts;
 
 namespace IsometricTownSimulation.Intelligence;
@@ -23,9 +25,7 @@ public sealed partial class IntelligenceWorld
         public Dictionary<string, double> Preferences { get; } = [];
         public List<ScheduleEntry> Schedule { get; } = [];
         public Dictionary<int, Relationship> Relationships { get; } = [];
-        public List<MemoryEntry> Memories { get; } = [];
-        public Dictionary<string, KnownInformation> Information { get; } = [];
-        public Discoveries Discovered { get; } = new();
+        public MemoryRetention Memory { get; } = new();
         public Dictionary<int, double> Cooldowns { get; } = [];
         public List<ChoiceEstimate> Choices { get; set; } = [];
         public Predicate<ReservationSlot> OwnsSlot { get; } = slot => slot.ResidentId == identity.Id;

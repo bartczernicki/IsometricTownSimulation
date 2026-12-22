@@ -194,7 +194,7 @@ Every C# namespace under `IsometricTownSimulation/` matches its folder. To find 
 | --- | --- |
 | [Residents](IsometricTownSimulation/Residents/) | `Society` connects resident decisions to movement. `Courtesy` handles stepping aside for drivers and `Stories` supplies personal accounts. `Resident` and `ResidentPose` hold state and snapshot data. |
 | [Animals](IsometricTownSimulation/Animals/) | `Pepper` controls the dog's walks and scent stops. [`DogCompanion`](IsometricTownSimulation/Animals/DogCompanion.cs) holds the dog's state. `DogPose` and `StrayPose` describe the animals in snapshots. |
-| [Intelligence](IsometricTownSimulation/Intelligence/) | [DecisionMaking](IsometricTownSimulation/Intelligence/DecisionMaking/) handles activity choices and timing. The parent folder holds resident memory and the `TownEvent` model used to share news. |
+| [Intelligence](IsometricTownSimulation/Intelligence/README.MD) | Coordinates perception, motivation, behavior trees, [activity decisions](IsometricTownSimulation/Intelligence/DecisionMaking/), planning, social interactions and memory. |
 | [Activities](IsometricTownSimulation/Activities/) | `ActivityLocations` connects paths to activity sites, `DailySchedule` assigns appointments and `NightWalks` guides guests home. |
 | [Venues](IsometricTownSimulation/Venues/) | `VenueVisits` handles bookings and seating. `Interiors` handles movement inside shops. |
 | [Events](IsometricTownSimulation/Events/) | `EventCoordinator` connects incidents to the town. `Moments` lets the viewer find and visit live scenes. |

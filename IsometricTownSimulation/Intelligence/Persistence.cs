@@ -1,4 +1,6 @@
 using System.Text.Json;
+using IsometricTownSimulation.Intelligence.Memory;
+using IsometricTownSimulation.Intelligence.Social;
 using IsometricTownSimulation.Layouts;
 
 namespace IsometricTownSimulation.Intelligence;
@@ -27,8 +29,8 @@ public sealed partial class IntelligenceWorld
             Residents = minds.Select(m => new ResidentMemory
             {
                 Id = m.Identity.Id, RandomState = m.Random.State, Needs = m.Needs.ToRecord(), Emotion = m.Emotion.ToRecord(),
-                Memories = [.. m.Memories], Relationships = [.. m.Relationships.Values], Information = [.. m.Information.Values],
-                Discovered = [.. m.Discovered.Ordered], Preferences = new(m.Preferences), Cooldowns = new(m.Cooldowns),
+                Memories = [.. m.Memory.Entries], Relationships = [.. m.Relationships.Values], Information = [.. m.Memory.Information.Values],
+                Discovered = [.. m.Memory.Discovered.Ordered], Preferences = new(m.Preferences), Cooldowns = new(m.Cooldowns),
                 CommitmentUntil = m.CommitmentUntil, NextThink = m.NextThink, HasTools = m.HasTools,
                 GoalId = m.OnDuty ? null : m.Goal?.Id, Plan = m.OnDuty ? [] : [.. m.Plan], PlanIndex = m.OnDuty ? 0 : m.PlanIndex,
                 Stage = m.OnDuty ? "Idle" : m.Stage, PerformUntil = m.OnDuty ? 0 : m.PerformUntil, GoalStarted = m.OnDuty ? 0 : m.GoalStarted,
@@ -79,7 +81,7 @@ public sealed partial class IntelligenceWorld
         static bool Text(string? value) => value is not null && value.Length <= 4096;
         static bool DecisionValid(DecisionMemory decision) => Text(decision.SelectedAffordanceId) && Text(decision.Activity) &&
             Text(decision.Reason) && double.IsFinite(decision.Utility) && Unit(decision.Probability) &&
-            decision.Candidates is not null && decision.Candidates.Count is > 0 and <= 12 &&
+            decision.Candidates is not null && decision.Candidates.Count is > 0 and <= MemoryRetention.CandidateLimit &&
             decision.Candidates.All(c => c is not null && Text(c.AffordanceId) && Text(c.Activity) && Text(c.Reason) &&
                 double.IsFinite(c.Utility) && Unit(c.Probability)) &&
             decision.Candidates.Any(c => c.AffordanceId == decision.SelectedAffordanceId &&
@@ -121,16 +123,17 @@ public sealed partial class IntelligenceWorld
                 Unit(r.Emotion.Arousal) && Unit(r.Emotion.Stress), "Invalid emotion.");
             Require(Time(r.CommitmentUntil) && Time(r.NextThink) && Time(r.PerformUntil) && Time(r.GoalStarted) &&
                 Time(r.LastDecay) && r.LastDecay <= d.Elapsed && Text(r.Reason) && stages.Contains(r.Stage), "Invalid cognitive clock/stage.");
-            Require(r.Memories is not null && r.Memories.Count <= 64 && r.Memories.All(m => m is not null &&
+            Require(r.Memories is not null && r.Memories.Count <= MemoryRetention.EntryLimit && r.Memories.All(m => m is not null &&
                 Time(m.At) && m.At <= d.Elapsed && Unit(m.Salience) && Text(m.Text) && Text(m.Kind) &&
                 (m.OtherId is null || m.OtherId >= 0 && m.OtherId < minds.Length) &&
-                (m.Decision is null || DecisionValid(m.Decision))) && r.Memories.Count(m => m.Kind == "decision") <= 16, "Invalid episodic/decision memory.");
-            Require(r.Relationships is not null && r.Relationships.Count <= 32 &&
+                (m.Decision is null || DecisionValid(m.Decision))) &&
+                r.Memories.Count(m => m.Kind == "decision") <= MemoryRetention.DecisionLimit, "Invalid episodic/decision memory.");
+            Require(r.Relationships is not null && r.Relationships.Count <= RelationshipDynamics.Capacity &&
                 r.Relationships.All(v => v is not null) &&
                 r.Relationships.Select(v => v.OtherId).Distinct().Count() == r.Relationships.Count &&
                 r.Relationships.All(v => v.OtherId >= 0 && v.OtherId < minds.Length && v.OtherId != r.Id &&
                     Unit(v.Trust) && Unit(v.Affinity) && v.Conversations >= 0 && Time(v.LastMet) && v.LastMet <= d.Elapsed), "Invalid relationships.");
-            Require(r.Information is not null && r.Information.Count <= 32 &&
+            Require(r.Information is not null && r.Information.Count <= KnowledgeSharing.InformationLimit &&
                 r.Information.All(i => i is not null) &&
                 r.Information.Select(i => i.EventId).Distinct().Count() == r.Information.Count &&
                 r.Information.All(i => events.Any(e => e.Id == i.EventId) && Time(i.Learned) && i.Learned <= d.Elapsed && Unit(i.Confidence) &&
@@ -259,16 +262,16 @@ public sealed partial class IntelligenceWorld
             m.Needs = new(r.Needs);
             m.CarriedItem = r.CarriedItem; m.CarryUntil = r.CarryUntil;
             m.Emotion = new(r.Emotion);
-            m.Memories.Clear();
+            m.Memory.Entries.Clear();
             foreach (var entry in r.Memories)
-                m.Memories.Add(entry.Text.Contains("Night Owl", StringComparison.OrdinalIgnoreCase)
+                m.Memory.Entries.Add(entry.Text.Contains("Night Owl", StringComparison.OrdinalIgnoreCase)
                     ? entry with { Text = CurrentVenueNames(entry.Text) } : entry);
             m.Relationships.Clear(); foreach (var relation in r.Relationships) m.Relationships.Add(relation.OtherId, relation);
-            m.Information.Clear(); foreach (var information in r.Information) m.Information.Add(information.EventId, information);
-            m.Discovered.Clear(); m.Discovered.UnionWith(r.Discovered);
+            m.Memory.Information.Clear(); foreach (var information in r.Information) m.Memory.Information.Add(information.EventId, information);
+            m.Memory.Discovered.Clear(); m.Memory.Discovered.UnionWith(r.Discovered);
             // Children who knew the playground in older saves also know its new lawn.
-            if (expanded && m.Identity.Appearance?.Category == "child" && m.Discovered.Contains("play"))
-                m.Discovered.UnionWith(["catch", "hopscotch"]);
+            if (expanded && m.Identity.Appearance?.Category == "child" && m.Memory.Discovered.Contains("play"))
+                m.Memory.Discovered.UnionWith(["catch", "hopscotch"]);
             m.Preferences.Clear(); foreach (var preference in r.Preferences) m.Preferences.Add(preference.Key, preference.Value);
             m.Cooldowns.Clear(); foreach (var cooldown in r.Cooldowns) m.Cooldowns.Add(cooldown.Key, cooldown.Value);
             m.CommitmentUntil = now;
@@ -297,9 +300,9 @@ public sealed partial class IntelligenceWorld
         }
         foreach (var a in affordances) { a.Slots.Clear(); a.Occupancy = 0; }
         foreach (var a in affordances)
-            a.Available = a.Enabled && InHours(hour, a.Opens, a.Closes) && (a.Id != "platform" || AtPlatform) &&
+            a.Available = a.Enabled && ScheduleEntry.InHours(hour, a.Opens, a.Closes) && (a.Id != "platform" || AtPlatform) &&
                 (!NeedsDryWeather(a.Id) || !EffectiveRain) &&
                 (a.EventId is null || events.Any(e => e.Id == a.EventId && !e.Resolved));
-        foreach (var e in events) e.KnownBy = minds.Count(m => m.Information.ContainsKey(e.Id));
+        foreach (var e in events) e.KnownBy = minds.Count(m => m.Memory.Information.ContainsKey(e.Id));
     }
 }
