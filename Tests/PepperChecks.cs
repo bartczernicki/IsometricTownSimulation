@@ -1,4 +1,7 @@
-namespace Americana.Simulation;
+using IsometricTownSimulation.Animals;
+using IsometricTownSimulation.Geometry;
+
+namespace IsometricTownSimulation;
 
 public sealed partial class TownSimulation
 {

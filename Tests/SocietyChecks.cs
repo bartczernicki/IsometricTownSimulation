@@ -1,5 +1,10 @@
 using System.Diagnostics;
-using Americana.Simulation;
+using IsometricTownSimulation;
+using IsometricTownSimulation.Events;
+using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Snapshots;
+using IsometricTownSimulation.Transportation.Vehicles;
 
 public static class SocietyChecks
 {
@@ -131,13 +136,13 @@ public static class SocietyChecks
         VerifyDensityPairs("people");
     }
 
-    public static void VerifyFootprints(TownSimulation.Snapshot snapshot)
+    public static void VerifyFootprints(Snapshot snapshot)
     {
         var cars = snapshot.Cars.Where(c => c.Active).ToArray();
         foreach (var c in cars)
         {
             var (x, z, _, _, length, width) = Hull(c);
-            var center = new TownSimulation.Point(c.X, c.Z);
+            var center = new Point(c.X, c.Z);
             Check(TownSimulation.ClearOfBuildings(center, center, c.Yaw, c.Kind),
                 $"Vehicle {c.Id} at {c.X:F2},{c.Z:F2} enters an obstacle at {snapshot.Elapsed:F2}s");
             foreach (var n in snapshot.Neighbors.Where(n => n.Active && !n.Inside && !n.VehicleId.HasValue))
@@ -164,7 +169,7 @@ public static class SocietyChecks
         }
     }
 
-    private static (double X, double Z, double Fx, double Fz, double Length, double Width) Hull(TownSimulation.CarPose c)
+    private static (double X, double Z, double Fx, double Fz, double Length, double Width) Hull(CarPose c)
     {
         var shift = c.Kind == "delivery" ? -.33 : c.Kind == "fire" ? -.22 : 0;
         return (c.X + Math.Sin(c.Yaw) * shift, c.Z + Math.Cos(c.Yaw) * shift, Math.Sin(c.Yaw), Math.Cos(c.Yaw),
@@ -174,8 +179,8 @@ public static class SocietyChecks
     private static void VerifyDensityPairs(string key)
     {
         var town = new TownSimulation(1946, true);
-        TownSimulation.Snapshot snapshot = town.Advance(0);
-        TownSimulation.NeighborPose? driver = null;
+        Snapshot snapshot = town.Advance(0);
+        ResidentPose? driver = null;
         for (var tick = 0; tick < 6000 && driver is null; tick++)
         {
             snapshot = town.Advance(.1);
@@ -196,7 +201,7 @@ public static class SocietyChecks
     {
         var town = new TownSimulation(2046, true);
         town.Configure("eventFrequency", 3);
-        var incidents = new Dictionary<string, TownSimulation.SocietyIncident>();
+        var incidents = new Dictionary<string, SocietyIncident>();
         var repairs = new HashSet<string>();
         var inspected = new HashSet<int>();
         var reboarded = new HashSet<int>();

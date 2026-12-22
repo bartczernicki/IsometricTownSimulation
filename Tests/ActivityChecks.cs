@@ -1,6 +1,9 @@
 using System.Text.Json.Nodes;
-using Americana.Simulation;
-using Americana.Simulation.Intelligence;
+using IsometricTownSimulation;
+using IsometricTownSimulation.Employment;
+using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Layouts;
+using IsometricTownSimulation.Venues;
 
 public static class ActivityChecks
 {
@@ -25,7 +28,7 @@ public static class ActivityChecks
     {
         var town = new TownSimulation(1946, true);
         town.Configure("paused", true);
-        TownSimulation.PlaceHours Site(string id, double time)
+        PlaceHours Site(string id, double time)
         {
             town.Configure("time", time);
             return town.Advance(0).Places!.Single(p => p.Id == id);

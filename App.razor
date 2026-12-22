@@ -1,7 +1,9 @@
 @using System.Globalization
 @using Microsoft.JSInterop
-@using Americana.Simulation
-@using Americana.Simulation.Intelligence
+@using IsometricTownSimulation.Events.Scheduled
+@using IsometricTownSimulation.Intelligence
+@using IsometricTownSimulation.Snapshots
+@using IsometricTownSimulation.Workers
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 
@@ -311,7 +313,7 @@
     private bool eventsOpen, inspectorOpen, narrow, refreshing, placeNames;
     private string loadingStage = "Starting the town engine…";
     private int loadingStep = 1;
-    private TownSimulation.SocietyIncident[] incidents = [];
+    private SocietyIncident[] incidents = [];
     private static string Aria(bool value) => value ? "true" : "false";
     private int seedControlVersion;
     private int simulationGeneration;
@@ -325,7 +327,7 @@
     private string debugMode = "none";
     private string quality = "auto";
     private string bubbles = "events";
-    private TownSimulation.MomentVisit? moment;
+    private MomentVisit? moment;
     private bool visiting;
     private int placeRevision;
     private static readonly (double Hour, string Label, string Hint)[] ClockStops =
@@ -464,7 +466,7 @@
         }
     }
 
-    private Task VisitEvent(TownSimulation.SocietyIncident incident) => VisitMoment(incident.Id, simulationGeneration);
+    private Task VisitEvent(SocietyIncident incident) => VisitMoment(incident.Id, simulationGeneration);
 
     private bool startingFire;
     private string FireStatus => startingFire ? "Dispatching crews…" : stats.FireStatus;
@@ -547,7 +549,7 @@
             ? ChangeClock(value, false) : Task.CompletedTask;
     }
     private Task SetClock(double value) => ChangeClock(value, true);
-    private Task SetScene(TownSimulation.DailyScene scene) =>
+    private Task SetScene(DailyScene scene) =>
         ChangeClock(scene.Start, hold: false, closingScene: scene.Kind == TownSimulation.BarClosing);
     private async Task ChangeClock(double value, bool hold, bool closingScene = false)
     {
@@ -769,7 +771,7 @@
             inspector = report;
     }
     [JSInvokable] public async Task<InspectorReport?> GetIntelligence(string id) => simulation is null ? null : await simulation.Inspect(id);
-    [JSInvokable] public async Task<TownSimulation.SocietyIncident[]> GetIncidents() => simulation is null ? [] : await simulation.GetIncidents();
+    [JSInvokable] public async Task<SocietyIncident[]> GetIncidents() => simulation is null ? [] : await simulation.GetIncidents();
     [JSInvokable] public async Task SetSimulationFocus(double x, double z) { if (simulation is not null) await simulation.SetFocus(x, z); }
     [JSInvokable] public async Task UpdateStats(TownStats value)
     {
@@ -821,8 +823,13 @@
     [JSInvokable] public void CameraChanged() { cinematic = false; following = false; StateHasChanged(); }
     [JSInvokable] public void SetExploring(bool value) { exploring = value; StateHasChanged(); }
     [JSInvokable] public void SetNarrowScreen(bool value) { narrow = value; if (!panelToggled || value && (eventsOpen || selected is not null)) panelOpen = !value; StateHasChanged(); }
-    [JSInvokable] public async Task<TownSimulation.Snapshot> Advance(double delta) => await (simulation ?? throw new InvalidOperationException("Life engine is not initialized.")).Advance(delta);
+    [JSInvokable] public async Task<Snapshot> Advance(double delta) => await (simulation ?? throw new InvalidOperationException("Life engine is not initialized.")).Advance(delta);
     [JSInvokable] public string AdvanceLocalRenderer(double delta) => (simulation ?? throw new InvalidOperationException("Life engine is not initialized.")).AdvanceLocalRenderer(delta);
+    [JSInvokable]
+    public double? FountainDisplayDuration(double? previousTime, double previousElapsed,
+        double time, double elapsed, bool clockChanged) =>
+        Fountain.DisplayDuration(previousTime, previousElapsed, time, elapsed, clockChanged);
+
     [JSInvokable] public void ReportFailure(string message) { error = message; StateHasChanged(); }
     [JSInvokable] public void WorkerFailure(string message) { workerCount = 1; notice = message; Console.WriteLine(message); StateHasChanged(); }
     [JSInvokable] public void ComputeStatus(string status) { computeStatus = status; StateHasChanged(); }

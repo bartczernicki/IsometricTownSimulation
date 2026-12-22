@@ -1,4 +1,8 @@
-using Americana.Simulation;
+using IsometricTownSimulation;
+using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Snapshots;
+using IsometricTownSimulation.Transportation.Vehicles;
 
 if (args.Contains("--incident-day"))
 {
@@ -16,6 +20,7 @@ if (args.Contains("--emergencies"))
 {
     try
     {
+        TownSimulation.CheckIndependentFires();
         for (int building = 3; building <= 8; building++)
         {
             TownSimulation.CreateGame(1946).CheckFire(building);
@@ -217,7 +222,7 @@ fine.Configure("speed", 4.0);
 for (var tick = 0; tick < 150; tick++)
 {
     var a = coarse.Advance(.35);
-    TownSimulation.Snapshot b = fine.Advance(.35 / 14);
+    Snapshot b = fine.Advance(.35 / 14);
     for (var substep = 1; substep < 14; substep++) b = fine.Advance(.35 / 14);
     foreach (var car in a.Cars)
     {
@@ -237,7 +242,7 @@ crowded.Configure("traffic", 24);
 crowded.Configure("people", 72);
 crowded.Configure("speed", 4.0);
 var crowdedPrevious = crowded.Advance(0);
-var junctions = (from x in new[] { -47.0, -20, 20, 47 } from z in new[] { -43.0, -20, 20, 43 } select new TownSimulation.Point(x, z)).ToArray();
+var junctions = (from x in new[] { -47.0, -20, 20, 47 } from z in new[] { -43.0, -20, 20, 43 } select new Point(x, z)).ToArray();
 Check(crowdedPrevious.Cars.All(c => junctions.Min(p => p.Distance(new(c.X, c.Z))) > 9), "All 24 vehicles spawn safely mid-block");
 var travel = new double[24];
 var waiting = new double[24];
@@ -294,7 +299,7 @@ Check(crowdedStates.Contains("Parked · a quick errand"), "Fair traffic retains 
 Check(crossingStates.Contains("crossing") && crossingStates.Contains("Waiting to cross"), "Pedestrians retain safe waiting and crossing turns");
 Console.WriteLine($"PASS · 840 seconds at 24 vehicles / 72 neighbors · every car progresses in each 140s window · longest non-parking wait {longestWait:F1}s / crossing wait {longestCrossingWait:F1}s · stopped-car footprints clear · crossings, yields and parking retained");
 
-static bool Overlaps(TownSimulation.CarPose car, TownSimulation.NeighborPose person)
+static bool Overlaps(CarPose car, ResidentPose person)
 {
     var dx = person.X - car.X; var dz = person.Z - car.Z;
     return Math.Abs(dx * Math.Sin(car.Yaw) + dz * Math.Cos(car.Yaw)) < 2.3 &&
@@ -307,7 +312,7 @@ static TownSimulation DenseTown()
     return town;
 }
 var restoreTraffic = DenseTown();
-TownSimulation.CarPose? hiddenCar = null;
+CarPose? hiddenCar = null;
 for (var tick = 0; tick < 1500 && hiddenCar is null; tick++)
 {
     var state = restoreTraffic.Advance(.1);
@@ -315,7 +320,7 @@ for (var tick = 0; tick < 1500 && hiddenCar is null; tick++)
 }
 Check(hiddenCar is not null, "Find a car traversing a crosswalk before hiding it");
 restoreTraffic.Configure("traffic", 16); restoreTraffic.Advance(0);
-TownSimulation.Snapshot? occupiedCarSpot = null;
+Snapshot? occupiedCarSpot = null;
 for (var tick = 0; tick < 1500 && occupiedCarSpot is null; tick++)
 {
     var state = restoreTraffic.Advance(.1);
@@ -328,7 +333,7 @@ Check(trafficRestored.Cars.Where(c => c.Id >= 16 && c.Active).All(c => trafficRe
 Check(!trafficRestored.Cars[hiddenCar!.Id].Active || junctions.Min(p => p.Distance(new(trafficRestored.Cars[hiddenCar.Id].X, trafficRestored.Cars[hiddenCar.Id].Z))) > 9, "Unsafe reappearing cars relocate to mid-block or wait offstage");
 
 var restorePeople = DenseTown();
-TownSimulation.NeighborPose? hiddenPerson = null;
+ResidentPose? hiddenPerson = null;
 for (var tick = 0; tick < 1500 && hiddenPerson is null; tick++)
 {
     var state = restorePeople.Advance(.1);
@@ -341,7 +346,7 @@ for (var tick = 0; tick < 1500 && hiddenPerson is null; tick++)
 }
 Check(hiddenPerson is not null, "Find a crossing neighbor before hiding them");
 restorePeople.Configure("people", 56); restorePeople.Advance(0);
-TownSimulation.Snapshot? occupiedPersonSpot = null;
+Snapshot? occupiedPersonSpot = null;
 for (var tick = 0; tick < 1500 && occupiedPersonSpot is null; tick++)
 {
     var state = restorePeople.Advance(.1);

@@ -115,21 +115,22 @@ In **Traffic** and **Occupancy**, paired wheels mark bicycle spaces. A purple sp
 
 ### Town Events
 
-The number beside **Town Events** counts live incidents and scheduled scenes. **Happening now** shows the newest first. **Today** lists fourteen activities for Saturday, August 17, 1946. Choose **Visit** on a live row, or scroll down to see how earlier incidents ended.
+The number beside **Town Events** counts live incidents and scheduled scenes. **Happening now** shows the newest first. **Today** lists sixteen activities for Saturday, August 17, 1946. Choose **Visit** on a live row, or scroll down to see how earlier incidents ended.
 
 | Town time | What to watch for |
 | --- | --- |
 | Midnight–4 AM | Two cats and two dogs share the Elm Court wash yard. |
 | 2 AM | Ott’s Bar lets out. Visit the sidewalk as the guests file out. The owner stays to clean up until 3:30 AM. |
 | 4:30–6:30 AM | The first edition rolls off the press at the Maplewood Daily News. |
-| 5–6 AM | Separate trucks bring produce to Parker’s Fresh Market and breakfast supplies to Zofia’s Diner. Watch each driver carry one to four crates to the owner, one at a time. |
+| 5–6 AM | A truck brings fresh produce to Parker’s Fresh Market. The driver carries one to four crates to the owner, one at a time. |
+| 5–6 AM | A second truck brings breakfast supplies to Zofia’s Diner. |
 | 7–8:30 AM | Pupils walk to Kamila Elementary, alone or with an adult. Summer classes start at 8 AM. |
 | 9:30–11 AM | Gardeners tend the cabbages and harvest tomatoes for Zofia’s, weather permitting. |
 | 10 AM | Pupils walk from Kamila Elementary to Iza’s Playground, play for a full town hour after arrival and return to their classroom. Rain keeps the class indoors. |
 | Noon–1 PM | The lunch rush at Zofia’s. Guests take turns at the patio tables and a server carries a tray. Rain moves service indoors. |
+| 2–3 PM | Couples practice swing dancing at the Maplewood Dance Studio. |
 | 4–4:30 PM | Children leave school in small groups, wave goodbye, then walk home or over to Iza’s Playground. |
 | 4–5 PM | Four musicians leave their homes early to play trumpet, trombone, clarinet and drums at the bandstand. The concert is visual only. Rain cancels the performance. |
-| 2–3 PM | Couples practice swing dancing in the new studio. |
 | 4–5 PM | The driver from County Spirits unloads one to four cases of liquor at Ott’s Bar before the doors open. |
 | 6–7 PM | The dinner rush brings a fresh crowd to Zofia’s Diner. Like lunch, dinner moves inside in the rain. |
 | 7–8 PM | The usher tears tickets as the line moves into the Bijou Theatre. |
@@ -184,6 +185,34 @@ A failed write keeps the town open and offers **Retry save**. A failed read prot
 See [the cognition architecture and algorithms](docs/INTELLIGENCE.md) for the data model, utility scoring, behavior tree, planning, social dynamics and persistence contract.
 
 ## Implementation
+
+Start with [`TownSimulation.cs`](IsometricTownSimulation/TownSimulation.cs), the only C# file at the root of the simulation folder. Feature folders match their namespaces. For example, [`Residents/Resident.cs`](IsometricTownSimulation/Residents/Resident.cs) defines `IsometricTownSimulation.Residents.Resident`. Nested types include their enclosing type in the filename, as in [`TownStaff.Shift.cs`](IsometricTownSimulation/Employment/TownStaff.Shift.cs).
+
+The `TownSimulation.<Feature>.cs` files are the exception. Each lives beside the models it uses and keeps the `IsometricTownSimulation` namespace so all parts of the class share private state. For example, [`Activities/TownSimulation.Day.cs`](IsometricTownSimulation/Activities/TownSimulation.Day.cs) coordinates temporary appointments across events.
+
+| Feature folders | What to look for |
+| --- | --- |
+| [Residents](IsometricTownSimulation/Residents/), [Animals](IsometricTownSimulation/Animals/) | `Resident` and `ResidentPose`, Pepper's [`DogCompanion`](IsometricTownSimulation/Animals/DogCompanion.cs) state, `DogPose` and `StrayPose` |
+| [Intelligence](IsometricTownSimulation/Intelligence/) | Resident decisions, memory and the `TownEvent` model used to share news |
+| [Activities](IsometricTownSimulation/Activities/), [Events](IsometricTownSimulation/Events/), [Venues](IsometricTownSimulation/Venues/) | Appointments, live moments, opening hours and visits |
+| [Events/Random](IsometricTownSimulation/Events/Random/) | `Arrest`, `Breakdowns`, `Fight`, `Fire`, `Gatherings` and `Incidents` |
+| [Events/Scheduled](IsometricTownSimulation/Events/Scheduled/) | The [Saturday program](IsometricTownSimulation/Events/Scheduled/SaturdayProgram.cs), train stops, mail runs, shop hours and the hourly fountain display. Related entries share a class. `Meals` handles lunch and dinner, and `Deliveries` handles all three supply trucks. |
+| [Employment](IsometricTownSimulation/Employment/), [Housing](IsometricTownSimulation/Housing/) | Staff shifts, workdays, households and sleep routines |
+| [Services](IsometricTownSimulation/Services/) | [Delivery](IsometricTownSimulation/Services/Delivery/) and [fire](IsometricTownSimulation/Services/Fire/) poses, [fuel service](IsometricTownSimulation/Services/Fuel/) and [police dispatch](IsometricTownSimulation/Services/Police/) |
+| [Layouts](IsometricTownSimulation/Layouts/) | [`TownLayout`](IsometricTownSimulation/Layouts/TownLayout.cs) definitions for buildings, streets, crossings, parking, bike racks, loading stops, gardens and venue seating |
+| [Geometry](IsometricTownSimulation/Geometry/), [Rendering](IsometricTownSimulation/Rendering/), [Diagnostics](IsometricTownSimulation/Diagnostics/) | Collision shapes, ground marks and debug overlays |
+| [Snapshots](IsometricTownSimulation/Snapshots/), [Workers](IsometricTownSimulation/Workers/) | Snapshot data, JSON serialization and worker updates |
+
+[`IsometricTownSimulation.Transportation`](IsometricTownSimulation/Transportation/) groups the town's road traffic, commuting, rail and towing code. For example, [`TownBicycles.TownLayout.cs`](IsometricTownSimulation/Layouts/TownBicycles.TownLayout.cs) defines bike rack locations and [`TownSimulation.Bicycles.cs`](IsometricTownSimulation/Transportation/Vehicles/TownSimulation.Bicycles.cs) handles how residents use them.
+
+| Transportation namespace | Types |
+| --- | --- |
+| [`Transportation.Vehicles`](IsometricTownSimulation/Transportation/Vehicles/) | `Car`, `CarPose`, `EnginePose`, `VisitorPose` |
+| [`Transportation.Roads`](IsometricTownSimulation/Transportation/Roads/) | `Lane`, `Node`, `Stop`, `Route` and its nested helpers |
+| [`Transportation.Parking`](IsometricTownSimulation/Transportation/Parking/) | `ParkingBay` |
+| [`Transportation.Commuting`](IsometricTownSimulation/Transportation/Commuting/) | `Commute`, `CommutePhase` |
+| [`Transportation.Rail`](IsometricTownSimulation/Transportation/Rail/) | `TrainPose`, `TrainSchedule` and its nested `Phase` and `Pose` types |
+| [`Transportation.Recovery`](IsometricTownSimulation/Transportation/Recovery/) | `Recovery`, `RecoveryPose`, `RecoveryStage` |
 
 The app runs locally in Blazor WebAssembly. C# owns decisions, physical movement and collisions at 20 simulated steps per second. A separate timer requests updates about ten times per second with one request in flight. Three.js interpolates the returned poses between updates. Camera actions go directly to the renderer, and slider changes are batched.
 
@@ -316,7 +345,7 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 
 | Option | What it checks |
 | --- | --- |
-| `--intelligence` | Decisions, conversations, event sharing and retention, stories, inactive residents and persistence |
+| `--intelligence` | Decisions, conversations, event sharing and retention, stories, inactive residents, persistence, train phases and fountain timing |
 | `--activities` | Hours, rain, exclusive seat and equipment use, physical arrivals, meals and save restoration |
 | `--traffic` | Morning commutes, parking at work, return trips, vehicle clearance, signals, bicycle racks and interrupted rides |
 | `--visitors` | Outside routes in both directions, road safety, traffic controls and resetting the clock |
@@ -348,7 +377,7 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 The headless harness uses the .NET Playwright package and installed Chrome by default. Set `TOWN_BROWSER` to another installed Chromium channel such as `msedge` if needed. From the repository root, publish and prepare a fresh static build before testing it.
 
 ```sh
-dotnet publish Americana.csproj -c Release -o bin/town-publish
+dotnet publish IsometricTownSimulation.csproj -c Release -o bin/town-publish
 dotnet run --file .github/scripts/PreparePages.cs -- "$PWD/bin/town-publish" /
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot ExperienceChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile ExperienceChecks
@@ -399,4 +428,4 @@ To repeat the AOT comparison, publish twice with separate `--artifacts-path` and
 
 ## Third-party software
 
-Three.js **r180 / 0.180.0** and its required examples modules are vendored under `wwwroot/vendor/three`, unchanged, under the MIT license. See [the preserved license](wwwroot/vendor/three/LICENSE). Blazor runtime and development server dependencies are Microsoft's .NET packages listed in `Americana.csproj`.
+Three.js **r180 / 0.180.0** and its required examples modules are vendored under `wwwroot/vendor/three`, unchanged, under the MIT license. See [the preserved license](wwwroot/vendor/three/LICENSE). Blazor runtime and development server dependencies are Microsoft's .NET packages listed in `IsometricTownSimulation.csproj`.

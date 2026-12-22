@@ -2,8 +2,8 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Americana.Simulation;
-using Americana.Simulation.Intelligence;
+using IsometricTownSimulation;
+using IsometricTownSimulation.Intelligence;
 
 public static class EngineChecks
 {

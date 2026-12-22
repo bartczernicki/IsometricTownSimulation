@@ -1,7 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
-using Americana.Simulation;
-using Americana.Simulation.Intelligence;
+using IsometricTownSimulation;
+using IsometricTownSimulation.Events;
+using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Snapshots;
+using IsometricTownSimulation.Workers;
 
 public static class WorkerChecks
 {
@@ -124,9 +127,9 @@ public static class WorkerChecks
         CheckOutput(new InspectorReport("person-1", "Ada", "Clerk", "Walking", "Lunch",
             [new("Needs", [new("Hunger", "Half", .5)])], RecentMemories: ["Coffee & toast"]), json.InspectorReport);
         CheckOutput(null, json.InspectorReport);
-        CheckOutput(Array.Empty<TownSimulation.SocietyIncident>(), json.SocietyIncidentArray);
-        CheckOutput(new TownSimulation.SocietyIncident[] { new("r1", "rain", null, false, "", .25, 12) }, json.SocietyIncidentArray);
-        CheckOutput(new TownSimulation.MomentVisit("rain", "Shower", "Market", -3, 1.5, true, null), json.MomentVisit);
+        CheckOutput(Array.Empty<SocietyIncident>(), json.SocietyIncidentArray);
+        CheckOutput(new SocietyIncident[] { new("r1", "rain", null, false, "", .25, 12) }, json.SocietyIncidentArray);
+        CheckOutput(new MomentVisit("rain", "Shower", "Market", -3, 1.5, true, null), json.MomentVisit);
         CheckOutput(null, json.MomentVisit);
 
         var metrics = new LifeWorkerMetrics(7, 3, 12.5, 2.25, .5, 10.25, 500, 40, 3_000_000_000L, 80, 2);

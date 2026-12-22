@@ -1,4 +1,4 @@
-// One decoder per simulation owner, paired with Simulation/WorkerSnapshots.cs.
+// One decoder per simulation owner, paired with IsometricTownSimulation/WorkerSnapshots.cs.
 // Object property order is the same as a full snapshot, including explicit nulls.
 export class WorkerSnapshots {
     sequence = 0;

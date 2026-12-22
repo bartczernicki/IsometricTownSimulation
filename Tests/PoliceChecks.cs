@@ -1,4 +1,8 @@
-namespace Americana.Simulation;
+using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Services.Police;
+
+namespace IsometricTownSimulation;
 
 public sealed partial class TownSimulation
 {
@@ -29,7 +33,7 @@ public sealed partial class TownSimulation
             n.Position = new(14.9, officer == DeskOfficer ? 104.9 : 95.1);
             n.Node = NearestWalkNode(n.Position);
         }
-        StartFight(brain, pair[0].Id, pair[1].Id, DeskOfficer);
+        DispatchFight(pair[0].Id, pair[1].Id, DeskOfficer);
         var call = policeRun ?? throw new Exception("Eligible pair ignored");
         var incident = call.Incident!;
         var stages = new HashSet<PoliceStage>();
@@ -134,7 +138,7 @@ public sealed partial class TownSimulation
             throw new Exception("Missing moving closing patrol");
         var pair = PrepareFighters(new(-1.2, 4));
         var position = wagon.Position;
-        StartFight(intelligence!, pair[0].Id, pair[1].Id, NightOfficer);
+        DispatchFight(pair[0].Id, pair[1].Id, NightOfficer);
         if (waitingFight == null) throw new Exception($"Test pair ineligible: {pair[0].Id} {pair[0].State}, {pair[1].Id} {pair[1].State}");
         Advance(.1);
         if (policeRun is not { Incident.Kind: "fight" } call || waitingFight != null ||
@@ -158,7 +162,7 @@ public sealed partial class TownSimulation
         beat.VisitStage = "";
         beat.Position = new(-2, 9.3);
         beat.Node = NearestWalkNode(beat.Position);
-        StartFight(intelligence!, pair[0].Id, pair[1].Id, DeskOfficer);
+        DispatchFight(pair[0].Id, pair[1].Id, DeskOfficer);
         var call = policeRun!;
         Advance(.1);
         if (FootCall != call || !PoliceResponding || !beat.Walking) throw new Exception("Late dispatch");
@@ -176,7 +180,7 @@ public sealed partial class TownSimulation
         Console.WriteLine("PASS · beat officer intervened before knockout, wagon transported both fighters");
     }
 
-    private Neighbor[] PrepareFighters(Point first, int from = 16)
+    private Resident[] PrepareFighters(Point first, int from = 16)
     {
         var pair = neighbors.Skip(from).Take(population - from).Where(n => intelligence!.Residents[n.Id].Appearance!.Category != "child" &&
             intelligence.CanAttend(n.Id) && !n.VehicleId.HasValue && !n.Crossing && !duties.ContainsKey(n.Id) &&
@@ -202,10 +206,10 @@ public sealed partial class TownSimulation
         Advance(0);
         var first = PrepareFighters(new(11.8, 37.9));
         var second = PrepareFighters(new(-1.2, 4), first[1].Id + 1);
-        StartFight(intelligence!, first[0].Id, first[1].Id, DeskOfficer);
+        DispatchFight(first[0].Id, first[1].Id, DeskOfficer);
         var conflict = policeRun?.Incident ?? throw new Exception("Station fight missed");
         Advance(.2);
-        StartFight(intelligence!, second[0].Id, second[1].Id, DeskOfficer);
+        DispatchFight(second[0].Id, second[1].Id, DeskOfficer);
         var queued = waitingFight?.Incident ?? throw new Exception("Second fight lost while the wagon was busy");
         while (elapsed < 500 && !(policeRun?.Incident == queued && policeRun.Stage == PoliceStage.Return))
             Advance(.2);
@@ -231,7 +235,7 @@ public sealed partial class TownSimulation
         Advance(.05);
         if (policeRun is not { Stage: PoliceStage.Dispatch, Incident: null }) throw new Exception("No closing patrol");
         var pair = PrepareFighters(new(-1.2, 4));
-        StartFight(intelligence!, pair[0].Id, pair[1].Id, NightOfficer);
+        DispatchFight(pair[0].Id, pair[1].Id, NightOfficer);
         Advance(.1);
         if (policeRun is not { Incident.Kind: "fight", Officer: NightOfficer } || waitingFight != null)
             throw new Exception("The routine closing patrol took priority over an active fight");

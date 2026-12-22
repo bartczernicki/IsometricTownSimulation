@@ -1,5 +1,3 @@
-@using Americana.Simulation
-
 <section class="story-card events-sheet" aria-label="Town Events">
     <button class="story-close" @onclick="OnClose" aria-label="Close town events">×</button>
     <span class="eyebrow">MAPLEWOOD · TOWN BULLETIN</span>
@@ -71,24 +69,24 @@
 </section>
 
 @code {
-    [Parameter] public TownSimulation.SocietyIncident[] Items { get; set; } = [];
+    [Parameter] public SocietyIncident[] Items { get; set; } = [];
     [Parameter] public double Hour { get; set; }
     [Parameter] public string Weather { get; set; } = "";
     [Parameter] public bool Paused { get; set; }
     [Parameter] public string FireStatus { get; set; } = "";
     [Parameter] public EventCallback<string> OnStartFire { get; set; }
-    [Parameter] public EventCallback<TownSimulation.DailyScene> OnChooseScene { get; set; }
+    [Parameter] public EventCallback<DailyScene> OnChooseScene { get; set; }
     private Task ChooseScene(string? kind) =>
         TownSimulation.Saturday.FirstOrDefault(scene => scene.Kind == kind) is { } scene
             ? OnChooseScene.InvokeAsync(scene) : Task.CompletedTask;
 
-    private static string StartTime(TownSimulation.DailyScene scene) =>
+    private static string StartTime(DailyScene scene) =>
         $"{Clock(scene.Start)} {(scene.Start < 12 ? "AM" : "PM")}";
 
     private static string Clock(double hour) =>
         DateTime.Today.AddHours(hour).ToString(hour % 1 == 0 ? "%h" : "h:mm", System.Globalization.CultureInfo.InvariantCulture);
 
-    private static string Range(TownSimulation.DailyScene scene)
+    private static string Range(DailyScene scene)
     {
         if (scene.Kind is "recess" or TownSimulation.BarClosing) return StartTime(scene);
         var first = (scene.Start < 12) == (scene.End < 12) ? "" : scene.Start < 12 ? " AM" : " PM";
@@ -96,7 +94,7 @@
     }
     [Parameter] public double Elapsed { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
-    [Parameter] public EventCallback<TownSimulation.SocietyIncident> OnVisit { get; set; }
+    [Parameter] public EventCallback<SocietyIncident> OnVisit { get; set; }
     private string Age(double start)
     {
         var seconds = Math.Max(0, (int)(Elapsed - start));
@@ -113,7 +111,7 @@
         "breakdown" => "Breakdown", "congestion" => "Traffic jam", "emergency" => "Emergency",
         "train" => "Train arrival", "gathering" => "Gathering", "rain" => "Rain", _ => kind
     };
-    private static string Location(TownSimulation.SocietyIncident e)
+    private static string Location(SocietyIncident e)
     {
         if (TownSimulation.Saturday.FirstOrDefault(s => s.Kind == e.Kind) is { } show) return show.Where;
         if (e.Kind == "fire") return e.X < 0 ? "Maple Court" : "Elm Court";
@@ -127,7 +125,7 @@
         if (direction.Length == 0) return e.X < 0 ? "West Maplewood" : "East Maplewood";
         return direction + (e.X < 0 ? "west" : "east") + " Maplewood";
     }
-    internal static string Outcome(TownSimulation.SocietyIncident item)
+    internal static string Outcome(SocietyIncident item)
     {
         var text = item.Resolution;
         if (item.Id.StartsWith("event-day-") || item.Kind is "fight" or "arrest") return text;

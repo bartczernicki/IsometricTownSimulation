@@ -23,7 +23,13 @@ export async function runTownLifeChecks() {
     const THREE = await import('three');
     const { createFountainDisplay } = await import('/js/fountain.js');
     const display = createFountainDisplay(new THREE.Group(), new THREE.Vector3(), {status:'Idle'});
-    const clock = (time, elapsed, revision = 0) => display.update({time,elapsed}, elapsed, revision);
+    let scheduleCalls = 0;
+    const schedule = (...args) => {
+        scheduleCalls++;
+        return town.fountainClock(...args);
+    };
+    const clock = (time, elapsed, revision = 0, reduced = false) =>
+        display.update({time,elapsed}, elapsed, schedule, revision, reduced);
     const { spray } = display;
     clock(23.99, 20);
     check(!spray.visible, 'Fountain show started between hours');
@@ -37,6 +43,7 @@ export async function runTownLifeChecks() {
     check(spray.instanceMatrix.version === frame, 'Paused fountain moved');
     clock(.115, 23.57);
     check(spray.instanceMatrix.version > frame, 'Fountain did not animate');
+    check(scheduleCalls === 2, 'Repeated schedule checks between clock transitions');
     clock(10, 23.57, 1);
     clock(10, 29.57, 1);
     check(spray.visible && top() > 5, 'Fountain crown faded too soon');
@@ -50,6 +57,12 @@ export async function runTownLifeChecks() {
     check(spray.visible, 'Clock preset missed the display');
     clock(8.5, 32, 3);
     check(!spray.visible, 'Clock jump kept the old display');
+    clock(9, 33, 4, true);
+    const reducedFrame = spray.instanceMatrix.version;
+    clock(9, 36, 4, true);
+    check(spray.visible && top() > 5 && spray.instanceMatrix.version === reducedFrame, 'Reduced-motion fountain moved');
+    clock(9, 41, 4, true);
+    check(!spray.visible, 'Reduced motion changed the display duration');
     spray.geometry.dispose();
     spray.material.dispose();
     spray.dispose();

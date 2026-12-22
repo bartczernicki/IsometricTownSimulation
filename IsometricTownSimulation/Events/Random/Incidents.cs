@@ -1,0 +1,168 @@
+using IsometricTownSimulation.Activities;
+using IsometricTownSimulation.Employment;
+using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Transportation.Roads;
+using IsometricTownSimulation.Transportation.Vehicles;
+using static IsometricTownSimulation.TownSimulation;
+
+namespace IsometricTownSimulation.Events.Random;
+
+/// <summary>
+/// Schedules apartment fires and pedestrian accidents on independent random clocks.
+/// A late brake can lead to a collision at a crossing. The driver stops while the
+/// pedestrian recovers, and the bulletin records the outcome of each incident.
+/// </summary>
+internal sealed class Incidents
+{
+    private readonly TownSimulation town;
+    private readonly SeededRandom fireRandom, accidentRandom;
+    private double untilFire, untilAccident, retryFire;
+    private readonly Dictionary<string, SocietyIncident> localIncidents = [];
+    private Car? lateCar;
+    private Resident? lateWalker;
+    private double brakeAt;
+
+    internal Fire Fire { get; }
+    internal Impact? Collision { get; private set; }
+    internal bool HasLateDriver => lateCar != null;
+    internal IEnumerable<SocietyIncident> Bulletin => localIncidents.Values;
+
+    internal Incidents(TownSimulation town, int seed)
+    {
+        this.town = town;
+        fireRandom = new(SeededRandom.Derive(seed, 612_000));
+        untilFire = fireRandom.Between(1, 23);
+        accidentRandom = new(SeededRandom.Derive(seed, 613_000));
+        untilAccident = accidentRandom.Between(1, 23);
+        Fire = new(town, fireRandom, (scene, title, done) =>
+            SceneEvent("fire", title, scene.Door, scene.Started, done));
+    }
+
+    // Two independent renewal clocks count town hours at the selected frequency.
+    // A due incident waits for a real crossing or an occupied building.
+    internal void Update()
+    {
+        if (Collision != null && Collision.Person.Id >= town.Population) FinishImpact();
+        Fire.Step();
+        if (town.EventFrequency <= 0) { lateCar = null; return; }
+        var step = FixedStep * TownHoursPerSecond * town.EventFrequency;
+        if (town.Population > 0) untilFire = Math.Max(0, untilFire - step);
+        // Sparse overnight traffic can defer a crossing. Carry at most one
+        // interval into the morning, keeping a gap between actual impacts.
+        if (town.Traffic > 0 && town.Population > 0) untilAccident = Math.Max(-24, untilAccident - step);
+        if (untilFire <= 0 && Fire.Current == null && town.Elapsed >= retryFire)
+        {
+            if (Fire.TryStart()) untilFire = fireRandom.Between(14, 34);
+            retryFire = town.Elapsed + 5;
+        }
+        if (lateCar != null && (town.Elapsed >= brakeAt || !lateWalker!.Crossing ||
+            lateCar.Id >= town.Traffic || lateWalker.Id >= town.Population || !lateCar.Trip)) lateCar = null;
+    }
+
+    internal void Reset()
+    {
+        if (Collision != null) FinishImpact();
+        Fire.Reset();
+        localIncidents.Clear();
+        lateCar = null;
+        retryFire = 0;
+    }
+
+    private void SceneEvent(string kind, string title, Point position, double start, bool done = false)
+    {
+        localIncidents[kind] = new($"event-{kind}-{start:R}", kind, null, done, done ? title : "",
+            start, done ? town.Elapsed : double.MaxValue, title, position.X, position.Z);
+    }
+
+    internal bool DelayedBrake(Car c, Resident n) => c == lateCar && n == lateWalker;
+
+    // Only one actual conflicting pair can miss the normal yield. The last
+    // hull test still requires physical contact, and checks every other body.
+    internal void CheckApproach(Car c, Stop stop)
+    {
+        if (untilAccident > 0 || town.EventFrequency <= 0 || Collision != null || lateCar != null) return;
+        var localVan = c.Kind == "delivery" && c.Id < FirstVisitor && c.Id != Wrecker;
+        if (!localVan && c.Kind is not ("sedan" or "taxi")) return;
+        if (c.Id < FirstVisitor && c.Occupants.Count == 0 || c.CurrentBay >= 0 ||
+            !town.SignalAllows(stop) || town.JunctionBlocked(c, stop) || !town.HasExitRoom(c, stop)) return;
+        var forward = new Point(Math.Sin(c.Yaw), Math.Cos(c.Yaw));
+        foreach (var n in town.NearbyResidents(c.Position, 8))
+        {
+            if (!n.Crossing || n.Node / 4 != stop.Node || n.ReturningToCurb || n.Path.Count == 0 ||
+                n.Id == DogOwner || town.HasDuty(n.Id) || town.IsPoliceDuty(n.Id) || TownStaff.Roster.ContainsKey(n.Id) ||
+                town.Brain.Residents[n.Id].Appearance!.Category == "child") continue;
+            var delta = n.Position - c.Position;
+            var gap = delta.X * forward.X + delta.Z * forward.Z - (localVan ? 2.21 : 2.25);
+            if (gap < 0 || gap > 4.5) continue;
+            // Include cars that have slowed at the line. A mistaken restart
+            // can reach the crosswalk even when the initial speed is zero.
+            const double acceleration = 2.3;
+            var seconds = Math.Max(gap / c.Cruise,
+                (Math.Sqrt(c.Velocity * c.Velocity + 2 * acceleration * gap) - c.Velocity) / acceleration);
+            if (seconds > 1.75) continue;
+            var next = delta + (town.WalkPosition(n.Path[0]) - n.Position).Normalized * (seconds * n.WalkingPace);
+            if (Math.Abs(next.X * forward.Z - next.Z * forward.X) > 1.08) continue;
+            lateCar = c;
+            lateWalker = n;
+            brakeAt = town.Elapsed + seconds + .35;
+            break;
+        }
+    }
+
+    internal void StartImpact(Car c, Resident n)
+    {
+        var direction = new Point(Math.Sin(c.Yaw), Math.Cos(c.Yaw));
+        Collision = new(n, c, n.Position, direction, c.Velocity, town.Elapsed);
+        SceneEvent("accident", $"{n.Name} was struck in a crosswalk", n.Position, town.Elapsed);
+        lateCar = null;
+        untilAccident = Math.Max(3, untilAccident + accidentRandom.Between(18, 30));
+        c.Velocity = 0;
+        c.Status = "Stopped after a pedestrian accident";
+        n.Yaw = c.Yaw + Math.PI;
+        n.Walking = false;
+        n.State = "Knocked down in the crosswalk";
+        town.Brain.Assign(n.Id, new("accident", n.State, n.Position.X, n.Position.Z, false, false,
+            false, null, null, null, "knockout", town.Elapsed + 34, []));
+    }
+
+    // An impulse along the bonnet, ballistic flight and a short decelerating slide.
+    private static double FlightTime(Impact hit) => .38 + hit.Speed * .055;
+
+    internal void MoveImpact(Impact hit)
+    {
+        var n = hit.Person;
+        var age = town.Elapsed - hit.Start;
+        var flight = FlightTime(hit);
+        var slide = Math.Clamp((age - flight) / .44, 0, 1);
+        var distance = hit.Speed * .68 * (Math.Min(age, flight) + .22 * (2 * slide - slide * slide));
+        var next = hit.From + hit.Direction * distance;
+        if (!town.VehicleBlocksStep(n.Position, next, hit.Driver)) n.Position = next;
+        n.Walking = false;
+        n.State = age < flight ? "Knocked down in the crosswalk" : age < flight + Fight.KnockoutDuration ?
+            "Dazed after a collision" : "Getting back up";
+        if (age >= flight + Fight.KnockoutDuration + Fight.RecoveryDuration) FinishImpact();
+    }
+
+    internal ActivityPose ImpactPose(Impact hit)
+    {
+        var t = town.Elapsed - hit.Start;
+        var flight = FlightTime(hit);
+        var n = hit.Person;
+        var down = t - flight;
+        return new($"accident/{n.Id}", t < flight ? "impact" : down < Fight.KnockoutDuration ? "knockout" : "recovering",
+            n.Position.X, n.Position.Z, n.Yaw, t < flight ? t / flight : down < Fight.KnockoutDuration ?
+            down / Fight.KnockoutDuration : Math.Clamp((down - Fight.KnockoutDuration) / Fight.RecoveryDuration, 0, 1));
+    }
+
+    private void FinishImpact()
+    {
+        var hit = Collision!;
+        var n = hit.Person;
+        town.Brain.ReleaseDuty(n.Id);
+        SceneEvent("accident", $"{n.Name} is back on their feet", n.Position, hit.Start, true);
+        // Keep the original path so the walker finishes crossing before replanning.
+        Collision = null;
+    }
+}

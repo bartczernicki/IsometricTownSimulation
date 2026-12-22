@@ -1,7 +1,8 @@
-using Americana.Simulation.Intelligence;
+using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Intelligence;
 using System.Text.Json;
 
-namespace Americana.Simulation;
+namespace IsometricTownSimulation;
 
 public sealed partial class TownSimulation
 {
@@ -39,8 +40,11 @@ public sealed partial class TownSimulation
         }
         RebuildSpatialIndex();
         Configure("eventFrequency", 1);
-        InviteNeighbors(brain, "Neighbors stop to catch up", center, false);
-        var group = gatherings.Single();
+        brain.InviteGathering!.Invoke("Neighbors stop to catch up", center.X, center.Z, false);
+        gatherings.Update(refreshOnly: true);
+        Check(gatherings.Active.Count == 0, "A schedule refresh processed a pending invitation");
+        gatherings.Update();
+        var group = gatherings.Active.Single();
         Check(group.Members.Count == 4 && group.Incident == null && Moments().All(m => m.Kind != "gathering"),
             "Announced a gathering before anyone arrived");
         var first = Advance(.1);
@@ -90,7 +94,7 @@ public sealed partial class TownSimulation
         Configure("people", 2);
         Configure("eventFrequency", 3);
         for (int i = 0; i < 120; i++) Advance(.25);
-        Check(gatherings.Count == 0 && !Moments().Any(m => m.Kind == "gathering"), "Announced an unstaffed gathering");
+        Check(gatherings.Active.Count == 0 && !Moments().Any(m => m.Kind == "gathering"), "Announced an unstaffed gathering");
         Console.WriteLine("PASS · 30-minute triggers, physical assembly, alternating speakers, memories, focus, reload and dispersal");
     }
 }

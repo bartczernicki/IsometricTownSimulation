@@ -1,4 +1,5 @@
-using Americana.Simulation;
+using IsometricTownSimulation;
+using IsometricTownSimulation.Events.Scheduled;
 
 internal static class OvernightChecks
 {
@@ -50,7 +51,7 @@ internal static class OvernightChecks
                     // A late musician may dash for the bandstand in the last
                     // half hour. Each sample spans one simulation second at 4×.
                     var limit = past.Activity == "band" && n.Activity == "band" && prev.Time is >= 15.5 and < 16
-                        ? TownSimulation.MaxConcertPace : 3.5;
+                        ? Band.MaxConcertPace : 3.5;
                     if (delta > limit + 1e-8 && jumps++ < 5)
                         Console.WriteLine($"JUMP seed={seed} t={step} #{n.Id} {past.Activity}/{past.State} {past.X:F2},{past.Z:F2} → {n.Activity}/{n.State} {n.X:F2},{n.Z:F2}.");
                 }

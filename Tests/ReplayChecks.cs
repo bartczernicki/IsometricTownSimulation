@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
-using Americana.Simulation;
+using IsometricTownSimulation;
+using IsometricTownSimulation.Snapshots;
 
 public static class ReplayChecks
 {

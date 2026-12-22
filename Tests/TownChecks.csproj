@@ -6,8 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Simulation/**/*.cs" Link="Simulation/%(RecursiveDir)%(Filename)%(Extension)" />
-    <Compile Remove="../Simulation/LifeWorker.cs" />
-    <Compile Remove="../Simulation/LifeHost.cs" />
+    <Compile Include="../IsometricTownSimulation/**/*.cs" Link="IsometricTownSimulation/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Remove="../IsometricTownSimulation/Workers/LifeWorker.cs" />
+    <Compile Remove="../IsometricTownSimulation/Workers/LifeHost.cs" />
   </ItemGroup>
 </Project>

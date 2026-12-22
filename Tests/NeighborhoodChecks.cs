@@ -1,6 +1,9 @@
 using System.Text.Json.Nodes;
-using Americana.Simulation;
-using Americana.Simulation.Intelligence;
+using IsometricTownSimulation;
+using IsometricTownSimulation.Employment;
+using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Layouts;
+using IsometricTownSimulation.Snapshots;
 
 public static class NeighborhoodChecks
 {
@@ -131,7 +134,7 @@ public static class NeighborhoodChecks
         Console.WriteLine($"Extended district passed with area {town.Layout.PlayableArea:F0}, 300 residents, 80 vehicles, {rooms.Count} occupied rooms and {departures.Count} exits.");
     }
 
-    private static void VerifyBounds(TownSimulation.Snapshot snapshot)
+    private static void VerifyBounds(Snapshot snapshot)
     {
         Check(snapshot.Neighbors.Count(n => n.Active) == 300, "All 300 residents remain active");
         var northVerge = snapshot.Layout!.RoadZ[^1] + 6.7;

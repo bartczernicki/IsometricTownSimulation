@@ -4,7 +4,7 @@ import * as THREE from 'three';
 // one pool of droplets traces a crown above the finial and a ring of fans
 // around the bottom basin. Both ends of every jet remain over water.
 export function createFountainDisplay(parent, origin, story) {
-    const jets = 24, samples = 31, duration = 8;
+    const jets = 24, samples = 31;
     const spray = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4),
         new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), jets * samples);
     spray.position.copy(origin);
@@ -47,18 +47,21 @@ export function createFountainDisplay(parent, origin, story) {
         spray.instanceMatrix.needsUpdate = true;
     }
 
-    // A clock preset can hold the same hour indefinitely. Trigger once on
-    // arrival and use simulation elapsed time so pause and speed still work.
+    // Consult the C# schedule only on clock transitions. Interpolate the
+    // spray between snapshots using the same elapsed time as the town.
     const normal = story.status;
-    let previous, clockRevision, started = -Infinity, lastFrame;
-    function update(snapshot, elapsed, revision = 0, reducedMotion = false) {
+    let previous, clockRevision, started = 0, duration = 0, lastFrame;
+    function update(snapshot, elapsed, fountainClock, revision = 0, reducedMotion = false) {
         if (snapshot !== previous) {
-            const hour = snapshot.time % 24;
-            const before = previous?.time % 24;
-            const seek = !previous || clockRevision !== revision || snapshot.elapsed < previous.elapsed ||
-                (snapshot.elapsed === previous.elapsed && hour !== before);
-            if (seek) started = Number.isInteger(hour) ? snapshot.elapsed : -Infinity;
-            else if (Math.floor(hour) !== Math.floor(before)) started = snapshot.elapsed;
+            if (!previous || revision !== clockRevision || snapshot.elapsed < previous.elapsed ||
+                (snapshot.elapsed === previous.elapsed && snapshot.time !== previous.time) ||
+                Math.floor(snapshot.time) !== Math.floor(previous.time)) {
+                const next = fountainClock(previous, snapshot, revision !== clockRevision);
+                if (next !== null) {
+                    started = snapshot.elapsed;
+                    duration = next;
+                }
+            }
             previous = snapshot;
             clockRevision = revision;
         }

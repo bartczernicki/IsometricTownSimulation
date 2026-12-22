@@ -13,7 +13,7 @@ if (!Regex.IsMatch(basePath, @"\A/(?:[A-Za-z0-9._-]+/)*\z") ||
 const string runtimeRoute = "_framework/dotnet.js";
 var site = Path.Combine(publish, "wwwroot");
 using var manifest = JsonDocument.Parse(File.ReadAllBytes(
-    Path.Combine(publish, "Americana.staticwebassets.endpoints.json")));
+    Path.Combine(publish, "IsometricTownSimulation.staticwebassets.endpoints.json")));
 
 // The development server resolves this route itself. Static hosting needs a real file
 // next to the fingerprinted runtime so its relative imports still resolve.

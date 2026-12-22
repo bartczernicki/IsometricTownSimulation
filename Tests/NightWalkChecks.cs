@@ -1,4 +1,11 @@
-namespace Americana.Simulation;
+using IsometricTownSimulation.Employment;
+using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Rendering;
+using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Snapshots;
+using IsometricTownSimulation.Transportation.Vehicles;
+
+namespace IsometricTownSimulation;
 
 public sealed partial class TownSimulation
 {
@@ -10,7 +17,7 @@ public sealed partial class TownSimulation
     private (HashSet<int> Unsteady, HashSet<int> Severe) CheckClosingSelection(HashSet<int> eligible)
     {
         var classified = duties.Values.Where(d => d.Visit?.ClosingUnsteady != null).ToArray();
-        CheckNight(eligible.SetEquals(classified.Select(d => d.Actor)) && closingGuests.SetEquals(eligible),
+        CheckNight(eligible.SetEquals(classified.Select(d => d.Actor)) && lastCall.Guests.SetEquals(eligible),
             "Last call included somebody other than the adults still inside as guests.");
         var unsteady = classified.Where(d => d.Visit!.ClosingUnsteady == true).Select(d => d.Actor).ToHashSet();
         var severe = classified.Where(d => d.Visit!.SleepDuration > 0).Select(d => d.Actor).ToHashSet();
@@ -232,7 +239,7 @@ public sealed partial class TownSimulation
         foreach (var direction in new[] { -1, 1 })
         {
             var end = new Point(direction * 14.9, z);
-            var passer = new Neighbor { Id = -1, Pace = 1, Position = new(-end.X, end.Z) };
+            var passer = new Resident { Id = -1, Pace = 1, Position = new(-end.X, end.Z) };
             for (var tick = 0; tick < 800 && passer.Position.Distance(end) > .06; tick++)
             {
                 if (!SkirtSleeper(passer, end, FixedStep))
@@ -251,7 +258,7 @@ public sealed partial class TownSimulation
         var town = CreateGame(1946);
         town.Configure("eventFrequency", 0);
         town.Configure("speed", 4);
-        Neighbor? crossing = null;
+        Resident? crossing = null;
         Car? moving = null;
         for (var i = 0; i < 80 && (crossing == null || moving == null); i++)
         {

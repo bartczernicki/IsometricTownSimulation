@@ -1,10 +1,28 @@
-using Americana.Simulation;
+using IsometricTownSimulation;
+using IsometricTownSimulation.Snapshots;
 
 internal static class SaturdayChecks
 {
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static void Timetable()
+    {
+        var scenes = TownSimulation.Saturday;
+        string[] kinds =
+        [
+            "strays", "barclose", "edition", "produce", "provisions", "schoolrun", "garden", "recess",
+            "lunch", "studio", "dismissal", "concert", "liquor", "dinner", "bijou", "nightowl"
+        ];
+        Check(scenes.Select(scene => scene.Kind).SequenceEqual(kinds), "Saturday time picker entries changed");
+        foreach (var scene in scenes)
+            Check(scene.Includes(scene.Start) && !scene.Includes(scene.End), $"Invalid clock window for {scene.Kind}");
+        Check(scenes.Where(scene => scene.Includes(0)).Select(scene => scene.Kind).SequenceEqual(["strays", "nightowl"]),
+            "The evening set must continue across midnight when the wash yard opens");
+        Check(scenes.Where(scene => scene.Includes(16)).Select(scene => scene.Kind)
+            .SequenceEqual(["dismissal", "concert", "liquor"]), "The three 4 PM events must run together");
     }
 
     private static void ClockRate()
@@ -43,6 +61,7 @@ internal static class SaturdayChecks
 
     public static void Run()
     {
+        Timetable();
         WalkingGroups();
         ClockRate();
         var town = new TownSimulation(1946, true);
@@ -62,7 +81,7 @@ internal static class SaturdayChecks
         var together = false;
         var shutdown = false;
 
-        TownSimulation.Snapshot Watch(double hour, int seconds)
+        Snapshot Watch(double hour, int seconds)
         {
             town.Configure("time", hour);
             var step = town.Advance(.25);

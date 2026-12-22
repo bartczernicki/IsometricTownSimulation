@@ -1,7 +1,9 @@
-using Americana.Simulation.Intelligence;
+using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Events.Scheduled;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Diagnostics;
+using PhysicalTrainSchedule = IsometricTownSimulation.Transportation.Rail.TrainSchedule;
 
 public static class IntelligenceChecks
 {
@@ -58,6 +60,7 @@ public static class IntelligenceChecks
         CommitmentsAndPersistence();
         OrganicEvents();
         SharedTrainTransitions();
+        FountainTransitions();
         RoadsideRepairStand();
         ScaleAndLod();
         Console.WriteLine($"PASS · cognitive society · {assertions} assertions · deterministic replay, seven needs, GOAP/BT, transport, mutual social memory, persistence, 300/80 scale");
@@ -262,6 +265,14 @@ public static class IntelligenceChecks
 
     private static void SharedTrainTransitions()
     {
+        Check(Train.Sample(41.99).State == PhysicalTrainSchedule.Phase.Arriving &&
+            Train.StopProgress(42) == 0 && Train.StopProgress(53.5) == .5 &&
+            Train.Sample(65).State == PhysicalTrainSchedule.Phase.Departing &&
+            Train.StopProgress(65) == 1 && Train.Sample(162) == Train.Sample(42),
+            "The train repeats its 23-second platform stop every 120 elapsed seconds");
+        Check(Train.NextArrival(41.99) == 42 && Train.NextArrival(42) == 162 &&
+            Train.CurrentDeparture(42) == 65 && Train.CurrentDeparture(164.5) == 185 &&
+            Train.NextArrival(185) == 282, "The next train arrival and current stop use the same timetable");
         var w = New(capacity: 1);
         w.Step(1, 5, 14, "clear", 1, [At(0, -33, -47.5)], []);
         w.Step(1, 6, 15.5, "clear", 1, [At(0, -33, -47.5)], []);
@@ -269,7 +280,7 @@ public static class IntelligenceChecks
             "clock crossing 15.25 cannot invent train arrival or boarding availability");
         Check(w.Affordances.Single(a => a.Id == "station").Available, "general station waiting remains available without a train");
         w.Step(36, 42, 15.5, "clear", 1, [At(0, -33, -47.5)], []);
-        Check(Americana.Simulation.TrainSchedule.Sample(42).State == Americana.Simulation.TrainSchedule.Phase.AtPlatform &&
+        Check(PhysicalTrainSchedule.Sample(42).State == PhysicalTrainSchedule.Phase.AtPlatform &&
             w.Events.Count(e => e.Kind == "train") == 1 && w.Affordances.Single(a => a.Id == "platform").Available && w.Train.Arriving,
             "actual shared physical AtPlatform transition emits arrival and enables platform affordance");
         w.Step(1, 43, 15.5, "clear", 1, [At(0, -33, -47.5)], []);
@@ -277,6 +288,22 @@ public static class IntelligenceChecks
         w.Step(23, 66, 15.5, "clear", 1, [At(0, -33, -47.5)], []);
         Check(!w.Affordances.Single(a => a.Id == "platform").Available && !w.Train.Arriving &&
             w.Events.Single(e => e.Kind == "train").Resolved, "actual departure closes platform activity and expires arrival incident");
+    }
+
+    private static void FountainTransitions()
+    {
+        Check(Fountain.DisplayDuration(null, 0, 6, 0, false) == 8 &&
+            Fountain.DisplayDuration(null, 0, 6.5, 0, false) == 0 &&
+            Fountain.DisplayDuration(23.99, 20, .01, 20.57, false) == 8,
+            "The fountain starts at an exact opening hour and across midnight");
+        Check(Fountain.DisplayDuration(10, 30, 10, 30, false) == null &&
+            Fountain.DisplayDuration(10, 30, 10, 39, false) == null &&
+            Fountain.DisplayDuration(10, 39, 10, 39, true) == 8,
+            "A held hour does not repeat the fountain until a new preset is applied");
+        Check(Fountain.DisplayDuration(10, 30, 10.5, 30, false) == 0 &&
+            Fountain.DisplayDuration(10, 30, 13.5, 31, true) == 0 &&
+            Fountain.DisplayDuration(10, 30, 9.5, 0, false) == 0,
+            "Seeking or reloading between hours cancels an old display");
     }
 
     private static void RoadsideRepairStand()
@@ -813,7 +840,7 @@ public static class IntelligenceChecks
 
     private static void TownBulletin()
     {
-        var town = new Americana.Simulation.TownSimulation(1946, true);
+        var town = new IsometricTownSimulation.TownSimulation(1946, true);
         town.Configure("people", 5);
         town.Configure("traffic", 0);
         town.Configure("eventFrequency", 0);

@@ -1,4 +1,7 @@
-namespace Americana.Simulation;
+using IsometricTownSimulation.Layouts;
+using IsometricTownSimulation.Transportation.Vehicles;
+
+namespace IsometricTownSimulation;
 
 public sealed partial class TownSimulation
 {
@@ -60,7 +63,7 @@ public sealed partial class TownSimulation
 
         Check(Layout.VisitorGates.Count == 2 && Layout.VisitorGates.All(g =>
             Math.Abs(g.X) > RoadX[^1] + StopGap && g.Z == RoadZ[4]), "Gateways need both an approach and a crossing");
-        foreach (var stop in LoadingStops)
+        foreach (var stop in TownLayout.LoadingStops)
         {
             Check(TrySendDelivery(stop.Site), "Missed truck");
             var truck = DeliveryTruck(stop.Site)!;

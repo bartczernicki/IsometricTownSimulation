@@ -1,4 +1,6 @@
-namespace Americana.Simulation;
+using IsometricTownSimulation.Geometry;
+
+namespace IsometricTownSimulation;
 
 public sealed partial class TownSimulation
 {
@@ -9,7 +11,7 @@ public sealed partial class TownSimulation
         foreach (var start in new[] { 4.25, 15.0 })
         {
             Configure("time", start);
-            var expected = drops.Where(d => d.Shift.Start == Math.Ceiling(start + .01)).ToArray();
+            var expected = deliveries.Drops.Where(d => d.Shift.Start == Math.Ceiling(start + .01)).ToArray();
             var handoffs = new Dictionary<string, HashSet<int>>();
             var arrivals = new HashSet<string>();
             var exits = new HashSet<string>();

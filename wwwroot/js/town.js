@@ -328,7 +328,9 @@ export async function initialize(containerId, dotnet, owner, quality = 'auto', l
         quality, autoTier: mobile ? 1 : 0, tracking: vector(), reducedMotion: matchMedia('(prefers-reduced-motion: reduce)'),
         lastFrameCount: 0, lastFocus: performance.now(), generation: previous ? previous.generation + 1 : 0,
         forceStats: true, suspended: !!previous, eventPoint: null,
-        requestedClock: 0, appliedClock: 0
+        requestedClock: 0, appliedClock: 0,
+        fountainClock: (previous, current, changed) => dotnet.invokeMethod('FountainDisplayDuration',
+            previous?.time ?? null, previous?.elapsed ?? 0, current.time, current.elapsed, changed)
     });
     resetQualitySample(state);
     state.resize = () => {
@@ -839,7 +841,8 @@ function renderFrame(now) {
         updateEnvironment(state, dt);
         state.life.animate(dt, now / 1000, state.night,
             state.quality === 'efficient' || (state.quality === 'auto' && state.autoTier >= 2));
-        state.world.fountain.update(state.life.snapshot, state.life.elapsed, state.appliedClock, state.reducedMotion.matches);
+        state.world.fountain.update(state.life.snapshot, state.life.elapsed, state.fountainClock,
+            state.appliedClock, state.reducedMotion.matches);
     }
     if (state.follow) {
         const record = subject(state, state.follow);

@@ -72,7 +72,7 @@ async function handle({ id, method, args = [], dotnetUrl }) {
             const runtime = await dotnet.create();
             runtime.setModuleImports('life-crowding', { calculateCrowding });
             const assembly = await runtime.getAssemblyExports(runtime.getConfig().mainAssemblyName);
-            exports = assembly.Americana?.LifeWorker;
+            exports = assembly.IsometricTownSimulation?.Workers?.LifeWorker;
             if (!exports) throw new Error(`Life worker exports are unavailable: ${Object.keys(assembly).join(', ')}`);
             self.postMessage({ id, result: true });
             return;

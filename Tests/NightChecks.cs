@@ -1,4 +1,5 @@
-using Americana.Simulation;
+using IsometricTownSimulation;
+using IsometricTownSimulation.Snapshots;
 
 internal static class NightChecks
 {
@@ -7,15 +8,15 @@ internal static class NightChecks
         if (!ok) throw new InvalidOperationException(reason);
     }
 
-    private static int CountStreets(TownSimulation.Snapshot state) =>
+    private static int CountStreets(Snapshot state) =>
         state.Neighbors.Count(n => n.Active && !n.Inside);
 
-    private static void Report(TownSimulation.Snapshot s)
+    private static void Report(Snapshot s)
     {
         Console.WriteLine($"{s.Time,5:F1}h  street {CountStreets(s),3}  in cars {s.Neighbors.Count(n => n.Active && n.VehicleId.HasValue),2}  lit {s.Apartments!.Count(a => a.Lit),3}  asleep {s.Apartments!.Count(a => a.Sleeping),3}  balcony {s.Neighbors.Count(n => n.Interaction?.Kind == "balcony"),2}  inside club {s.Neighbors.Count(n => n.Activity == "tavern" && n.Interaction != null),2}  press {s.Neighbors.Count(n => n.Activity == "press" && n.Interaction != null)}");
     }
 
-    private static void CheckRooms(TownSimulation.Snapshot s)
+    private static void CheckRooms(Snapshot s)
     {
         var rooms = s.Apartments!;
         Check(rooms.Length == 300 && rooms.DistinctBy(a => (a.PlaceId, a.Unit)).Count() == 300,
@@ -45,7 +46,7 @@ internal static class NightChecks
         town.Configure("people", 300);
         town.Configure("traffic", 80);
 
-        TownSimulation.Snapshot Watch(double h, int duration = 18)
+        Snapshot Watch(double h, int duration = 18)
         {
             town.Configure("time", h);
             var s = town.Advance(.25);

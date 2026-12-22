@@ -1,4 +1,7 @@
-using Americana.Simulation;
+using IsometricTownSimulation;
+using IsometricTownSimulation.Employment;
+using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Snapshots;
 
 internal static class AfterDarkChecks
 {
@@ -16,7 +19,7 @@ internal static class AfterDarkChecks
         return town;
     }
 
-    private static TownSimulation.NeighborPose[] InRoom(TownSimulation.Snapshot s, string site, int? count = null)
+    private static ResidentPose[] InRoom(Snapshot s, string site, int? count = null)
     {
         var guests = s.Neighbors.Where(n => n.Active && n.Interaction?.Id.StartsWith(site + "/") == true).ToArray();
         if (count.HasValue) Check(guests.Length == count, $"Expected {count} at {site} at hour {s.Time} but found {guests.Length}");
@@ -75,7 +78,7 @@ internal static class AfterDarkChecks
         town.Configure("paused", true);
         var first = town.Advance(0);
         Check(first.Neighbors.Select(n => n.Name).Distinct().Count() == 300, "Duplicated resident names");
-        TownSimulation.Snapshot Clock(double hour)
+        Snapshot Clock(double hour)
         {
             town.Configure("time", hour);
             var state = town.Advance(.35);
@@ -237,7 +240,7 @@ internal static class AfterDarkChecks
         var town = Town(48);
         town.Configure("traffic", 0);
         town.Configure("paused", true);
-        TownSimulation.Snapshot Clock(double h)
+        Snapshot Clock(double h)
         {
             town.Configure("time", h);
             var frame = town.Advance(0);

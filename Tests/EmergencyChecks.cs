@@ -1,19 +1,42 @@
-namespace Americana.Simulation;
+using IsometricTownSimulation.Layouts;
+
+namespace IsometricTownSimulation;
 
 public sealed partial class TownSimulation
 {
+    internal static void CheckIndependentFires()
+    {
+        var first = CreateGame(1946);
+        var second = CreateGame(1946);
+        first.Advance(0);
+        second.Advance(0);
+        if (new TownSimulation().StartApartmentFire("home-3"))
+            throw new Exception("A town without resident intelligence accepted a fire.");
+        if (!first.StartApartmentFire("home-3") || second.Advance(0).Fire != null ||
+            second.GetIncidents().Any(e => e.Kind == "fire"))
+            throw new Exception("An alarm leaked into another town with the same seed.");
+        if (!second.StartApartmentFire("home-4") || first.Advance(0).Fire?.Site != "home-3")
+            throw new Exception("Two towns could not dispatch their own fire crews.");
+
+        first.Configure("time", 12);
+        if (first.Advance(0).Fire != null || first.GetIncidents().Any(e => e.Kind == "fire") ||
+            second.Advance(0).Fire?.Site != "home-4")
+            throw new Exception("A clock change must reset only the selected town's fire.");
+        Console.WriteLine("PASS · independent fire crews, bulletins and clock resets");
+    }
+
     internal void CheckIncidentDay(int frequency, int days)
     {
         Configure("eventFrequency", frequency);
         Configure("speed", 4);
-        var incidents = new HashSet<string>();
+        var seen = new HashSet<string>();
         int classes = 0, conflicts = 0;
         var departures = new HashSet<int>();
         for (var i = 0; i < days * 1440; i++)
         {
             var f = Advance(.25);
-            foreach (var item in localIncidents.Values)
-                if (incidents.Add(item.Id)) Console.WriteLine($"{frequency}× {hour:F2} {item.Title}");
+            foreach (var item in incidents.Bulletin)
+                if (seen.Add(item.Id)) Console.WriteLine($"{frequency}× {hour:F2} {item.Title}");
             if (i % 10 == 0) SocietyChecks.VerifyFootprints(f);
             if (hour is >= 2 and < 3)
                 foreach (var d in duties.Values)
@@ -23,19 +46,19 @@ public sealed partial class TownSimulation
                 Console.WriteLine($"Closing crowd · {departures.Count} unsteady walkers, {curbMarks.Count} pavement marks");
                 departures.Clear();
             }
-            if (lateCar != null) conflicts++;
+            if (incidents.HasLateDriver) conflicts++;
             classes = Math.Max(classes, f.Neighbors.Count(n => n.Activity == "studio" && n.Interaction?.Kind == "swingdance"));
-            if (fire is { } scene && elapsed - scene.Started > 450)
-                throw new Exception("Fire dispatch stalled " + string.Join(", ", engines.Select(c =>
+            if (incidents.Fire.Current is { } scene && elapsed - scene.Started > 450)
+                throw new Exception("Fire dispatch stalled " + string.Join(", ", incidents.Fire.Engines.Select(c =>
                     $"{c.Status} {c.Position.X:F2},{c.Position.Z:F2}, {c.Distance:F2}/{c.Route.Length:F2} at {c.Velocity:F2} blocked by {c.BlockedBy} " +
                     string.Join(" / ", NearbyCars(c.Position, 10).Where(other => other != c).Select(other =>
                         $"#{other.Id} {other.Position.X:F1},{other.Position.Z:F1} {other.Status} blocked by {other.BlockedBy}")))));
         }
-        var fires = incidents.Count(id => id.StartsWith("event-fire-"));
-        var accidents = incidents.Count - fires;
+        var fires = seen.Count(id => id.StartsWith("event-fire-"));
+        var accidents = seen.Count - fires;
         Console.WriteLine($"{days} day(s), {fires} fires, {accidents} collisions, {conflicts} late braking samples, {classes} dancers");
         if (classes < 2 || frequency > 0 && (fires == 0 || accidents == 0) ||
-            frequency == 0 && incidents.Count > 0) throw new Exception("Missing or unexpected events");
+            frequency == 0 && seen.Count > 0) throw new Exception("Missing or unexpected events");
     }
 
     internal void CheckManualCalls()
@@ -45,16 +68,16 @@ public sealed partial class TownSimulation
         Advance(0);
         foreach (var id in TownLayout.CourtNames.Keys)
         {
-            if (!StartApartmentFire(id) || fire is not { } scene) throw new Exception($"Dispatch failed at {id}");
-            for (int i = 0; i < 450 && fire != null; i++)
+            if (!StartApartmentFire(id) || incidents.Fire.Current is not { } scene) throw new Exception($"Dispatch failed at {id}");
+            for (int i = 0; i < 450 && incidents.Fire.Current != null; i++)
             {
                 var frame = Advance(.25);
                 if (i % 10 == 0) SocietyChecks.VerifyFootprints(frame);
                 if (frame.Fire is { } active && (active.Site != id || active.Engines.Length != 2))
                     throw new Exception("Wrong dispatch");
             }
-            if (fire != null || scene.WaterAt < 0 || Math.Abs(scene.ClearAt - scene.WaterAt - 120) > FixedStep)
-                throw new Exception($"Dispatch stalled at {id} " + string.Join(" / ", engines.Select(c =>
+            if (incidents.Fire.Current != null || scene.WaterAt < 0 || Math.Abs(scene.ClearAt - scene.WaterAt - 120) > FixedStep)
+                throw new Exception($"Dispatch stalled at {id} " + string.Join(" / ", incidents.Fire.Engines.Select(c =>
                     $"{c.Status} {c.Position.X:F2},{c.Position.Z:F2} blocked by {c.BlockedBy}")));
             Console.WriteLine($"PASS · {id}, both engines returned in {elapsed - scene.Started:F0} minutes with traffic");
         }
@@ -69,7 +92,7 @@ public sealed partial class TownSimulation
         Configure("dayCycle", false);
         Configure("paused", true);
         Advance(0);
-        if (StartApartmentFire("home-0") || StartApartmentFire("firehouse") || empty && TryStartFire())
+        if (StartApartmentFire("home-0") || StartApartmentFire("firehouse") || empty && incidents.Fire.TryStart())
             throw new Exception("Invalid target or spontaneous vacant fire");
         var site = $"home-{building}";
         if (!StartApartmentFire(site) || StartApartmentFire("home-4")) throw new Exception("Manual dispatch failed or overlapped");
@@ -78,18 +101,19 @@ public sealed partial class TownSimulation
             (pausedScene.Fire.Balcony < 0) != empty || pausedScene.Moments!.Count(m => m.Kind == "fire") != 1)
             throw new Exception("Wrong pause state, target, rescue or event");
         Configure("paused", false);
-        var scene = fire!;
+        var scene = incidents.Fire.Current!;
+        var engines = incidents.Fire.Engines;
         bool help = false, stairs = false, rescued = false, assembled = false;
-        for (int i = 0; i < 6400 && fire != null; i++)
+        for (int i = 0; i < 6400 && incidents.Fire.Current != null; i++)
         {
             elapsed += FixedStep;
             RebuildSpatialIndex();
-            StepFire();
-            if (fire is { ClearAt: >= 0 } && StartApartmentFire(site))
+            incidents.Fire.Step();
+            if (incidents.Fire.Current is { ClearAt: >= 0 } && StartApartmentFire(site))
                 throw new Exception("Accepted call before crews returned");
             foreach (var (id, person) in scene.Evacuees)
             {
-                MoveEvacuee(neighbors[id]);
+                incidents.Fire.MoveEvacuee(neighbors[id]);
                 help |= person.Pose == "help";
                 stairs |= person.Pose == "stairs";
                 rescued |= person.Call >= 0 && person.Outside;
@@ -98,10 +122,10 @@ public sealed partial class TownSimulation
             if (VehicleFootprintsOverlap(engines[0].Position, engines[0].Yaw, engines[1].Position, engines[1].Yaw, "fire", "fire"))
                 throw new Exception("Engines collided");
         }
-        if (fire != null || help == empty || rescued == empty || assembled == empty || stairs != (!empty && building >= 5) ||
+        if (incidents.Fire.Current != null || help == empty || rescued == empty || assembled == empty || stairs != (!empty && building >= 5) ||
             scene.WaterAt < 0 ||
             Math.Abs(scene.ClearAt - scene.WaterAt - 120) > FixedStep)
-            throw new Exception($"Fire {building} failed at {elapsed} " + string.Join(" / ", engines.Select(c =>
+            throw new Exception($"Fire {building} failed at {elapsed} " + string.Join(" / ", incidents.Fire.Engines.Select(c =>
                 $"{c.Status} {c.Position.X:F2},{c.Position.Z:F2} blocked by {c.BlockedBy} at {c.Distance:F2}/{c.Route.Length:F2}")));
         Console.WriteLine($"PASS · court {building}, {(empty ? "vacant" : "ladder rescue")}, water {scene.ClearAt - scene.WaterAt:F1}s, both engines back at {elapsed:F1}");
     }
@@ -112,16 +136,16 @@ public sealed partial class TownSimulation
         var n = neighbors.First(n => n.Id > 50 && intelligence!.Residents[n.Id].Appearance!.Category != "child");
         c.Velocity = 3.4;
         n.Position = new(0, 0);
-        StartImpact(c, n);
+        incidents.StartImpact(c, n);
         for (int i = 0; i < 660; i++)
         {
             elapsed += FixedStep;
-            if (impact == null) break;
-            MoveImpact(impact);
+            if (incidents.Collision is not { } hit) break;
+            incidents.MoveImpact(hit);
             if (i == 45 && (GetActivity(n.Id)?.Kind != "knockout" || n.Position.Length < .7 || c.Velocity > 0))
                 throw new Exception("Missing impact motion or daze");
         }
-        if (impact != null) throw new Exception("Pedestrian did not recover");
+        if (incidents.Collision != null) throw new Exception("Pedestrian did not recover");
         Console.WriteLine("PASS · impact, stopped car, daze and recovery");
     }
 
@@ -133,7 +157,7 @@ public sealed partial class TownSimulation
         Configure("dayCycle", true);
         var frame = Advance(0);
         while (frame.Time < 2) frame = Advance(.25);
-        var crowd = closingGuests.ToHashSet();
+        var crowd = lastCall.Guests.ToHashSet();
         var (unsteady, severe) = CheckClosingSelection(crowd);
         var walkers = new HashSet<int>();
         var sick = new HashSet<int>();

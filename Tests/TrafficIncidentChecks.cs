@@ -1,6 +1,7 @@
-using Americana.Simulation.Intelligence;
+using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Intelligence;
 
-namespace Americana.Simulation;
+namespace IsometricTownSimulation;
 
 public sealed partial class TownSimulation
 {
@@ -14,7 +15,7 @@ public sealed partial class TownSimulation
         brain.Configure("eventFrequency", 0);
         var lane = lanes.Single(l => l.To == 9 && l.From == 10);
         var queue = cars.Where(c => c.Id < traffic && !c.Pending && c.Kind != "bicycle").Take(3).ToArray();
-        Check(queue.Length == 3 && queue.All(c => FaultPriority(c.Id) == 0), "Parked motors cannot develop a spontaneous breakdown");
+        Check(queue.Length == 3 && queue.All(c => breakdowns.FaultPriority(c.Id) == 0), "Parked motors cannot develop a spontaneous breakdown");
         for (var i = 0; i < queue.Length; i++)
         {
             var car = queue[i];
@@ -26,16 +27,16 @@ public sealed partial class TownSimulation
             car.Position = streets[lane.To].Position - lane.Direction * (9 + 5 * i)
                 + new Point(-lane.Direction.Z, lane.Direction.X) * LaneOffset;
             car.Yaw = -Math.PI / 2;
-            Check(FaultPriority(car.Id) == 0, "An empty car is ineligible even with a planned journey");
+            Check(breakdowns.FaultPriority(car.Id) == 0, "An empty car is ineligible even with a planned journey");
             car.Occupants.Add(car.OwnerId);
             neighbors[car.OwnerId].VehicleId = car.Id;
             Check(QueueApproach(car.Id).HasValue, "A real driver owns the stop");
-            if (i == 0) Check(FaultPriority(car.Id) == 0, "A stop too close to the intersection leaves no hook-up space");
+            if (i == 0) Check(breakdowns.FaultPriority(car.Id) == 0, "A stop too close to the intersection leaves no hook-up space");
         }
         var middle = queue[1];
-        Check(FaultPriority(middle.Id) == 0, "A short queue gap is not enough room to tow a car");
+        Check(breakdowns.FaultPriority(middle.Id) == 0, "A short queue gap is not enough room to tow a car");
         middle.Boarding = 1;
-        Check(QueueApproach(middle.Id) == null && FaultPriority(middle.Id) == 0, "Boarding is a routine stop");
+        Check(QueueApproach(middle.Id) == null && breakdowns.FaultPriority(middle.Id) == 0, "Boarding is a routine stop");
         middle.Boarding = 0;
         middle.AwaitingBay = true;
         Check(QueueApproach(middle.Id) == null, "Bay wait is not congestion");

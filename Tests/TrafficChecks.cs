@@ -1,4 +1,12 @@
-using Americana.Simulation;
+using IsometricTownSimulation;
+using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Layouts;
+using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Services.Police;
+using IsometricTownSimulation.Transportation.Parking;
+using IsometricTownSimulation.Transportation.Recovery;
+using IsometricTownSimulation.Transportation.Roads;
+using IsometricTownSimulation.Transportation.Vehicles;
 
 public static class TrafficChecks
 {
@@ -29,12 +37,12 @@ public static class TrafficChecks
         Check(layout.ServiceBays.Length == 2, "Both pumps have dedicated service slots");
         foreach (var car in layout.SceneryCars)
         {
-            var center = new TownSimulation.Point(car.X, car.Z);
+            var center = new Point(car.X, car.Z);
             Check(TownSimulation.ClearOfBuildings(center, center, car.Yaw, "sedan"), $"Scenery car {car.Id} clips a building");
         }
         foreach (var bay in layout.ParkingBays)
         {
-            var center = new TownSimulation.Point(bay.X, bay.Z);
+            var center = new Point(bay.X, bay.Z);
             Check(TownSimulation.ClearOfBuildings(center, center, bay.Yaw, "delivery"), $"Parking bay {bay.Id} intersects a wall");
         }
         town.CheckParkingPaths();
@@ -54,7 +62,7 @@ public static class TrafficChecks
     }
 }
 
-namespace Americana.Simulation
+namespace IsometricTownSimulation
 {
     // This partial class is compiled only into TownChecks. Inspect the exact
     // simulated curves and admissions without exposing mutable state to the UI.
@@ -167,8 +175,8 @@ namespace Americana.Simulation
             }
             lanePaths.Clear();
             var route = FindPath(walks, 0, 15);
-            var first = new Neighbor { Path = new ArraySegment<int>(route).Slice(1) };
-            var second = new Neighbor { Path = new ArraySegment<int>(FindPath(walks, 0, 15)).Slice(1) };
+            var first = new Resident { Path = new ArraySegment<int>(route).Slice(1) };
+            var second = new Resident { Path = new ArraySegment<int>(FindPath(walks, 0, 15)).Slice(1) };
             first.Path = first.Path.Slice(1);
             if (first.Path.Array != second.Path.Array || !first.Path.SequenceEqual(route.Skip(2)) ||
                 !second.Path.SequenceEqual(route.Skip(1)) || string.Join(",", first.Path) != string.Join(",", route.Skip(2)))
@@ -346,9 +354,9 @@ namespace Americana.Simulation
         // route or prevent a clear exit from the intersection at their stop.
         internal bool BreakdownInPath(int id, HashSet<int>? checkedCars = null)
         {
-            if (brokenVehicles.Count == 0) return false;
+            if (!breakdowns.HasBreakdowns) return false;
             var car = cars[id];
-            if (car.Broken) return brokenVehicles.Contains(id);
+            if (car.Broken) return breakdowns.IsBroken(id);
             if (!car.Trip || !(checkedCars ??= []).Add(id)) return false;
             var end = car.Distance + 6;
             var stop = car.Route.Stops.FirstOrDefault(s => s.Distance >= car.Distance && s.Distance <= car.Distance + 9);
@@ -420,11 +428,11 @@ namespace Americana.Simulation
             motor.Yaw = 0;
             motor.Pending = false;
             motor.Broken = true;
-            brokenVehicles.Add(motor.Id);
             var blocked = lanes.Single(l => l.From == 4 && l.To == 8);
             var onward = lanes.Single(l => l.From == 8 && l.To == 12);
             var incident = intelligence!.NotifyEvent("breakdown", "Queue by the shops", -48.65, 4, 3600, motor.Id);
-            repairs[motor.Id] = new(motor, incident, 0, blocked, onward) { Stage = Stage.Responding };
+            breakdowns.Update();
+            repairs[motor.Id] = new(motor, incident, 0, blocked, onward) { Stage = RecoveryStage.Responding };
             if (!HasExitRoom(van, van.Route.Stops.Single()))
                 throw new InvalidOperationException("The stalled motor should be clear of the turn");
             var queued = cars[27];
@@ -453,7 +461,7 @@ namespace Americana.Simulation
             var onward = lanes.Single(l => l.From == 9 && l.To == 5);
             var bay = parkingBays.First(b => lanes[b.LaneId].From == 5 && lanes[b.LaneId].To != 9 && CanUseBay(car, b));
             var incident = intelligence!.NotifyEvent("breakdown", "Blocked lane", -1, 18.35, 3600, 16);
-            repairs[16] = new(cars[16], incident, 0, stalled, onward) { Stage = Stage.Responding };
+            repairs[16] = new(cars[16], incident, 0, stalled, onward) { Stage = RecoveryStage.Responding };
             var line = new Point(21.65, 28.4);
             car.Position = line;
             car.Yaw = Math.PI;
@@ -578,7 +586,7 @@ namespace Americana.Simulation
             // The west side of this T is continuous pavement. Exercise the
             // marked crossing on the east side with the same stale detour.
             var start = walks[17].Position - new Point(0, .06);
-            var n = new Neighbor
+            var n = new Resident
             {
                 Node = 17, Position = start, Pace = 1, Path = new ArraySegment<int>([18]),
                 Detour = [walks[17].Position], DetourGoal = walks[17].Position

@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using Americana.Simulation;
+using IsometricTownSimulation;
 
 internal static class DisputeChecks
 {

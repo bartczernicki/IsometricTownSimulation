@@ -1,0 +1,123 @@
+using IsometricTownSimulation.Activities;
+using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Residents;
+
+namespace IsometricTownSimulation.Events.Scheduled;
+
+/// <summary>
+/// Runs lunch and dinner at Zofia’s. Invites nearby diners, directs the server
+/// between the kitchen and patio, and sends workers back to interrupted shifts.
+/// Rain moves service indoors.
+/// </summary>
+internal sealed class Meals(TownSimulation town)
+{
+    // For each diner, true means the meal interrupted a shift they can resume afterward.
+    private readonly Dictionary<int, bool> diners = [];
+
+    // Each resident's last meal end time in elapsed seconds. The 90-second wait between
+    // visits resets when a new meal service starts.
+    private readonly Dictionary<int, double> lastMeal = [];
+    private double nextMeal;
+
+    internal bool IsDining(int id) => diners.ContainsKey(id);
+    internal bool RecentlyAte(int id) => lastMeal.TryGetValue(id, out var last) && town.Elapsed - last < 90;
+    internal bool HasGuests => diners.Keys.Any(id => id < town.Population) ||
+        town.Duties.Values.Any(d => d.Actor < town.Population && d.Kind == "server");
+
+    internal void Reset()
+    {
+        diners.Clear();
+        lastMeal.Clear();
+        nextMeal = 0;
+    }
+
+    internal bool MealWindow(double h, int start) => h >= start - town.TravelLead(22) && h < start + 1;
+
+    internal void Plan(IntelligenceWorld brain, double h, bool wet)
+    {
+        var lunch = MealWindow(h, 12);
+        var dinner = MealWindow(h, 18);
+        foreach (var (id, working) in diners.ToArray())
+        {
+            if (id < town.Population && brain.CurrentGoal(id) is "diner" or "cafe") continue;
+            diners.Remove(id);
+            lastMeal[id] = town.Elapsed;
+            if (working && id < town.Population && brain.CurrentGoal(id) is null)
+                brain.RequestActivity(id, "shift-" + id);
+        }
+        var lunchStarted = town.Program.Enter("lunch", lunch);
+        var dinnerStarted = town.Program.Enter("dinner", dinner);
+        if (lunchStarted || dinnerStarted)
+        {
+            nextMeal = town.Elapsed;
+            lastMeal.Clear();
+            var door = new Point(-.5, 34.9);
+            var server = town.NearbyResident(door, workplace: brain.Site("diner").PlaceId) ?? town.NearbyResident(door);
+            if (server != null) town.Book(server, "server", "diner", new(-.5, 35.9))!.MealHour = dinner ? 18 : 12;
+        }
+        if (!lunch && !dinner || town.Elapsed < nextMeal || diners.Count >= 10) return;
+        nextMeal = town.Elapsed + 2.5;
+        for (var i = 0; i < 3 && diners.Count < 10; i++)
+        {
+            var guest = town.NearbyResident(new(-6, 36), meal: true);
+            if (guest is null) break;
+            var id = guest.Id;
+            var working = brain.CurrentGoal(id) == "shift-" + id;
+            if (!wet && brain.Meal(id, "cafe", dinner) || brain.Meal(id, "diner", dinner)) diners.Add(id, working);
+            else break;
+        }
+    }
+
+    internal int? ApproachingMeal(bool wet)
+    {
+        // A visit during the walk to a meal should show a real customer. Once
+        // service starts, frame the tables, or the diner entrance in the rain.
+        if (!wet && town.Brain.Site("cafe").Occupancy > 0) return null;
+        var door = new Point(-.5, 34.9);
+        var patio = new Point(-9, 35.65);
+        int? guest = null;
+        var best = double.MaxValue;
+        foreach (var id in diners.Keys)
+        {
+            if (id >= town.Population) continue;
+            var n = town.Resident(id);
+            if (wet && n.Position.Distance(door) < 1.6 && n.VisitStage.Length > 0) return null;
+            if (n.VehicleId.HasValue || n.VisitStage == "inside") continue;
+            var distance = n.Position.Distance(wet ? door : patio);
+            if (distance < best) { guest = id; best = distance; }
+        }
+        return guest;
+    }
+
+    internal bool Direct(Appointment d, Resident n, double h, bool wet, bool at, double age)
+    {
+        if (!MealWindow(h, d.MealHour)) return false;
+        var title = d.MealHour == 18
+            ? wet ? "Serving dinner indoors." : "Serving the dinner crowd at Zofia’s."
+            : wet ? "Serving the lunch crowd indoors." : "Serving the blue-plate special at Zofia’s.";
+        if (wet)
+        {
+            d.Target = new(-.5, 34.9);
+            d.HasTray = false;
+            d.Arrived = -1;
+            d.Slot = 0;
+            d.Inside = n.VisitStage is "inside" or "entering" || n.Position.Distance(d.Target) < .32;
+        }
+        else
+        {
+            d.Inside = false;
+            if (at && age > 4)
+            {
+                d.HasTray = true;
+                d.Target = d.Slot % 2 == 0 ? new(-6 - 3 * (d.Slot / 2 % 3), 36.9) : new(-.5, 35.9);
+                d.Slot++;
+                d.Arrived = -1;
+                at = false;
+            }
+            if (d.HasTray) d.Pose = d.Slot % 2 == 1 && at ? "clearing" : "serving";
+            d.Yaw = at ? Math.PI : n.Yaw;
+        }
+        return town.DirectToMark(d, n, title, at);
+    }
+}

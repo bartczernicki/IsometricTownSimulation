@@ -1,8 +1,10 @@
 # Cognitive society engine (.NET 11)
 
-`Simulation/Intelligence/*.cs` is a dependency-free, seeded cognitive simulation.
-It consumes the repository's shared `Americana.Simulation.TrainSchedule` for
-physical train phase; there is no independent cognitive train timetable.
+`IsometricTownSimulation/Intelligence/*.cs` is a dependency-free, seeded cognitive simulation.
+The engine and the public
+[`IsometricTownSimulation.Transportation.Rail.TrainSchedule`](../IsometricTownSimulation/Transportation/Rail/TrainSchedule.cs)
+API both use [`Events.Scheduled.Train`](../IsometricTownSimulation/Events/Scheduled/Train.cs)
+for the physical train's timing.
 It does **not** move meshes, navigate roads, change ownership, render, or invoke
 an external service. The physical host supplies observations and consumes
 intent. This is a procedural cognitive model, not a claim of human consciousness.
@@ -15,7 +17,8 @@ Production `TownSimulation` uses a 24-intersection grid with 96 sidewalk
 corners and 94 parking bays, including two pump bays. The road network spans
 94 × 133 world units (12,502 square units). The last block extends from Z = 66
 to Z = 90. Downtown streets and the railway keep their previous locations.
-`TownLayout.Sites` supplies positions and facing directions to cognition, physical
+[`TownLayout.Sites`](../IsometricTownSimulation/Layouts/TownLayout.cs) in
+`IsometricTownSimulation.Layouts` supplies positions and facing directions to cognition, physical
 entrances and the renderer. Doors connect to their own sidewalk block before
 curb bays are allocated. A coincident doorstep and sidewalk share one node.
 
@@ -54,7 +57,7 @@ A lamp is lit only for an awake resident at home. In dry weather two residents
 per court can spend the evening on the balconies. The directory, the window
 picker and the resident inspector all use the same assignment.
 
-All engine types belong to `Americana.Simulation.Intelligence`.
+All engine types belong to `IsometricTownSimulation.Intelligence`.
 
 ```csharp
 var brain = new IntelligenceWorld(seed: 1946, capacity: 300, vehicleCapacity: 80, expanded: true);
@@ -451,14 +454,22 @@ story again cannot inflate that count, and forgetting it reduces the count.
 
 `TownEvent` exposes `Id`, `Kind`, `Title`, `X`, `Z`, `Started`, `Expires`,
 nullable `TargetId`, `Resolved`, `KnownBy`, and explicit `Resolution`.
-Kinds are `breakdown`, `congestion`, `gathering`, `rain`, `train`, `emergency`.
+Kinds include `breakdown`, `congestion`, `gathering`, `rain`, `train`, `emergency`,
+`fight` and `arrest`.
 
-`TownSimulation.Saturday` lists the scheduled scenes in the bulletin. The scheduler
-in `TownDay.cs` tracks one occurrence per time window. The club wraps
-past midnight. Seated guests can turn over under a held clock. The press,
-ticket queue, night clerk and band use the same residents and walk network
-as ordinary errands. An appointment reserves the resident. Only time spent
-at the destination can generate a memory of that activity. The mail clerk
+The bulletin combines physical incidents from
+[`IsometricTownSimulation.Events.Random`](../IsometricTownSimulation/Events/Random/)
+with scenes from [`IsometricTownSimulation.Events.Scheduled`](../IsometricTownSimulation/Events/Scheduled/).
+[`SaturdayProgram`](../IsometricTownSimulation/Events/Scheduled/SaturdayProgram.cs)
+tracks active time windows and provides the 16 entries that the bulletin reads
+through `TownSimulation.Saturday`.
+The [schedule guide](#saturday-schedule-and-live-events) maps each scene and recurring activity to its class.
+
+Ott’s Bar stays open past midnight. New guests can take vacated seats even
+while the clock is held. The press, ticket queue, night clerk and band use
+the same residents and walk network as ordinary errands. An appointment
+reserves the resident. Only time spent at the destination can generate a
+memory of that activity. The mail clerk
 follows the train's existing platform phase. The four animals follow separate
 paths in `Snapshot.Strays` and use the laundry shelter during rain.
 
@@ -507,23 +518,26 @@ The first splash creates one independent pavement mark in
 at four. Outdoor sleep uses the existing activity pose and pooled letters,
 not a separate worker snapshot field.
 
-The 10 AM outing in `TownRecess.cs` starts at the classroom. Each pupil gets
+The 10 AM outing in `Recess` starts at the classroom. Each pupil gets
 one town hour of play after reaching the playground. Children leave in small
 groups and adjust their pace to classmates on the same path. The bulletin follows the
-group back past 11 AM. Rain ends outdoor play. `TownBand.cs` uses each musician’s
+group back past 11 AM. Rain ends outdoor play. `Band` uses each musician’s
 route and walking pace to schedule departures for the 4–5 PM performance.
 Lunch at noon and dinner at 6 PM each have an hour of guest turnover.
 
 `Disputes.cs` tracks declined greetings between stressed adults with little
 mutual goodwill. A grievance can escalate while both are still nearby. The
 town-wide cooldown lasts 120 simulation seconds and the pair’s cooldown lasts
-one town day. `TownPolice.cs` assigns officers 3 and 12 from 7 AM to 7 PM and
+one town day. [`TownSimulation.Police.cs`](../IsometricTownSimulation/Services/Police/TownSimulation.Police.cs)
+assigns officers 3 and 12 from 7 AM to 7 PM and
 officer 14 overnight. The department reserves vehicle 1 for dispatch and
 closing patrols. Its historical ownership index is retained for saved towns.
-At 2–2:30 AM the patrol can arrest nearby walkers with three completed drinks.
-Clock changes alone cannot produce this evidence.
+From 2 to 2:30 AM, `Events/Random/Arrest.cs` checks whether the patrol is close
+enough to stop a walker who completed three drinks. A clock change alone
+cannot trigger an arrest.
 
-`TownFight.cs` reserves space on the pavement for both participants. Up to
+`Events/Random/Fight.cs` checks both participants' eligibility and reserves space
+on the pavement before announcing the fight. Up to
 eight bystanders gather around them, keeping a path clear for the officer.
 The daytime beat officer can interrupt a fight before the wagon arrives.
 A free wagon answers immediately, diverting an empty patrol at a legal turn.
@@ -560,15 +574,16 @@ gatherings. The standalone planner can also escalate a breakdown to a smoke emer
 random triggers and optional cascades. It still allows scheduled train arrivals,
 observed congestion, configured rain and newly observed vehicle faults.
 
-In the physical town an invitation starts a short walk to three or four
-distinct positions. Only an assembled group creates an incident. Its 60
+In the physical town, `Events/Random/Gatherings.cs` invites three or four neighbors
+to walk to distinct positions. Only an assembled group creates an incident. Its 60
 seconds begin at assembly. Participants alternate speaking and listening,
 exchange news and remember the group. Failed assemblies release their
 participants without announcing a gathering.
 
-With the physical town attached, `FaultPriority` admits a breakdown only on a
+In `Events/Random/Breakdowns.cs`, `FaultPriority` admits a breakdown only on a
 recoverable road segment with room for the driver to step out, a staffed
-wrecker and a free bay. `TownRecovery` reserves that bay through collection.
+wrecker and a free bay. [`TownSimulation.Recovery.cs`](../IsometricTownSimulation/Transportation/Recovery/TownSimulation.Recovery.cs)
+reserves that bay through collection.
 The driver checks the hood and continues on foot. One truck serves the two
 bays in turn. The disabled car follows the truck’s route at a fixed tow
 distance, and both footprints must clear the next move. After delivery,
@@ -616,18 +631,16 @@ and sets `WeatherOverride` to `"rain"`. A dry choice resolves that event
 immediately, even during a pause. Restoring memory keeps old showers in
 the history and leaves the live weather under the user's control.
 
-Train arrival emits only when the shared
-`Americana.Simulation.TrainSchedule.Sample(elapsed).State` transitions into
-`Phase.AtPlatform`, exactly as the physical host renders it. Clock crossing
-15.25 **cannot** announce arrival. The current shared schedule reaches the
-platform at elapsed 42 + 120*N and departs at 65 + 120*N; cognition does not
-reimplement those phase formulas. `platform` is available only while that exact
-sample is `AtPlatform`; general station waiting/exploration stays separately
-available. Arrival incidents expire at the sampled departure. `Train` exposes
-legacy nominal `NextHour`, current platform presence in `Arriving`, `Until`,
-and `NextElapsed` obtained by bounded sampling of that same schedule.
-Train arrivals can spawn station gatherings.
-Physical train geometry/motion belongs to the host.
+The engine announces an arrival only when
+`Transportation.Rail.TrainSchedule.Sample(elapsed).State` transitions into
+`Phase.AtPlatform`. In each 120-second cycle of elapsed simulation time, the train
+reaches the platform at second 42 and departs at second 65. Moving the town clock
+leaves this cycle unchanged. The `platform` activity is available only during
+the stop. Passengers can still wait at the station or explore it at other times.
+An arrival can prompt a station gathering and expires at the sampled departure.
+`IntelligenceWorld.Train` exposes an [`Intelligence.TrainSchedule`](../IsometricTownSimulation/Intelligence/TrainSchedule.cs)
+record with the legacy nominal `NextHour` and platform presence in `Arriving`.
+The same physical schedule supplies the departure time (`Until`) and next arrival (`NextElapsed`).
 
 ## Persistence, bounds and determinism
 
@@ -697,8 +710,12 @@ supported. Pool changes discard stale responses. Failed helpers fall back to
 local crowding. Owner startup failure uses the main thread. A
 running owner failure stops updates and prompts a reload.
 
-Each owner, including the main-thread fallback, sends a full first snapshot with static layout, appearance, ownership
-and apartment metadata. Subsequent ordered JSON packets contain full-precision
+Each owner, including the main-thread fallback, sends a full first
+[`Snapshot`](../IsometricTownSimulation/Snapshots/Snapshot.cs) with static layout,
+appearance, ownership and apartment metadata. `Snapshot.Neighbors` holds
+[`ResidentPose`](../IsometricTownSimulation/Residents/ResidentPose.cs) entries.
+Both the full snapshot and [compact worker updates](../IsometricTownSimulation/Workers/WorkerSnapshots.cs)
+use the JSON key `neighbors`. Subsequent ordered JSON packets contain full-precision
 motion and state for every resident and vehicle, the train and clock, plus room
 flags only when changed. The decoder validates sequence and roster lengths.
 An omitted debug overlay means reuse the last one. Explicit null clears it.
@@ -781,10 +798,33 @@ Camera-distance LOD changes cognition cadence, not these radii.
 
 ### Saturday schedule and live events
 
-`TownDay` coordinates temporary assignments on the simulation owner. Clock
-boundaries run before expired assignments are released so pupils in class
-can be dismissed through the same door. When the day cycle runs, keepers,
-musicians and lunch guests can start their journeys ahead of time. Staff
+[`TownSimulation.Day.cs`](../IsometricTownSimulation/Activities/TownSimulation.Day.cs)
+coordinates temporary assignments on the simulation owner as the clock advances
+or jumps. Separate `TownSimulation` partials handle individual
+[work shifts](../IsometricTownSimulation/Employment/TownSimulation.Workdays.cs),
+[commutes](../IsometricTownSimulation/Transportation/Commuting/TownSimulation.Commutes.cs)
+and [sleep routines](../IsometricTownSimulation/Housing/TownSimulation.Homes.cs). The classes in
+`IsometricTownSimulation.Events.Scheduled` share behavior across related entries.
+
+| Scheduled classes | Responsibility |
+| --- | --- |
+| [`School`](../IsometricTownSimulation/Events/Scheduled/School.cs), [`Recess`](../IsometricTownSimulation/Events/Scheduled/Recess.cs) | The morning walk, class attendance, the playground outing and dismissal |
+| [`Meals`](../IsometricTownSimulation/Events/Scheduled/Meals.cs), [`Deliveries`](../IsometricTownSimulation/Events/Scheduled/Deliveries.cs) | Lunch and dinner service, and the three supply runs to the market, diner and bar |
+| [`VictoryGarden`](../IsometricTownSimulation/Events/Scheduled/VictoryGarden.cs), [`Band`](../IsometricTownSimulation/Events/Scheduled/Band.cs) | Weather permitting, gardening at Maple Court and the concert in the square |
+| [`FirstEdition`](../IsometricTownSimulation/Events/Scheduled/FirstEdition.cs), [`DanceClass`](../IsometricTownSimulation/Events/Scheduled/DanceClass.cs), [`BijouTheater`](../IsometricTownSimulation/Events/Scheduled/BijouTheater.cs) | Newspaper production, the afternoon swing class and evening cinema admissions |
+| [`Nightlife`](../IsometricTownSimulation/Events/Scheduled/Nightlife.cs), [`LastCall`](../IsometricTownSimulation/Events/Scheduled/LastCall.cs), [`Strays`](../IsometricTownSimulation/Events/Scheduled/Strays.cs) | Bar service and music, the closing crowd and the overnight gathering in the wash yard |
+| [`ShopHours`](../IsometricTownSimulation/Events/Scheduled/ShopHours.cs), [`Mail`](../IsometricTownSimulation/Events/Scheduled/Mail.cs) | Shopkeepers opening and closing businesses, the daytime mail route and the night clerk’s platform duty |
+| [`Train`](../IsometricTownSimulation/Events/Scheduled/Train.cs), [`Fountain`](../IsometricTownSimulation/Events/Scheduled/Fountain.cs) | The train’s repeating journey and the hourly water display |
+
+The fountain starts when the clock crosses an hour or jumps to an exact hour.
+It runs once for eight seconds of elapsed simulation time, even if the hour
+stays fixed. Pausing freezes the display. On clock transitions the browser asks
+C# whether to start or cancel the display. Three.js animates the spray between
+updates and holds the jets steady for reduced motion.
+
+The town processes clock boundaries before releasing expired assignments so
+pupils in class can be dismissed through the same door. When the day cycle runs,
+shopkeepers, musicians and lunch guests can start their journeys ahead of time. Staff
 come from each workplace. Escorts meet pupils at pavement nodes, then pace
 the group between crossings. The regular walking controller still owns
 crossings and doorways. Lunch guests reserve real seats or indoor service
@@ -808,7 +848,8 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --saturday
 
 `--intelligence` covers seeded decisions, needs, reservations, transport,
 social commitments, information retention, persistence, camera-distance
-updates and the town bulletin. It checks that three resolved stories cannot
+updates and the town bulletin. It also tests train stops and fountain timing
+across midnight, clock changes and held hours. It checks that three resolved stories cannot
 block fresh news, that evicted information updates informed counts, and that
 an inactive resident can return without a duplicate reservation.
 
@@ -866,15 +907,16 @@ until it clears the junction. The most recent grant sets the pedestrian
 interval. Cars accelerating away from a hold get 25% more acceleration for
 the first six units of travel, with the same cruising speed and braking limits.
 
-Two independent clocks in `TownIncidents.cs` schedule apartment fires and
+Two independent clocks in `Events/Random/Incidents.cs` schedule apartment fires and
 pedestrian accidents, each averaging one per day at 1×. A due collision
 requires an eligible adult in a moving vehicle’s path. A missed yield only
 affects that pair. Contact stops the vehicle and starts the pedestrian’s
 flight, slide, 30-minute daze and recovery. The walker retains the crossing
 route. At 0× neither clock runs, and active incidents can still finish.
 
-A fire needs an occupied apartment. `TownFire.cs` assigns evacuation
-routes, balcony calls and outdoor gathering spots. The engine and ladder
+A random fire needs an occupied apartment. A player can also start a fire
+in a vacant building. `Events/Random/Fire.cs` assigns evacuation routes, balcony
+calls and outdoor gathering spots. The engine and ladder
 truck use IDs 85 and 86 and follow the road graph. The two-hour suppression
 timer starts when both crews reach the scene and water begins flowing.
 `Snapshot.Fire` includes the affected unit, trucks and rescue timing.

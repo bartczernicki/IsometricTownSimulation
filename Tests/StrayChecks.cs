@@ -1,4 +1,7 @@
-namespace Americana.Simulation;
+using IsometricTownSimulation.Events.Scheduled;
+using IsometricTownSimulation.Geometry;
+
+namespace IsometricTownSimulation;
 
 public sealed partial class TownSimulation
 {
@@ -11,10 +14,10 @@ public sealed partial class TownSimulation
         var pairs = new HashSet<(int, int)>();
         var runners = new HashSet<int>();
         var last = new Point[4];
-        for (int tick = 0; tick <= 2 * NightCycle / FixedStep; tick++)
+        for (int tick = 0; tick <= 2 * Strays.NightCycle / FixedStep; tick++)
         {
             var time = tick * FixedStep;
-            var poses = Enumerable.Range(0, 4).Select(id => StrayAt(id, time, false, 4)).ToArray();
+            var poses = Enumerable.Range(0, 4).Select(id => Strays.StrayAt(id, time, false, 4)).ToArray();
             foreach (var pose in poses)
             {
                 var here = new Point(pose.X, pose.Z);
