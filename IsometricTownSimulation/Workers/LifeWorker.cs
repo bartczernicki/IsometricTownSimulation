@@ -36,7 +36,7 @@ public static partial class LifeWorker
         // A single worker can count neighbors in the town's existing spatial grid.
         // Pack positions and flags only when other workers share the calculation.
         var result = useHelpers
-            ? await Current.AdvancePacked(seconds, CalculateCounts)
+            ? await Current.Society.AdvancePacked(seconds, CalculateCounts)
             : Current.Advance(seconds);
         advanceMilliseconds += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         advanceCalls++;
@@ -116,7 +116,7 @@ public static partial class LifeWorker
     public static void ImportMemory(string json)
     {
         Current.ImportMemory(json);
-        Current.InvalidateWorkerDebug();
+        Current.WorkerDebug.Invalidate();
     }
 
     [JSExport]
@@ -140,7 +140,7 @@ public static partial class LifeWorker
         };
         Current.Configure(key, value);
         if (key is "debug" or "traffic" or "people" or "time" or TownSimulation.BarClosing or "weather" or "clearWeather")
-            Current.InvalidateWorkerDebug();
+            Current.WorkerDebug.Invalidate();
     }
 
     private static TownSimulation Current => simulation ?? throw new InvalidOperationException("Life worker is not initialized.");

@@ -2,7 +2,6 @@ using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
 using IsometricTownSimulation.Residents;
-using static IsometricTownSimulation.TownSimulation;
 
 namespace IsometricTownSimulation.Events.Scheduled;
 
@@ -21,10 +20,10 @@ internal sealed class School(TownSimulation town)
         // Start a fresh walk with escorts even if today's pupils were already inside.
         if (schoolWalk && !startClass)
         {
-            foreach (var pupil in town.Duties.Values.Where(d => d.Kind is "pupil" or "escort" or "recess").ToArray())
+            foreach (var pupil in town.Schedule.Duties.Values.Where(d => d.Kind is "pupil" or "escort" or "recess").ToArray())
             {
                 brain.ReleaseDuty(pupil.Actor);
-                town.RemoveDuty(pupil.Actor);
+                town.Schedule.RemoveDuty(pupil.Actor);
             }
         }
         if (h is >= 7 and < 16)
@@ -33,7 +32,7 @@ internal sealed class School(TownSimulation town)
             // population slider gets the next free desk, never a second one.
             Span<bool> filled = stackalloc bool[24];
             filled.Clear();
-            foreach (var pupil in town.Duties.Values)
+            foreach (var pupil in town.Schedule.Duties.Values)
             {
                 if (pupil.Kind == "leaving") Recess.ReturnToClass(pupil);
                 if (pupil.Kind is "pupil" or "recess") filled[pupil.Slot] = true;
@@ -42,39 +41,39 @@ internal sealed class School(TownSimulation town)
             {
                 if (filled[i]) continue;
                 var leader = i is 1 or 3
-                    ? town.Duties.Values.FirstOrDefault(g => g.Kind == "escort" && g.Slot == i - 1)
+                    ? town.Schedule.Duties.Values.FirstOrDefault(g => g.Kind == "escort" && g.Slot == i - 1)
                     : null;
-                var child = town.NearbyResident(leader?.Meeting ?? SchoolGate, true);
+                var child = town.Schedule.NearbyResident(leader?.Meeting ?? DailySchedule.SchoolGate, true);
                 if (child is null) break;
-                var d = town.Book(child, "pupil", "school", SchoolGate, Math.PI, i)!;
-                if (i is 0 or 2 && h < 8.5 && !town.Duties.Values.Any(g => g.Kind == "escort" && g.Slot == i))
+                var d = town.Schedule.Book(child, "pupil", "school", DailySchedule.SchoolGate, Math.PI, i)!;
+                if (i is 0 or 2 && h < 8.5 && !town.Schedule.Duties.Values.Any(g => g.Kind == "escort" && g.Slot == i))
                 {
-                    var adult = town.NearbyResident(child.Position);
+                    var adult = town.Schedule.NearbyResident(child.Position);
                     if (adult != null)
                     {
-                        var guide = town.Book(adult, "escort", "school",
-                            SchoolGate + new Point(i == 0 ? -1.6 : 1.6, .45), Math.PI, i)!;
+                        var guide = town.Schedule.Book(adult, "escort", "school",
+                            DailySchedule.SchoolGate + new Point(i == 0 ? -1.6 : 1.6, .45), Math.PI, i)!;
                         // Assemble at a shared pavement node before starting the school walk.
                         guide.Meeting = Enumerable.Range(0, town.StreetCornerCount).Select(town.WalkPosition)
                             .MinBy(p => p.Distance(child.Position) + p.Distance(adult.Position) +
-                                .35 * p.Distance(SchoolGate));
+                                .35 * p.Distance(DailySchedule.SchoolGate));
                         d.Guide = guide.Actor;
                     }
                 }
                 if (leader is not null) d.Guide = leader.Actor;
             }
         }
-        town.Recess.Plan(brain, h, wet, skipped);
-        if (town.Program.Enter("pickup", h >= 16 - town.TravelLead(45) && h < 16.5))
+        town.Scheduled.Recess.Plan(brain, h, wet, skipped);
+        if (town.Program.Enter("pickup", h >= 16 - town.Schedule.TravelLead(45) && h < 16.5))
         {
             for (int i = 0; i < 2; i++)
-                town.Book(town.NearbyResident(SchoolGate), "pickup", "school",
-                    SchoolGate + new Point(i == 0 ? -2.5 : 2.5, .76), i == 0 ? Math.PI / 2 : -Math.PI / 2, i);
+                town.Schedule.Book(town.Schedule.NearbyResident(DailySchedule.SchoolGate), "pickup", "school",
+                    DailySchedule.SchoolGate + new Point(i == 0 ? -2.5 : 2.5, .76), i == 0 ? Math.PI / 2 : -Math.PI / 2, i);
         }
         if (town.Program.Enter("dismissal", h >= 16 && h < 16.5))
         {
             var count = 0;
-            foreach (var pupil in town.Duties.Values.Where(d => d.Kind is "pupil" or "recess"))
+            foreach (var pupil in town.Schedule.Duties.Values.Where(d => d.Kind is "pupil" or "recess"))
             {
                 if (pupil.Kind == "recess") brain.EndRecess(pupil.Actor);
                 pupil.Kind = "leaving";
@@ -88,26 +87,26 @@ internal sealed class School(TownSimulation town)
             // A direct clock jump has no earlier attendance to replay. Use real
             // pupils at the gate or nearby for the walk home.
             for (; count < 5; count++)
-                town.Book(town.NearbyResident(SchoolGate, true), "leaving", "school", GatePosition(count), 0, count);
+                town.Schedule.Book(town.Schedule.NearbyResident(DailySchedule.SchoolGate, true), "leaving", "school", GatePosition(count), 0, count);
         }
     }
 
     // Spread even a full class along the frontage, two rows deep. A queue
     // extending out from the door would place the back rows in the road.
     private static Point GatePosition(int slot) =>
-        SchoolGate + new Point((slot % 12 - 5.5) * .86, .13 + (slot / 12) * .6);
+        DailySchedule.SchoolGate + new Point((slot % 12 - 5.5) * .86, .13 + (slot / 12) * .6);
 
     internal void SchoolWalk(Appointment d, Resident n, double h)
     {
-        var adult = d.Kind == "escort" ? d : town.Duties.GetValueOrDefault(d.Guide);
+        var adult = d.Kind == "escort" ? d : town.Schedule.Duties.GetValueOrDefault(d.Guide);
         if (adult?.Meeting is Point meet && (town.Elapsed - adult.Started >= 22 ||
             town.Resident(adult.Actor).Position.Distance(meet) < 1.1 &&
-            town.Duties.Values.All(child => child.Guide != adult.Actor ||
+            town.Schedule.Duties.Values.All(child => child.Guide != adult.Actor ||
                 town.Resident(child.Actor).Position.Distance(meet) < 1.5)))
             adult.Meeting = null;
         var next = adult?.Meeting ?? (d.Kind == "escort"
-            ? SchoolGate + new Point(d.Slot == 0 ? -2.25 : 2.25, .7)
-            : h < 8 ? GatePosition(d.Slot) : SchoolGate);
+            ? DailySchedule.SchoolGate + new Point(d.Slot == 0 ? -2.25 : 2.25, .7)
+            : h < 8 ? GatePosition(d.Slot) : DailySchedule.SchoolGate);
         if (next != d.Target)
         {
             d.Target = next;
@@ -117,16 +116,16 @@ internal sealed class School(TownSimulation town)
 
     internal double GroupStep(Resident n, double dt)
     {
-        if (!town.Duties.TryGetValue(n.Id, out var d) || d.Kind is not ("pupil" or "escort")) return dt;
-        var adult = d.Kind == "escort" ? d : town.Duties.GetValueOrDefault(d.Guide);
+        if (!town.Schedule.Duties.TryGetValue(n.Id, out var d) || d.Kind is not ("pupil" or "escort")) return dt;
+        var adult = d.Kind == "escort" ? d : town.Schedule.Duties.GetValueOrDefault(d.Guide);
         if (adult == null || adult.Meeting.HasValue) return dt;
         // The leading walker slows for the rest of the party. Nobody waits in a crossing.
-        var own = n.Position.Distance(SchoolGate);
-        foreach (var other in town.Duties.Values)
+        var own = n.Position.Distance(DailySchedule.SchoolGate);
+        foreach (var other in town.Schedule.Duties.Values)
         {
             if (other.Actor == n.Id || other.Actor != adult.Actor && other.Guide != adult.Actor) continue;
             var companion = town.Resident(other.Actor);
-            if (companion.Position.Distance(SchoolGate) - own > 1.5 && n.Position.Distance(companion.Position) < 8)
+            if (companion.Position.Distance(DailySchedule.SchoolGate) - own > 1.5 && n.Position.Distance(companion.Position) < 8)
                 return dt * .48;
         }
         return dt;
@@ -140,11 +139,11 @@ internal sealed class School(TownSimulation town)
             case "escort":
             case "pickup":
                 var escort = d.Kind == "escort";
-                if (escort ? h < 7 || h >= 9.5 : h < 16 - town.TravelLead(45) || h >= 17) return false;
+                if (escort ? h < 7 || h >= 9.5 : h < 16 - town.Schedule.TravelLead(45) || h >= 17) return false;
                 title = escort ? "Walking children to summer classes." : "Meeting children after summer classes.";
                 if (at && !d.Meeting.HasValue && h >= (escort ? 7 : 16) &&
-                    (escort || town.Duties.Values.Any(p => p.Kind == "leaving" && !p.Inside &&
-                        town.Resident(p.Actor).Position.Distance(SchoolGate) < 4) || town.Elapsed - d.Started > 55))
+                    (escort || town.Schedule.Duties.Values.Any(p => p.Kind == "leaving" && !p.Inside &&
+                        town.Resident(p.Actor).Position.Distance(DailySchedule.SchoolGate) < 4) || town.Elapsed - d.Started > 55))
                 {
                     if (age > 10) return false;
                     d.Pose = "wave";
@@ -155,7 +154,7 @@ internal sealed class School(TownSimulation town)
                 if (h < 7 || h >= 16) return false;
                 title = "Walking to summer classes at Kamila Elementary.";
                 if (h < 8) d.Inside = false;
-                else if (at && d.Target == SchoolGate && age > 1.2 + (d.Slot % 6) * .52) d.Inside = true;
+                else if (at && d.Target == DailySchedule.SchoolGate && age > 1.2 + (d.Slot % 6) * .52) d.Inside = true;
                 if (d.Inside) title = "Attending Saturday summer classes.";
                 else if (at) d.Pose = "wave";
                 break;
@@ -190,6 +189,6 @@ internal sealed class School(TownSimulation town)
             default:
                 return false;
         }
-        return town.DirectToMark(d, n, title, at);
+        return town.Schedule.DirectToMark(d, n, title, at);
     }
 }

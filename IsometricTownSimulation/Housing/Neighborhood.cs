@@ -1,24 +1,26 @@
 using IsometricTownSimulation.Geometry;
-using IsometricTownSimulation.Housing;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Transportation.Roads;
 
-namespace IsometricTownSimulation;
+namespace IsometricTownSimulation.Housing;
 
-public sealed partial class TownSimulation
+/// <summary>
+/// Connects apartment entrances to the walking network and reports occupancy and lighting for each room.
+/// </summary>
+internal sealed class Neighborhood(TownSimulation town)
 {
-    private void ConnectNeighborhoodEntrances()
+    internal void ConnectNeighborhoodEntrances()
     {
-        foreach (var site in Layout.Sites.Where(site => site.Id != "memorial"))
+        foreach (var site in town.Layout.Sites.Where(site => site.Id != "memorial"))
         {
             var position = new Point(site.X, site.Z);
             var outward = new Point(site.FacingX, site.FacingX == 0 ? site.FacingZ : 0);
             var vertical = Math.Abs(outward.X) > .5;
-            var corner = walks.Take(StreetCornerCount).MinBy(n => n.Position.Distance(position))!;
+            var corner = town.Walks.Take(town.StreetCornerCount).MinBy(n => n.Position.Distance(position))!;
             var approach = vertical ? new Point(corner.Position.X,
-                Math.Clamp(position.Z, RoadZ[0] - TownLayout.SidewalkOffset, RoadZ[^1] + TownLayout.SidewalkOffset)) :
+                Math.Clamp(position.Z, town.RoadRows[0] - TownLayout.SidewalkOffset, town.RoadRows[^1] + TownLayout.SidewalkOffset)) :
                 new Point(position.X, corner.Position.Z);
-            var pavement = walks.Take(StreetCornerCount).Where(n => vertical
+            var pavement = town.Walks.Take(town.StreetCornerCount).Where(n => vertical
                 ? Math.Abs(n.Position.X - approach.X) < .01 : Math.Abs(n.Position.Z - approach.Z) < .01).ToArray();
             double Coordinate(Node n) => vertical ? n.Position.Z : n.Position.X;
             var coordinate = vertical ? approach.Z : approach.X;
@@ -30,21 +32,21 @@ public sealed partial class TownSimulation
             // in the strip between the parked vehicle and the doorstep.
             if (vertical && before != after) approach -= outward * 1.15;
             var sharedDoorstep = position.Distance(approach) < .01;
-            var approachId = walks.Count; walks.Add(new(approachId, approach, sharedDoorstep) { Outward = outward });
-            Connect(walks, before.Id, approachId); if (before != after) Connect(walks, after.Id, approachId);
+            var approachId = town.Walks.Count; town.AddWalkNode(new(approachId, approach, sharedDoorstep) { Outward = outward });
+            town.ConnectWalks(before.Id, approachId); if (before != after) town.ConnectWalks(after.Id, approachId);
             if (!sharedDoorstep)
             {
-                walks.Add(new(walks.Count, position, true) { Outward = outward });
-                Connect(walks, approachId, walks.Count - 1);
+                town.AddWalkNode(new(town.Walks.Count, position, true) { Outward = outward });
+                town.ConnectWalks(approachId, town.Walks.Count - 1);
             }
         }
     }
 
     private ApartmentPose[]? apartmentState;
 
-    private ApartmentPose[] Apartments()
+    internal ApartmentPose[] Apartments()
     {
-        var brain = intelligence!;
+        var brain = town.Brain;
         apartmentState ??= brain.Residents
             .Select(r => new ApartmentPose(r.HomePlaceId, r.HomeUnit, false, false, false, r.Id)).ToArray();
         // The array belongs to this snapshot. The immutable poses can be shared until an occupant changes state.
@@ -53,9 +55,9 @@ public sealed partial class TownSimulation
         {
             var room = apartmentState[index];
             var r = brain.Residents[room.ResidentId];
-            var n = neighbors[r.Id];
-            var occupied = n.Id < population && n.VisitStage == "inside" &&
-                walks[n.Node].Position == new Point(r.Home.X, r.Home.Z);
+            var n = town.Residents[r.Id];
+            var occupied = n.Id < town.Population && n.VisitStage == "inside" &&
+                town.Walks[n.Node].Position == new Point(r.Home.X, r.Home.Z);
             var sleeping = occupied && brain.GetCurrentIntent(r.Id) is { Gesture: "sleeping", ActionProgress: > .12 and < .94 };
             if (room.Occupied != occupied || room.Sleeping != sleeping)
                 apartmentState[index] = room with { Occupied = occupied, Sleeping = sleeping, Lit = occupied && !sleeping };

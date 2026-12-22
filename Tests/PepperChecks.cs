@@ -1,5 +1,6 @@
 using IsometricTownSimulation.Animals;
 using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Housing;
 
 namespace IsometricTownSimulation;
 
@@ -13,7 +14,7 @@ public sealed partial class TownSimulation
         }
         Configure("eventFrequency", 0);
         Configure("speed", 4);
-        var owner = neighbors[DogOwner];
+        var owner = neighbors[Pepper.DogOwner];
         var sniffed = false;
         var marked = false;
         var caughtUp = false;
@@ -27,7 +28,7 @@ public sealed partial class TownSimulation
         {
             var s = Advance(.05);
             var p = s.Pepper;
-            if (s.Neighbors[DogOwner].Inside) Check(p == null, "Pepper stayed outside after going inside");
+            if (s.Neighbors[Pepper.DogOwner].Inside) Check(p == null, "Pepper stayed outside after going inside");
             if (p == null) { prior = null; continue; }
             var position = new Point(p.X, p.Z);
             var gap = position.Distance(owner.Position);
@@ -52,8 +53,8 @@ public sealed partial class TownSimulation
             }
             if (p.Action is "mark" or "sniff")
             {
-                Check(!owner.Walking && !OnRoad(position) && !owner.Crossing, "Unsafe stop");
-                Check(pepper!.Scent.HasValue && Math.Abs(pepper.Scent.Value.Distance(position) - .92) < .02, "Missed target");
+                Check(!owner.Walking && !Courtesy.OnRoad(position) && !owner.Crossing, "Unsafe stop");
+                Check(Pepper.Companion!.Scent.HasValue && Math.Abs(Pepper.Companion.Scent.Value.Distance(position) - .92) < .02, "Missed target");
                 if (p.Action == "sniff") sniffed = true;
                 if (p.Action == "mark" && prior?.Action != "mark")
                 {
@@ -76,25 +77,25 @@ public sealed partial class TownSimulation
         Configure("time", 11);
         Configure("weather", "rain");
         Advance(0);
-        duties.Remove(owner.Id);
-        intelligence!.ReleaseDuty(owner.Id);
+        Schedule.RemoveDuty(owner.Id);
+        Intelligence!.ReleaseDuty(owner.Id);
         owner.VisitStage = "";
         owner.Crossing = false;
-        ResetJourney(owner);
+        Homes.ResetJourney(owner);
         owner.Position = new(-25.1, -28.3);
         owner.Yaw = 0;
         owner.Walking = true;
-        StepPepper();
-        Check(pepper?.Scent == new Point(-25, -26), "Missed nearby hydrant");
-        for (int i = 0; i < 100 && pepper?.Action != "mark"; i++)
+        Pepper.Step();
+        Check(Pepper.Companion?.Scent == new Point(-25, -26), "Missed nearby hydrant");
+        for (int i = 0; i < 100 && Pepper.Companion?.Action != "mark"; i++)
         {
-            Check(HoldForPepper(owner), "Owner left during sniff");
-            StepPepper();
+            Check(Pepper.HoldForPepper(owner), "Owner left during sniff");
+            Pepper.Step();
         }
-        Check(pepper?.Action == "mark" && scentCooldown >= 45, "Missing hydrant stop or recovery");
+        Check(Pepper.Companion?.Action == "mark" && Pepper.ScentCooldown >= 45, "Missing hydrant stop or recovery");
         Configure("time", 18);
         Check(Advance(0).Pepper == null, "A clock jump retained a scent");
-        Configure("people", DogOwner);
+        Configure("people", Pepper.DogOwner);
         Check(Advance(0).Pepper == null, "Missing owner left a dog");
     }
 }

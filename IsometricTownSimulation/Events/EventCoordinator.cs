@@ -1,0 +1,44 @@
+using IsometricTownSimulation.Events.Random;
+using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Housing;
+using IsometricTownSimulation.Residents;
+
+namespace IsometricTownSimulation.Events;
+
+/// <summary>
+/// Owns the town's random incidents and coordinates apartment fire calls and evacuation duties.
+/// </summary>
+internal sealed class EventCoordinator(TownSimulation town, int seed)
+{
+    internal Fight Fight { get; } = new(town);
+    internal Arrest Arrest { get; } = new(town);
+    internal Breakdowns Breakdowns { get; } = new(town);
+    internal Gatherings Gatherings { get; } = new(town);
+    internal Incidents Incidents { get; } = new(town, seed);
+
+    /// <summary>
+    /// Starts a fire at the selected apartment building, even when it is vacant.
+    /// Returns false for an unknown building, a town without resident intelligence,
+    /// or a fire crew that has not yet returned from another call.
+    /// </summary>
+    internal bool StartApartmentFire(string buildingId) =>
+        town.Intelligence != null && Incidents.Fire.TryStart(buildingId);
+
+    internal bool IsInspecting(int id) => Breakdowns.IsInspecting(id);
+
+    internal void BeginEvacuation(Resident n)
+    {
+        town.Homes.EndStay(town.Brain, n.Id);
+        if (town.Schedule.RemoveDuty(n.Id)) town.Brain.ReleaseDuty(n.Id);
+        Homes.ResetJourney(n);
+        n.VisitStage = "";
+        n.AtWorkstation = false;
+    }
+
+    internal void BookEvacuation(Resident n, string site, Point spot) => town.Schedule.Book(n, "evacuation", site, spot);
+    internal void ReleaseEvacuation(int id)
+    {
+        if (town.Schedule.Duties.GetValueOrDefault(id)?.Kind == "evacuation") town.Schedule.RemoveDuty(id);
+        town.Brain.ReleaseDuty(id);
+    }
+}

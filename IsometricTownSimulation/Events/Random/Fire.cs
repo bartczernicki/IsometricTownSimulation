@@ -1,9 +1,11 @@
 using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Housing;
 using IsometricTownSimulation.Intelligence;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Services.Fire;
+using IsometricTownSimulation.Transportation.Parking;
 using IsometricTownSimulation.Transportation.Roads;
 using IsometricTownSimulation.Transportation.Vehicles;
 using static IsometricTownSimulation.TownSimulation;
@@ -22,7 +24,7 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
     private static readonly Point[] EngineBays = [new(-62.125, 56.6), new(-68, 56.6)];
     private readonly Car[] engines = EngineBays.Select((bay, i) => new Car
     {
-        Id = FirstEngine + i, Kind = "fire", Position = bay, Parking = true, Cruise = 5.1, Status = "Ready"
+        Id = Visitors.FirstEngine + i, Kind = "fire", Position = bay, Parking = true, Cruise = 5.1, Status = "Ready"
     }).ToArray();
 
     internal ApartmentFire? Current { get; private set; }
@@ -30,8 +32,8 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
     internal bool IsEvacuating(int id) => Current?.Evacuees.ContainsKey(id) == true;
 
     private bool AtAffectedHome(Resident n, int building) =>
-        town.HomeBuilding(n.Id) == building && town.AtHomeDoor(n) &&
-        n.VehicleId == null && n.VisitStage is "inside" or "entering" && !town.IsPoliceDuty(n.Id);
+        town.Homes.HomeBuilding(n.Id) == building && town.Homes.AtHomeDoor(n) &&
+        n.VehicleId == null && n.VisitStage is "inside" or "entering" && !town.Police.IsPoliceDuty(n.Id);
 
     internal bool TryStart(string buildingId) =>
         buildingId != null && TownLayout.CourtNames.ContainsKey(buildingId) &&
@@ -40,17 +42,17 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
     internal bool TryStart(int building = -1)
     {
         if (Current != null) return false;
-        var occupied = town.ActiveResidents.Where(n => town.HomeBuilding(n.Id) >= 3 &&
-            (building < 0 || town.HomeBuilding(n.Id) == building) && AtAffectedHome(n, town.HomeBuilding(n.Id))).ToArray();
+        var occupied = town.ActiveResidents.Where(n => town.Homes.HomeBuilding(n.Id) >= 3 &&
+            (building < 0 || town.Homes.HomeBuilding(n.Id) == building) && AtAffectedHome(n, town.Homes.HomeBuilding(n.Id))).ToArray();
         // Random alarms need an occupant. A player can also pick a vacant
         // court, in which case the alarm starts at a street-facing window.
         if (occupied.Length == 0 && building < 0) return false;
         var tenant = occupied.Length == 0 ? null : occupied[(int)(random.Next() * occupied.Length)];
-        if (tenant != null) building = town.HomeBuilding(tenant.Id);
+        if (tenant != null) building = town.Homes.HomeBuilding(tenant.Id);
         var site = town.Layout.Sites.Single(s => s.Id == $"home-{building}");
         var resident = tenant == null ? null : town.Brain.Residents[tenant.Id];
         Current = new(site, building, resident?.HomeUnit ?? 0, town.Elapsed);
-        var residents = occupied.Where(n => town.HomeBuilding(n.Id) == building).OrderBy(_ => random.Next()).ToArray();
+        var residents = occupied.Where(n => town.Homes.HomeBuilding(n.Id) == building).OrderBy(_ => random.Next()).ToArray();
         Current.Calls = Math.Min(residents.Length, random.Next() < .5 ? 1 : 2);
         foreach (var n in residents) Evacuate(n, Current);
         report(Current, $"Apartment fire at {resident?.Home.Name ?? TownLayout.CourtNames[site.Id]}", false);
@@ -60,7 +62,7 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
     private void Evacuate(Resident n, ApartmentFire scene)
     {
         var id = n.Id;
-        town.BeginEvacuation(n);
+        town.Events.BeginEvacuation(n);
         var count = scene.Evacuees.Count;
         var call = count < scene.Calls ? count : -1;
         var site = scene.Site;
@@ -75,7 +77,7 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
             unit < 44 ? (unit - 32) / 3 : unit - 44;
         scene.Evacuees.Add(id, new(town.Elapsed + count * .68, floor, call, spot));
         n.Position = scene.Door;
-        town.BookEvacuation(n, site.Id, spot);
+        town.Events.BookEvacuation(n, site.Id, spot);
         town.Brain.Assign(id, new("evacuation", "Evacuating the apartment building.", spot.X, spot.Z,
             false, false, false, null, null, site.Id, "evacuate", town.Elapsed + 3600, []));
     }
@@ -128,7 +130,7 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
                 destination = new(s.X + s.FacingX * .6, n.Position.Z);
             var delta = destination - n.Position;
             var next = n.Position + delta.Normalized * Math.Min(delta.Length, FixedStep * 1.65);
-            if (!town.VehicleBlocksStep(n.Position, next)) n.Position = next;
+            if (!town.Society.VehicleBlocksStep(n.Position, next)) n.Position = next;
             n.Yaw = Math.Atan2(delta.X, delta.Z);
             if (n.Position.Distance(e.Spot) < .05)
             {
@@ -164,12 +166,12 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
         c.DepartureEnd = c.ManeuverStart = c.ManeuverUntil = c.ManeuverRetry = 0;
         if (!home)
         {
-            var merge = new Point(c.Position.X + 4.1, 66 + LaneOffset);
-            AddCurve(path, c.Position, c.Position + new Point(0, 9.7), merge - new Point(2.5, 0), merge);
+            var merge = new Point(c.Position.X + 4.1, 66 + ParkingManager.LaneOffset);
+            Society.AddCurve(path, c.Position, c.Position + new Point(0, 9.7), merge - new Point(2.5, 0), merge);
             c.DepartureEnd = path.Length;
             for (int j = 16; j <= 16 + column; j++) route.Add(j);
             if (row == 5) route.Add(20 + column);
-            finish = new((east ? 20 : -20) - sign * LaneOffset,
+            finish = new((east ? 20 : -20) - sign * ParkingManager.LaneOffset,
                 (row == 5 ? 90 : 66) + sign * (index == 0 ? 13.4 : 7.25));
         }
         else
@@ -185,14 +187,14 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
             var node = route[j];
             var next = j == route.Count - 1 ? (home ? new Point(-1, 0) : new Point(0, sign)) :
                 (town.StreetPosition(route[j + 1]) - town.StreetPosition(node)).Normalized;
-            town.AddJunction(path, c, node, heading, next, false);
+            town.Society.AddJunction(path, c, node, heading, next, false);
             heading = next;
         }
         if (home)
         {
-            var turn = new Point(finish.X + 3.6, 66 - LaneOffset);
+            var turn = new Point(finish.X + 3.6, 66 - ParkingManager.LaneOffset);
             path.Add(turn);
-            AddCurve(path, turn, turn - new Point(3, 0), finish + new Point(0, 6), finish);
+            Society.AddCurve(path, turn, turn - new Point(3, 0), finish + new Point(0, 6), finish);
         }
         else path.Add(finish);
         c.Route = path;
@@ -226,7 +228,7 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
             if (!c.Trip) continue;
             // The bay exit cuts across the westbound tunnel lane before the
             // engine turns east. Reserve the full curve before entering it.
-            if (c.Distance < c.DepartureEnd && !town.AdmitManeuver(c)) continue;
+            if (c.Distance < c.DepartureEnd && !town.Maneuvers.AdmitManeuver(c)) continue;
             town.MoveCar(c, FixedStep, town.Population);
             if (c.Trip) continue;
             c.Passed.Clear();
@@ -258,14 +260,14 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
         foreach (var id in f.Evacuees.Keys)
         {
             var n = town.Resident(id);
-            town.ReleaseEvacuation(id);
-            ResetJourney(n);
+            town.Events.ReleaseEvacuation(id);
+            Homes.ResetJourney(n);
             n.VisitStage = "";
-            n.Node = town.NearestWalkNode(n.Position);
+            n.Node = town.WalkDetours.NearestWalkNode(n.Position);
             town.Brain.ResumeFromPavement(id, n.Position.X, n.Position.Z, "The fire is out");
         }
         f.Evacuees.Clear();
-        town.RequestScheduleRefresh();
+        town.Schedule.RequestRefresh();
     }
 
     internal void Reset()

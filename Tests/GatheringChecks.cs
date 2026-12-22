@@ -1,6 +1,7 @@
-using IsometricTownSimulation.Geometry;
-using IsometricTownSimulation.Intelligence;
 using System.Text.Json;
+using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Housing;
+using IsometricTownSimulation.Intelligence;
 
 namespace IsometricTownSimulation;
 
@@ -24,28 +25,28 @@ public sealed partial class TownSimulation
         Configure("eventFrequency", 0);
         Configure("sociability", 0);
         Advance(0);
-        var brain = intelligence!;
+        var brain = Intelligence!;
         var center = new Point(-3.2, 5.2);
         var guests = neighbors.Take(population).Where(n => n.Role == "walker" && brain.CanAttend(n.Id) &&
-            !duties.ContainsKey(n.Id) && brain.Residents[n.Id].Appearance?.Category != "child").Take(4).ToArray();
+            !Schedule.Duties.ContainsKey(n.Id) && brain.Residents[n.Id].Appearance?.Category != "child").Take(4).ToArray();
         Check(guests.Length == 4, "Expected four available residents");
         Point[] starts = [new(-1.6, -2), new(2, -1.2), new(2, 2), new(-1.1, 3)];
         for (var i = 0; i < guests.Length; i++)
         {
             var n = guests[i];
-            ResetJourney(n);
+            Homes.ResetJourney(n);
             n.VisitStage = "";
             n.Position = center + starts[i];
-            n.Node = NearestWalkNode(n.Position);
+            n.Node = WalkDetours.NearestWalkNode(n.Position);
         }
-        RebuildSpatialIndex();
+        Society.RebuildSpatialIndex();
         Configure("eventFrequency", 1);
         brain.InviteGathering!.Invoke("Neighbors stop to catch up", center.X, center.Z, false);
-        gatherings.Update(refreshOnly: true);
-        Check(gatherings.Active.Count == 0, "A schedule refresh processed a pending invitation");
-        gatherings.Update();
-        var group = gatherings.Active.Single();
-        Check(group.Members.Count == 4 && group.Incident == null && Moments().All(m => m.Kind != "gathering"),
+        Events.Gatherings.Update(refreshOnly: true);
+        Check(Events.Gatherings.Active.Count == 0, "A schedule refresh processed a pending invitation");
+        Events.Gatherings.Update();
+        var group = Events.Gatherings.Active.Single();
+        Check(group.Members.Count == 4 && group.Incident == null && Moments.Capture().All(m => m.Kind != "gathering"),
             "Announced a gathering before anyone arrived");
         var first = Advance(.1);
         Check(group.Members.Any(m => first.Neighbors[m.Id].Walking), "Nobody walked to the circle");
@@ -67,7 +68,7 @@ public sealed partial class TownSimulation
             var frame = Advance(.15);
             var people = group.Members.Where(m => m.Arrived).Select(m => frame.Neighbors[m.Id]).ToArray();
             Check(people.Length is 3 or 4 && people.All(n => !n.Walking && n.Activity == "gathering" &&
-                !OnRoad(new(n.X, n.Z)) && n.Interaction?.Kind is "speaking" or "listening"), "Missing conversation");
+                !Courtesy.OnRoad(new(n.X, n.Z)) && n.Interaction?.Kind is "speaking" or "listening"), "Missing conversation");
             speakers.Add(people.Single(n => n.Interaction!.Kind == "speaking").Id);
             Check(people.All(n => people.All(p => p.Id == n.Id ||
                 new Point(p.X, p.Z).Distance(new(n.X, n.Z)) > 1)), "Neighbors overlap");
@@ -94,7 +95,7 @@ public sealed partial class TownSimulation
         Configure("people", 2);
         Configure("eventFrequency", 3);
         for (int i = 0; i < 120; i++) Advance(.25);
-        Check(gatherings.Active.Count == 0 && !Moments().Any(m => m.Kind == "gathering"), "Announced an unstaffed gathering");
+        Check(Events.Gatherings.Active.Count == 0 && !Moments.Capture().Any(m => m.Kind == "gathering"), "Announced an unstaffed gathering");
         Console.WriteLine("PASS · 30-minute triggers, physical assembly, alternating speakers, memories, focus, reload and dispersal");
     }
 }

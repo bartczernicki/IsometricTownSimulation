@@ -1,3 +1,4 @@
+using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Geometry;
 using static IsometricTownSimulation.TownSimulation;
 
@@ -82,9 +83,9 @@ internal sealed class SaturdayProgram(TownSimulation town, BijouTheater bijou, M
             // Deliveries follow their actual trucks and finish when the last crate is received.
             if (show.Kind is "produce" or "provisions" or "liquor") continue;
             performances.TryGetValue(show.Kind, out var prior);
-            var closingCrowd = show.Kind == BarClosing && town.ClosingCrowdAtDoor;
-            var during = show.Includes(h) || show.Kind == "recess" && town.Duties.Values.Any(d => d.Kind == "recess") ||
-                show.Kind == BarClosing && (closingCrowd || prior != null && !town.Tavern.IsOpen(h));
+            var closingCrowd = show.Kind == BarClosing && town.VenueVisits.ClosingCrowdAtDoor;
+            var during = show.Includes(h) || show.Kind == "recess" && town.Schedule.Duties.Values.Any(d => d.Kind == "recess") ||
+                show.Kind == BarClosing && (closingCrowd || prior != null && !town.VenueVisits.Tavern.IsOpen(h));
             if (!during)
             {
                 if (prior != null) performances.Remove(show.Kind);
@@ -97,18 +98,18 @@ internal sealed class SaturdayProgram(TownSimulation town, BijouTheater bijou, M
             var cancelled = show.Kind is "concert" or "garden" or "recess" && wet;
             var actor = show.Kind switch
             {
-                "schoolrun" => town.Duties.Values.FirstOrDefault(d => d.Actor < town.Population && d.Kind == "pupil" && !d.Inside &&
+                "schoolrun" => town.Schedule.Duties.Values.FirstOrDefault(d => d.Actor < town.Population && d.Kind == "pupil" && !d.Inside &&
                     town.Resident(d.Actor).VisitStage != "inside" && (h >= 8 || town.Resident(d.Actor).Position.Distance(d.Target) > .4)),
-                "recess" => town.Duties.Values.FirstOrDefault(d => d.Kind == "recess" && d.Actor < town.Population && d.Pose.Length > 0)
-                    ?? town.Duties.Values.FirstOrDefault(d => d.Kind == "recess" && d.Actor < town.Population && town.Resident(d.Actor).VisitStage != "inside"),
-                "dismissal" => town.Duties.Values.FirstOrDefault(d => d.Actor < town.Population && d.Kind == "leaving" && !d.Inside &&
-                    town.Resident(d.Actor).VisitStage != "inside" && town.Resident(d.Actor).Position.Distance(SchoolGate) < 7),
+                "recess" => town.Schedule.Duties.Values.FirstOrDefault(d => d.Kind == "recess" && d.Actor < town.Population && d.Pose.Length > 0)
+                    ?? town.Schedule.Duties.Values.FirstOrDefault(d => d.Kind == "recess" && d.Actor < town.Population && town.Resident(d.Actor).VisitStage != "inside"),
+                "dismissal" => town.Schedule.Duties.Values.FirstOrDefault(d => d.Actor < town.Population && d.Kind == "leaving" && !d.Inside &&
+                    town.Resident(d.Actor).VisitStage != "inside" && town.Resident(d.Actor).Position.Distance(DailySchedule.SchoolGate) < 7),
                 "bijou" => bijou.ActiveUsher(prior != null),
-                "studio" => town.Duties.Values.FirstOrDefault(d => d.Site == "studio" && d.Pose == "swingdance"),
-                "nightowl" => town.Duties.Values.FirstOrDefault(d => d.Actor < town.Population && d.Pose == "piano"),
-                "edition" => town.Duties.Values.FirstOrDefault(d => d.Actor < town.Population && d.Pose == "printing"),
-                "garden" => town.Duties.Values.FirstOrDefault(d => d.Actor < town.Population && d.Kind == "garden" && d.Pose.Length > 0),
-                "concert" => town.Duties.Values.FirstOrDefault(d => d.Actor < town.Population && d.Kind == "band" && d.Pose.Length > 0),
+                "studio" => town.Schedule.Duties.Values.FirstOrDefault(d => d.Site == "studio" && d.Pose == "swingdance"),
+                "nightowl" => town.Schedule.Duties.Values.FirstOrDefault(d => d.Actor < town.Population && d.Pose == "piano"),
+                "edition" => town.Schedule.Duties.Values.FirstOrDefault(d => d.Actor < town.Population && d.Pose == "printing"),
+                "garden" => town.Schedule.Duties.Values.FirstOrDefault(d => d.Actor < town.Population && d.Kind == "garden" && d.Pose.Length > 0),
+                "concert" => town.Schedule.Duties.Values.FirstOrDefault(d => d.Actor < town.Population && d.Kind == "band" && d.Pose.Length > 0),
                 _ => null
             };
             var person = show.Kind switch
@@ -120,14 +121,14 @@ internal sealed class SaturdayProgram(TownSimulation town, BijouTheater bijou, M
             var target = show.Kind switch
             {
                 _ when person.HasValue => town.Resident(person.Value).Position,
-                "concert" => Bandstand,
+                "concert" => DailySchedule.Bandstand,
                 "bijou" => BijouTheater.BoxOffice,
-                BarClosing => town.Tavern.Doorstep,
+                BarClosing => town.VenueVisits.Tavern.Doorstep,
                 "strays" => Strays.WashYard,
                 "garden" => VictoryGarden.Center,
                 "nightowl" or "edition" or "studio" when actor?.Visit is { } v => v.Building.Center,
                 "lunch" or "dinner" => wet ? new Point(-.5, 35.5) : new Point(-8, 36),
-                _ => SchoolGate
+                _ => DailySchedule.SchoolGate
             };
             var available = show.Kind is "lunch" or "dinner"
                 ? meals.HasGuests

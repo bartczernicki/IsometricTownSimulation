@@ -4,6 +4,7 @@ using IsometricTownSimulation.Events;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Snapshots;
+using IsometricTownSimulation.Transportation.Parking;
 using IsometricTownSimulation.Transportation.Vehicles;
 
 public static class SocietyChecks
@@ -143,7 +144,7 @@ public static class SocietyChecks
         {
             var (x, z, _, _, length, width) = Hull(c);
             var center = new Point(c.X, c.Z);
-            Check(TownSimulation.ClearOfBuildings(center, center, c.Yaw, c.Kind),
+            Check(ParkingManager.ClearOfBuildings(center, center, c.Yaw, c.Kind),
                 $"Vehicle {c.Id} at {c.X:F2},{c.Z:F2} enters an obstacle at {snapshot.Elapsed:F2}s");
             foreach (var n in snapshot.Neighbors.Where(n => n.Active && !n.Inside && !n.VehicleId.HasValue))
             {

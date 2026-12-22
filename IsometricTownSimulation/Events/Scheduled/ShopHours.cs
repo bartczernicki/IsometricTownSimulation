@@ -23,7 +23,7 @@ internal sealed class ShopHours(TownSimulation town)
 
     internal void Plan(IntelligenceWorld brain, double h)
     {
-        var lead = town.TravelLead(45);
+        var lead = town.Schedule.TravelLead(45);
         foreach (var id in ShopDoors)
         {
             var store = brain.Site(id);
@@ -34,12 +34,12 @@ internal sealed class ShopHours(TownSimulation town)
                 var door = town.NearestEntrance(entry);
                 // Give the keys to a member of the actual staff. Prefer the
                 // same keeper at closing if they can get back to the door.
-                var keeper = town.NearbyResident(entry, workplace: store.PlaceId, preferred: keepers.GetValueOrDefault(id, -1));
+                var keeper = town.Schedule.NearbyResident(entry, workplace: store.PlaceId, preferred: keepers.GetValueOrDefault(id, -1));
                 if (keeper is null) return;
                 keepers[id] = keeper.Id;
                 var outwards = door.Outward;
                 var target = door.Position + outwards * .92 + new Point(outwards.Z, -outwards.X) * .64;
-                town.Book(keeper, kind, id, target, Math.Atan2(-outwards.X, -outwards.Z));
+                town.Schedule.Book(keeper, kind, id, target, Math.Atan2(-outwards.X, -outwards.Z));
             }
             if (!TownStaff.HasOwner(id, town.Population)) Shift("opening", store.Opens);
             Shift("closing", store.Closes);
@@ -60,7 +60,7 @@ internal sealed class ShopHours(TownSimulation town)
         var shop = town.Brain.Site(d.Site);
         var opening = d.Kind == "opening";
         var edge = opening ? shop.Opens : shop.Closes;
-        if (h < edge - town.TravelLead(45) || h >= edge + .5 || town.Elapsed - d.Started > 145) return false;
+        if (h < edge - town.Schedule.TravelLead(45) || h >= edge + .5 || town.Elapsed - d.Started > 145) return false;
         var title = (opening ? "Opening " : "Closing ") + shop.Name + ".";
         if (h < edge) d.Arrived = -1;
         else if (at)
@@ -69,6 +69,6 @@ internal sealed class ShopHours(TownSimulation town)
             d.Pose = d.Kind;
             d.Progress = age / 7;
         }
-        return town.DirectToMark(d, n, title, at);
+        return town.Schedule.DirectToMark(d, n, title, at);
     }
 }

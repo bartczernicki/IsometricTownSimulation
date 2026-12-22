@@ -186,33 +186,36 @@ See [the cognition architecture and algorithms](docs/INTELLIGENCE.md) for the da
 
 ## Implementation
 
-Start with [`TownSimulation.cs`](IsometricTownSimulation/TownSimulation.cs), the only C# file at the root of the simulation folder. Feature folders match their namespaces. For example, [`Residents/Resident.cs`](IsometricTownSimulation/Residents/Resident.cs) defines `IsometricTownSimulation.Residents.Resident`. Nested types include their enclosing type in the filename, as in [`TownStaff.Shift.cs`](IsometricTownSimulation/Employment/TownStaff.Shift.cs).
+Start with [`TownSimulation.cs`](IsometricTownSimulation/TownSimulation.cs), the only C# file at the root of the simulation folder. It provides the public API, creates the feature classes and coordinates the simulation clock. Each stateful feature receives its owning town and manages its own state. The native checks extend `TownSimulation` through its `partial` declaration in the test project.
 
-The `TownSimulation.<Feature>.cs` files are the exception. Each lives beside the models it uses and keeps the `IsometricTownSimulation` namespace so all parts of the class share private state. For example, [`Activities/TownSimulation.Day.cs`](IsometricTownSimulation/Activities/TownSimulation.Day.cs) coordinates temporary appointments across events.
+Every C# namespace under `IsometricTownSimulation/` matches its folder. To find `IsometricTownSimulation.Diagnostics.Lens`, open [`Diagnostics/Lens.cs`](IsometricTownSimulation/Diagnostics/Lens.cs). It builds the developer overlays. [`Workers/WorkerDebugCache.cs`](IsometricTownSimulation/Workers/WorkerDebugCache.cs) decides when a worker can reuse one. Nested types include their enclosing type in the filename, as in [`TownStaff.Shift.cs`](IsometricTownSimulation/Employment/TownStaff.Shift.cs).
 
 | Feature folders | What to look for |
 | --- | --- |
-| [Residents](IsometricTownSimulation/Residents/), [Animals](IsometricTownSimulation/Animals/) | `Resident` and `ResidentPose`, Pepper's [`DogCompanion`](IsometricTownSimulation/Animals/DogCompanion.cs) state, `DogPose` and `StrayPose` |
+| [Residents](IsometricTownSimulation/Residents/) | `Society` connects resident decisions to movement. `Courtesy` handles stepping aside for drivers and `Stories` supplies personal accounts. `Resident` and `ResidentPose` hold state and snapshot data. |
+| [Animals](IsometricTownSimulation/Animals/) | `Pepper` controls the dog's walks and scent stops. [`DogCompanion`](IsometricTownSimulation/Animals/DogCompanion.cs) holds the dog's state. `DogPose` and `StrayPose` describe the animals in snapshots. |
 | [Intelligence](IsometricTownSimulation/Intelligence/) | Resident decisions, memory and the `TownEvent` model used to share news |
-| [Activities](IsometricTownSimulation/Activities/), [Events](IsometricTownSimulation/Events/), [Venues](IsometricTownSimulation/Venues/) | Appointments, live moments, opening hours and visits |
+| [Activities](IsometricTownSimulation/Activities/) | `ActivityLocations` connects paths to activity sites, `DailySchedule` assigns appointments and `NightWalks` guides guests home. |
+| [Venues](IsometricTownSimulation/Venues/) | `VenueVisits` handles bookings and seating. `Interiors` handles movement inside shops. |
+| [Events](IsometricTownSimulation/Events/) | `EventCoordinator` connects incidents to the town. `Moments` lets the viewer find and visit live scenes. |
 | [Events/Random](IsometricTownSimulation/Events/Random/) | `Arrest`, `Breakdowns`, `Fight`, `Fire`, `Gatherings` and `Incidents` |
-| [Events/Scheduled](IsometricTownSimulation/Events/Scheduled/) | The [Saturday program](IsometricTownSimulation/Events/Scheduled/SaturdayProgram.cs), train stops, mail runs, shop hours and the hourly fountain display. Related entries share a class. `Meals` handles lunch and dinner, and `Deliveries` handles all three supply trucks. |
-| [Employment](IsometricTownSimulation/Employment/), [Housing](IsometricTownSimulation/Housing/) | Staff shifts, workdays, households and sleep routines |
-| [Services](IsometricTownSimulation/Services/) | [Delivery](IsometricTownSimulation/Services/Delivery/) and [fire](IsometricTownSimulation/Services/Fire/) poses, [fuel service](IsometricTownSimulation/Services/Fuel/) and [police dispatch](IsometricTownSimulation/Services/Police/) |
+| [Events/Scheduled](IsometricTownSimulation/Events/Scheduled/) | `ScheduledEvents`, the [Saturday program](IsometricTownSimulation/Events/Scheduled/SaturdayProgram.cs), train stops, mail runs, shop hours and the hourly fountain display. `Meals` handles lunch and dinner, and `Deliveries` handles all three supply trucks. |
+| [Employment](IsometricTownSimulation/Employment/), [Housing](IsometricTownSimulation/Housing/) | `Workdays` handles shifts, `Homes` manages sleep routines and `Neighborhood` connects home entrances and reports room occupancy. |
+| [Services](IsometricTownSimulation/Services/) | [Delivery](IsometricTownSimulation/Services/Delivery/) and [fire](IsometricTownSimulation/Services/Fire/) poses, [`FuelService`](IsometricTownSimulation/Services/Fuel/FuelService.cs) and [`PoliceDispatch`](IsometricTownSimulation/Services/Police/PoliceDispatch.cs) |
 | [Layouts](IsometricTownSimulation/Layouts/) | [`TownLayout`](IsometricTownSimulation/Layouts/TownLayout.cs) definitions for buildings, streets, crossings, parking, bike racks, loading stops, gardens and venue seating |
-| [Geometry](IsometricTownSimulation/Geometry/), [Rendering](IsometricTownSimulation/Rendering/), [Diagnostics](IsometricTownSimulation/Diagnostics/) | Collision shapes, ground marks and debug overlays |
+| [Geometry](IsometricTownSimulation/Geometry/), [Rendering](IsometricTownSimulation/Rendering/), [Diagnostics](IsometricTownSimulation/Diagnostics/) | `SceneGeometry` clearance checks, collision shapes, ground marks and debug overlays |
 | [Snapshots](IsometricTownSimulation/Snapshots/), [Workers](IsometricTownSimulation/Workers/) | Snapshot data, JSON serialization and worker updates |
 
-[`IsometricTownSimulation.Transportation`](IsometricTownSimulation/Transportation/) groups the town's road traffic, commuting, rail and towing code. For example, [`TownBicycles.TownLayout.cs`](IsometricTownSimulation/Layouts/TownBicycles.TownLayout.cs) defines bike rack locations and [`TownSimulation.Bicycles.cs`](IsometricTownSimulation/Transportation/Vehicles/TownSimulation.Bicycles.cs) handles how residents use them.
+[`IsometricTownSimulation.Transportation`](IsometricTownSimulation/Transportation/) groups the town's road traffic, commuting, rail and towing code. For example, [`TownBicycles.TownLayout.cs`](IsometricTownSimulation/Layouts/TownBicycles.TownLayout.cs) defines bike rack locations and [`Bicycles.cs`](IsometricTownSimulation/Transportation/Vehicles/Bicycles.cs) handles how residents use them.
 
 | Transportation namespace | Types |
 | --- | --- |
-| [`Transportation.Vehicles`](IsometricTownSimulation/Transportation/Vehicles/) | `Car`, `CarPose`, `EnginePose`, `VisitorPose` |
-| [`Transportation.Roads`](IsometricTownSimulation/Transportation/Roads/) | `Lane`, `Node`, `Stop`, `Route` and its nested helpers |
-| [`Transportation.Parking`](IsometricTownSimulation/Transportation/Parking/) | `ParkingBay` |
-| [`Transportation.Commuting`](IsometricTownSimulation/Transportation/Commuting/) | `Commute`, `CommutePhase` |
+| [`Transportation.Vehicles`](IsometricTownSimulation/Transportation/Vehicles/) | `Bicycles`, `Visitors`, `Car`, `CarPose`, `EnginePose`, `VisitorPose` |
+| [`Transportation.Roads`](IsometricTownSimulation/Transportation/Roads/) | `Traffic`, `Maneuvers`, `WalkDetours`, `Lane`, `Node`, `Stop`, `Route` and its nested helpers |
+| [`Transportation.Parking`](IsometricTownSimulation/Transportation/Parking/) | `ParkingManager`, `ParkingBay` |
+| [`Transportation.Commuting`](IsometricTownSimulation/Transportation/Commuting/) | `Commutes`, `Commute`, `CommutePhase` |
 | [`Transportation.Rail`](IsometricTownSimulation/Transportation/Rail/) | `TrainPose`, `TrainSchedule` and its nested `Phase` and `Pose` types |
-| [`Transportation.Recovery`](IsometricTownSimulation/Transportation/Recovery/) | `Recovery`, `RecoveryPose`, `RecoveryStage` |
+| [`Transportation.Recovery`](IsometricTownSimulation/Transportation/Recovery/) | `VehicleRecovery`, `Recovery`, `RecoveryPose`, `RecoveryStage` |
 
 The app runs locally in Blazor WebAssembly. C# owns decisions, physical movement and collisions at 20 simulated steps per second. A separate timer requests updates about ten times per second with one request in flight. Three.js interpolates the returned poses between updates. Camera actions go directly to the renderer, and slider changes are batched.
 

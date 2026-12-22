@@ -2,32 +2,36 @@ using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Housing;
 using IsometricTownSimulation.Intelligence;
 using IsometricTownSimulation.Residents;
-using IsometricTownSimulation.Transportation.Commuting;
+using IsometricTownSimulation.Transportation.Roads;
 using IsometricTownSimulation.Transportation.Vehicles;
+using static IsometricTownSimulation.TownSimulation;
 
-namespace IsometricTownSimulation;
+namespace IsometricTownSimulation.Transportation.Commuting;
 
-public sealed partial class TownSimulation
+/// <summary>
+/// Plans trips between home and work and coordinates walking, driving, cycling, and vehicle retrieval.
+/// </summary>
+internal sealed class Commutes(TownSimulation town)
 {
     private bool reconstructShifts = true;
 
-    private Commute? PlanCommute(ResidentIdentity person, ScheduleEntry shift)
+    internal Commute? PlanCommute(ResidentIdentity person, ScheduleEntry shift)
     {
         if (person.Role != "walker" || person.VehicleId is not int vehicle ||
-            cars[vehicle].Kind is not ("sedan" or "bicycle") || person.Appearance!.Category == "child")
+            town.Cars[vehicle].Kind is not ("sedan" or "bicycle") || person.Appearance!.Category == "child")
             return null;
 
         var work = new Point(person.Workplace.X, person.Workplace.Z);
         var distance = work.Distance(new(person.Home.X, person.Home.Z));
-        if (cars[vehicle].Kind == "sedan" && distance < 27) return null;
-        var door = walks.Single(w => w.Entrance && w.Position.Distance(work) < .01);
+        if (town.Cars[vehicle].Kind == "sedan" && distance < 27) return null;
+        var door = town.Walks.Single(w => w.Entrance && w.Position.Distance(work) < .01);
         // Stagger the real walk to the curb, the ride and the final block on foot.
         var lead = (28 + distance / 2 + 14 * person.Personality.Punctuality) * TownHoursPerSecond;
         return new(Math.Max(5, shift.StartHour - lead), shift, door.Id);
     }
 
-    private Point InitialParkingTarget(Car car) => homes[car.OwnerId].Commute is not null
-        ? walks[homes[car.OwnerId].Door].Position : neighbors[car.OwnerId].Position;
+    internal Point InitialParkingTarget(Car car) => town.Homes.Households[car.OwnerId].Commute is not null
+        ? town.Walks[town.Homes.Households[car.OwnerId].Door].Position : town.Residents[car.OwnerId].Position;
 
     private void ReleaseCommute(IntelligenceWorld brain, int id, Commute trip)
     {
@@ -38,24 +42,24 @@ public sealed partial class TownSimulation
 
     // A workday owns the same vehicle for both legs. Keep the boarding decision
     // stable while walking past other destinations, even on a short last block.
-    private void UpdateCommutes(IntelligenceWorld brain, double h, bool skipped)
+    internal void Update(IntelligenceWorld brain, double h, bool skipped)
     {
         reconstructShifts |= skipped;
         var placed = false;
-        foreach (var car in cars)
+        foreach (var car in town.Cars)
         {
             var id = car.OwnerId;
-            var home = homes[id];
+            var home = town.Homes.Households[id];
             if (home.Commute is not { } trip) continue;
-            var n = neighbors[id];
+            var n = town.Residents[id];
             if (skipped || h < 4 && !n.VehicleId.HasValue)
             {
                 if (trip.Intent is not null) ReleaseCommute(brain, id, trip);
                 trip.Phase = CommutePhase.Waiting;
             }
             if (trip.Phase == CommutePhase.Finished) continue;
-            if (id >= population || car.Id >= traffic || car.Pending || car.Broken || IsRecoveryDuty(id) ||
-                IsInspecting(id) || trip.Intent is not null && !ReferenceEquals(trip.Intent, brain.GetCurrentIntent(id)))
+            if (id >= town.Population || car.Id >= town.Traffic || car.Pending || car.Broken || town.Recovery.IsRecoveryDuty(id) ||
+                town.Events.IsInspecting(id) || trip.Intent is not null && !ReferenceEquals(trip.Intent, brain.GetCurrentIntent(id)))
             {
                 if (trip.Intent is not null) ReleaseCommute(brain, id, trip);
                 continue;
@@ -63,8 +67,8 @@ public sealed partial class TownSimulation
             if (n.VehicleId.HasValue || n.Crossing) continue;
             if (trip.Phase == CommutePhase.Waiting)
             {
-                if (!dayCycle || h < trip.Departure ||
-                    home.Phase != HomePhase.Away || duties.ContainsKey(id) || IsDining(id) ||
+                if (!town.DayCycle || h < trip.Departure ||
+                    home.Phase != HomePhase.Away || town.Schedule.HasDuty(id) || town.Scheduled.IsDining(id) ||
                     !brain.CanAttend(id) || car.CurrentBay < 0 || car.Trip ||
                     n.VisitStage is not ("" or "inside")) continue;
                 if (h > trip.Shift.StartHour + .75)
@@ -75,16 +79,16 @@ public sealed partial class TownSimulation
                 }
                 // The earliest commuters have already walked from home at
                 // launch. Let them board and merge using the normal rules.
-                if (openingMorning && skipped)
+                if (town.Homes.OpeningMorning && skipped)
                 {
-                    var curb = VehicleDoorStand(car);
-                    if (WalkingBodyClear(curb, curb, cars.Where(c => !c.Pending && c != car)) &&
-                        !neighbors.Take(population).Any(other => other != n && other.VisitStage != "inside" &&
+                    var curb = town.Society.VehicleDoorStand(car);
+                    if (WalkDetours.WalkingBodyClear(curb, curb, town.Cars.Where(c => !c.Pending && c != car)) &&
+                        !town.Residents.Take(town.Population).Any(other => other != n && other.VisitStage != "inside" &&
                             other.Position.Distance(curb) < .7))
                     {
-                        ResetJourney(n);
+                        Homes.ResetJourney(n);
                         n.Position = curb;
-                        n.Node = NearestWalkNode(curb);
+                        n.Node = town.WalkDetours.NearestWalkNode(curb);
                         n.Yaw = Math.Atan2(car.Position.X - curb.X, car.Position.Z - curb.Z);
                         placed = true;
                     }
@@ -123,7 +127,7 @@ public sealed partial class TownSimulation
                             new(WorkObligation: -.5));
                     }
                 }
-                else if (!leg.Inside && n.VisitStage == "" && n.Position.Distance(walks[door].Position) < .4)
+                else if (!leg.Inside && n.VisitStage == "" && n.Position.Distance(town.Walks[door].Position) < .4)
                 {
                     trip.Intent = leg with { Travelling = false, Inside = true, Gesture = returning ? "settling" : "working",
                         Narrative = returning ? "Home after work." : $"Working at {brain.Residents[id].Workplace.Name}." };
@@ -131,8 +135,8 @@ public sealed partial class TownSimulation
                 }
             }
         }
-        if (dayCycle) reconstructShifts = false;
-        if (placed) RebuildSpatialIndex();
+        if (town.DayCycle) reconstructShifts = false;
+        if (placed) town.Society.RebuildSpatialIndex();
     }
 
     // A fresh afternoon or a jump past the morning needs parked workers for
@@ -141,18 +145,18 @@ public sealed partial class TownSimulation
     {
         if (n.Walking || n.Path.Count != 0 || n.WaitingCrossing >= 0 || !car.Parking ||
             car.Occupants.Count != 0 || car.TargetBay >= 0 || car.Boarding > 0 || car.AwaitingBay) return false;
-        var work = walks[trip.Workplace].Position;
-        var bay = parkingBays.Where(b => b.Position.Distance(work) <= 40 &&
-                (b.Id == car.CurrentBay || SafeParkingSpace(car, b)))
+        var work = town.Walks[trip.Workplace].Position;
+        var bay = town.Parking.Bays.Where(b => b.Position.Distance(work) <= 40 &&
+                (b.Id == car.CurrentBay || town.Society.SafeParkingSpace(car, b)))
             .MinBy(b => b.Position.Distance(work));
         if (bay is null) return false;
-        if (bay.Id != car.CurrentBay) PlaceParkedVehicle(car, bay);
-        ArriveDuringClockJump(n, trip.Workplace);
+        if (bay.Id != car.CurrentBay) town.Society.PlaceParkedVehicle(car, bay);
+        town.Homes.ArriveDuringClockJump(n, trip.Workplace);
         n.AtWorkstation = true;
         trip.Phase = CommutePhase.Working;
         trip.WorkBay = car.CurrentBay;
         trip.Intent = new("work", $"Working at {brain.Residents[n.Id].Workplace.Name}.",
-            work.X, work.Z, false, true, false, null, null, "shift-" + n.Id, "working", elapsed + 3600, []);
+            work.X, work.Z, false, true, false, null, null, "shift-" + n.Id, "working", town.Elapsed + 3600, []);
         brain.Assign(n.Id, trip.Intent);
         return true;
     }
@@ -160,24 +164,24 @@ public sealed partial class TownSimulation
     private void StartCommuteLeg(IntelligenceWorld brain, Resident n, Car car, Commute trip)
     {
         var returning = trip.Phase == CommutePhase.Returning;
-        var target = walks[returning ? homes[n.Id].Door : trip.Workplace].Position;
+        var target = town.Walks[returning ? town.Homes.Households[n.Id].Door : trip.Workplace].Position;
         var ride = !returning || trip.WorkBay >= 0 && car.CurrentBay == trip.WorkBay;
         var mode = !ride ? "Walking" : car.Kind == "bicycle" ? "Cycling" : "Driving";
         var story = returning ? $"{mode} home after work." : $"{mode} to work at {brain.Residents[n.Id].Workplace.Name}.";
         n.CachedGoalDestination = null;
         n.GoalNode = -1;
         trip.Intent = new(returning ? "evening" : "work", story, target.X, target.Z, true, false,
-            ride, ride ? car.Id : null, null, (returning ? "bed-" : "shift-") + n.Id, "walking", elapsed + 3600, []);
+            ride, ride ? car.Id : null, null, (returning ? "bed-" : "shift-") + n.Id, "walking", town.Elapsed + 3600, []);
         brain.Assign(n.Id, trip.Intent);
     }
 
-    private void LeaveCommuteVehicle(Resident n, Car car, AgentIntent intent)
+    internal void LeaveCommuteVehicle(Resident n, Car car, AgentIntent intent)
     {
-        if (homes[n.Id].Commute is not { } trip || !ReferenceEquals(trip.Intent, intent)) return;
+        if (town.Homes.Households[n.Id].Commute is not { } trip || !ReferenceEquals(trip.Intent, intent)) return;
         var outbound = trip.Phase == CommutePhase.Outbound;
         if (outbound && car.CurrentBay != trip.HomeBay) trip.WorkBay = car.CurrentBay;
         trip.Intent = intent with { WantsVehicle = false, VehicleId = null,
-            Narrative = outbound ? $"Walking to {intelligence!.Residents[n.Id].Workplace.Name}." : "Walking home from the curb." };
-        intelligence!.Assign(n.Id, trip.Intent);
+            Narrative = outbound ? $"Walking to {town.Brain.Residents[n.Id].Workplace.Name}." : "Walking home from the curb." };
+        town.Brain.Assign(n.Id, trip.Intent);
     }
 }

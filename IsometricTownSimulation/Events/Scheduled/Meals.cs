@@ -23,7 +23,7 @@ internal sealed class Meals(TownSimulation town)
     internal bool IsDining(int id) => diners.ContainsKey(id);
     internal bool RecentlyAte(int id) => lastMeal.TryGetValue(id, out var last) && town.Elapsed - last < 90;
     internal bool HasGuests => diners.Keys.Any(id => id < town.Population) ||
-        town.Duties.Values.Any(d => d.Actor < town.Population && d.Kind == "server");
+        town.Schedule.Duties.Values.Any(d => d.Actor < town.Population && d.Kind == "server");
 
     internal void Reset()
     {
@@ -32,7 +32,7 @@ internal sealed class Meals(TownSimulation town)
         nextMeal = 0;
     }
 
-    internal bool MealWindow(double h, int start) => h >= start - town.TravelLead(22) && h < start + 1;
+    internal bool MealWindow(double h, int start) => h >= start - town.Schedule.TravelLead(22) && h < start + 1;
 
     internal void Plan(IntelligenceWorld brain, double h, bool wet)
     {
@@ -53,14 +53,14 @@ internal sealed class Meals(TownSimulation town)
             nextMeal = town.Elapsed;
             lastMeal.Clear();
             var door = new Point(-.5, 34.9);
-            var server = town.NearbyResident(door, workplace: brain.Site("diner").PlaceId) ?? town.NearbyResident(door);
-            if (server != null) town.Book(server, "server", "diner", new(-.5, 35.9))!.MealHour = dinner ? 18 : 12;
+            var server = town.Schedule.NearbyResident(door, workplace: brain.Site("diner").PlaceId) ?? town.Schedule.NearbyResident(door);
+            if (server != null) town.Schedule.Book(server, "server", "diner", new(-.5, 35.9))!.MealHour = dinner ? 18 : 12;
         }
         if (!lunch && !dinner || town.Elapsed < nextMeal || diners.Count >= 10) return;
         nextMeal = town.Elapsed + 2.5;
         for (var i = 0; i < 3 && diners.Count < 10; i++)
         {
-            var guest = town.NearbyResident(new(-6, 36), meal: true);
+            var guest = town.Schedule.NearbyResident(new(-6, 36), meal: true);
             if (guest is null) break;
             var id = guest.Id;
             var working = brain.CurrentGoal(id) == "shift-" + id;
@@ -118,6 +118,6 @@ internal sealed class Meals(TownSimulation town)
             if (d.HasTray) d.Pose = d.Slot % 2 == 1 && at ? "clearing" : "serving";
             d.Yaw = at ? Math.PI : n.Yaw;
         }
-        return town.DirectToMark(d, n, title, at);
+        return town.Schedule.DirectToMark(d, n, title, at);
     }
 }

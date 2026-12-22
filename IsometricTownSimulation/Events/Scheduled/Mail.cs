@@ -49,20 +49,20 @@ internal sealed class Mail(TownSimulation town)
     internal bool DeliverMail(Appointment d, Resident n, double h)
     {
         if (d.Slot == MailRoute.Length)
-            return town.DirectToMark(d, n, "Checking the last address on the route.", true);
+            return town.Schedule.DirectToMark(d, n, "Checking the last address on the route.", true);
         if (d.Slot < 0)
         {
             d.Slot = 0;
             SetMailTarget(d);
         }
         var (house, earliest) = MailRoute[d.Slot];
-        var at = town.AtMark(d);
+        var at = town.Schedule.AtMark(d);
         if (!at || town.DayCycle && h < earliest)
         {
             d.Arrived = -1;
             d.Progress = 0;
             d.Pose = "";
-            return town.DirectToMark(d, n, at ? "Sorting letters for the next address." : "Walking the neighborhood mail route.", at, $"home-{house}");
+            return town.Schedule.DirectToMark(d, n, at ? "Sorting letters for the next address." : "Walking the neighborhood mail route.", at, $"home-{house}");
         }
         if (d.Arrived < 0) d.Arrived = town.Elapsed;
         d.Pose = "delivering";
@@ -74,9 +74,9 @@ internal sealed class Mail(TownSimulation town)
                 new NeedDelta(WorkObligation: -.1));
             d.Pose = "";
             if (++d.Slot < MailRoute.Length) SetMailTarget(d);
-            return town.DirectToMark(d, n, "Checking the next letter.", d.Slot == MailRoute.Length);
+            return town.Schedule.DirectToMark(d, n, "Checking the next letter.", d.Slot == MailRoute.Length);
         }
-        return town.DirectToMark(d, n, "Delivering a letter", true, address);
+        return town.Schedule.DirectToMark(d, n, "Delivering a letter", true, address);
     }
 
     private static readonly Point MailStand = new(-33.1, -47.86);
@@ -89,9 +89,9 @@ internal sealed class Mail(TownSimulation town)
     {
         if (!MailHours && !(town.DayCycle && town.ClockHour is >= 20 and < 22)) return;
         // Population changes are planned before the old appointments are removed.
-        if (town.Duties.GetValueOrDefault(nightClerk) is { Kind: "nightpost" } current && town.StillExpected(current))
+        if (town.Schedule.Duties.GetValueOrDefault(nightClerk) is { Kind: "nightpost" } current && town.Schedule.StillExpected(current))
         {
-            if (skipped && MailHours && !town.AtMark(current)) town.SkipWalkTo(current);
+            if (skipped && MailHours && !town.Schedule.AtMark(current)) town.Schedule.SkipWalkTo(current);
             return;
         }
         Resident? best = null;
@@ -100,9 +100,9 @@ internal sealed class Mail(TownSimulation town)
         {
             var n = town.Resident(id);
             if (n.Role != "postal" || brain.Residents[id].Appearance!.Category == "child" ||
-                n.VehicleId.HasValue || n.Crossing || town.HasDuty(id) || town.IsDining(id) ||
-                town.IsInspecting(id) || n.VisitStage is "entering" or "exiting" or "retreating" ||
-                town.IsAway(id) && !brain.CanGoHome(id, false)) continue;
+                n.VehicleId.HasValue || n.Crossing || town.Schedule.HasDuty(id) || town.Scheduled.IsDining(id) ||
+                town.Events.IsInspecting(id) || n.VisitStage is "entering" or "exiting" or "retreating" ||
+                town.Homes.IsAway(id) && !brain.CanGoHome(id, false)) continue;
             // Alice can still cover the platform if she is the only postal worker.
             var gap = n.Position.Distance(MailStand) + (id == TownStaff.Carrier ? 500 : 0);
             if (gap >= distance) continue;
@@ -111,15 +111,15 @@ internal sealed class Mail(TownSimulation town)
         }
         if (best == null) return;
         nightClerk = best.Id;
-        town.EndStay(brain, nightClerk);
-        var shift = town.Book(best, "nightpost", "platform", MailStand)!;
-        if (MailHours && (skipped || town.Paused)) town.SkipWalkTo(shift);
+        town.Homes.EndStay(brain, nightClerk);
+        var shift = town.Schedule.Book(best, "nightpost", "platform", MailStand)!;
+        if (MailHours && (skipped || town.Paused)) town.Schedule.SkipWalkTo(shift);
     }
 
     internal bool DirectNight(Appointment d, Resident n, double h, bool at)
     {
         if (!MailHours && !(town.DayCycle && h >= 20)) return false;
-        return town.DirectToMark(d, n, MailStory(d, at), at);
+        return town.Schedule.DirectToMark(d, n, MailStory(d, at), at);
     }
 
     private string MailStory(Appointment d, bool at)

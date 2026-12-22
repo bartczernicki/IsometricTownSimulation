@@ -1,5 +1,4 @@
 using IsometricTownSimulation.Geometry;
-using static IsometricTownSimulation.TownSimulation;
 
 namespace IsometricTownSimulation.Transportation.Parking;
 
@@ -16,8 +15,8 @@ internal sealed class ParkingBay(int id, int laneId, Point position, Point direc
     public bool IsService { get; } = service;
     public int RackId { get; } = rackId;
     public bool IsBicycle => RackId >= 0;
-    public Point LanePoint => Position - new Point(-Direction.Z, Direction.X) * (Offset - LaneOffset);
-    internal double Transition => IsBicycle ? 2.95 : BayTransition;
+    public Point LanePoint => Position - new Point(-Direction.Z, Direction.X) * (Offset - ParkingManager.LaneOffset);
+    internal double Transition => IsBicycle ? 2.95 : ParkingManager.BayTransition;
     public Point Approach => LanePoint - Direction * Transition;
     public Point Exit => LanePoint + Direction * (IsTowStand ? 3.6 : Transition);
     public bool IsTowStand { get; init; }

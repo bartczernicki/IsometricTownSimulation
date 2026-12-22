@@ -1,4 +1,6 @@
 using IsometricTownSimulation.Layouts;
+using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Transportation.Parking;
 using IsometricTownSimulation.Transportation.Vehicles;
 
 namespace IsometricTownSimulation;
@@ -7,16 +9,16 @@ public sealed partial class TownSimulation
 {
     private void CheckVisitorClearance()
     {
-        foreach (var v in visitors)
+        foreach (var v in Visitors.Vehicles)
         {
             if (v.Pending) continue;
-            if (!ClearOfBuildings(v.Position, v.Position, v.Yaw, v.Kind))
+            if (!ParkingManager.ClearOfBuildings(v.Position, v.Position, v.Yaw, v.Kind))
                 throw new InvalidOperationException($"Visitor {v.Id} clipped a building at {v.Position.X:F2},{v.Position.Z:F2}.");
-            foreach (var other in ActiveRoadUsers())
-                if (other != v && VehicleFootprintsOverlap(v.Position, v.Yaw, other.Position, other.Yaw, v.Kind, other.Kind))
+            foreach (var other in Visitors.ActiveRoadUsers())
+                if (other != v && Society.VehicleFootprintsOverlap(v.Position, v.Yaw, other.Position, other.Yaw, v.Kind, other.Kind))
                     throw new InvalidOperationException($"Visitor {v.Id} at {v.Position.X:F2},{v.Position.Z:F2} overlapped {other.Id} at {other.Position.X:F2},{other.Position.Z:F2}.");
             foreach (var n in neighbors.Take(population))
-                if (n.VisitStage != "inside" && !n.VehicleId.HasValue && VehicleClearance(n.Position, v) < -.01)
+                if (n.VisitStage != "inside" && !n.VehicleId.HasValue && Society.VehicleClearance(n.Position, v) < -.01)
                     throw new InvalidOperationException($"Visitor {v.Id} overlapped walker {n.Id} at {n.Position.X:F2},{n.Position.Z:F2}.");
         }
     }
@@ -34,8 +36,8 @@ public sealed partial class TownSimulation
         void Tick()
         {
             elapsed += FixedStep;
-            RebuildSpatialIndex();
-            StepVisitors(FixedStep);
+            Society.RebuildSpatialIndex();
+            Visitors.Step(FixedStep);
             CheckVisitorClearance();
         }
 
@@ -65,29 +67,29 @@ public sealed partial class TownSimulation
             Math.Abs(g.X) > RoadX[^1] + StopGap && g.Z == RoadZ[4]), "Gateways need both an approach and a crossing");
         foreach (var stop in TownLayout.LoadingStops)
         {
-            Check(TrySendDelivery(stop.Site), "Missed truck");
-            var truck = DeliveryTruck(stop.Site)!;
-            Check(!TrySendDelivery(stop.Site) && !SendDeliveryAway(stop.Site) && !TryEnterTown(visitors[0], -1),
+            Check(Visitors.TrySendDelivery(stop.Site), "Missed truck");
+            var truck = Visitors.DeliveryTruck(stop.Site)!;
+            Check(!Visitors.TrySendDelivery(stop.Site) && !Visitors.SendDeliveryAway(stop.Site) && !Visitors.TryEnterTown(Visitors.Vehicles[0], -1),
                 "Duplicated truck, early departure or occupied gateway");
             Follow(truck);
-            Check(DeliveryAtCurb(stop.Site) && truck.Velocity == 0 && truck.Position.Distance(stop.Curb) < .01 &&
+            Check(Visitors.DeliveryAtCurb(stop.Site) && truck.Velocity == 0 && truck.Position.Distance(stop.Curb) < .01 &&
                 Math.Abs(truck.Yaw + Math.PI / 2) < .01 && truck.CurrentBay < 0, "Delivery did not stop at its curb");
             for (var i = 0; i < 80; i++) Tick();
-            Check(truck.Position.Distance(stop.Curb) < .01 && SendDeliveryAway(stop.Site), "Truck moved during unloading");
+            Check(truck.Position.Distance(stop.Curb) < .01 && Visitors.SendDeliveryAway(stop.Site), "Truck moved during unloading");
             Follow(truck);
-            Check(DeliveryTruck(stop.Site) == null && truck.Position.X == -TownLayout.VisitorGateX, "Premature truck retirement");
+            Check(Visitors.DeliveryTruck(stop.Site) == null && truck.Position.X == -TownLayout.VisitorGateX, "Premature truck retirement");
         }
 
-        foreach (var path in ThroughRoutes)
+        foreach (var path in Visitors.ThroughRoutes)
         {
-            var east = visitors[0];
-            var west = visitors[1];
-            Check(TryEnterTown(east, 1) && TryEnterTown(west, -1), "Missing simultaneous visitors");
-            RouteVisitor(east, path.Reverse().ToArray(), 1);
-            RouteVisitor(west, path, -1);
+            var east = Visitors.Vehicles[0];
+            var west = Visitors.Vehicles[1];
+            Check(Visitors.TryEnterTown(east, 1) && Visitors.TryEnterTown(west, -1), "Missing simultaneous visitors");
+            Visitors.RouteVisitor(east, path.Reverse().ToArray(), 1);
+            Visitors.RouteVisitor(west, path, -1);
             Follow(east);
             Follow(west);
-            Check(!ActiveVisitors().Any() && east.Position.X == TownLayout.VisitorGateX && west.Position.X == -TownLayout.VisitorGateX,
+            Check(!Visitors.ActiveVisitors().Any() && east.Position.X == TownLayout.VisitorGateX && west.Position.X == -TownLayout.VisitorGateX,
                 "Through cars must leave via opposite gates");
         }
 
@@ -97,8 +99,8 @@ public sealed partial class TownSimulation
         walker.Position = walks[walker.Node].Position;
         walker.VisitStage = "";
         walker.Crossing = true;
-        Check(TrySendDelivery("market"), "Missing crosswalk test truck");
-        var waiting = DeliveryTruck("market")!;
+        Check(Visitors.TrySendDelivery("market"), "Missing crosswalk test truck");
+        var waiting = Visitors.DeliveryTruck("market")!;
         for (var i = 0; i < 160; i++) Tick();
         Check(waiting.Passed.Count == 0 && waiting.Velocity == 0 && waiting.Position.X >= TownLayout.OuterAvenue + StopGap,
             "Delivery failed to stop for an outer crossing");
@@ -106,7 +108,7 @@ public sealed partial class TownSimulation
         for (var i = 0; i < 40; i++) Tick();
         Check(waiting.Passed.Contains(31), "Delivery failed to resume after the crossing cleared");
         Configure("traffic", 0);
-        Check(!ActiveVisitors().Any() && !TrySendDelivery("market") && reservations.Values.All(r => r.Car < FirstVisitor),
+        Check(!Visitors.ActiveVisitors().Any() && !Visitors.TrySendDelivery("market") && reservations.Values.All(r => r.Car < Visitors.FirstVisitor),
             "Disabling traffic must clear visitors and their junction reservations");
 
         var moving = CreateGame(1946);
@@ -116,15 +118,15 @@ public sealed partial class TownSimulation
         foreach (var h in new[] { 10, 23 })
         {
             moving.Configure("time", h);
-            Check(!moving.ActiveVisitors().Any(), "Clock edit retained a visitor");
+            Check(!moving.Visitors.ActiveVisitors().Any(), "Clock edit retained a visitor");
             var start = moving.elapsed;
             var max = h == 10 ? 120 : 240;
-            while (!moving.ActiveVisitors().Any() && moving.elapsed - start <= max) moving.Advance(.25);
+            while (!moving.Visitors.ActiveVisitors().Any() && moving.elapsed - start <= max) moving.Advance(.25);
             Check(moving.elapsed - start >= max - 60 && moving.elapsed - start <= max + .3 &&
-                moving.ActiveVisitors().Count() is 1 or 2 && moving.ActiveVisitors().All(c => c.Kind == "sedan"),
+                moving.Visitors.ActiveVisitors().Count() is 1 or 2 && moving.Visitors.ActiveVisitors().All(c => c.Kind == "sedan"),
                 "Unexpected through traffic count or day/night cadence");
             moving.Configure("paused", true);
-            var visitor = moving.ActiveVisitors().First();
+            var visitor = moving.Visitors.ActiveVisitors().First();
             var position = visitor.Position;
             moving.Advance(.25);
             Check(visitor.Position == position, "Paused through car kept driving");

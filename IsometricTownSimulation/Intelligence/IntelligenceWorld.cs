@@ -1,6 +1,7 @@
 using System.Globalization;
 using IsometricTownSimulation.Employment;
 using IsometricTownSimulation.Layouts;
+using IsometricTownSimulation.Services.Police;
 using ScheduledTrain = IsometricTownSimulation.Events.Scheduled.Train;
 
 namespace IsometricTownSimulation.Intelligence;
@@ -487,7 +488,7 @@ public sealed partial class IntelligenceWorld
         [
             new("Identity", [new("Home", m.Identity.Home.Name), new("Workplace", m.Identity.Workplace.Name),
                 new("Render role (not a policy)", m.Identity.Role),
-                new("Vehicle", expanded && m.Identity.VehicleId == TownSimulation.Wagon ? "None" : m.Identity.VehicleId?.ToString(CultureInfo.InvariantCulture) ?? "None")]),
+                new("Vehicle", expanded && m.Identity.VehicleId == PoliceDispatch.Wagon ? "None" : m.Identity.VehicleId?.ToString(CultureInfo.InvariantCulture) ?? "None")]),
             new("Personality", personality),
             new("Needs", [Row("Hunger", m.Needs.Hunger), Row("Fatigue", m.Needs.Fatigue), Row("Social", m.Needs.Social),
                 Row("Stimulation", m.Needs.Stimulation), Row("Safety", m.Needs.Safety),
@@ -1128,7 +1129,7 @@ public sealed partial class IntelligenceWorld
         }
         if (m.HasRidden || m.Stage is "Exit vehicle" or "Walk last leg" || distance <= 35 ||
             m.Identity.VehicleId is not int vehicleId || !vehicleObservations.TryGetValue(vehicleId, out var vehicle) ||
-            !vehicle.Active || vehicle.Broken || vehicle.OwnerId != m.Identity.Id || expanded && vehicleId == TownSimulation.Wagon ||
+            !vehicle.Active || vehicle.Broken || vehicle.OwnerId != m.Identity.Id || expanded && vehicleId == PoliceDispatch.Wagon ||
             BicycleUnhelpful?.Invoke(vehicleId, x, z) == true)
         {
             m.Stage = m.HasRidden || m.Stage is "Exit vehicle" or "Walk last leg" ? "Walk last leg" : "Navigate";

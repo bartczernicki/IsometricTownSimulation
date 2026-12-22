@@ -2,24 +2,29 @@ using IsometricTownSimulation.Events.Scheduled;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
 using IsometricTownSimulation.Layouts;
+using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Services.Delivery;
+using IsometricTownSimulation.Transportation.Parking;
 using IsometricTownSimulation.Transportation.Roads;
-using IsometricTownSimulation.Transportation.Vehicles;
+using static IsometricTownSimulation.TownSimulation;
 
-namespace IsometricTownSimulation;
+namespace IsometricTownSimulation.Transportation.Vehicles;
 
-public sealed partial class TownSimulation
+/// <summary>
+/// Routes through traffic and delivery vehicles between gateways, loading stops, and the road network.
+/// </summary>
+internal sealed class Visitors(TownSimulation town)
 {
     // Visitors have road identities but no home, resident owner, parking
     // allocation or cognitive vehicle record. Each slot can travel once at
     // a time. Its revision changes on re-entry, never while unloading.
-    private const int ResidentFleetSize = 80, ThroughSlots = 2;
+    internal const int ResidentFleetSize = 80, ThroughSlots = 2;
     internal const int FirstVisitor = ResidentFleetSize;
     internal static int FirstEngine => FirstVisitor + ThroughSlots + TownLayout.LoadingStops.Length;
     private SeededRandom visitorRandom = null!;
     private double nextThroughTraffic;
     private bool quietRoads;
-    private static readonly int[][] ThroughRoutes =
+    internal static IReadOnlyList<IReadOnlyList<int>> ThroughRoutes { get; } =
     [
         [31, 19, 18, 17, 16, 30],
         [31, 19, 18, 14, 13, 12, 16, 30],
@@ -29,25 +34,29 @@ public sealed partial class TownSimulation
         .Select(i => new Car { Id = FirstVisitor + i, Kind = i < ThroughSlots ? "sedan" : "delivery", Pending = true })
         .ToArray();
 
-    private static double RoadHalfWidth(double z) => z == TownLayout.VisitorRoadZ ? TownLayout.VisitorGateX : z == 43 ? TownLayout.OuterAvenue : RoadX[^1];
-    private Car RoadUser(int id) => id < FirstVisitor ? cars[id] : id < FirstEngine ? visitors[id - FirstVisitor] : incidents.Fire.Engines[id - FirstEngine];
-    private IEnumerable<Car> ActiveVisitors() => visitors.Where(c => !c.Pending);
-    private IEnumerable<Car> ActiveRoadUsers()
+    internal IReadOnlyList<Car> Vehicles => visitors;
+
+    internal void Initialize(int seed) => visitorRandom = new(SeededRandom.Derive(seed, 607_000));
+
+    internal static double RoadHalfWidth(double z) => z == TownLayout.VisitorRoadZ ? TownLayout.VisitorGateX : z == 43 ? TownLayout.OuterAvenue : RoadColumns[^1];
+    internal Car RoadUser(int id) => id < FirstVisitor ? town.Cars[id] : id < FirstEngine ? visitors[id - FirstVisitor] : town.Events.Incidents.Fire.Engines[id - FirstEngine];
+    internal IEnumerable<Car> ActiveVisitors() => visitors.Where(c => !c.Pending);
+    internal IEnumerable<Car> ActiveRoadUsers()
     {
-        for (var i = 0; i < traffic; i++)
-            if (!cars[i].Pending) yield return cars[i];
+        for (var i = 0; i < town.Traffic; i++)
+            if (!town.Cars[i].Pending) yield return town.Cars[i];
         foreach (var v in visitors)
             if (!v.Pending) yield return v;
-        if (incidents.Fire.Current != null) foreach (var c in incidents.Fire.Engines) yield return c;
+        if (town.Events.Incidents.Fire.Current != null) foreach (var c in town.Events.Incidents.Fire.Engines) yield return c;
     }
 
-    private VisitorPose[] VisitorSnapshot()
+    internal VisitorPose[] VisitorSnapshot()
     {
         if (!visitors.Any(c => !c.Pending)) return [];
         return ActiveVisitors().Select(c =>
         {
             var site = DeliverySite(c.Id);
-            var drop = site == null ? null : deliveries.Find(site);
+            var drop = site == null ? null : town.Scheduled.Deliveries.Find(site);
             var driver = drop is { Stage: > DropStage.Inbound and < DropStage.Outbound }
                 ? new SupplierPose(drop.Owner, drop.Position.X, drop.Position.Z, drop.Yaw, drop.Stage.ToString(),
                     drop.Progress, drop.Phase, drop.Reception, drop.Door.X, drop.Door.Z) : null;
@@ -56,7 +65,7 @@ public sealed partial class TownSimulation
         }).ToArray();
     }
 
-    private static string? DeliverySite(int carId)
+    internal static string? DeliverySite(int carId)
     {
         var index = carId - FirstVisitor - ThroughSlots;
         return index >= 0 && index < TownLayout.LoadingStops.Length ? TownLayout.LoadingStops[index].Site : null;
@@ -88,10 +97,10 @@ public sealed partial class TownSimulation
         return true;
     }
 
-    private void ResetOutsideTraffic()
+    internal void ResetOutsideTraffic()
     {
         ResetVisitors();
-        deliveries.Reset();
+        town.Scheduled.Deliveries.Reset();
     }
 
     private void ResetVisitors()
@@ -102,21 +111,21 @@ public sealed partial class TownSimulation
             v.Trip = v.Parking = false;
             v.Passed.Clear();
         }
-        foreach (var node in reservations.Where(r => r.Value.Car >= FirstVisitor).Select(r => r.Key).ToArray())
-            reservations.Remove(node);
+        foreach (var node in town.Reservations.Where(r => r.Value.Car >= FirstVisitor).Select(r => r.Key).ToArray())
+            town.ReleaseIntersection(node);
         nextThroughTraffic = 0;
     }
 
-    private void StepThroughTraffic()
+    internal void StepThroughTraffic()
     {
-        if (traffic == 0) return;
-        var night = ClockHour is >= 22 or < 6;
+        if (town.Traffic == 0) return;
+        var night = town.ClockHour is >= 22 or < 6;
         if (nextThroughTraffic == 0 || quietRoads != night)
         {
             quietRoads = night;
             ScheduleTraffic();
         }
-        if (elapsed < nextThroughTraffic) return;
+        if (town.Elapsed < nextThroughTraffic) return;
         var count = visitorRandom.Next() < .5 ? 1 : 2;
         var direction = visitorRandom.Next() < .5 ? 1 : -1;
         var entered = 0;
@@ -130,23 +139,23 @@ public sealed partial class TownSimulation
                 direction = -direction;
                 if (!TryEnterTown(car, direction)) break;
             }
-            var path = ThroughRoutes[(int)(visitorRandom.Next() * ThroughRoutes.Length)];
+            var path = ThroughRoutes[(int)(visitorRandom.Next() * ThroughRoutes.Count)];
             RouteVisitor(car, direction == -1 ? path : path.Reverse().ToArray(), direction);
             direction = -direction;
             entered++;
         }
         // Defer a blocked arrival rather than replacing a car still on screen.
-        if (entered == 0) nextThroughTraffic = elapsed + 2;
+        if (entered == 0) nextThroughTraffic = town.Elapsed + 2;
         else ScheduleTraffic();
 
         void ScheduleTraffic() =>
-            nextThroughTraffic = elapsed + (night ? visitorRandom.Between(3, 4) : visitorRandom.Between(1, 2)) / TownHoursPerSecond;
+            nextThroughTraffic = town.Elapsed + (night ? visitorRandom.Between(3, 4) : visitorRandom.Between(1, 2)) / TownHoursPerSecond;
     }
 
-    private bool TryEnterTown(Car car, int direction)
+    internal bool TryEnterTown(Car car, int direction)
     {
-        if (traffic == 0 || !car.Pending) return false;
-        var position = new Point(-direction * TownLayout.VisitorGateX, TownLayout.VisitorRoadZ + direction * LaneOffset);
+        if (town.Traffic == 0 || !car.Pending) return false;
+        var position = new Point(-direction * TownLayout.VisitorGateX, TownLayout.VisitorRoadZ + direction * ParkingManager.LaneOffset);
         foreach (var other in visitors)
             if (!other.Pending && Math.Abs(position.Z - other.Position.Z) < 2.5 && Math.Abs(position.X - other.Position.X) < 8)
                 return false;
@@ -159,33 +168,33 @@ public sealed partial class TownSimulation
         return true;
     }
 
-    private void RouteVisitor(Car car, int[] junctions, int direction, Point? curb = null)
+    internal void RouteVisitor(Car car, IReadOnlyList<int> junctions, int direction, Point? curb = null)
     {
         var route = new Route();
         route.Add(car.Position);
         var across = new Point(direction, 0);
-        var laneOffset = new Point(0, direction * LaneOffset);
+        var laneOffset = new Point(0, direction * ParkingManager.LaneOffset);
         if (car.Parking)
         {
-            var merge = new Point(car.Position.X + direction * 4, streets[junctions[0]].Position.Z) + laneOffset;
-            AddCurve(route, car.Position, car.Position + across * 1.4, merge - across * 1.4, merge);
+            var merge = new Point(car.Position.X + direction * 4, town.Streets[junctions[0]].Position.Z) + laneOffset;
+            Society.AddCurve(route, car.Position, car.Position + across * 1.4, merge - across * 1.4, merge);
         }
         var heading = across;
-        for (var i = 0; i < junctions.Length; i++)
+        for (var i = 0; i < junctions.Count; i++)
         {
             var node = junctions[i];
-            var next = i + 1 == junctions.Length ? across :
-                (streets[junctions[i + 1]].Position - streets[node].Position).Normalized;
-            AddJunction(route, car, node, heading, next, i == 0);
+            var next = i + 1 == junctions.Count ? across :
+                (town.Streets[junctions[i + 1]].Position - town.Streets[node].Position).Normalized;
+            town.Society.AddJunction(route, car, node, heading, next, i == 0);
             heading = next;
         }
         car.ParkingStart = double.MaxValue;
         if (curb is { } stop)
         {
-            var approach = new Point(stop.X - direction * 5, streets[junctions[^1]].Position.Z) + laneOffset;
+            var approach = new Point(stop.X - direction * 5, town.Streets[junctions[^1]].Position.Z) + laneOffset;
             route.Add(approach);
             car.ParkingStart = route.Length;
-            AddCurve(route, approach, approach + across * 1.6, stop - across * 1.6, stop);
+            Society.AddCurve(route, approach, approach + across * 1.6, stop - across * 1.6, stop);
         }
         else route.Add(new Point(direction * TownLayout.VisitorGateX, TownLayout.VisitorRoadZ) + laneOffset);
         car.Parking = false;
@@ -196,14 +205,14 @@ public sealed partial class TownSimulation
         car.Status = curb.HasValue ? "Bringing a delivery into town" : "Driving through Maplewood";
     }
 
-    private void StepVisitors(double dt)
+    internal void Step(double dt)
     {
         foreach (var car in visitors)
         {
             if (car.Pending || !car.Trip) continue;
             // Routes only visit each node once. Hold the normal reservation
             // until the vehicle clears the junction, just as a resident does.
-            MoveCar(car, dt, population);
+            town.MoveCar(car, dt, town.Population);
             if (car.Trip) continue;
             car.Passed.Clear();
             if (car.ParkingStart < car.Route.Length)

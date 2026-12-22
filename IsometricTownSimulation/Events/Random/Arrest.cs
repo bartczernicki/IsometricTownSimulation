@@ -18,18 +18,18 @@ internal sealed class Arrest(TownSimulation town)
         if (town.ClockHour is < 2 or >= 2.5 || places <= 0 || officer.Crossing ||
             officer.VisitStage != "" || officer.VehicleId.HasValue || brain.Events.Count(e => !e.Resolved) >= 16) return false;
         Resident? first = null, second = null;
-        foreach (var (n, rounds) in town.ClosingPatrons())
+        foreach (var (n, rounds) in town.Police.ClosingPatrons())
         {
             if (rounds != 3) continue;
             if (n.Crossing || n.State == "Waiting to cross" || n.VisitStage != "" || n.VehicleId.HasValue ||
-                n.CourtesyPoint != null || town.OnRoad(n.Position) || n.Position.Distance(entrance) > 10 ||
-                officer.Position.Distance(n.Position) > 5 || town.CrossesRoad(officer.Position, n.Position)) continue;
+                n.CourtesyPoint != null || town.Courtesy.OnRoad(n.Position) || n.Position.Distance(entrance) > 10 ||
+                officer.Position.Distance(n.Position) > 5 || town.WalkDetours.CrossesRoad(officer.Position, n.Position)) continue;
             if (run.Incident != null)
             {
                 // The two counter stools can empty a few seconds apart.
                 // Accept a second walker only at the same physical stop.
                 if (n.Position.Distance(run.OfficerMark) > 2.5) continue;
-                town.RemoveDuty(n.Id);
+                town.Schedule.RemoveDuty(n.Id);
                 run.People = [run.People[0], n.Id];
                 run.Marks = [run.Marks[0], n.Position];
                 run.Ready = -1;
@@ -41,12 +41,12 @@ internal sealed class Arrest(TownSimulation town)
         }
         if (first == null) return false;
         var middle = second == null ? first.Position : (first.Position + second.Position) * .5;
-        if (town.ArrestMark(middle, new(1, 0)) is not { } mark) return false;
+        if (town.Police.ArrestMark(middle, new(1, 0)) is not { } mark) return false;
         var names = second == null ? first.Name : $"{first.Name} and {second.Name}";
         run.Incident = brain.NotifyEvent("arrest", $"Public drunkenness at Ott’s Bar · {names}", middle.X, middle.Z, 3600);
         run.People = second == null ? [first.Id] : [first.Id, second.Id];
         run.Marks = second == null ? [first.Position] : [first.Position, second.Position];
-        foreach (var id in run.People) town.RemoveDuty(id);
+        foreach (var id in run.People) town.Schedule.RemoveDuty(id);
         run.OfficerMark = mark;
         run.Begin(PoliceStage.Approach);
         return true;

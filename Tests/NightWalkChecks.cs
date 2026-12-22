@@ -4,6 +4,7 @@ using IsometricTownSimulation.Rendering;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Snapshots;
 using IsometricTownSimulation.Transportation.Vehicles;
+using IsometricTownSimulation.Venues;
 
 namespace IsometricTownSimulation;
 
@@ -16,8 +17,8 @@ public sealed partial class TownSimulation
 
     private (HashSet<int> Unsteady, HashSet<int> Severe) CheckClosingSelection(HashSet<int> eligible)
     {
-        var classified = duties.Values.Where(d => d.Visit?.ClosingUnsteady != null).ToArray();
-        CheckNight(eligible.SetEquals(classified.Select(d => d.Actor)) && lastCall.Guests.SetEquals(eligible),
+        var classified = Schedule.Duties.Values.Where(d => d.Visit?.ClosingUnsteady != null).ToArray();
+        CheckNight(eligible.SetEquals(classified.Select(d => d.Actor)) && VenueVisits.LastCall.Guests.SetEquals(eligible),
             "Last call included somebody other than the adults still inside as guests.");
         var unsteady = classified.Where(d => d.Visit!.ClosingUnsteady == true).Select(d => d.Actor).ToHashSet();
         var severe = classified.Where(d => d.Visit!.SleepDuration > 0).Select(d => d.Actor).ToHashSet();
@@ -33,7 +34,7 @@ public sealed partial class TownSimulation
         Configure("dayCycle", true);
         var frame = Advance(0);
         while (frame.Time < 2 - TownHoursPerSecond) frame = Advance(.25);
-        var original = duties.Values.Where(d => d.Visit?.Building.Id == Club && d.Slot >= 2).ToArray();
+        var original = Schedule.Duties.Values.Where(d => d.Visit?.Building.Id == VenueVisits.Club && d.Slot >= 2).ToArray();
         CheckNight(original.Length >= 5, "Not enough natural patrons for the closing fixture.");
         // A patron already leaving and another still entering must not be classified.
         original[0].Visit!.Leaving = true;
@@ -41,13 +42,13 @@ public sealed partial class TownSimulation
         var arriving = neighbors[original[1].Actor];
         arriving.VisitStage = "entering";
         arriving.Wait = 1.2;
-        arriving.Position = venues[0].Doorstep;
+        arriving.Position = VenueVisits.Places[0].Doorstep;
         var eligible = original.Skip(2).Where(d => neighbors[d.Actor].VisitStage == "inside" && !d.Visit!.Leaving)
             .Select(d => d.Actor).ToHashSet();
         while (frame.Time < 2) frame = Advance(FixedStep / speed);
         var (unsteady, severe) = CheckClosingSelection(eligible);
         var scene = frame.Moments!.Single(m => m.Kind == BarClosing);
-        CheckNight(scene.Person == null && new Point(scene.X, scene.Z) == venues[0].Doorstep &&
+        CheckNight(scene.Person == null && new Point(scene.X, scene.Z) == VenueVisits.Places[0].Doorstep &&
             !frame.Moments!.Any(m => m.Kind == "nightowl"), "Closing reused the piano show or lost the entrance anchor.");
         CheckNight(PauseForMoment(scene.Id) is { TownEvent: true, Facing: 0 } visit && visit.X == scene.X && visit.Z == scene.Z &&
             Advance(.25).Elapsed == frame.Elapsed, "Visit from natural closing did not pause at the door.");
@@ -61,13 +62,13 @@ public sealed partial class TownSimulation
             frame = Advance(.25);
             CheckNight(frame.Moments!.Where(m => m.Kind == BarClosing).All(m => m.Id == scene.Id),
                 "The moving clock announced the same closing twice.");
-            foreach (var d in duties.Values)
+            foreach (var d in Schedule.Duties.Values)
             {
                 if (!eligible.Contains(d.Actor)) continue;
                 if (d.Visit is { } v)
                 {
                     var guest = frame.Neighbors[d.Actor];
-                    CheckNight(guest.Activity == Club && guest.Interaction?.Id == $"{Club}/{d.Slot}",
+                    CheckNight(guest.Activity == VenueVisits.Club && guest.Interaction?.Id == $"{VenueVisits.Club}/{d.Slot}",
                         "A closing guest disappeared before walking the aisle.");
                     if (v.Leaving) inAisle.Add(d.Actor);
                     if (d.Pose != "") waiting.Add(d.Actor);
@@ -106,13 +107,13 @@ public sealed partial class TownSimulation
             }
             town.Configure(BarClosing, true);
             var staged = town.Advance(.25);
-            var guests = staged.Neighbors.Where(n => n.Inside && n.Interaction?.Id.StartsWith(Club + "/") == true &&
+            var guests = staged.Neighbors.Where(n => n.Inside && n.Interaction?.Id.StartsWith(VenueVisits.Club + "/") == true &&
                 n.Id != TownStaff.Publican).Select(n => n.Id).ToHashSet();
             var (dizzy, sleepy) = town.CheckClosingSelection(guests);
             var scene = staged.Moments!.Single(m => m.Kind == BarClosing);
             CheckNight(town.dayCycle == unfolds, "Selecting the closing scene changed whether the calendar runs.");
             CheckNight(staged.Paused && staged.Time == 2 && staged.Elapsed == 0 && guests.Count == 10 &&
-                town.duties.Values.All(d => d.Visit is null or { Drinks: 0, ServedAt: < 0 }) &&
+                town.Schedule.Duties.Values.All(d => d.Visit is null or { Drinks: 0, ServedAt: < 0 }) &&
                 staged.Neighbors[TownStaff.Publican].Interaction?.Kind == "barclean",
                 "The shortcut did not stage ten guests and preserve the owner, or it spent time on service.");
             town.Configure(BarClosing, true);
@@ -154,10 +155,10 @@ public sealed partial class TownSimulation
             foreach (var id in unsteady)
             {
                 var guest = frame.Neighbors[id];
-                CheckNight(guest.VehicleId == null && !intelligence!.Custody.ContainsKey(id) &&
-                    policeRun?.People.Contains(id) != true, "Staged patron entered a vehicle or was arrested.");
-                if (frame.Apartments![id].Sleeping && homes[id].Hangover && home.Add(id))
-                    CheckNight(woke.Contains(id) && neighbors[id].Node == homes[id].Door && !frame.Apartments![id].Lit &&
+                CheckNight(guest.VehicleId == null && !Intelligence!.Custody.ContainsKey(id) &&
+                    Police.Run?.People.Contains(id) != true, "Staged patron entered a vehicle or was arrested.");
+                if (frame.Apartments![id].Sleeping && Homes.Households[id].Hangover && home.Add(id))
+                    CheckNight(woke.Contains(id) && neighbors[id].Node == Homes.Households[id].Door && !frame.Apartments![id].Lit &&
                         Inspect($"person-{id}", false)?.StoryReason?.Contains("hangover") == true,
                         "Hangover sleep did not start physically at the patron's own darkened home.");
                 if (guest.Interaction is not { } pose || guest.Activity != "nightwalk") continue;
@@ -169,7 +170,7 @@ public sealed partial class TownSimulation
                         if (recovered.Contains(id) && !fell.Contains(id) && point.Distance(sick[id]) > .3) walkedFarther.Add(id);
                         break;
                     case "sick":
-                        CheckNight(severe.Contains(id) && !OnRoad(point) && !guest.Walking && !guest.Inside &&
+                        CheckNight(severe.Contains(id) && !Courtesy.OnRoad(point) && !guest.Walking && !guest.Inside &&
                             (!sick.TryGetValue(id, out var first) || first == point && !recovered.Contains(id)),
                             "Wrong patron, unsafe curb or multiple bouts of sickness.");
                         sick.TryAdd(id, point);
@@ -179,13 +180,13 @@ public sealed partial class TownSimulation
                         recovered.Add(id);
                         break;
                     case "collapse":
-                        CheckNight(walkedFarther.Contains(id) && point.Distance(venues[0].Doorstep) >
-                            sick[id].Distance(venues[0].Doorstep) && point.Distance(sick[id]) > 1.5,
+                        CheckNight(walkedFarther.Contains(id) && point.Distance(VenueVisits.Places[0].Doorstep) >
+                            sick[id].Distance(VenueVisits.Places[0].Doorstep) && point.Distance(sick[id]) > 1.5,
                             "The patron did not walk farther to a distinct sidewalk mark before collapsing.");
                         fell.Add(id);
                         break;
                     case "passedout":
-                        CheckNight(fell.Contains(id) && !OnRoad(point) && !guest.Walking && !guest.Inside &&
+                        CheckNight(fell.Contains(id) && !Courtesy.OnRoad(point) && !guest.Walking && !guest.Inside &&
                             !neighbors[id].Crossing && Math.Abs(Math.Cos(guest.Yaw)) < .01 &&
                             (!slept.TryGetValue(id, out var nap) || nap.Position == point), "Unsafe or moving sidewalk sleeper.");
                         slept.TryAdd(id, (point, elapsed));
@@ -219,7 +220,7 @@ public sealed partial class TownSimulation
             marks.Count == severe.Count && staggered.SetEquals(unsteady) && maxAsleep == 5 && walkedDetour,
             $"Incomplete sequence: {home.Count} home, {woke.Count} woke, {marks.Count} marks, {maxAsleep} concurrent sleepers");
         for (var i = 0; i < 65; i++) Advance(.25);
-        CheckNight(ClockHour == 2 && severe.All(id => homes[id].Hangover), "Elapsed time released a held 2 AM hangover.");
+        CheckNight(ClockHour == 2 && severe.All(id => Homes.Households[id].Hangover), "Elapsed time released a held 2 AM hangover.");
         Configure("dayCycle", true);
         while (ClockHour < 12)
         {
@@ -228,7 +229,7 @@ public sealed partial class TownSimulation
                 CheckNight(severe.All(id => frame.Apartments![id] is { Sleeping: true, Lit: false } && frame.Neighbors[id].VehicleId == null),
                     $"A guest left the darkened bedroom before noon at {frame.Time}.");
         }
-        CheckNight(severe.All(id => !homes[id].Hangover && !intelligence!.Assigned(id)),
+        CheckNight(severe.All(id => !Homes.Households[id].Hangover && !Intelligence!.Assigned(id)),
             "At noon, guests did not return to normal decision-making.");
         Console.WriteLine("Bulletin closing: seeded shares, five simultaneous sleepers, clear detours, dark homes and noon release.");
     }
@@ -242,10 +243,10 @@ public sealed partial class TownSimulation
             var passer = new Resident { Id = -1, Pace = 1, Position = new(-end.X, end.Z) };
             for (var tick = 0; tick < 800 && passer.Position.Distance(end) > .06; tick++)
             {
-                if (!SkirtSleeper(passer, end, FixedStep))
+                if (!NightWalks.SkirtSleeper(passer, end, FixedStep))
                     passer.Position += (end - passer.Position).Normalized * FixedStep;
-                CheckNight(!OnRoad(passer.Position) && sleepers.All(spot =>
-                    SceneClearance(spot - new Point(1.32, 0), spot + new Point(1.32, 0), passer.Position) >= .65),
+                CheckNight(!Courtesy.OnRoad(passer.Position) && sleepers.All(spot =>
+                    SceneGeometry.SceneClearance(spot - new Point(1.32, 0), spot + new Point(1.32, 0), passer.Position) >= .65),
                     $"Detour {direction} at ({passer.Position.X:F3}, {passer.Position.Z:F3}) did not clear " +
                     string.Join(", ", sleepers.Select(p => $"({p.X:F3}, {p.Z:F3})")) + ".");
             }
@@ -264,7 +265,7 @@ public sealed partial class TownSimulation
         {
             town.Advance(.25);
             crossing = town.neighbors.FirstOrDefault(n => n.Crossing);
-            moving = town.ActiveRoadUsers().FirstOrDefault(c => c.Trip && c.Velocity > 0);
+            moving = town.Visitors.ActiveRoadUsers().FirstOrDefault(c => c.Trip && c.Velocity > 0);
         }
         CheckNight(crossing != null && moving != null, "Missing a real crossing or vehicle trip for the seek.");
         var pedestrian = crossing!.Position;
@@ -293,12 +294,12 @@ public sealed partial class TownSimulation
         StartNap();
         town.Configure("time", 11);
         var held = town.Advance(0);
-        CheckNight(!StaleWalk(held) && !held.Moments!.Any(m => m.Kind == BarClosing) && !town.homes.Any(h => h.Hangover),
+        CheckNight(!StaleWalk(held) && !held.Moments!.Any(m => m.Kind == BarClosing) && !town.Homes.Households.Any(h => h.Hangover),
             "A different clock time retained closing poses or recovery.");
         StartNap();
         town.Configure("people", 0);
         held = town.Advance(0);
-        CheckNight(!StaleWalk(held) && !town.duties.Values.Any(d => d.WalkHome != null),
+        CheckNight(!StaleWalk(held) && !town.Schedule.Duties.Values.Any(d => d.WalkHome != null),
             "Inactive residents kept sidewalk reservations.");
         town.Configure("people", 120);
         town.Configure("time", 11);
@@ -306,7 +307,7 @@ public sealed partial class TownSimulation
         StartNap();
         town.ImportMemory(town.ExportMemory());
         held = town.Advance(0);
-        CheckNight(!StaleWalk(held) && !held.Moments!.Any(m => m.Kind == BarClosing) && !town.homes.Any(h => h.Hangover),
+        CheckNight(!StaleWalk(held) && !held.Moments!.Any(m => m.Kind == BarClosing) && !town.Homes.Households.Any(h => h.Hangover),
             "A reload resurrected transient closing state.");
 
         town.Configure("traffic", 0);
@@ -320,13 +321,13 @@ public sealed partial class TownSimulation
         town.Configure("paused", false);
         var walker = town.neighbors[late];
         var reachedDoor = false;
-        for (var i = 0; i < 600 && town.duties.ContainsKey(late); i++)
+        for (var i = 0; i < 600 && town.Schedule.Duties.ContainsKey(late); i++)
         {
             town.Advance(walker.VisitStage == "entering" ? FixedStep / town.speed : .25);
-            reachedDoor |= walker.Node == town.homes[late].Door && walker.VisitStage == "inside";
-            CheckNight(!town.homes[late].Hangover, "A late arrival slept until the following noon.");
+            reachedDoor |= walker.Node == town.Homes.Households[late].Door && walker.VisitStage == "inside";
+            CheckNight(!town.Homes.Households[late].Hangover, "A late arrival slept until the following noon.");
         }
-        CheckNight(reachedDoor && !town.duties.ContainsKey(late),
+        CheckNight(reachedDoor && !town.Schedule.Duties.ContainsKey(late),
             $"A late patron did not finish walking home: {walker.State}, {walker.Position.X:F2}, {walker.Position.Z:F2}.");
     }
 
@@ -342,10 +343,10 @@ public sealed partial class TownSimulation
         {
             Configure("time", h);
             var frame = Advance(.25);
-            Check(frame.Elapsed == 0 && duties.Values.All(d => d.Visit is null or { Drinks: 0, ServedAt: < 0 }),
+            Check(frame.Elapsed == 0 && Schedule.Duties.Values.All(d => d.Visit is null or { Drinks: 0, ServedAt: < 0 }),
                 "A clock edit served a drink");
         }
-        var initial = duties.Values.Where(d => d.Visit?.Station.Task == "toast").Select(d => d.Actor).ToHashSet();
+        var initial = Schedule.Duties.Values.Where(d => d.Visit?.Station.Task == "toast").Select(d => d.Actor).ToHashSet();
         Check(initial.Count == 4, "Expected four adults at Ott’s Bar counter");
         var completed = new HashSet<int>();
         var served = new HashSet<(int Actor, int Drink)>();
@@ -362,7 +363,7 @@ public sealed partial class TownSimulation
             foreach (var mark in s.GroundMarks!)
             {
                 if (marks.ContainsKey(mark.Id)) continue;
-                var guest = duties.Values.Single(d => d.Pose == "sick");
+                var guest = Schedule.Duties.Values.Single(d => d.Pose == "sick");
                 var n = s.Neighbors[guest.Actor];
                 Check(guest.Progress is >= .39 and < .45 && mark.X == n.X && Math.Abs(mark.Z - n.Z - .85) < .001,
                     "Curb mark did not land ahead of the walker at first impact");
@@ -378,7 +379,7 @@ public sealed partial class TownSimulation
                     "Curb mark moved, expired early, or faded outside the last half hour");
             }
             var stops = 0;
-            foreach (var d in duties.Values)
+            foreach (var d in Schedule.Duties.Values)
             {
                 var n = s.Neighbors[d.Actor];
                 if (d.Visit is { } visit)
@@ -417,13 +418,13 @@ public sealed partial class TownSimulation
                     stops++;
                     Check(!n.Walking && !neighbors[n.Id].Crossing && d.WalkHome.Curb is Point spot &&
                         spot.Distance(neighbors[n.Id].Position) < .03 &&
-                        NearbyCars(spot, 5).All(c => VehicleClearance(spot, c) > .35),
+                        Society.NearbyCars(spot, 5).All(c => Society.VehicleClearance(spot, c) > .35),
                         "Curb stop strayed off its reserved spot");
                     if (shortcut == null)
                     {
                         shortcut = action.Id;
                         var story = Inspect($"person-{n.Id}", false)!;
-                        Check(story.Behavior == "Sick at the curb" && story.Destination == intelligence!.Residents[n.Id].Home.Name,
+                        Check(story.Behavior == "Sick at the curb" && story.Destination == Intelligence!.Residents[n.Id].Home.Name,
                             "The story lost the walker's condition or destination");
                         Check(PauseForMoment(shortcut) is { TownEvent: false } shot && shot.X == n.X && shot.Z == n.Z,
                             "The departure bubble did not follow the walker");
@@ -436,7 +437,7 @@ public sealed partial class TownSimulation
             }
             Check(stops <= 1, "Two curb stops overlapped");
             foreach (var id in walkers)
-                if (neighbors[id].Node == homes[id].Door && neighbors[id].VisitStage == "inside") home.Add(id);
+                if (neighbors[id].Node == Homes.Households[id].Door && neighbors[id].VisitStage == "inside") home.Add(id);
         }
         Console.WriteLine($"Ott’s Bar: {walkers.Count} walks, {sick.Count} curb stops, {home.Count} arrivals, {string.Join(", ", poses)}.");
         Check(initial.IsSubsetOf(walkers) && walkers.Count >= 12, "Held midnight did not rotate the four stools often enough");

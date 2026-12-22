@@ -1,8 +1,10 @@
 using IsometricTownSimulation.Activities;
+using IsometricTownSimulation.Animals;
 using IsometricTownSimulation.Employment;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
 using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Transportation.Recovery;
 using IsometricTownSimulation.Transportation.Roads;
 using IsometricTownSimulation.Transportation.Vehicles;
 using static IsometricTownSimulation.TownSimulation;
@@ -83,15 +85,15 @@ internal sealed class Incidents
     internal void CheckApproach(Car c, Stop stop)
     {
         if (untilAccident > 0 || town.EventFrequency <= 0 || Collision != null || lateCar != null) return;
-        var localVan = c.Kind == "delivery" && c.Id < FirstVisitor && c.Id != Wrecker;
+        var localVan = c.Kind == "delivery" && c.Id < Visitors.FirstVisitor && c.Id != VehicleRecovery.Wrecker;
         if (!localVan && c.Kind is not ("sedan" or "taxi")) return;
-        if (c.Id < FirstVisitor && c.Occupants.Count == 0 || c.CurrentBay >= 0 ||
-            !town.SignalAllows(stop) || town.JunctionBlocked(c, stop) || !town.HasExitRoom(c, stop)) return;
+        if (c.Id < Visitors.FirstVisitor && c.Occupants.Count == 0 || c.CurrentBay >= 0 ||
+            !town.SignalAllows(stop) || town.Maneuvers.JunctionBlocked(c, stop) || !town.HasExitRoom(c, stop)) return;
         var forward = new Point(Math.Sin(c.Yaw), Math.Cos(c.Yaw));
-        foreach (var n in town.NearbyResidents(c.Position, 8))
+        foreach (var n in town.Society.NearbyResidents(c.Position, 8))
         {
             if (!n.Crossing || n.Node / 4 != stop.Node || n.ReturningToCurb || n.Path.Count == 0 ||
-                n.Id == DogOwner || town.HasDuty(n.Id) || town.IsPoliceDuty(n.Id) || TownStaff.Roster.ContainsKey(n.Id) ||
+                n.Id == Pepper.DogOwner || town.Schedule.HasDuty(n.Id) || town.Police.IsPoliceDuty(n.Id) || TownStaff.Roster.ContainsKey(n.Id) ||
                 town.Brain.Residents[n.Id].Appearance!.Category == "child") continue;
             var delta = n.Position - c.Position;
             var gap = delta.X * forward.X + delta.Z * forward.Z - (localVan ? 2.21 : 2.25);
@@ -138,7 +140,7 @@ internal sealed class Incidents
         var slide = Math.Clamp((age - flight) / .44, 0, 1);
         var distance = hit.Speed * .68 * (Math.Min(age, flight) + .22 * (2 * slide - slide * slide));
         var next = hit.From + hit.Direction * distance;
-        if (!town.VehicleBlocksStep(n.Position, next, hit.Driver)) n.Position = next;
+        if (!town.Society.VehicleBlocksStep(n.Position, next, hit.Driver)) n.Position = next;
         n.Walking = false;
         n.State = age < flight ? "Knocked down in the crosswalk" : age < flight + Fight.KnockoutDuration ?
             "Dazed after a collision" : "Getting back up";

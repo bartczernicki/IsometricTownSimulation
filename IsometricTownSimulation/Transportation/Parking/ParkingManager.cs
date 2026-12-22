@@ -1,14 +1,19 @@
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Layouts;
+using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Services.Police;
 using IsometricTownSimulation.Transportation.Commuting;
-using IsometricTownSimulation.Transportation.Parking;
 using IsometricTownSimulation.Transportation.Recovery;
 using IsometricTownSimulation.Transportation.Roads;
 using IsometricTownSimulation.Transportation.Vehicles;
+using static IsometricTownSimulation.TownSimulation;
 
-namespace IsometricTownSimulation;
+namespace IsometricTownSimulation.Transportation.Parking;
 
-public sealed partial class TownSimulation
+/// <summary>
+/// Builds lanes and parking bays, plans routes between them, and manages arrivals and departures.
+/// </summary>
+internal sealed class ParkingManager(TownSimulation town)
 {
     private readonly List<Lane> lanes = [];
     private Lane[][] laneSuccessors = [];
@@ -20,17 +25,27 @@ public sealed partial class TownSimulation
     // Leave space for the back of a delivery truck at the stop line.
     private const double SignalQueueLength = StopGap + 3;
 
+    internal IReadOnlyList<Lane> Lanes => lanes;
+    internal IReadOnlyList<IReadOnlyList<Lane>> LaneSuccessors => laneSuccessors;
+    internal IReadOnlyList<ParkingBay> Bays => parkingBays;
+    internal int TowBase { get; private set; } = -1;
+    internal ParkingSite[] Sites => parkingSites;
+    internal ParkingSite[] ServiceSites => serviceSites;
+
+    internal void AddBicycleBay(ParkingBay bay) => parkingBays.Add(bay);
+    internal void ClearLanePaths() => lanePaths.Clear();
+
     // Spawn, reactivation, trips and diversions must agree on who can claim a
     // space. Fuel stops and the wrecker's return have their own reservations.
-    private bool CanUseBay(Car car, ParkingBay bay) => !bay.IsService &&
-        (car.Id == Wagon) == (bay.Id == policeBase) &&
-        (car.Id == Wrecker) == (bay.Id == towBase) && bay.IsBicycle == (car.Kind == "bicycle");
+    internal bool CanUseBay(Car car, ParkingBay bay) => !bay.IsService &&
+        (car.Id == PoliceDispatch.Wagon) == (bay.Id == town.Police.BaseBay) &&
+        (car.Id == VehicleRecovery.Wrecker) == (bay.Id == TowBase) && bay.IsBicycle == (car.Kind == "bicycle");
 
-    private void BuildParkingAndLanes()
+    internal void BuildParkingAndLanes()
     {
-        foreach (var node in streets) foreach (var next in node.Edges)
+        foreach (var node in town.Streets) foreach (var next in node.Edges)
         {
-            var delta = streets[next].Position - node.Position;
+            var delta = town.Streets[next].Position - node.Position;
             var lane = new Lane(lanes.Count, node.Id, next, delta.Normalized, delta.Length);
             lanes.Add(lane);
             // Keep both engine doors and the clear apron between them open.
@@ -39,8 +54,8 @@ public sealed partial class TownSimulation
             // The wrecker has its own painted stand beside the fuel apron.
             if (lane.From == 14 && lane.To == 10)
             {
-                towBase = parkingBays.Count;
-                parkingBays.Add(new(towBase, lane.Id, new(24.4, 34.7), lane.Direction, 4.4, false) { IsTowStand = true });
+                TowBase = parkingBays.Count;
+                parkingBays.Add(new(TowBase, lane.Id, new(24.4, 34.7), lane.Direction, 4.4, false) { IsTowStand = true });
                 continue;
             }
             if (lane.From == 11 && lane.To == 15) continue;
@@ -70,20 +85,20 @@ public sealed partial class TownSimulation
                 // the last queued car has cleared both the lane and the turn.
                 if (TownLayout.HasSignal(lane.To) && lane.Length - along < SignalQueueLength + BayTransition) continue;
                 var basePoint = node.Position + lane.Direction * along;
-                if (ReservedForRack(lane, basePoint)) continue;
+                if (town.Bicycles.ReservedForRack(lane, basePoint)) continue;
                 var yaw = Math.Atan2(lane.Direction.X, lane.Direction.Z);
                 foreach (var offset in offsets)
                 {
                     var position = basePoint + new Point(-lane.Direction.Z, lane.Direction.X) * offset;
                     // The waypoints beside a storefront, crossing or mailbox must stay
                     // reachable even when the longest vehicle occupies this space.
-                    if (position.Z < -46 || walks.Any(w =>
+                    if (position.Z < -46 || town.Walks.Any(w =>
                         w.Entrance && w.Position.Distance(position) < 3.3 ||
-                        PointInsideVehicle(w.Position, position, yaw, "delivery") ||
-                        PointInsideVehicle(w.Position, position, yaw, "sedan"))) continue;
-                    if (PropCarPositions.Any(p => p.Distance(position) < 5.5)) continue;
+                        Society.PointInsideVehicle(w.Position, position, yaw, "delivery") ||
+                        Society.PointInsideVehicle(w.Position, position, yaw, "sedan"))) continue;
+                    if (SceneGeometry.DistanceToParkedScenery(position) < 5.5) continue;
                     var bay = new ParkingBay(parkingBays.Count, lane.Id, position, lane.Direction, offset, false);
-                    if (parkingBays.Any(b => VehicleFootprintsOverlap(b.Position, b.Yaw, position, bay.Yaw, "delivery", "delivery"))) continue;
+                    if (parkingBays.Any(b => Society.VehicleFootprintsOverlap(b.Position, b.Yaw, position, bay.Yaw, "delivery", "delivery"))) continue;
                     if (!BayClear(bay) || parkingBays.Any(b => b.Position.Distance(bay.Position) < 14 &&
                         (BayConflict(b, bay) || BayConflict(bay, b)))) continue;
                     parkingBays.Add(bay);
@@ -98,46 +113,46 @@ public sealed partial class TownSimulation
             .ToArray()).ToArray();
         parkingSites = parkingBays.Select(b => new ParkingSite(b.Id, b.Position.X, b.Position.Z, b.Yaw, b.IsService)).ToArray();
         serviceSites = parkingSites.Where(b => b.IsService).ToArray();
-        if (parkingSites.Length - serviceSites.Length <= cars.Count)
-            throw new InvalidOperationException($"Only {parkingSites.Length - serviceSites.Length} regular bays for {cars.Count} cars.");
+        if (parkingSites.Length - serviceSites.Length <= town.Cars.Count)
+            throw new InvalidOperationException($"Only {parkingSites.Length - serviceSites.Length} regular bays for {town.Cars.Count} cars.");
         // Append bike spaces last. ParkingBays on the wire is the truck-sized
         // curb layout. The smaller spaces travel with their shared rack.
-        BuildBikeRacks();
+        town.Bicycles.BuildBikeRacks();
     }
 
-    private void WaitForManeuver(Car car)
+    internal void WaitForManeuver(Car car)
     {
         car.Velocity = 0;
         car.Status = "Waiting for a clear parking maneuver";
-        if (car.Id == Wagon || car.CurrentBay < 0 || car.TargetBay < 0 || car.Distance != 0 ||
+        if (car.Id == PoliceDispatch.Wagon || car.CurrentBay < 0 || car.TargetBay < 0 || car.Distance != 0 ||
             parkingBays[car.CurrentBay].IsService) return;
 
         // After two full signal cycles without a gap, a driver still parked
         // at the original curb can release the unused space and walk instead.
         // Give a homebound commuter one more cycle before leaving the car
         // downtown overnight. The car stays parked until a safe gap opens.
-        if (car.AwaitingSince < 0) car.AwaitingSince = elapsed;
-        var cycles = homes[car.OwnerId].Commute?.Phase == CommutePhase.Returning ? 3 : 2;
-        if (elapsed - car.AwaitingSince < 46 * cycles) return;
+        if (car.AwaitingSince < 0) car.AwaitingSince = town.Elapsed;
+        var cycles = town.Homes.Households[car.OwnerId].Commute?.Phase == CommutePhase.Returning ? 3 : 2;
+        if (town.Elapsed - car.AwaitingSince < 46 * cycles) return;
         // A breakdown can block the very first pullout of a fuel trip. The
         // driver is still at the original curb, so release the unused pump
         // and the attendant as well as the reservation before walking.
-        if (car.Id == serviceCar) EndService(intelligence!);
+        if (car.Id == town.Fuel.VehicleId) town.Fuel.EndService(town.Brain);
         parkingBays[car.TargetBay].CarId = -1;
         car.TargetBay = car.BlockedBy = -1;
         car.AwaitingSince = -1; car.StopTime = 0;
-        car.Trip = false; car.Parking = true; car.StayUntil = elapsed + 1.2;
+        car.Trip = false; car.Parking = true; car.StayUntil = town.Elapsed + 1.2;
         car.Status = "Leaving the car parked to continue on foot";
     }
 
     // An incident on the final block can prevent admission for the entire
     // repair. A driver still at the stop line can choose a nearby block and
     // walk the last leg. Never change a reserved pump or interrupt a turn.
-    private void TryAlternateParking(Car car)
+    internal void TryAlternateParking(Car car)
     {
         if (car.CurrentBay >= 0 || car.TargetBay < 0 || car.Passed.Count != 0 ||
             car.ManeuverUntil > car.Distance || car.StopTime < 12 || car.Velocity > .05 ||
-            elapsed < car.RetryAt) return;
+            town.Elapsed < car.RetryAt) return;
         var target = parkingBays[car.TargetBay];
         var stop = UpcomingStop(car);
         if (stop == null || Math.Abs(stop.Distance - car.Distance - StopGap) > .3) return;
@@ -149,33 +164,33 @@ public sealed partial class TownSimulation
         // stand. Reuse the garage's legal detour while keeping the same bay.
         if (!ReferenceEquals(stop, car.Route.Stops[^1]))
         {
-            if (repairs.Count == 0) return;
+            if (town.Recovery.Repairs.Count == 0) return;
             var next = car.Route.Stops[car.Route.Stops.IndexOf(stop) + 1].Node;
-            if (repairs.Values.Any(job => job.Stage <= RecoveryStage.Hitching &&
+            if (town.Recovery.Repairs.Values.Any(job => job.Stage <= RecoveryStage.Hitching &&
                     job.Lane.From == stop.Node && job.Lane.To == next) &&
-                ServicePath(inbound, lanes[target.LaneId]) is { Length: > 1 } route)
-                FollowLanes(car, route, target, null);
+                town.Recovery.ServicePath(inbound, lanes[target.LaneId]) is { Length: > 1 } route)
+                town.Society.FollowLanes(car, route, target, null);
             return;
         }
-        if (car.Id == Wagon) { DivertPoliceArrival(car, inbound, target, stop); return; }
+        if (car.Id == PoliceDispatch.Wagon) { town.Police.DivertPoliceArrival(car, inbound, target, stop); return; }
         if (target.IsService) return;
-        car.RetryAt = elapsed + 3;
+        car.RetryAt = town.Elapsed + 3;
 
         // Two long vehicles making their last turns can each block the other's
         // parking curve from opposite stop lines. One circles the block while
         // retaining its destination. The new turn still needs normal admission.
-        if (car.StopTime >= 30 && NearbyCars(streets[stop.Node].Position, 12).Any(other =>
+        if (car.StopTime >= 30 && town.Society.NearbyCars(town.Streets[stop.Node].Position, 12).Any(other =>
             other != car && other.Trip && !other.Broken && other.StopTime >= 8 && other.TargetBay >= 0 &&
             other.Route.Stops[^1].Node == stop.Node && ReferenceEquals(UpcomingStop(other), other.Route.Stops[^1]) &&
             other.ManeuverUntil <= other.Distance &&
-            CorridorHits(car, car.Distance, car.Route.Length, other.Position, other.Yaw, other.Kind) &&
-            CorridorHits(other, other.Distance, other.Route.Length, car.Position, car.Yaw, car.Kind)))
+            Maneuvers.CorridorHits(car, car.Distance, car.Route.Length, other.Position, other.Yaw, other.Kind) &&
+            Maneuvers.CorridorHits(other, other.Distance, other.Route.Length, car.Position, car.Yaw, car.Kind)))
         {
             var alternate = laneSuccessors[inbound.Id].Where(next => next.Id != target.LaneId)
                 .MinBy(next => next.Direction.Distance(heading));
             if (alternate is not null)
             {
-                FollowLanes(car, [inbound.Id, .. FindLanePath(alternate.Id, target.LaneId)], target, null);
+                town.Society.FollowLanes(car, [inbound.Id, .. FindLanePath(alternate.Id, target.LaneId)], target, null);
                 return;
             }
         }
@@ -185,10 +200,10 @@ public sealed partial class TownSimulation
         bool BlockedByRecovery(Car other)
         {
             if (other == car || other.Velocity >= .05 ||
-                !CorridorHits(car, car.Distance, car.Route.Length, other.Position, other.Yaw, other.Kind)) return false;
+                !Maneuvers.CorridorHits(car, car.Distance, car.Route.Length, other.Position, other.Yaw, other.Kind)) return false;
             if (other.Broken) return true;
             if (!other.Trip || other.Parking) return false;
-            foreach (var job in repairs.Values)
+            foreach (var job in town.Recovery.Repairs.Values)
             {
                 if (job.Stage > RecoveryStage.Hitching) continue;
                 var gap = job.Motor.Position - other.Position;
@@ -200,7 +215,7 @@ public sealed partial class TownSimulation
             }
             return false;
         }
-        if (!breakdowns.HasBreakdowns || !ActiveRoadUsers().Any(BlockedByRecovery)) return;
+        if (!town.Events.Breakdowns.HasBreakdowns || !town.Visitors.ActiveRoadUsers().Any(BlockedByRecovery)) return;
         // Keep the original destination within a single block of the new space.
         var destination = new Point(car.TripX, car.TripZ);
         foreach (var bay in parkingBays.Where(b => b.CarId < 0 && CanUseBay(car, b) && b.Position.Distance(destination) <= 40)
@@ -208,25 +223,25 @@ public sealed partial class TownSimulation
         {
             var path = FindLanePath(inbound.Id, bay.LaneId);
             if (path.Count < 2 || path.Contains(target.LaneId)) continue;
-            if (cars.Take(traffic).Any(c => c != car && !c.Pending &&
-                VehicleFootprintsOverlap(bay.Position, bay.Yaw, c.Position, c.Yaw, car.Kind, c.Kind))) continue;
+            if (town.Cars.Take(town.Traffic).Any(c => c != car && !c.Pending &&
+                Society.VehicleFootprintsOverlap(bay.Position, bay.Yaw, c.Position, c.Yaw, car.Kind, c.Kind))) continue;
             target.CarId = -1;
             // Only the route changes. MoveCar still requires the signal,
             // crosswalk and exit to clear before admitting this turn.
-            FollowLanes(car, path, bay, null);
+            town.Society.FollowLanes(car, path, bay, null);
             return;
         }
     }
 
-    private bool TryPlanFuelStop(Car car, Point destination)
+    internal bool TryPlanFuelStop(Car car, Point destination)
     {
         if (car.Kind == "bicycle") return false;
         var bay = parkingBays.Where(b => b.IsService && b.CarId < 0 &&
-            cars.Take(traffic).Where(c => c != car && !c.Pending).All(c =>
-                !VehicleFootprintsOverlap(b.Position, b.Yaw, c.Position, c.Yaw, car.Kind, c.Kind)))
+            town.Cars.Take(town.Traffic).Where(c => c != car && !c.Pending).All(c =>
+                !Society.VehicleFootprintsOverlap(b.Position, b.Yaw, c.Position, c.Yaw, car.Kind, c.Kind)))
             .MinBy(b => (b.Position.X < 33) == (car.Id % 2 == 0) ? 0 : 1);
         if (bay is null) return false;
-        PlanTrip(car, destination, bay);
+        town.Society.PlanTrip(car, destination, bay);
         return car.Trip;
     }
 
@@ -240,10 +255,10 @@ public sealed partial class TownSimulation
         AddParkingCurve(path, bay.Position, bay.Exit, bay.Direction, false);
         var other = (parked.Position, parked.Position, parked.Yaw);
         foreach (var run in path.SweptRuns(0, path.Length))
-            if (SweptBodiesOverlap(run, "delivery", other, "delivery") ||
-                SweptBodiesOverlap(run, "delivery", other, "sedan") ||
-                SweptBodiesOverlap(run, "sedan", other, "delivery") ||
-                SweptBodiesOverlap(run, "sedan", other, "sedan")) return true;
+            if (Maneuvers.SweptBodiesOverlap(run, "delivery", other, "delivery") ||
+                Maneuvers.SweptBodiesOverlap(run, "delivery", other, "sedan") ||
+                Maneuvers.SweptBodiesOverlap(run, "sedan", other, "delivery") ||
+                Maneuvers.SweptBodiesOverlap(run, "sedan", other, "sedan")) return true;
         return false;
     }
 
@@ -260,7 +275,7 @@ public sealed partial class TownSimulation
         return true;
     }
 
-    private static void AddParkingCurve(Route path, Point from, Point to, Point direction, bool arriving, bool bicycle = false)
+    internal static void AddParkingCurve(Route path, Point from, Point to, Point direction, bool arriving, bool bicycle = false)
     {
         // A bicycle runs parallel to the rail before stopping so its front
         // wheel clears the steelwork and the next locked bicycle.
@@ -268,14 +283,14 @@ public sealed partial class TownSimulation
         var bayTangent = bicycle ? 1.8 : 1.0;
         var lead = arriving ? laneTangent : bayTangent;
         var tail = arriving ? bayTangent : laneTangent;
-        AddCurve(path, from, from + direction * lead, to - direction * tail, to);
+        Society.AddCurve(path, from, from + direction * lead, to - direction * tail, to);
     }
 
     // Separating axes of a translated oriented body and a ground-level rectangle.
     // The segment normal is needed for a reverse or diagonal movement.
     internal static bool ClearOfBuildings(Point start, Point end, double yaw, string kind)
     {
-        var hull = VehicleHull(start, yaw, kind);
+        var hull = Society.VehicleHull(start, yaw, kind);
         var travel = (end - start) * .5;
         var center = hull.Center + travel;
         var halfX = Math.Abs(travel.X) + Math.Abs(hull.Forward.X) * hull.Length + Math.Abs(hull.Side.X) * hull.Width;
@@ -300,15 +315,15 @@ public sealed partial class TownSimulation
 
     private double LaneDistance(Lane lane, Point point)
     {
-        var offset = point - streets[lane.From].Position;
+        var offset = point - town.Streets[lane.From].Position;
         var t = Math.Clamp(offset.X * lane.Direction.X + offset.Z * lane.Direction.Z, 0, lane.Length);
-        return point.Distance(streets[lane.From].Position + lane.Direction * t);
+        return point.Distance(town.Streets[lane.From].Position + lane.Direction * t);
     }
 
     /// <summary>A* over directed lanes; connections encode legal junction turns and no reversing.</summary>
-    private IReadOnlyList<int> FindLanePath(int start, int goal)
+    internal IReadOnlyList<int> FindLanePath(int start, int goal)
     {
-        var epoch = (int)(elapsed / 30);
+        var epoch = (int)(town.Elapsed / 30);
         var key = (start, goal, epoch);
         if (lanePaths.TryGetValue(key, out var cache)) return cache;
         // A return to the same lane must make a circuit. Choose the first
@@ -333,9 +348,9 @@ public sealed partial class TownSimulation
                 if (congestion < 0)
                 {
                     congestion = 0;
-                    for (var id = 0; id < traffic; id++)
+                    for (var id = 0; id < town.Traffic; id++)
                     {
-                        var c = cars[id];
+                        var c = town.Cars[id];
                         if (!c.Pending && !c.Parking && c.Velocity < .2 && LaneDistance(next, c.Position) < 2) congestion++;
                     }
                 }
@@ -343,14 +358,14 @@ public sealed partial class TownSimulation
                 var cost = costs[current] + next.Length + turn * 2 + congestion * 6;
                 if (costs.TryGetValue(next.Id, out var known) && cost >= known) continue;
                 costs[next.Id] = cost; from[next.Id] = current;
-                frontier.Enqueue(next.Id, cost + streets[next.To].Position.Distance(streets[lanes[goal].To].Position));
+                frontier.Enqueue(next.Id, cost + town.Streets[next.To].Position.Distance(town.Streets[lanes[goal].To].Position));
             }
         }
         if (!costs.ContainsKey(goal)) throw new InvalidOperationException("The directed lane graph has no legal route.");
         var path = new List<int> { goal };
         while (path[^1] != start) path.Add(from[path[^1]]);
         path.Reverse();
-        if (lanePaths.Count > 2048) lanePaths.Clear();
+        if (lanePaths.Count > 2048) ClearLanePaths();
         return lanePaths[key] = path.ToArray();
     }
 }

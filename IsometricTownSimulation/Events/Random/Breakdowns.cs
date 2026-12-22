@@ -2,8 +2,9 @@ using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Services.Police;
+using IsometricTownSimulation.Transportation.Recovery;
 using IsometricTownSimulation.Transportation.Vehicles;
-using static IsometricTownSimulation.TownSimulation;
 
 namespace IsometricTownSimulation.Events.Random;
 
@@ -65,8 +66,8 @@ internal sealed class Breakdowns(TownSimulation town)
     internal int FaultPriority(int id)
     {
         var c = town.Vehicle(id);
-        if (id is Wrecker or Wagon || !town.WorkshopAvailable || !town.Driving(c) ||
-            c.Kind == "bicycle" || !town.CanRecover(c) || town.HasRepair(id)) return 0;
+        if (id is VehicleRecovery.Wrecker or PoliceDispatch.Wagon || !town.Recovery.WorkshopAvailable || !town.RoadTraffic.Driving(c) ||
+            c.Kind == "bicycle" || !town.Recovery.CanRecover(c) || town.Recovery.HasRepair(id)) return 0;
         return 2;
     }
 
@@ -77,17 +78,17 @@ internal sealed class Breakdowns(TownSimulation town)
             var p = door + forward * (.31 * i);
             if (TownLayout.Obstacles.Any(b => p.X > b.MinX - .35 && p.X < b.MaxX + .35 &&
                 p.Z > b.MinZ - .35 && p.Z < b.MaxZ + .35) ||
-                town.NearbyCars(p, 6).Any(other => other != c && VehicleClearance(p, other) < .8) ||
-                town.NearbyResidents(p, 2).Any(n => n.Position.Distance(p) < .8)) return false;
+                town.Society.NearbyCars(p, 6).Any(other => other != c && Society.VehicleClearance(p, other) < .8) ||
+                town.Society.NearbyResidents(p, 2).Any(n => n.Position.Distance(p) < .8)) return false;
         }
         return true;
     }
 
     internal void TryInspect(Car c)
     {
-        if (c.Kind == "bicycle" || town.AtFuelService(c.Id) || c.OwnerId >= town.Population || c.Velocity > .001 ||
+        if (c.Kind == "bicycle" || town.Fuel.AtFuelService(c.Id) || c.OwnerId >= town.Population || c.Velocity > .001 ||
             !c.Occupants.Contains(c.OwnerId) || town.NearJunction(c.Position)) return;
-        var hull = VehicleHull(c.Position, c.Yaw, c.Kind);
+        var hull = Society.VehicleHull(c.Position, c.Yaw, c.Kind);
         // Match the signed lane and bay offset in BuildParkingAndLanes.
         // The hull's positive side points back toward the center line.
         var curb = hull.Side * -1;
@@ -114,8 +115,8 @@ internal sealed class Breakdowns(TownSimulation town)
         foreach (var stop in inspections.Values)
         {
             if (moving == stop.Car) continue;
-            if (PointInsideVehicle(stop.Door, hull) || PointInsideVehicle(stop.Engine, hull) ||
-                PointInsideVehicle((stop.Door + stop.Engine) * .5, hull)) return true;
+            if (Society.PointInsideVehicle(stop.Door, hull) || Society.PointInsideVehicle(stop.Engine, hull) ||
+                Society.PointInsideVehicle((stop.Door + stop.Engine) * .5, hull)) return true;
         }
         return false;
     }
@@ -133,7 +134,7 @@ internal sealed class Breakdowns(TownSimulation town)
         stop.Age += dt;
         n.Activity = "Roadside inspection";
         if (car.Broken && stop.Age < 1) return;
-        var leaving = stop.Age >= 10 && town.HasRepair(car.Id);
+        var leaving = stop.Age >= 10 && town.Recovery.HasRepair(car.Id);
         if ((!car.Broken || leaving) && stop.Hood > 0)
         {
             n.State = "Closing the hood";
@@ -144,7 +145,7 @@ internal sealed class Breakdowns(TownSimulation town)
         if (leaving)
         {
             inspections.Remove(n.Id);
-            town.ReleaseDriver(car.Id, n);
+            town.Recovery.ReleaseDriver(car.Id, n);
             return;
         }
         var target = car.Broken ? stop.Engine : stop.Door;
@@ -154,7 +155,7 @@ internal sealed class Breakdowns(TownSimulation town)
             stop.Stage = car.Broken ? "walking to hood" : "returning";
             n.State = car.Broken ? "Walking to the engine" : "Returning to the driver’s seat";
             var next = n.Position + delta.Normalized * Math.Min(delta.Length, dt * n.Pace);
-            if (town.NearbyCars(next, 6).Any(other => other != car && InsideVehicle(next, other))) return;
+            if (town.Society.NearbyCars(next, 6).Any(other => other != car && Society.InsideVehicle(next, other))) return;
             n.Walking = true;
             n.Position = next;
             n.Yaw = Math.Atan2(delta.X, delta.Z);

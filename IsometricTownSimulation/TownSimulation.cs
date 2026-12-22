@@ -1,31 +1,62 @@
+using IsometricTownSimulation.Activities;
+using IsometricTownSimulation.Animals;
+using IsometricTownSimulation.Diagnostics;
+using IsometricTownSimulation.Employment;
+using IsometricTownSimulation.Events;
+using IsometricTownSimulation.Events.Scheduled;
 using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Housing;
+using IsometricTownSimulation.Intelligence;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Services.Fuel;
+using IsometricTownSimulation.Services.Police;
 using IsometricTownSimulation.Snapshots;
+using IsometricTownSimulation.Transportation.Commuting;
+using IsometricTownSimulation.Transportation.Parking;
 using IsometricTownSimulation.Transportation.Recovery;
 using IsometricTownSimulation.Transportation.Roads;
 using IsometricTownSimulation.Transportation.Vehicles;
+using IsometricTownSimulation.Venues;
+using IsometricTownSimulation.Workers;
 
 namespace IsometricTownSimulation;
 
 /// <summary>
 /// Advances the town clock, residents, vehicles, and events, and produces snapshots for the renderer.
-/// Feature files share this class so they can coordinate changes to the same simulation state.
+/// Each town owns its feature instances, shared map, simulation clock, and random streams.
 /// </summary>
 public sealed partial class TownSimulation
 {
+    /// <summary>The Saturday bulletin in start-time order, including scenes that run past midnight.</summary>
+    public static readonly DailyScene[] Saturday = SaturdayProgram.Scenes;
+
+    internal const string BarClosing = "barclose";
+    internal const int BarCloseHour = LastCall.CloseHour;
+    internal const double FixedStep = .05;
+    // Only the calendar advances at one minute per simulation second. Motion,
+    // signals, trains and animations continue to use elapsed simulation time.
+    internal const double TownHoursPerSecond = 1.0 / 60;
+
     internal const double StartHour = 6;
     internal const string StartWeather = "windy";
     internal const bool StartDayCycle = true;
 
     // Both browser hosts start the same way. A saved hour or a seed switch
     // can replace this opening before the first snapshot is requested.
-    internal static TownSimulation CreateGame(int seed, bool worker = false) => new(seed, true)
+    internal static TownSimulation CreateGame(int seed, bool worker = false)
     {
-        hour = StartHour, dayCycle = StartDayCycle, manualTimeChange = true,
-        openingMorning = true, ThrottleWorkerDebug = worker
-    };
+        var town = new TownSimulation(seed, true)
+        {
+            hour = StartHour, dayCycle = StartDayCycle, ThrottleWorkerDebug = worker
+        };
+        town.Homes.BeginClockChange(opening: true);
+        return town;
+    }
 
+    private readonly bool autonomous;
+    private readonly Dictionary<(bool Road, int Start, int Goal), int[]> pathCache = [];
+    private string debugMode = "none";
     private readonly Random random;
     private readonly List<Node> streets = [];
     private readonly List<Node> walks = [];
@@ -43,17 +74,120 @@ public sealed partial class TownSimulation
     private int lastPopulation = 56;
     private int population = 56;
     private string weather = StartWeather;
-    private const double StopGap = 8;
-    private const double PostedStopSeconds = .25;
-    private const double PedestrianAdmission = 3;
+    internal const double StopGap = 8;
+    internal const double PostedStopSeconds = .25;
+    internal const double PedestrianAdmission = 3;
     private static readonly double[] RoadX = [-47, -20, 20, 47];
+    internal static IReadOnlyList<double> RoadColumns { get; } = Array.AsReadOnly(RoadX);
     private readonly double[] RoadZ;
     internal int StreetCornerCount => streets.Count * 4;
     private readonly bool[] crosswalks;
     private readonly CrossingArm[] sidewalkEnds = [];
-    public TownLayout Layout => new(RoadX, RoadZ) { ParkingBays = parkingSites, ServiceBays = serviceSites, BikeRacks = bikeRacks, SidewalkEnds = sidewalkEnds };
 
-    private bool IsCrosswalk(int from, int to)
+    public TownLayout Layout => new(RoadX, RoadZ)
+    {
+        ParkingBays = Parking.Sites, ServiceBays = Parking.ServiceSites,
+        BikeRacks = Bicycles.Racks, SidewalkEnds = sidewalkEnds
+    };
+
+    internal ActivityLocations ActivityLocations { get; }
+    internal Bicycles Bicycles { get; }
+    internal Commutes Commutes { get; }
+    internal Courtesy Courtesy { get; }
+    internal EventCoordinator Events { get; }
+    internal FuelService Fuel { get; }
+    internal Homes Homes { get; }
+    internal Interiors Interiors { get; }
+    internal Lens Lens { get; }
+    internal Maneuvers Maneuvers { get; }
+    internal Moments Moments { get; }
+    internal Neighborhood Neighborhood { get; }
+    internal NightWalks NightWalks { get; }
+    internal ParkingManager Parking { get; }
+    internal Pepper Pepper { get; }
+    internal PoliceDispatch Police { get; }
+    internal VehicleRecovery Recovery { get; }
+    internal Traffic RoadTraffic { get; }
+    internal SceneGeometry SceneGeometry { get; }
+    internal DailySchedule Schedule { get; }
+    internal ScheduledEvents Scheduled { get; }
+    internal Society Society { get; }
+    internal Stories Stories { get; }
+    internal VenueVisits VenueVisits { get; }
+    internal Visitors Visitors { get; }
+    internal WalkDetours WalkDetours { get; }
+    internal Workdays Workdays { get; }
+    internal WorkerDebugCache WorkerDebug { get; }
+    internal SaturdayProgram Program { get; }
+
+    // Only the renderer stream can reuse overlays. Native inspection always samples the current state.
+    internal bool ThrottleWorkerDebug { get; init; }
+
+    internal bool Autonomous => autonomous;
+    internal double Hour => hour;
+    internal double Speed => speed;
+    internal string Weather => weather;
+    internal string DebugMode => debugMode;
+    internal int LastPopulation => lastPopulation;
+    internal IReadOnlyList<Resident> Residents => neighbors;
+    internal IReadOnlyList<Car> Cars => cars;
+    internal IReadOnlyList<Node> Streets => streets;
+    internal IReadOnlyList<Node> Walks => walks;
+    internal IReadOnlyList<int> MailboxNodes => mailboxNodes;
+    internal IReadOnlyList<double> RoadRows => RoadZ;
+    internal IReadOnlyDictionary<int, (int Car, double Until, double VehiclesUntil, double PedestriansUntil)> Reservations => reservations;
+    internal bool DayCycle => dayCycle;
+    internal bool Paused => paused;
+    internal double Elapsed => elapsed;
+    internal double EventFrequency => Society.EventFrequency;
+    internal int Population => population;
+    internal int Traffic => traffic;
+    internal IntelligenceWorld? Intelligence => Society.Intelligence;
+    internal IntelligenceWorld Brain => Intelligence ??
+        throw new InvalidOperationException("Resident intelligence is disabled for this town.");
+    internal IEnumerable<Resident> ActiveResidents => neighbors.Take(population);
+    internal Resident Resident(int id) => neighbors[id];
+    internal Car Vehicle(int id) => cars[id];
+
+    // Wrap the town clock into [0, 24) even when the hour is negative.
+    internal double ClockHour => (hour % 24 + 24) % 24;
+
+    internal Point StreetPosition(int node) => streets[node].Position;
+    internal Point WalkPosition(int node) => walks[node].Position;
+    internal bool NearJunction(Point position) => streets.Any(s => s.Position.Distance(position) < 7);
+    internal int[] FindWalkPath(int start, int goal) => FindPath(walks, start, goal);
+    internal int EntranceNode(Point point) => walks.Single(w => w.Entrance && w.Position == point).Id;
+    internal double RoadRow(int index) => RoadZ[index];
+    internal Point Mailbox(int house) => walks[mailboxNodes[house]].Position;
+
+    internal (Point Position, Point Outward) NearestEntrance(Point entry)
+    {
+        var door = walks.Where(w => w.Entrance).MinBy(w => w.Position.Distance(entry))!;
+        return (door.Position, door.Outward);
+    }
+
+    internal void AddWalkNode(Node node) => walks.Add(node);
+    internal void ConnectWalks(int a, int b) => Connect(walks, a, b);
+
+    internal void ReserveIntersection(int node, int car, double until) =>
+        reservations[node] = (car, until, until, until + PedestrianAdmission);
+    internal void ReleaseIntersection(int node) => reservations.Remove(node);
+
+    internal void Pause() => paused = true;
+    internal void RestoreElapsed(double savedElapsed) => elapsed = savedElapsed;
+    internal void RememberActiveCounts()
+    {
+        lastPopulation = population;
+        lastTraffic = traffic;
+    }
+
+    internal void AdvanceFixedClock()
+    {
+        elapsed += FixedStep;
+        AdvanceClock(FixedStep);
+    }
+
+    internal bool IsCrosswalk(int from, int to)
     {
         if (from == to || from >= StreetCornerCount || from / 4 != to / 4) return false;
         // Edges run clockwise. The last one joins corner 3 to corner 0.
@@ -66,24 +200,37 @@ public sealed partial class TownSimulation
 
     public TownSimulation(int seed = 1946, bool autonomous = false)
     {
-        fight = new(this);
-        arrest = new(this);
-        breakdowns = new(this);
-        gatherings = new(this);
-        incidents = new(this, seed);
+        Events = new(this, seed);
         random = new(seed);
-        Recess = new(this);
-        school = new(this);
-        band = new(this);
-        bijou = new(this);
-        shopHours = new(this);
-        victoryGarden = new(this);
-        meals = new(this);
-        mail = new(this);
-        deliveries = new(this, seed);
-        lastCall = new(this, seed);
-        nightlife = new(this);
-        Program = new(this, bijou, meals);
+        Scheduled = new(this, seed);
+        VenueVisits = new(this, seed);
+        Program = new(this, Scheduled.Bijou, Scheduled.Meals);
+        ActivityLocations = new(this);
+        Schedule = new(this);
+        NightWalks = new(this);
+        Pepper = new(this);
+        Lens = new(this);
+        Workdays = new(this);
+        Moments = new(this);
+        SceneGeometry = new(this);
+        Homes = new(this);
+        Neighborhood = new(this);
+        Courtesy = new(this);
+        Society = new(this);
+        Stories = new(this);
+        Fuel = new(this);
+        Police = new(this);
+        Commutes = new(this);
+        Parking = new(this);
+        Recovery = new(this);
+        Maneuvers = new(this);
+        RoadTraffic = new(this);
+        WalkDetours = new(this);
+        Bicycles = new(this);
+        Visitors = new(this);
+        Interiors = new(this);
+        WorkerDebug = new(this);
+
         this.autonomous = autonomous;
         RoadZ = autonomous ? TownLayout.DistrictRows : TownLayout.OriginalRows;
         if (autonomous) { traffic = lastTraffic = 60; population = lastPopulation = 240; }
@@ -189,7 +336,7 @@ public sealed partial class TownSimulation
             walks.Add(new(walks.Count, position) { Mailbox = true }); Connect(walks, pavement.Id, walks.Count - 1);
             mailboxNodes.Add(walks.Count - 1);
         }
-        for (var i = 0; i < (autonomous ? ResidentFleetSize : 24); i++)
+        for (var i = 0; i < (autonomous ? Visitors.ResidentFleetSize : 24); i++)
         {
             var car = new Car { Id = i, Node = random.Next(streets.Count), Cruise = 2.9 + random.NextDouble() * 1.7, NextPark = 35 + i * 9, Kind = i == 0 ? "taxi" : i == 1 ? "police" : i == 2 && !autonomous ? "fire" : i % 6 == 3 ? "delivery" : i % 7 == 5 ? "bicycle" : "sedan" };
             PlanCar(car);
@@ -230,16 +377,38 @@ public sealed partial class TownSimulation
                 walks.Add(new(walks.Count, new(side == 3 ? -12 : 12, 4)));
                 Connect(walks, node, walks.Count - 1); Connect(walks, walks.Count - 1, parkStart + 4);
             }
-            InitializeSociety(seed);
+            Society.Initialize(seed);
         }
     }
+
+    /// <summary>
+    /// Starts a fire at the selected apartment building, including a vacant one.
+    /// Returns false for an unknown building, disabled intelligence, or a crew already on a call.
+    /// </summary>
+    public bool StartApartmentFire(string buildingId) => Events.StartApartmentFire(buildingId);
+
+    public MomentVisit? PauseForMoment(string id) => Moments.PauseForMoment(id);
+    public ActivityPose? GetActivity(int id) => ActivityLocations.GetActivity(id);
+    public PlaceHours[] GetPlaceHours() => ActivityLocations.GetPlaceHours();
+    public InspectorReport? Inspect(string id, bool detailed = true) => Society.Inspect(id, detailed);
+    public string ExportMemory() => Society.ExportMemory();
+    public SocietyIncident[] GetIncidents() => Society.GetIncidents();
+    public void ImportMemory(string json) => Society.ImportMemory(json);
+    public void SetFocus(double x, double z) => Society.SetFocus(x, z);
+
+    /// <summary>
+    /// Advances one fixed step at a time. The callback owns each observation array and can
+    /// retain it. Returning null lets the simulation count nearby residents locally.
+    /// </summary>
+    public Task<Snapshot> AdvanceParallel(double realSeconds, Func<AgentObservation[], Task<int[]?>> calculateCrowding) =>
+        Society.AdvanceParallel(realSeconds, calculateCrowding);
 
     public void Configure(string key, object value)
     {
         switch (key)
         {
             case BarClosing when autonomous:
-                if (lastCall.Planned && (ClosingWindow(ClockHour) || ClosingCrowdAtDoor))
+                if (VenueVisits.LastCall.Planned && (VenueVisits.ClosingWindow(ClockHour) || VenueVisits.ClosingCrowdAtDoor))
                 {
                     if (ClockHour == BarCloseHour) break;
                     hour = BarCloseHour;
@@ -247,52 +416,49 @@ public sealed partial class TownSimulation
                 else
                 {
                     if (ClockHour != BarCloseHour) SeekClock(BarCloseHour, preserveTrips: true);
-                    closingSeek = true;
+                    VenueVisits.ClosingSeek = true;
                 }
-                dayChanged = true;
+                Schedule.RequestRefresh();
                 break;
             case "time":
-                closingSeek = false;
+                VenueVisits.ClosingSeek = false;
                 SeekClock(Convert.ToDouble(value));
                 break;
             case "speed": speed = Math.Clamp(Convert.ToDouble(value), .5, 4); break;
             case "paused": paused = Convert.ToBoolean(value); break;
-            case "dayCycle": dayCycle = Convert.ToBoolean(value); dayChanged = true; break;
+            case "dayCycle": dayCycle = Convert.ToBoolean(value); Schedule.RequestRefresh(); break;
             case "traffic":
                 traffic = Math.Clamp(Convert.ToInt32(value), 0, cars.Count);
-                if (autonomous && traffic == 0) ResetOutsideTraffic();
+                if (autonomous && traffic == 0) Visitors.ResetOutsideTraffic();
                 break;
             case "people":
                 var target = Math.Clamp(Convert.ToInt32(value), 0, neighbors.Count);
-                if (population != target) previousPopulation ??= population;
+                if (population != target) Schedule.RecordPopulationChange(population);
                 population = target;
-                if (population <= DogOwner) ResetPepper();
-                dayChanged = true;
+                if (population <= Pepper.DogOwner) Pepper.Reset();
+                Schedule.RequestRefresh();
                 break;
             case "weather" or "clearWeather":
                 var sky = Convert.ToString(value);
                 weather = key == "weather" && sky is ("cloudy" or "rain" or "windy") ? sky : "clear";
-                intelligence?.SetWeather(weather);
-                dayChanged = true;
+                Intelligence?.SetWeather(weather);
+                Schedule.RequestRefresh();
                 break;
             case "randomness" or "sociability" or "eventFrequency":
-                var setting = Convert.ToDouble(value);
-                if (key == "randomness") cognitiveRandomness = setting;
-                if (key == "sociability") cognitiveSociability = setting;
-                if (key == "eventFrequency") cognitiveEvents = setting;
-                intelligence?.Configure(key, setting); break;
+                Society.Configure(key, Convert.ToDouble(value));
+                break;
             case "debug": debugMode = Convert.ToString(value) ?? "none"; break;
         }
-        if (autonomous && (key is "traffic" or "people")) RetireInactivePairs();
+        if (autonomous && (key is "traffic" or "people")) Society.RetireInactivePairs();
     }
 
     private void SeekClock(double newHour, bool preserveTrips = false)
     {
-        if (autonomous && !preserveTrips && newHour % 24 != ClockHour) { incidents.Reset(); ResetOutsideTraffic(); }
+        if (autonomous && !preserveTrips && newHour % 24 != ClockHour) { Events.Incidents.Reset(); Visitors.ResetOutsideTraffic(); }
         hour = newHour;
-        ResetPepper();
-        openingMorning = false;
-        manualTimeChange = dayChanged = true;
+        Pepper.Reset();
+        Homes.BeginClockChange();
+        Schedule.RequestRefresh();
     }
 
     private void AdvanceClock(double seconds)
@@ -308,7 +474,7 @@ public sealed partial class TownSimulation
 
     public Snapshot Advance(double realSeconds)
     {
-        if (autonomous) return AdvanceSociety(realSeconds);
+        if (autonomous) return Society.Advance(realSeconds);
         var dt = paused ? 0 : Math.Clamp(realSeconds, 0, .35) * speed;
         var count = hour < 5.5 || hour > 21 ? (int)Math.Ceiling(population * .45) : population;
         PrepareActiveAgents(count);
@@ -331,11 +497,11 @@ public sealed partial class TownSimulation
 
     // Leave the short pedestrian window available to anyone actually waiting.
     // A stale crossing target or a walker facing a red light cannot use it.
-    private bool CrossingInUse(Car car, Stop stop, int activePeople, bool pedestrianTurn)
+    internal bool CrossingInUse(Car car, Stop stop, int activePeople, bool pedestrianTurn)
     {
         var node = stop.Node;
         if (!autonomous && pedestrianTurn) return true;
-        var nearby = autonomous ? NearbyResidents(streets[node].Position, 12) : neighbors.Take(activePeople);
+        var nearby = autonomous ? Society.NearbyResidents(streets[node].Position, 12) : neighbors.Take(activePeople);
         foreach (var n in nearby)
         {
             if (n.Node / 4 != node) continue;
@@ -346,7 +512,7 @@ public sealed partial class TownSimulation
                 var horizontal = Math.Abs(walks[n.WaitingCrossing].Position.X - walks[n.Node].Position.X) > .5;
                 if (TownLayout.SignalPhaseAt(node, elapsed) != (horizontal ? "east-west" : "north-south")) continue;
             }
-            if (!incidents.DelayedBrake(car, n) && PedestrianConflict(car, stop, n)) return true;
+            if (!Events.Incidents.DelayedBrake(car, n) && Maneuvers.PedestrianConflict(car, stop, n)) return true;
         }
         return false;
     }
@@ -354,7 +520,7 @@ public sealed partial class TownSimulation
     internal void MoveCar(Car car, double dt, int activePeople)
     {
         if (!autonomous && car.Distance >= car.Route.Length) { car.Distance -= car.Route.Length; car.Passed.Clear(); }
-        if (incidents.Collision?.Driver == car)
+        if (Events.Incidents.Collision?.Driver == car)
         {
             car.Velocity = 0;
             car.Status = "Stopped after a pedestrian accident";
@@ -362,7 +528,7 @@ public sealed partial class TownSimulation
         }
         var node = UpcomingStop(car);
         var desired = car.Cruise;
-        if (car.Id >= FirstVisitor && car.ParkingStart < car.Route.Length)
+        if (car.Id >= Visitors.FirstVisitor && car.ParkingStart < car.Route.Length)
             desired = Math.Min(desired, Math.Max(.2, Math.Sqrt(5 * (car.Route.Length - car.Distance))));
         var stopLimit = double.PositiveInfinity;
         car.Status = "Cruising through Maplewood"; car.Turn = car.Route.At(car.Distance + 4).Yaw - car.Yaw;
@@ -377,16 +543,16 @@ public sealed partial class TownSimulation
                 var stopped = autonomous ? !posted || car.StopTime >= PostedStopSeconds
                     : car.StopTime > .8 + car.Id % 4 * .17;
                 var hasSlot = reservations.TryGetValue(node.Node, out var slot);
-                var occupied = JunctionBlocked(car, node);
+                var occupied = Maneuvers.JunctionBlocked(car, node);
                 var pedestrianTurn = hasSlot && slot.VehiclesUntil <= elapsed && !occupied && slot.PedestriansUntil > elapsed;
                 var green = SignalAllows(node);
-                if (autonomous && gap < StopGap + 3) incidents.CheckApproach(car, node);
+                if (autonomous && gap < StopGap + 3) Events.Incidents.CheckApproach(car, node);
                 var crossing = (atLine || stopped) && CrossingInUse(car, node, activePeople, pedestrianTurn);
                 // Look ahead while braking is still comfortable, but claim the
                 // junction only at the line, inside its occupied radius.
                 var clear = stopped && green && !occupied && !crossing &&
                     (autonomous && car.ManeuverUntil > car.Distance || !OlderLaneWaiter(car, node)) &&
-                    HasExitRoom(car, node) && (!autonomous || !ManeuverBlocksJunction(car, node));
+                    HasExitRoom(car, node) && (!autonomous || !Maneuvers.ManeuverBlocksJunction(car, node));
                 if (!clear)
                 {
                     var remaining = Math.Max(0, gap - StopGap);
@@ -401,7 +567,7 @@ public sealed partial class TownSimulation
                     var clearance = IntersectionClearance(car);
                     var vehiclesUntil = hasSlot && slot.VehiclesUntil > elapsed ? slot.VehiclesUntil : elapsed + (car.StopTime > 8 ? 28 : clearance);
                     reservations[node.Node] = (car.Id, elapsed + clearance, vehiclesUntil, Math.Max(elapsed + clearance, vehiclesUntil) + PedestrianAdmission);
-                    if (autonomous && (car.TargetBay >= 0 || SpecialArrival(car, node)) && ReferenceEquals(car.Route.Stops[^1], node))
+                    if (autonomous && (car.TargetBay >= 0 || Recovery.SpecialArrival(car, node)) && ReferenceEquals(car.Route.Stops[^1], node))
                     { car.ManeuverStart = car.Distance; car.ManeuverUntil = car.Route.Length; }
                     if (autonomous && car.Velocity < car.Cruise * .95)
                         car.Route.AccelerateUntil = car.Distance + 6;
@@ -412,7 +578,7 @@ public sealed partial class TownSimulation
         // The car's heading stays fixed through the following, merging and
         // braking checks. Compute it once here, before evaluating a future pose.
         var forward = new Point(Math.Sin(car.Yaw), Math.Cos(car.Yaw));
-        foreach (var other in NearbyCars(car.Position, 6))
+        foreach (var other in Society.NearbyCars(car.Position, 6))
         {
             if (other == car) continue;
             if (autonomous && car.ManeuverUntil > car.Distance) continue;
@@ -422,9 +588,9 @@ public sealed partial class TownSimulation
             if (ahead > 0 && ahead < 6 && lateral < 1.5 && Math.Cos(other.Yaw - car.Yaw) > .5) { desired = Math.Min(desired, Math.Max(0, (ahead - 4.5) * 1.8)); car.Status = "Following traffic"; }
         }
         if (autonomous && car.ManeuverUntil <= car.Distance && car.CurrentBay < 0 && !car.Passed.Any(id => car.Position.Distance(streets[id].Position) < 9))
-            foreach (var merging in NearbyCars(car.Position, 16).Where(c => c != car && c.Trip && c.CurrentBay >= 0 && c.ManeuverUntil > c.Distance))
+            foreach (var merging in Society.NearbyCars(car.Position, 16).Where(c => c != car && c.Trip && c.CurrentBay >= 0 && c.ManeuverUntil > c.Distance))
             {
-                var bay = parkingBays[merging.CurrentBay];
+                var bay = Parking.Bays[merging.CurrentBay];
                 if (Math.Abs(forward.X * bay.Direction.X + forward.Z * bay.Direction.Z) < .95) continue;
                 var join = bay.Exit - car.Position;
                 var source = bay.Position - car.Position;
@@ -433,13 +599,13 @@ public sealed partial class TownSimulation
                 if (ahead > 6.5 && ahead < 16 && lateral < 4.5)
                 { desired = 0; car.Status = "Giving a merging driver room"; car.BlockedBy = merging.Id; }
             }
-        if (autonomous && car.ManeuverUntil <= car.Distance && car.CurrentBay >= 0 && car.Position.Distance(parkingBays[car.CurrentBay].Position) < 4)
-            foreach (var passing in NearbyCars(car.Position, 14).Where(c => c != car && !c.Parking && c.CurrentBay < 0 && c.Status != "Giving a merging driver room"))
+        if (autonomous && car.ManeuverUntil <= car.Distance && car.CurrentBay >= 0 && car.Position.Distance(Parking.Bays[car.CurrentBay].Position) < 4)
+            foreach (var passing in Society.NearbyCars(car.Position, 14).Where(c => c != car && !c.Parking && c.CurrentBay < 0 && c.Status != "Giving a merging driver room"))
             {
-                var source = parkingBays[car.CurrentBay].Position - passing.Position;
-                var direction = parkingBays[car.CurrentBay].Direction;
+                var source = Parking.Bays[car.CurrentBay].Position - passing.Position;
+                var direction = Parking.Bays[car.CurrentBay].Direction;
                 var passingDirection = passing.TargetBay >= 0 && passing.Route.Length - passing.Distance < 12
-                    ? parkingBays[passing.TargetBay].Direction : new Point(Math.Sin(passing.Yaw), Math.Cos(passing.Yaw));
+                    ? Parking.Bays[passing.TargetBay].Direction : new Point(Math.Sin(passing.Yaw), Math.Cos(passing.Yaw));
                 if (Math.Abs(passingDirection.X * direction.X + passingDirection.Z * direction.Z) < .95) continue;
                 var ahead = source.X * passingDirection.X + source.Z * passingDirection.Z;
                 var side = Math.Abs(source.X * passingDirection.Z - source.Z * passingDirection.X);
@@ -448,13 +614,13 @@ public sealed partial class TownSimulation
                 if (ahead > -5 && ahead < (committed ? 16 : 6.5) && side < 9)
                 { desired = 0; car.Status = "Waiting for passing lane traffic"; }
             }
-        foreach (var person in (autonomous ? NearbyResidents(car.Position, 7) : neighbors.Take(activePeople)).Where(p => p.Crossing))
+        foreach (var person in (autonomous ? Society.NearbyResidents(car.Position, 7) : neighbors.Take(activePeople)).Where(p => p.Crossing))
         {
             if (autonomous && car.TargetBay >= 0 && car.Distance >= car.ParkingStart) continue;
             var offset = person.Position - car.Position;
             var ahead = offset.X * forward.X + offset.Z * forward.Z;
             var lateral = Math.Abs(offset.X * forward.Z - offset.Z * forward.X);
-            if (!incidents.DelayedBrake(car, person) && ahead > 0 && ahead < 5 && lateral < 1.3) { desired = 0; car.Status = "Yielding to a neighbor"; }
+            if (!Events.Incidents.DelayedBrake(car, person) && ahead > 0 && ahead < 5 && lateral < 1.3) { desired = 0; car.Status = "Yielding to a neighbor"; }
         }
         if (!autonomous && (car.Parking || (car.Kind == "sedan" && car.Id % 4 == 0 && elapsed > car.NextPark && node is null && streets.All(n => n.Position.Distance(car.Position) > 9))))
         {
@@ -465,42 +631,42 @@ public sealed partial class TownSimulation
             if (car.ParkRemaining <= 0) { car.Parking = false; car.NextPark = elapsed + 110 + random.NextDouble() * 60; }
         }
         if (!car.Parking) car.ParkOffset = Approach(car.ParkOffset, 0, dt * .35);
-        car.Velocity = autonomous ? Math.Min(stopLimit, DriverVelocity(car, forward, desired, dt)) : Approach(car.Velocity, desired, dt * (desired < car.Velocity ? 5.5 : 1.9));
+        car.Velocity = autonomous ? Math.Min(stopLimit, Society.DriverVelocity(car, forward, desired, dt)) : Approach(car.Velocity, desired, dt * (desired < car.Velocity ? 5.5 : 1.9));
         if (autonomous && car.Velocity > 0)
         {
             // The proposed position may already be turning. Share its own hull
             // across clearance checks and read other cars' current poses because
             // earlier drivers may already have moved during this tick.
             var predicted = car.Route.At(Math.Min(car.Route.Length, car.Distance + car.Velocity * dt));
-            var hull = VehicleHull(predicted.Position, predicted.Yaw, car.Kind);
+            var hull = Society.VehicleHull(predicted.Position, predicted.Yaw, car.Kind);
             car.BlockedBy = -1;
-            foreach (var other in NearbyCars(predicted.Position, 8))
+            foreach (var other in Society.NearbyCars(predicted.Position, 8))
             {
-                if (other == car || !VehicleFootprintsOverlap(hull, VehicleHull(other.Position, other.Yaw, other.Kind))) continue;
+                if (other == car || !Society.VehicleFootprintsOverlap(hull, Society.VehicleHull(other.Position, other.Yaw, other.Kind))) continue;
                 car.BlockedBy = other.Id; car.Velocity = 0; car.Status = "Waiting for safe lane clearance";
                 break;
             }
             // Through traffic must also respect the engines' reserved exits.
-            var engines = incidents.Fire.Engines;
-            var count = traffic + (incidents.Fire.Current == null ? 0 : engines.Count);
+            var engines = Events.Incidents.Fire.Engines;
+            var count = traffic + (Events.Incidents.Fire.Current == null ? 0 : engines.Count);
             for (var i = 0; i < count; i++)
             {
                 var other = i < traffic ? cars[i] : engines[i - traffic];
                 if (other == car || other.Pending || !other.Trip || other.ManeuverUntil <= other.Distance ||
-                    !CorridorHits(other, other.Distance, other.ManeuverUntil, predicted.Position, predicted.Yaw, car.Kind)) continue;
+                    !Maneuvers.CorridorHits(other, other.Distance, other.ManeuverUntil, predicted.Position, predicted.Yaw, car.Kind)) continue;
                 car.BlockedBy = other.Id; car.Velocity = 0; car.Status = "Giving a parking maneuver room";
                 break;
             }
-            var yielding = breakdowns.ReservedForInspection(car, hull);
+            var yielding = Events.Breakdowns.ReservedForInspection(car, hull);
             if (!yielding)
-                foreach (var n in NearbyResidents(predicted.Position, 6))
-                    if (PointInsideVehicle(n.Position, hull))
+                foreach (var n in Society.NearbyResidents(predicted.Position, 6))
+                    if (Society.PointInsideVehicle(n.Position, hull))
                     {
-                        if (incidents.DelayedBrake(car, n) && car.Velocity > .4) { incidents.StartImpact(car, n); return; }
+                        if (Events.Incidents.DelayedBrake(car, n) && car.Velocity > .4) { Events.Incidents.StartImpact(car, n); return; }
                         yielding = true; break;
                     }
             if (yielding) { car.Velocity = 0; car.Status = "Yielding to a neighbor"; }
-            if (car.Velocity > 0 && !TrailerClear(car, car.Distance + car.Velocity * dt, predicted.Position, predicted.Yaw))
+            if (car.Velocity > 0 && !Recovery.TrailerClear(car, car.Distance + car.Velocity * dt, predicted.Position, predicted.Yaw))
             { car.Velocity = 0; car.Status = "Waiting for the tow to clear"; }
         }
         var priorDistance = car.Distance;
@@ -551,7 +717,7 @@ public sealed partial class TownSimulation
 
     private void MoveNeighbor(Resident n, double dt)
     {
-        if (autonomous) { MoveResident(n, dt); return; }
+        if (autonomous) { Society.MoveResident(n, dt); return; }
         n.Phase += dt; n.Walking = false;
         switch (n.Role)
         {
@@ -614,7 +780,7 @@ public sealed partial class TownSimulation
         FollowWalkingPath(n, dt, false);
     }
 
-    private void FollowWalkingPath(Resident n, double dt, bool purposeful)
+    internal void FollowWalkingPath(Resident n, double dt, bool purposeful)
     {
         if (n.Path.Count == 0) return;
         var step = n.WalkingPace * dt * (weather == "rain" ? 1.15 : 1);
@@ -624,7 +790,7 @@ public sealed partial class TownSimulation
             var hurry = autonomous && TownLayout.HasSignal(n.Node / 4) &&
                 TownLayout.SignalPhaseAt(n.Node / 4, elapsed) != (Math.Abs(back.X) > Math.Abs(back.Z) ? "east-west" : "north-south");
             var next = n.Position + back.Normalized * Math.Min(back.Length, hurry ? 1.35 * step : n.Pace * dt);
-            n.Walking = !NearbyCars(next, 6).Any(c => InsideVehicle(next, c));
+            n.Walking = !Society.NearbyCars(next, 6).Any(c => Society.InsideVehicle(next, c));
             n.State = hurry && n.Walking ? "Running across" : "Returning to the curb";
             if (n.Walking) { n.Position = next; n.Yaw = Math.Atan2(back.X, back.Z); }
             if (n.Position.Distance(curb) < .01) { n.Crossing = false; n.ReturningToCurb = false; }
@@ -632,7 +798,7 @@ public sealed partial class TownSimulation
         }
         n.ReturningToCurb = false;
         var targetId = n.Path[0]; var target = walks[targetId].Position;
-        if (n.Activity == "recess" && targetId < StreetCornerCount) target = Recess.RecessCorner(n, target);
+        if (n.Activity == "recess" && targetId < StreetCornerCount) target = Scheduled.Recess.RecessCorner(n, target);
         var crossing = IsCrosswalk(n.Node, targetId);
         // A change of destination can replace a curb detour with a crossing.
         // Discard the old waypoints before testing admission to the road.
@@ -641,9 +807,9 @@ public sealed partial class TownSimulation
             n.Detour.Clear();
             n.DetourGoal = null;
         }
-        else if (purposeful && n.Detour.Count > 0 && WalkDetour(n, target, dt)) return;
-        if (purposeful && !crossing && fight.AvoidFight(n, target, dt, policeRun, waitingFight)) return;
-        if (purposeful && !crossing && SkirtSleeper(n, target, dt)) return;
+        else if (purposeful && n.Detour.Count > 0 && WalkDetours.WalkDetour(n, target, dt)) return;
+        if (purposeful && !crossing && Events.Fight.AvoidFight(n, target, dt, Police.Run, Police.WaitingFight)) return;
+        if (purposeful && !crossing && NightWalks.SkirtSleeper(n, target, dt)) return;
         var delta = target - n.Position;
         var walkPhase = !crossing || !autonomous || !TownLayout.HasSignal(n.Node / 4) ||
             TownLayout.SignalPhaseAt(n.Node / 4, elapsed) == (Math.Abs(delta.X) > Math.Abs(delta.Z) ? "east-west" : "north-south");
@@ -651,12 +817,12 @@ public sealed partial class TownSimulation
         if (running) step *= 1.35;
         else if (n.Activity == "recess" && delta.Length > .08)
         {
-            step = Recess.ClassStep(n, delta.Normalized, step);
+            step = Scheduled.Recess.ClassStep(n, delta.Normalized, step);
             if (step < .001) { n.State = "Waiting for a classmate"; return; }
         }
         if (crossing && !n.Crossing)
         {
-            if (n.Activity == "recess" && Recess.CrossingBlocked)
+            if (n.Activity == "recess" && Scheduled.Recess.CrossingBlocked)
             { n.State = "Waiting for a classmate"; return; }
             if (n.WaitingCrossing != targetId || n.State != "Waiting to cross")
             {
@@ -668,29 +834,29 @@ public sealed partial class TownSimulation
             var signal = autonomous && TownLayout.HasSignal(junction);
             // Apply the same geometry in both directions. A car using the far
             // lane must not take a waiting pedestrian's turn on a parallel walk.
-            bool Conflicts(Car c) => !autonomous || c.Id == Wrecker && dispatch is { Stage: RecoveryStage.Towing } ||
-                LocalTurn(c, junction) is not { } turn || PedestrianSweep(c, turn, n.Position, target);
+            bool Conflicts(Car c) => !autonomous || c.Id == VehicleRecovery.Wrecker && Recovery.Dispatch is { Stage: RecoveryStage.Towing } ||
+                Maneuvers.LocalTurn(c, junction) is not { } turn || Maneuvers.PedestrianSweep(c, turn, n.Position, target);
             var hasSlot = reservations.TryGetValue(junction, out var slot);
             var occupiedSlot = autonomous
-                ? NearbyCars(origin, 18).Any(c => OccupiesIntersection(c.Id, junction) && Conflicts(c))
+                ? Society.NearbyCars(origin, 18).Any(c => OccupiesIntersection(c.Id, junction) && Conflicts(c))
                 : hasSlot && OccupiesIntersection(slot.Car, junction);
             var pedestrianTurn = hasSlot && slot.VehiclesUntil <= elapsed && !occupiedSlot && slot.PedestriansUntil > elapsed;
             var carTurn = occupiedSlot || hasSlot && !autonomous && slot.VehiclesUntil > elapsed;
-            var closeCar = NearbyCars(origin, 12).Any(c => c.Position.Distance(origin) < 12 && c.Velocity > .8 &&
+            var closeCar = Society.NearbyCars(origin, 12).Any(c => c.Position.Distance(origin) < 12 && c.Velocity > .8 &&
                 (!pedestrianTurn || c.Passed.Contains(junction)) && Conflicts(c));
             // Give a stopped driver the next gap between groups. People who
             // already stepped off the curb keep priority until their lane clears.
             var waitLimit = !autonomous || signal ? 8 : hasSlot && slot.VehiclesUntil > elapsed ? 0 : 2.5;
-            var longWaiter = NearbyCars(origin, 16).Any(c => !c.Parking && !c.Broken && c.StopTime > waitLimit &&
+            var longWaiter = Society.NearbyCars(origin, 16).Any(c => !c.Parking && !c.Broken && c.StopTime > waitLimit &&
                 c.Position.Distance(origin) < (c.CurrentBay >= 0 ? 16 : 10) &&
                 UpcomingStop(c) is { } stop && stop.Node == junction && SignalAllows(stop) &&
                 Conflicts(c) && HasExitRoom(c, stop));
             var direction = delta.Normalized;
             if (!walkPhase) { n.State = "Waiting to cross"; return; }
-            var occupied = NearbyCars(n.Position, 14).Any(c => {
+            var occupied = Society.NearbyCars(n.Position, 14).Any(c => {
                 if (purposeful)
                 {
-                    var hull = VehicleHull(c.Position, c.Yaw, c.Kind); var hullOffset = hull.Center - n.Position;
+                    var hull = Society.VehicleHull(c.Position, c.Yaw, c.Kind); var hullOffset = hull.Center - n.Position;
                     var hullAlong = hullOffset.X * direction.X + hullOffset.Z * direction.Z;
                     var hullAcross = Math.Abs(hullOffset.X * direction.Z - hullOffset.Z * direction.X);
                     var hullFacing = Math.Abs(hull.Forward.X * direction.X + hull.Forward.Z * direction.Z);
@@ -707,17 +873,17 @@ public sealed partial class TownSimulation
                 return along > -(2.3 * facing + 1.05 * side) && along < delta.Length + 2.3 * facing + 1.05 * side && across < 2.3 * side + 1.05 * facing + .2;
             });
             if (closeCar || occupied || carTurn || (longWaiter && !pedestrianTurn)) { n.State = "Waiting to cross"; return; }
-            if (n.Activity == "recess") Recess.RecordCrossing();
+            if (n.Activity == "recess") Scheduled.Recess.RecordCrossing();
         }
         // Admission ends the wait. A historic crossing must not disqualify a
         // pedestrian from later pavement activities after visiting a venue.
         n.WaitingCrossing = -1;
         n.Crossing = crossing;
-        n.State = running ? "Running across" : crossing ? "crossing" : walks[targetId].Entrance && n.Path.Count == 1 && delta.Length < 1.4 ? DoorAction(n, targetId, true) : n.Role == "postal" ? "On the afternoon mail route" : n.Role == "dogowner" ? "Walking with Pepper" : "walking";
+        n.State = running ? "Running across" : crossing ? "crossing" : walks[targetId].Entrance && n.Path.Count == 1 && delta.Length < 1.4 ? Homes.DoorAction(n, targetId, true) : n.Role == "postal" ? "On the afternoon mail route" : n.Role == "dogowner" ? "Walking with Pepper" : "walking";
         n.Walking = true; n.Yaw = Math.Atan2(delta.X, delta.Z);
         // Compute the proposed step once for all nearby cars. If it is blocked
         // mid-crossing, check the whole route back to the curb before retreating.
-        if (purposeful && VehicleBlocksStep(n.Position, n.Position + delta.Normalized * Math.Min(delta.Length, step)))
+        if (purposeful && Society.VehicleBlocksStep(n.Position, n.Position + delta.Normalized * Math.Min(delta.Length, step)))
         {
             if (crossing && n.Position.Distance(walks[n.Node].Position) > .12)
             {
@@ -727,11 +893,11 @@ public sealed partial class TownSimulation
                 for (var i = 1; i <= samples; i++)
                 {
                     var point = n.Position + back * (i / (double)samples);
-                    if (VehicleBlocksStep(point, point)) { clear = false; break; }
+                    if (Society.VehicleBlocksStep(point, point)) { clear = false; break; }
                 }
                 n.ReturningToCurb = clear;
             }
-            if (!crossing && WalkDetour(n, target, dt)) return;
+            if (!crossing && WalkDetours.WalkDetour(n, target, dt)) return;
             n.Walking = false; n.State = "Waiting for a vehicle to clear"; return;
         }
         if (delta.Length <= step + .08)
@@ -774,45 +940,45 @@ public sealed partial class TownSimulation
         return nodes;
     }
     private static void Connect(List<Node> graph, int a, int b) { graph[a].Edges.Add(b); graph[b].Edges.Add(a); }
-    private static double Approach(double value, double target, double amount) => value < target ? Math.Min(value + amount, target) : Math.Max(value - amount, target);
+    internal static double Approach(double value, double target, double amount) => value < target ? Math.Min(value + amount, target) : Math.Max(value - amount, target);
     private static double IntersectionClearance(Car car) => 2 * (StopGap + 1) / car.Cruise + car.Cruise / 3.8 + .5;
     private bool CanPlaceCar(Car car, Point position, int activeCars, int activePeople) =>
         streets.All(n => n.Position.Distance(position) > 9) &&
-        (!autonomous || PropCarPositions.All(p => p.Distance(position) > 4.5)) &&
+        (!autonomous || SceneGeometry.DistanceToParkedScenery(position) > 4.5) &&
         cars.Take(activeCars).Where(c => c != car && !c.Pending).All(c => c.Position.Distance(position) > 6) &&
         neighbors.Take(activePeople).All(n => n.Position.Distance(position) > 3);
-    private bool OccupiesIntersection(int carId, int node)
+    internal bool OccupiesIntersection(int carId, int node)
     {
-        if (carId >= traffic && carId < FirstVisitor) return false;
-        var car = RoadUser(carId);
+        if (carId >= traffic && carId < Visitors.FirstVisitor) return false;
+        var car = Visitors.RoadUser(carId);
         return !car.Pending && car.Passed.Contains(node) &&
-            (car.Position.Distance(streets[node].Position) < 9 || TailInJunction(carId, node) ||
+            (car.Position.Distance(streets[node].Position) < 9 || Recovery.TailInJunction(carId, node) ||
                 autonomous && car.ManeuverUntil > car.Distance &&
                 car.Route.Stops.Any(s => s.Node == node && s.Distance >= car.ManeuverStart && s.Distance <= car.ManeuverUntil));
     }
-    private static Stop? UpcomingStop(Car car) =>
+    internal static Stop? UpcomingStop(Car car) =>
         car.Route.Stops.FirstOrDefault(s => s.Distance > car.Distance - 2 && s.Distance < car.Distance + 16);
 
-    private bool OlderLaneWaiter(Car car, Stop stop)
+    internal bool OlderLaneWaiter(Car car, Stop stop)
     {
         // Give responding engines the next free turn, while retaining the
         // same pedestrian, exit and swept-path checks as all road traffic.
-        bool Responding(Car vehicle) => vehicle.Kind == "fire" && incidents.Fire.Current is { ClearAt: < 0 };
+        bool Responding(Car vehicle) => vehicle.Kind == "fire" && Events.Incidents.Fire.Current is { ClearAt: < 0 };
         if (Responding(car)) return false;
         // A tow needs more space than a single motor. If short cars keep
         // filling its exit at every green downstream, the pair never fits.
         // Let that lane drain while the truck waits, leaving other exits free.
-        if (!TownLayout.HasSignal(stop.Node) && car.Id != Wrecker && dispatch is { Stage: RecoveryStage.Towing } &&
-            cars[Wrecker] is { Trip: true, StopTime: > 8 } tow &&
+        if (!TownLayout.HasSignal(stop.Node) && car.Id != VehicleRecovery.Wrecker && Recovery.Dispatch is { Stage: RecoveryStage.Towing } &&
+            cars[VehicleRecovery.Wrecker] is { Trip: true, StopTime: > 8 } tow &&
             tow.StopTime > car.StopTime + .1 && !tow.Passed.Contains(stop.Node) && UpcomingStop(tow) is { } turn &&
-            turn.Node == stop.Node && !SpecialArrival(tow, turn) &&
-            tow.Route.At(JunctionEnd(tow, turn)).Position.Distance(car.Route.At(JunctionEnd(car, stop)).Position) < 1.8 &&
-            !CorridorHits(tow, tow.Distance, JunctionEnd(tow, turn), car.Position, car.Yaw, car.Kind))
+            turn.Node == stop.Node && !Recovery.SpecialArrival(tow, turn) &&
+            tow.Route.At(Maneuvers.JunctionEnd(tow, turn)).Position.Distance(car.Route.At(Maneuvers.JunctionEnd(car, stop)).Position) < 1.8 &&
+            !Maneuvers.CorridorHits(tow, tow.Distance, Maneuvers.JunctionEnd(tow, turn), car.Position, car.Yaw, car.Kind))
             return true;
         // A car still parked beside this queue cannot leave until the queue
         // moves. Give older drivers already in the lane the next available gap.
         var origin = streets[stop.Node].Position;
-        return NearbyCars(origin, 12).Any(other =>
+        return Society.NearbyCars(origin, 12).Any(other =>
             other != car && other.CurrentBay < 0 && (other.StopTime > car.StopTime + .1 || Responding(other)) &&
             (!autonomous || other.Trip && !other.Parking && !other.Broken && !other.AwaitingBay) &&
             other.Position.Distance(origin) < 10 && !other.Passed.Contains(stop.Node) &&
@@ -821,25 +987,25 @@ public sealed partial class TownSimulation
             UpcomingStop(other) is { } otherStop && otherStop.Node == stop.Node &&
             SignalAllows(otherStop) && HasExitRoom(other, otherStop) &&
             (!autonomous ||
-                CorridorsOverlap(car, car.Distance, JunctionEnd(car, stop), other, other.Distance, JunctionEnd(other, otherStop)) &&
-                !CrossingInUse(other, otherStop, population, false) && !ManeuverBlocksJunction(other, otherStop)));
+                Maneuvers.CorridorsOverlap(car, car.Distance, Maneuvers.JunctionEnd(car, stop), other, other.Distance, Maneuvers.JunctionEnd(other, otherStop)) &&
+                !CrossingInUse(other, otherStop, population, false) && !Maneuvers.ManeuverBlocksJunction(other, otherStop)));
     }
     internal bool HasExitRoom(Car car, Stop stop)
     {
         // A coupled pair needs a full extra vehicle length beyond the
         // crosswalk. Prevent a queued truck from stranding the tail in it.
-        if (car.Id == Wrecker && dispatch is { Stage: RecoveryStage.Towing } &&
-            !SpecialArrival(car, stop))
+        if (car.Id == VehicleRecovery.Wrecker && Recovery.Dispatch is { Stage: RecoveryStage.Towing } &&
+            !Recovery.SpecialArrival(car, stop))
         {
-            var end = Math.Min(car.Route.Length, (stop.ExitDistance ?? stop.Distance + 9) + TowGap);
-            return !ActiveRoadUsers().Any(other => other != car && other != dispatch.Motor &&
-                CorridorHits(car, car.Distance, end, other.Position, other.Yaw, other.Kind));
+            var end = Math.Min(car.Route.Length, (stop.ExitDistance ?? stop.Distance + 9) + VehicleRecovery.TowGap);
+            return !Visitors.ActiveRoadUsers().Any(other => other != car && other != Recovery.Dispatch.Motor &&
+                Maneuvers.CorridorHits(car, car.Distance, end, other.Position, other.Yaw, other.Kind));
         }
-        if (autonomous && (car.TargetBay >= 0 || SpecialArrival(car, stop)) && ReferenceEquals(car.Route.Stops[^1], stop))
-            return ActiveRoadUsers().Where(c => c != car).All(other =>
-                !CorridorHits(car, car.Distance, car.Route.Length, other.Position, other.Yaw, other.Kind));
+        if (autonomous && (car.TargetBay >= 0 || Recovery.SpecialArrival(car, stop)) && ReferenceEquals(car.Route.Stops[^1], stop))
+            return Visitors.ActiveRoadUsers().Where(c => c != car).All(other =>
+                !Maneuvers.CorridorHits(car, car.Distance, car.Route.Length, other.Position, other.Yaw, other.Kind));
         var exit = car.Route.At((stop.ExitDistance ?? stop.Distance + 9) % car.Route.Length);
-        return NearbyCars(exit.Position, 7).Where(c => c != car).All(other => {
+        return Society.NearbyCars(exit.Position, 7).Where(c => c != car).All(other => {
             var offset = other.Position - exit.Position;
             var ahead = offset.X * Math.Sin(exit.Yaw) + offset.Z * Math.Cos(exit.Yaw);
             var lateral = Math.Abs(offset.X * Math.Cos(exit.Yaw) - offset.Z * Math.Sin(exit.Yaw));
@@ -852,9 +1018,9 @@ public sealed partial class TownSimulation
         return Math.Abs(offset.X * Math.Sin(car.Yaw) + offset.Z * Math.Cos(car.Yaw)) < 2.5 &&
             Math.Abs(offset.X * Math.Cos(car.Yaw) - offset.Z * Math.Sin(car.Yaw)) < 1.25;
     }
-    private void PrepareActiveAgents(int count)
+    internal void PrepareActiveAgents(int count)
     {
-        if (autonomous) { PrepareSocietyPopulation(); return; }
+        if (autonomous) { Society.PrepareSocietyPopulation(); return; }
         foreach (var car in cars.Take(traffic).Where(c => c.Id >= lastTraffic || c.Pending))
         {
             if (CanPlaceCar(car, car.Position, traffic, count)) { car.Pending = false; continue; }

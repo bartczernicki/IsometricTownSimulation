@@ -1,4 +1,6 @@
 using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Transportation.Vehicles;
 
 namespace IsometricTownSimulation;
 
@@ -11,7 +13,7 @@ public sealed partial class TownSimulation
         foreach (var start in new[] { 4.25, 15.0 })
         {
             Configure("time", start);
-            var expected = deliveries.Drops.Where(d => d.Shift.Start == Math.Ceiling(start + .01)).ToArray();
+            var expected = Scheduled.Deliveries.Drops.Where(d => d.Shift.Start == Math.Ceiling(start + .01)).ToArray();
             var handoffs = new Dictionary<string, HashSet<int>>();
             var arrivals = new HashSet<string>();
             var exits = new HashSet<string>();
@@ -45,7 +47,7 @@ public sealed partial class TownSimulation
                             pausedHere = true;
                         }
                     }
-                    if (truck.Velocity != 0 || PointInsideVehicle(new(driver.X, driver.Z), new(truck.X, truck.Z), truck.Yaw, truck.Kind))
+                    if (truck.Velocity != 0 || Society.PointInsideVehicle(new(driver.X, driver.Z), new(truck.X, truck.Z), truck.Yaw, truck.Kind))
                         throw new Exception("Driver inside a moving or parked truck");
                     if (driver.Action == "Handoff" && driver.Progress > .4)
                     {
@@ -59,15 +61,15 @@ public sealed partial class TownSimulation
                 if (exits.Count == expected.Length) break;
             }
             foreach (var d in expected)
-                if (!exits.Contains(d.Site) || d.Cargo != 0 || DeliveryTruck(d.Site) != null)
-                    throw new Exception($"{d.Site}: {d.Stage}, {d.Cargo} left, {DeliveryTruck(d.Site)?.Status}");
+                if (!exits.Contains(d.Site) || d.Cargo != 0 || Visitors.DeliveryTruck(d.Site) != null)
+                    throw new Exception($"{d.Site}: {d.Stage}, {d.Cargo} left, {Visitors.DeliveryTruck(d.Site)?.Status}");
         }
         Configure("dayCycle", false);
         Configure("time", 5);
-        var runs = visitors.Select(c => c.Revision).ToArray();
+        var runs = Visitors.Vehicles.Select(c => c.Revision).ToArray();
         for (int i = 0; i < 170; i++) Advance(.25);
-        foreach (var truck in visitors.Where(v => DeliverySite(v.Id) is "diner" or "market"))
-            if (truck.Revision != runs[truck.Id - FirstVisitor] + 1) throw new Exception("Held time repeated or missed delivery");
+        foreach (var truck in Visitors.Vehicles.Where(v => Visitors.DeliverySite(v.Id) is "diner" or "market"))
+            if (truck.Revision != runs[truck.Id - Visitors.FirstVisitor] + 1) throw new Exception("Held time repeated or missed delivery");
         Configure("traffic", 0);
         if (Advance(.1).Visitors!.Length != 0) throw new Exception("Visitor left in empty town");
         Console.WriteLine("PASS · three deliveries, one handoff per crate, owner schedules, departures, pause and clock hold");

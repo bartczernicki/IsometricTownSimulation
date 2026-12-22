@@ -1,31 +1,35 @@
-using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Events.Scheduled;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Venues;
+using static IsometricTownSimulation.TownSimulation;
 
-namespace IsometricTownSimulation;
+namespace IsometricTownSimulation.Activities;
 
-public sealed partial class TownSimulation
+/// <summary>
+/// Connects activity stations to the walking network and supplies poses and opening hours for snapshots.
+/// </summary>
+internal sealed class ActivityLocations(TownSimulation town)
 {
-
     private readonly Dictionary<string, int> activityApproaches = new(StringComparer.Ordinal);
 
-    private void ConnectActivityPaths()
+    internal IReadOnlyDictionary<string, int> Approaches => activityApproaches;
+
+    internal void ConnectActivityPaths()
     {
-        int Existing(double x, double z) => walks.Single(w => w.Position.Distance(new(x, z)) < .01).Id;
+        int Existing(double x, double z) => town.Walks.Single(w => w.Position.Distance(new(x, z)) < .01).Id;
         int Branch(int from, double x, double z)
         {
-            var id = walks.Count;
-            walks.Add(new(id, new(x, z)));
-            Connect(walks, from, id);
+            var id = town.Walks.Count;
+            town.AddWalkNode(new(id, new(x, z)));
+            town.ConnectWalks(from, id);
             return id;
         }
 
         // Maple Court's plot opens onto Ott’s Bar street. Only the paved
         // center aisle is walkable between the raised vegetable beds.
         var gardens = Branch(Existing(-25.1, 84.9), -33.25, 84.9);
-        Connect(walks, Existing(-41.9, 84.9), gardens);
+        town.ConnectWalks(Existing(-41.9, 84.9), gardens);
         var tomatoes = Branch(gardens, VictoryGarden.TomatoRow.X, VictoryGarden.TomatoRow.Z);
         Branch(tomatoes, VictoryGarden.CabbageRow.X, VictoryGarden.CabbageRow.Z);
 
@@ -50,15 +54,15 @@ public sealed partial class TownSimulation
         var west = garden.Path[0].X;
         var east = garden.Path[^1].X;
         var path = Branch(Existing(west, south), west, garden.Path[0].Z);
-        Connect(walks, path, Existing(west, north));
+        town.ConnectWalks(path, Existing(west, north));
         foreach (var bend in garden.Path.Skip(1)) path = Branch(path, bend.X, bend.Z);
-        Connect(walks, path, Existing(east, south));
-        Connect(walks, path, Existing(east, north));
+        town.ConnectWalks(path, Existing(east, south));
+        town.ConnectWalks(path, Existing(east, north));
         foreach (var z in new[] { south, north })
         {
             var entrance = Branch(Existing(west, z), 0, z);
-            Connect(walks, entrance, Existing(east, z));
-            Connect(walks, entrance, Existing(0, 100));
+            town.ConnectWalks(entrance, Existing(east, z));
+            town.ConnectWalks(entrance, Existing(0, 100));
         }
         foreach (var bench in garden.Benches)
             parkAisles[bench.Id] = Existing(bench.X, bench.Z + Math.Cos(bench.Yaw));
@@ -76,42 +80,42 @@ public sealed partial class TownSimulation
                 _ => parkAisles[goal]
             };
             var approach = new Point(slot.ApproachX, slot.ApproachZ);
-            activityApproaches[slot.Id] = walks[origin].Position.Distance(approach) < .01
+            activityApproaches[slot.Id] = town.Walks[origin].Position.Distance(approach) < .01
                 ? origin : Branch(origin, approach.X, approach.Z);
             // The playground sidewalk is open from either end. Visitors
             // approaching from school can step off at their own spot.
-            if (goal == "hall" && approach.X > walks[gate].Position.X)
-                Connect(walks, activityApproaches[slot.Id], Existing(RoadX[2] - TownLayout.SidewalkOffset, approach.Z));
+            if (goal == "hall" && approach.X > town.Walks[gate].Position.X)
+                town.ConnectWalks(activityApproaches[slot.Id], Existing(RoadColumns[2] - TownLayout.SidewalkOffset, approach.Z));
         }
     }
 
-    public ActivityPose? GetActivity(int id)
+    internal ActivityPose? GetActivity(int id)
     {
-        if (intelligence is null || id < 0 || id >= population) return null;
-        if (incidents.Collision is { } hit && hit.Person.Id == id) return incidents.ImpactPose(hit);
-        if (incidents.Fire.EvacuationPose(neighbors[id]) is { } evacuation) return evacuation;
-        if (neighbors[id].State == "Running across") return null;
-        if (PolicePose(neighbors[id]) is { } police) return police;
-        if (gatherings.ConversationPose(neighbors[id]) is { } conversation) return conversation;
-        if (duties.TryGetValue(id, out var d) && d.Visit is { } visit)
-            return VenuePose(neighbors[id], d, visit);
+        if (town.Intelligence is null || id < 0 || id >= town.Population) return null;
+        if (town.Events.Incidents.Collision is { } hit && hit.Person.Id == id) return town.Events.Incidents.ImpactPose(hit);
+        if (town.Events.Incidents.Fire.EvacuationPose(town.Residents[id]) is { } evacuation) return evacuation;
+        if (town.Residents[id].State == "Running across") return null;
+        if (town.Police.PolicePose(town.Residents[id]) is { } police) return police;
+        if (town.Events.Gatherings.ConversationPose(town.Residents[id]) is { } conversation) return conversation;
+        if (town.Schedule.Duties.TryGetValue(id, out var d) && d.Visit is { } visit)
+            return town.VenueVisits.VenuePose(town.Residents[id], d, visit);
         if (d?.WalkHome != null)
         {
-            var walker = neighbors[id];
+            var walker = town.Residents[id];
             return d.Pose.Length == 0 || walker.VisitStage.Length > 0 ? null :
                 new(d.Key, d.Pose, walker.Position.X, walker.Position.Z, walker.Yaw, d.Progress);
         }
-        if (homes[id].Rail >= 0) return BalconyPose(neighbors[id]);
-        if (breakdowns.InspectionPose(neighbors[id]) is { } inspection) return inspection;
-        if (IndoorPose(neighbors[id]) is { } indoors) return indoors;
-        if (intelligence.ActiveSlot(id) is not { } slot) return AppointmentPose(neighbors[id]);
-        var n = neighbors[id];
+        if (town.Homes.Households[id].Rail >= 0) return town.Homes.BalconyPose(town.Residents[id]);
+        if (town.Events.Breakdowns.InspectionPose(town.Residents[id]) is { } inspection) return inspection;
+        if (town.Interiors.IndoorPose(town.Residents[id]) is { } indoors) return indoors;
+        if (town.Brain.ActiveSlot(id) is not { } slot) return town.Schedule.AppointmentPose(town.Residents[id]);
+        var n = town.Residents[id];
         if (n.VehicleId.HasValue || n.VisitStage.Length > 0 || n.Walking) return null;
-        if (intelligence.PlayPartner(id) is int peer && (peer >= population || intelligence.PlayPartner(peer) != id)) return null;
-        var intent = intelligence.GetCurrentIntent(id);
+        if (town.Brain.PlayPartner(id) is int peer && (peer >= town.Population || town.Brain.PlayPartner(peer) != id)) return null;
+        var intent = town.Brain.GetCurrentIntent(id);
         return new(slot.Id, intent.Gesture, n.Position.X, n.Position.Z, n.Yaw, intent.ActionProgress);
     }
 
-    public PlaceHours[] GetPlaceHours() =>
-        intelligence?.PlaceSchedule(hour, weather, population) ?? [];
+    internal PlaceHours[] GetPlaceHours() =>
+        town.Intelligence?.PlaceSchedule(town.Hour, town.Weather, town.Population) ?? [];
 }

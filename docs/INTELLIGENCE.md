@@ -11,6 +11,12 @@ intent. This is a procedural cognitive model, not a claim of human consciousness
 
 ## Integration contract
 
+[`TownSimulation`](../IsometricTownSimulation/TownSimulation.cs) coordinates the
+physical simulation. [`Residents.Society`](../IsometricTownSimulation/Residents/Society.cs)
+passes observations to `IntelligenceWorld` and turns the resulting intents
+into physical actions. Each feature lives in the folder matching its namespace.
+The [source guide](../README.md#implementation) maps these classes to their roles.
+
 ### Connected district and embodied residents
 
 Production `TownSimulation` uses a 24-intersection grid with 96 sidewalk
@@ -528,7 +534,7 @@ Lunch at noon and dinner at 6 PM each have an hour of guest turnover.
 `Disputes.cs` tracks declined greetings between stressed adults with little
 mutual goodwill. A grievance can escalate while both are still nearby. The
 town-wide cooldown lasts 120 simulation seconds and the pair’s cooldown lasts
-one town day. [`TownSimulation.Police.cs`](../IsometricTownSimulation/Services/Police/TownSimulation.Police.cs)
+one town day. [`PoliceDispatch`](../IsometricTownSimulation/Services/Police/PoliceDispatch.cs)
 assigns officers 3 and 12 from 7 AM to 7 PM and
 officer 14 overnight. The department reserves vehicle 1 for dispatch and
 closing patrols. Its historical ownership index is retained for saved towns.
@@ -582,7 +588,7 @@ participants without announcing a gathering.
 
 In `Events/Random/Breakdowns.cs`, `FaultPriority` admits a breakdown only on a
 recoverable road segment with room for the driver to step out, a staffed
-wrecker and a free bay. [`TownSimulation.Recovery.cs`](../IsometricTownSimulation/Transportation/Recovery/TownSimulation.Recovery.cs)
+wrecker and a free bay. [`VehicleRecovery`](../IsometricTownSimulation/Transportation/Recovery/VehicleRecovery.cs)
 reserves that bay through collection.
 The driver checks the hood and continues on foot. One truck serves the two
 bays in turn. The disabled car follows the truck’s route at a fixed tow
@@ -718,8 +724,12 @@ Both the full snapshot and [compact worker updates](../IsometricTownSimulation/W
 use the JSON key `neighbors`. Subsequent ordered JSON packets contain full-precision
 motion and state for every resident and vehicle, the train and clock, plus room
 flags only when changed. The decoder validates sequence and roster lengths.
-An omitted debug overlay means reuse the last one. Explicit null clears it.
-Worker overlays refresh at half-second simulated intervals or on invalidation.
+[`Diagnostics.Lens`](../IsometricTownSimulation/Diagnostics/Lens.cs) builds the
+selected overlay and caches the navigation view for that town.
+[`Workers.WorkerDebugCache`](../IsometricTownSimulation/Workers/WorkerDebugCache.cs)
+reuses the current overlay for up to half a simulated second. A mode change,
+explicit invalidation or a signal change in traffic mode triggers an earlier
+refresh. An omitted debug overlay means reuse the last one. Explicit null clears it.
 Each seed has a separate encoder and decoder. A failed seed change resumes
 the previous stream at its original sequence. The native snapshot API and
 saved memory format still return complete data.
@@ -798,12 +808,12 @@ Camera-distance LOD changes cognition cadence, not these radii.
 
 ### Saturday schedule and live events
 
-[`TownSimulation.Day.cs`](../IsometricTownSimulation/Activities/TownSimulation.Day.cs)
-coordinates temporary assignments on the simulation owner as the clock advances
-or jumps. Separate `TownSimulation` partials handle individual
-[work shifts](../IsometricTownSimulation/Employment/TownSimulation.Workdays.cs),
-[commutes](../IsometricTownSimulation/Transportation/Commuting/TownSimulation.Commutes.cs)
-and [sleep routines](../IsometricTownSimulation/Housing/TownSimulation.Homes.cs). The classes in
+[`DailySchedule`](../IsometricTownSimulation/Activities/DailySchedule.cs)
+coordinates temporary assignments as the clock advances or jumps.
+[`Workdays`](../IsometricTownSimulation/Employment/Workdays.cs) manages shifts,
+[`Commutes`](../IsometricTownSimulation/Transportation/Commuting/Commutes.cs)
+handles travel to and from work, and [`Homes`](../IsometricTownSimulation/Housing/Homes.cs)
+manages sleep routines. The classes in
 `IsometricTownSimulation.Events.Scheduled` share behavior across related entries.
 
 | Scheduled classes | Responsibility |

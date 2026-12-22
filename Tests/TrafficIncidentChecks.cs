@@ -1,5 +1,6 @@
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Transportation.Parking;
 
 namespace IsometricTownSimulation;
 
@@ -11,11 +12,11 @@ public sealed partial class TownSimulation
         {
             if (!condition) throw new InvalidOperationException(message);
         }
-        var brain = intelligence!;
+        var brain = Intelligence!;
         brain.Configure("eventFrequency", 0);
-        var lane = lanes.Single(l => l.To == 9 && l.From == 10);
+        var lane = Parking.Lanes.Single(l => l.To == 9 && l.From == 10);
         var queue = cars.Where(c => c.Id < traffic && !c.Pending && c.Kind != "bicycle").Take(3).ToArray();
-        Check(queue.Length == 3 && queue.All(c => breakdowns.FaultPriority(c.Id) == 0), "Parked motors cannot develop a spontaneous breakdown");
+        Check(queue.Length == 3 && queue.All(c => Events.Breakdowns.FaultPriority(c.Id) == 0), "Parked motors cannot develop a spontaneous breakdown");
         for (var i = 0; i < queue.Length; i++)
         {
             var car = queue[i];
@@ -25,28 +26,28 @@ public sealed partial class TownSimulation
             car.ParkingStart = 50;
             car.Distance = 20;
             car.Position = streets[lane.To].Position - lane.Direction * (9 + 5 * i)
-                + new Point(-lane.Direction.Z, lane.Direction.X) * LaneOffset;
+                + new Point(-lane.Direction.Z, lane.Direction.X) * ParkingManager.LaneOffset;
             car.Yaw = -Math.PI / 2;
-            Check(breakdowns.FaultPriority(car.Id) == 0, "An empty car is ineligible even with a planned journey");
+            Check(Events.Breakdowns.FaultPriority(car.Id) == 0, "An empty car is ineligible even with a planned journey");
             car.Occupants.Add(car.OwnerId);
             neighbors[car.OwnerId].VehicleId = car.Id;
-            Check(QueueApproach(car.Id).HasValue, "A real driver owns the stop");
-            if (i == 0) Check(breakdowns.FaultPriority(car.Id) == 0, "A stop too close to the intersection leaves no hook-up space");
+            Check(RoadTraffic.QueueApproach(car.Id).HasValue, "A real driver owns the stop");
+            if (i == 0) Check(Events.Breakdowns.FaultPriority(car.Id) == 0, "A stop too close to the intersection leaves no hook-up space");
         }
         var middle = queue[1];
-        Check(breakdowns.FaultPriority(middle.Id) == 0, "A short queue gap is not enough room to tow a car");
+        Check(Events.Breakdowns.FaultPriority(middle.Id) == 0, "A short queue gap is not enough room to tow a car");
         middle.Boarding = 1;
-        Check(QueueApproach(middle.Id) == null && breakdowns.FaultPriority(middle.Id) == 0, "Boarding is a routine stop");
+        Check(RoadTraffic.QueueApproach(middle.Id) == null && Events.Breakdowns.FaultPriority(middle.Id) == 0, "Boarding is a routine stop");
         middle.Boarding = 0;
         middle.AwaitingBay = true;
-        Check(QueueApproach(middle.Id) == null, "Bay wait is not congestion");
+        Check(RoadTraffic.QueueApproach(middle.Id) == null, "Bay wait is not congestion");
         middle.AwaitingBay = false;
         middle.ManeuverUntil = 25;
-        Check(QueueApproach(middle.Id) == null, "Maneuver is not congestion");
+        Check(RoadTraffic.QueueApproach(middle.Id) == null, "Maneuver is not congestion");
         middle.ManeuverUntil = 0;
-        serviceCar = middle.Id;
-        Check(QueueApproach(middle.Id) == null, "Service stops are excluded");
-        serviceCar = -1;
+        Fuel.VehicleId = middle.Id;
+        Check(RoadTraffic.QueueApproach(middle.Id) == null, "Service stops are excluded");
+        Fuel.VehicleId = -1;
         void Step(double time)
         {
             var delta = time - elapsed;
@@ -61,7 +62,7 @@ public sealed partial class TownSimulation
         Step(63.95);
         Check(!Congestion(), "The queue must get a complete green interval before any congestion report");
         Step(64);
-        var moment = Moments().Single(m => m.Kind == "congestion");
+        var moment = Moments.Capture().Single(m => m.Kind == "congestion");
         Check(moment.Car == middle.Id && moment.X == middle.Position.X && moment.Z == middle.Position.Z,
             "The queue camera follows the actual middle of the line");
         middle.Velocity = .6;
@@ -81,7 +82,7 @@ public sealed partial class TownSimulation
         brain.NotifyEvent("breakdown", "Motor stalled", middle.Position.X, middle.Position.Z, 240, middle.Id);
         brain.NotifyEvent("emergency", "Engine steaming", middle.Position.X, middle.Position.Z, 180, middle.Id);
         Configure("traffic", 0);
-        Check(!Congestion() && !Moments().Any(m => m.Kind is "breakdown" or "emergency"),
+        Check(!Congestion() && !Moments.Capture().Any(m => m.Kind is "breakdown" or "emergency"),
             "Removing vehicles retires obsolete roadside stories even between ticks");
     }
 }

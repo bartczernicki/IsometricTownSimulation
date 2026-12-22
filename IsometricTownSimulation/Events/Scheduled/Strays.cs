@@ -1,6 +1,6 @@
 using IsometricTownSimulation.Animals;
 using IsometricTownSimulation.Geometry;
-using static IsometricTownSimulation.TownSimulation;
+using IsometricTownSimulation.Housing;
 
 namespace IsometricTownSimulation.Events.Scheduled;
 
@@ -144,7 +144,7 @@ internal static class Strays
 
     internal static StrayPose[] NightRounds(double hour, double elapsed, bool wet)
     {
-        var h = EveningHour(hour);
+        var h = Homes.EveningHour(hour);
         if (h is < 22 or >= 29.5) return [];
         var count = h switch
         {

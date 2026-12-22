@@ -2,15 +2,20 @@ using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Employment;
 using IsometricTownSimulation.Events;
 using IsometricTownSimulation.Geometry;
-using IsometricTownSimulation.Housing;
 using IsometricTownSimulation.Intelligence;
 using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Services.Fuel;
+using IsometricTownSimulation.Services.Police;
+using IsometricTownSimulation.Transportation.Roads;
+using static IsometricTownSimulation.TownSimulation;
 
-namespace IsometricTownSimulation;
+namespace IsometricTownSimulation.Housing;
 
-public sealed partial class TownSimulation
+/// <summary>
+/// Assigns residents to homes and manages the daily cycle of returning, sleeping, waking, and leaving.
+/// </summary>
+internal sealed class Homes(TownSimulation town)
 {
-
     private Household[] homes = [];
     private readonly List<(Point Position, double Yaw)> daytimePavement = [];
     private readonly int[,] balconyUsers = new int[9, 2];
@@ -18,28 +23,51 @@ public sealed partial class TownSimulation
     private bool manualTimeChange;
     private bool openingMorning;
 
+    internal IReadOnlyList<Household> Households => homes;
+    internal double PreviousClock => previousClock;
+    internal bool ManualTimeChange => manualTimeChange;
+    internal bool OpeningMorning => openingMorning;
+    internal int HomeDoor(int id) => homes[id].Door;
+    internal bool IsAway(int id) => homes[id].Phase == HomePhase.Away;
+    internal int HomeBuilding(int id) => homes[id].Building;
+    internal bool AtHomeDoor(Resident n) => n.Node == homes[n.Id].Door;
+
+    internal void BeginClockChange(bool opening = false)
+    {
+        openingMorning = opening;
+        manualTimeChange = true;
+    }
+
+    internal void RecordClock(double currentHour)
+    {
+        previousClock = currentHour;
+        manualTimeChange = false;
+    }
+
+    internal void ResetClock() => previousClock = double.NaN;
+
     internal static double EveningHour(double h) => h < 12 ? h + 24 : h;
     private static double HouseholdHour(int id, double h) => EveningHour(id switch
     {
-        NightOfficer => (h + 12) % 24,
+        PoliceDispatch.NightOfficer => (h + 12) % 24,
         TownStaff.Publican => (h + 14) % 24,
         _ => h
     });
 
-    private void SetUpHomes(IntelligenceWorld brain)
+    internal void SetUpHomes(IntelligenceWorld brain)
     {
         foreach (var r in brain.Residents) brain.ReleaseDuty(r.Id);
-        SetUpVenues();
-        homes = new Household[neighbors.Count];
+        town.VenueVisits.SetUpVenues();
+        homes = new Household[town.Residents.Count];
         if (daytimePavement.Count == 0)
         {
-            foreach (var corner in walks.Take(StreetCornerCount))
+            foreach (var corner in town.Walks.Take(town.StreetCornerCount))
             foreach (var end in corner.Edges)
             {
                 // Interior pavement edges only. Never start someone in a
                 // crossing, parking bay, or the entrance to a building.
-                if (end <= corner.Id || end >= StreetCornerCount || end / 4 == corner.Id / 4) continue;
-                var delta = walks[end].Position - corner.Position;
+                if (end <= corner.Id || end >= town.StreetCornerCount || end / 4 == corner.Id / 4) continue;
+                var delta = town.Walks[end].Position - corner.Position;
                 for (var offset = 1.1; offset < delta.Length - .8; offset += 1.2)
                     daytimePavement.Add((corner.Position + delta.Normalized * offset, Math.Atan2(delta.X, delta.Z)));
             }
@@ -51,7 +79,7 @@ public sealed partial class TownSimulation
             var p = r.Personality;
             var child = r.Appearance!.Category == "child";
             var work = brain.GetSchedule(r.Id).Single(s => s.Activity == "work");
-            var door = walks.Single(w => w.Entrance && w.Position == new Point(r.Home.X, r.Home.Z));
+            var door = town.Walks.Single(w => w.Entrance && w.Position == new Point(r.Home.X, r.Home.Z));
             // A little of the overnight crew remains on the streets. Most
             // people turn in at different times, after the end of their shift.
             var home = child ? 17.25 + 2 * p.Curiosity :
@@ -61,10 +89,10 @@ public sealed partial class TownSimulation
                 Math.Max(home + .65 + p.Habit, 20.7 + 3.25 * p.Curiosity);
             var depart = child ? 6.8 + .9 * p.Punctuality :
                 Math.Min(work.StartHour - .2, 5.15 + 3.1 * p.Habit);
-            var commute = PlanCommute(r, work);
+            var commute = town.Commutes.PlanCommute(r, work);
             if (commute is { Departure: < 10 }) depart = commute.Departure;
             var rise = Math.Max(4.4, depart - .35 - .65 * p.Openness);
-            if (r.Id == NightOfficer)
+            if (r.Id == PoliceDispatch.NightOfficer)
             {
                 // His 07:00–19:00 rest period uses the same household routine,
                 // twelve hours out of phase with the daytime officers.
@@ -101,18 +129,18 @@ public sealed partial class TownSimulation
         manualTimeChange = false;
     }
 
-    private string DoorAction(Resident person, int door, bool entering)
+    internal string DoorAction(Resident person, int door, bool entering)
     {
-        if (autonomous && door == policeDoor)
+        if (town.Autonomous && door == town.Police.Door)
             return entering ? "Entering the police station" : "Leaving the police station";
-        if (autonomous && door == homes[person.Id].Door)
+        if (town.Autonomous && door == homes[person.Id].Door)
             return entering ? "Arriving home" : "Leaving home";
         return entering ? "Entering the shop" : "Leaving the shop";
     }
 
-    private string InsideStory(Resident n, AgentIntent intent)
+    internal string InsideStory(Resident n, AgentIntent intent)
     {
-        if (n.Node == policeDoor) return intent.Narrative;
+        if (n.Node == town.Police.Door) return intent.Narrative;
         if (n.Node == homes[n.Id].Door)
         {
             if (intent.Activity == "evening" && intent.Inside) return intent.Narrative;
@@ -131,7 +159,7 @@ public sealed partial class TownSimulation
         if (home.Rail < 0) return;
         balconyUsers[home.Building, home.Rail] = -1;
         home.Rail = -1;
-        home.NextOutside = elapsed + 45 + id % 23;
+        home.NextOutside = town.Elapsed + 45 + id % 23;
     }
 
     internal void EndStay(IntelligenceWorld brain, int id)
@@ -155,13 +183,13 @@ public sealed partial class TownSimulation
         for (int i = 0; i < daytimePavement.Count; i++)
         {
             var (point, yaw) = daytimePavement[(start + i) % daytimePavement.Count];
-            if (child && point.Distance(SchoolGate) > 49) continue;
-            if (neighbors.Any(r => r != n && r.Id < population && r.VisitStage != "inside" &&
-                r.Position.Distance(point) < .85) || !WalkingBodyClear(point, point, cars.Where(c => !c.Pending))) continue;
+            if (child && point.Distance(DailySchedule.SchoolGate) > 49) continue;
+            if (town.Residents.Any(r => r != n && r.Id < town.Population && r.VisitStage != "inside" &&
+                r.Position.Distance(point) < .85) || !WalkDetours.WalkingBodyClear(point, point, town.Cars.Where(c => !c.Pending))) continue;
             ResetJourney(n);
             n.VisitStage = "";
             n.Position = point;
-            n.Node = NearestWalkNode(point);
+            n.Node = town.WalkDetours.NearestWalkNode(point);
             n.Yaw = yaw;
             n.State = "Out for the day";
             brain.ResumeFromPavement(n.Id, point.X, point.Z, n.State);
@@ -169,7 +197,7 @@ public sealed partial class TownSimulation
         }
     }
 
-    private void WakeHouseholds(IntelligenceWorld brain, double h, bool skipped)
+    internal void WakeHouseholds(IntelligenceWorld brain, double h, bool skipped)
     {
         if (h >= 9) openingMorning = false;
         for (var id = 0; id < homes.Length; id++)
@@ -178,18 +206,18 @@ public sealed partial class TownSimulation
             var home = homes[id];
             if (home.Hangover)
             {
-                if (!skipped && h < 12 && id < population && brain.GetCurrentIntent(id).Activity == "evening") continue;
+                if (!skipped && h < 12 && id < town.Population && brain.GetCurrentIntent(id).Activity == "evening") continue;
                 EndStay(brain, id);
             }
             var leave = openingMorning ? home.FirstLeave : home.Leave;
-            if (skipped || id >= population || now < home.Return || now >= leave) home.FinishCrossing = false;
+            if (skipped || id >= town.Population || now < home.Return || now >= leave) home.FinishCrossing = false;
             if (home.Phase == HomePhase.Away) continue;
-            if (id >= population || now >= leave || now < (dayCycle ? home.Departure : home.Return) || !brain.Assigned(id))
+            if (id >= town.Population || now >= leave || now < (town.DayCycle ? home.Departure : home.Return) || !brain.Assigned(id))
             {
                 EndStay(brain, id);
-                var n = neighbors[id];
-                if (skipped && id < population && n.Node == home.Door && n.VisitStage == "inside" &&
-                    !n.VehicleId.HasValue && !duties.ContainsKey(id) && brain.CanGoHome(id, false))
+                var n = town.Residents[id];
+                if (skipped && id < town.Population && n.Node == home.Door && n.VisitStage == "inside" &&
+                    !n.VehicleId.HasValue && !town.Schedule.HasDuty(id) && brain.CanGoHome(id, false))
                     ResumeDayOut(brain, n);
             }
         }
@@ -200,7 +228,7 @@ public sealed partial class TownSimulation
     // normal walking paths, and a live vehicle or crossing is never interrupted.
     internal void ArriveDuringClockJump(Resident n, int door)
     {
-        var place = walks[door];
+        var place = town.Walks[door];
         ResetJourney(n);
         n.VisitStage = "inside";
         n.Aisle = 1;
@@ -221,29 +249,29 @@ public sealed partial class TownSimulation
         n.Revision++;
     }
 
-    private void PlanHomes(IntelligenceWorld brain, double h, bool wet, bool skipped, int firstNewResident)
+    internal void PlanHomes(IntelligenceWorld brain, double h, bool wet, bool skipped, int firstNewResident)
     {
-        for (int id = 0; id < population; id++)
+        for (int id = 0; id < town.Population; id++)
         {
             var now = HouseholdHour(id, h);
-            if (now < (id == TownStaff.Carrier ? 16 : 17) || now >= 33 || IsPoliceDuty(id)) continue;
+            if (now < (id == TownStaff.Carrier ? 16 : 17) || now >= 33 || town.Police.IsPoliceDuty(id)) continue;
             var home = homes[id];
-            var n = neighbors[id];
+            var n = town.Residents[id];
             if (home.Phase == HomePhase.Away)
             {
                 // On a moving clock a cross-town walk can take several town
                 // hours. Set off in time to arrive for supper or bedtime.
-                var walk = walks[home.Door].Position - n.Position;
+                var walk = town.Walks[home.Door].Position - n.Position;
                 var travelHours = Math.Min(4.4, (Math.Abs(walk.X) + Math.Abs(walk.Z)) * TownHoursPerSecond);
-                home.Departure = dayCycle && home.Return < 36 && id is not (TownStaff.Publican or TownStaff.Carrier)
+                home.Departure = town.DayCycle && home.Return < 36 && id is not (TownStaff.Publican or TownStaff.Carrier)
                     ? Math.Max(17.1, home.Return - travelHours) : home.Return;
             }
             var deferred = home.FinishCrossing;
             home.FinishCrossing = false;
             if (home.Hangover || now < home.Departure || now >= (openingMorning ? home.FirstLeave : home.Leave) ||
-                duties.ContainsKey(id) || n.VehicleId.HasValue ||
-                meals.MealWindow(h, 18) && IsDining(id) ||
-                IsInspecting(id) || IsRecoveryDuty(id) || id == Mechanic && serviceCar >= 0) continue;
+                town.Schedule.HasDuty(id) || n.VehicleId.HasValue ||
+                town.Scheduled.Meals.MealWindow(h, 18) && town.Scheduled.IsDining(id) ||
+                town.Events.IsInspecting(id) || town.Recovery.IsRecoveryDuty(id) || id == FuelService.Mechanic && town.Fuel.VehicleId >= 0) continue;
             var missedJourney = deferred || (skipped || id >= firstNewResident) && now - home.Return > .35;
             // A manual jump may find a walker halfway across a street. Keep
             // the crossing occupied until they reach the curb, then account
@@ -259,7 +287,7 @@ public sealed partial class TownSimulation
                 n.CachedGoalDestination = null;
                 n.GoalNode = -1;
             }
-            var door = walks[home.Door].Position;
+            var door = town.Walks[home.Door].Position;
             var arrived = n.Node == home.Door && n.VisitStage == "inside";
             if (missedJourney && !arrived)
             {
@@ -279,15 +307,15 @@ public sealed partial class TownSimulation
                     // Somebody just through the door switches on the light to
                     // put things away before turning it out for the night.
                     var settling = !skipped && !deferred && (home.Phase is HomePhase.Returning or HomePhase.Away ||
-                        home.Phase == HomePhase.Settling && elapsed - home.Changed < 4 + id % 6);
+                        home.Phase == HomePhase.Settling && town.Elapsed - home.Changed < 4 + id % 6);
                     phase = settling ? HomePhase.Settling : HomePhase.Asleep;
                 }
                 else phase = HomePhase.Reading;
 
                 if (phase == HomePhase.Reading && home.Building >= 3 && !wet && h is >= 17 and < 23 &&
-                    elapsed >= home.NextOutside && brain.Residents[id].Appearance!.Category != "child")
+                    town.Elapsed >= home.NextOutside && brain.Residents[id].Appearance!.Category != "child")
                 {
-                    if (home.Rail >= 0 && elapsed - home.Changed >= 30 + id % 21) LeaveBalcony(id);
+                    if (home.Rail >= 0 && town.Elapsed - home.Changed >= 30 + id % 21) LeaveBalcony(id);
                     else
                     {
                         if (home.Rail < 0)
@@ -309,11 +337,11 @@ public sealed partial class TownSimulation
         }
     }
 
-    private bool SleepOffHangover(IntelligenceWorld brain, int id, NightWalk walk, double h)
+    internal bool SleepOffHangover(IntelligenceWorld brain, int id, NightWalk walk, double h)
     {
         var home = homes[id];
-        if (!walk.Severe || walk.PastNoon || h >= 12 || id >= population ||
-            neighbors[id].Node != home.Door || neighbors[id].VisitStage != "inside") return false;
+        if (!walk.Severe || walk.PastNoon || h >= 12 || id >= town.Population ||
+            town.Residents[id].Node != home.Door || town.Residents[id].VisitStage != "inside") return false;
         home.Hangover = true;
         SetHouseholdPhase(brain, id, HomePhase.Asleep, atDoor: true);
         return true;
@@ -325,7 +353,7 @@ public sealed partial class TownSimulation
         if (phase != HomePhase.Balcony) LeaveBalcony(id);
         home.Phase = phase;
         home.AtDoor = atDoor;
-        home.Changed = elapsed;
+        home.Changed = town.Elapsed;
         var (story, gesture) = phase switch
         {
             HomePhase.Balcony => ("Taking the evening air on the balcony.", "balcony"),
@@ -341,29 +369,29 @@ public sealed partial class TownSimulation
             }, "relaxing"),
             _ => ("Heading home for the evening.", "walking")
         };
-        var door = walks[home.Door].Position;
+        var door = town.Walks[home.Door].Position;
         brain.Assign(id, new("evening", story, door.X, door.Z, !atDoor, atDoor,
-            false, null, null, "bed-" + id, gesture, elapsed + 3600, [], phase == HomePhase.Asleep ? .5 : 0));
+            false, null, null, "bed-" + id, gesture, town.Elapsed + 3600, [], phase == HomePhase.Asleep ? .5 : 0));
     }
 
-    private ActivityPose? BalconyPose(Resident n)
+    internal ActivityPose? BalconyPose(Resident n)
     {
         var home = homes[n.Id];
-        if (home.Rail < 0 || n.VisitStage != "inside" || n.Node != home.Door || Wet ||
-            ClockHour is < 17 or >= 23) return null;
-        var door = walks[n.Node];
+        if (home.Rail < 0 || n.VisitStage != "inside" || n.Node != home.Door || town.Schedule.Wet ||
+            town.ClockHour is < 17 or >= 23) return null;
+        var door = town.Walks[n.Node];
         var feet = door.Position + door.Outward * .92;
         return new($"home-{home.Building}/{home.Rail}", "balcony", feet.X, feet.Z,
-            Math.Atan2(door.Outward.X, door.Outward.Z), (elapsed - home.Changed) % 12 / 12);
+            Math.Atan2(door.Outward.X, door.Outward.Z), (town.Elapsed - home.Changed) % 12 / 12);
     }
 
-    private void BalconyMoments(List<LiveMoment> items)
+    internal void BalconyMoments(List<LiveMoment> items)
     {
         for (int building = 3; building < 9; building++)
         for (int index = 0; index < 2; index++)
         {
             var id = balconyUsers[building, index];
-            if (id < 0 || id >= population || BalconyPose(neighbors[id]) is not { } pose) continue;
+            if (id < 0 || id >= town.Population || BalconyPose(town.Residents[id]) is not { } pose) continue;
             items.Add(new($"balcony/{id}/{homes[id].Changed:R}", "balcony", "Evening on the balcony",
                 pose.X, pose.Z, Person: id));
         }

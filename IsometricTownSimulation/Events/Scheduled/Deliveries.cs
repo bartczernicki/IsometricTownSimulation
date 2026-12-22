@@ -59,10 +59,10 @@ internal sealed class Deliveries(TownSimulation town, int seed)
             // A fresh town starts at opening time. Let the two morning
             // suppliers drive in through the tunnel while the owners are
             // already at work. Later mornings keep the pre-opening runs.
-            var openingRun = town.OpeningMorning && d.Owner is TownStaff.Market or TownStaff.Diner;
+            var openingRun = town.Homes.OpeningMorning && d.Owner is TownStaff.Market or TownStaff.Diner;
             var deadline = openingRun ? StartHour + 1 : prep + 1;
             var scheduled = h >= (openingRun ? StartHour : town.DayCycle ? d.DispatchAt : prep) && h < deadline;
-            var truck = town.DeliveryTruck(d.Site);
+            var truck = town.Visitors.DeliveryTruck(d.Site);
             if (truck == null)
             {
                 if (!scheduled)
@@ -72,7 +72,7 @@ internal sealed class Deliveries(TownSimulation town, int seed)
                     continue;
                 }
                 if (d.Owner >= town.Population || town.Program.HasWindow(d.Kind) ||
-                    !town.TrySendDelivery(d.Site)) continue;
+                    !town.Visitors.TrySendDelivery(d.Site)) continue;
                 town.Program.OpenWindow(d.Kind);
                 d.Cargo = d.Total = 1 + (int)(supplyRandom.Next() * 4);
                 d.Reception = d.Phase = 0;
@@ -81,15 +81,15 @@ internal sealed class Deliveries(TownSimulation town, int seed)
                 d.Start(DropStage.Inbound, town.Elapsed);
                 continue;
             }
-            if (d.Stage == DropStage.Outbound || !town.DeliveryAtCurb(d.Site)) continue;
+            if (d.Stage == DropStage.Outbound || !town.Visitors.DeliveryAtCurb(d.Site)) continue;
             // A skipped shift, a missing owner or a delayed journey cannot hold the lane indefinitely.
-            var ownerReady = d.Owner < town.Population && town.Duties.TryGetValue(d.Owner, out var job) &&
+            var ownerReady = d.Owner < town.Population && town.Schedule.Duties.TryGetValue(d.Owner, out var job) &&
                 job.Site == d.Site && job.Arrived >= 0 && town.Resident(d.Owner).VisitStage == "inside";
             if (!ownerReady && (d.Stage != DropStage.Inbound || town.Elapsed - d.Since > 55 || h >= deadline))
             {
                 town.Program.Remove(d.Kind);
                 d.Reception = 0;
-                if (town.SendDeliveryAway(d.Site)) d.Start(DropStage.Outbound, town.Elapsed);
+                if (town.Visitors.SendDeliveryAway(d.Site)) d.Start(DropStage.Outbound, town.Elapsed);
                 continue;
             }
             if (!ownerReady) continue;
@@ -132,7 +132,7 @@ internal sealed class Deliveries(TownSimulation town, int seed)
                 case DropStage.Board:
                     d.Yaw = 0;
                     d.Progress = Math.Min(1, (town.Elapsed - d.Since) / .85);
-                    if (d.Progress == 1 && d.Reception == 0 && town.SendDeliveryAway(d.Site))
+                    if (d.Progress == 1 && d.Reception == 0 && town.Visitors.SendDeliveryAway(d.Site))
                         d.Start(DropStage.Outbound, town.Elapsed);
                     break;
             }
@@ -149,7 +149,7 @@ internal sealed class Deliveries(TownSimulation town, int seed)
                 var offset = goal - d.Position;
                 var distance = Math.Min(pace * FixedStep, offset.Length);
                 var point = d.Position + offset.Normalized * distance;
-                if (town.VehicleBlocksStep(d.Position, point, truck)) return;
+                if (town.Society.VehicleBlocksStep(d.Position, point, truck)) return;
                 d.Position = point;
                 d.Yaw = Math.Atan2(offset.X, offset.Z);
                 d.Phase += distance * 5;

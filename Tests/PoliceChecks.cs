@@ -1,4 +1,5 @@
 using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Housing;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Services.Police;
 
@@ -12,29 +13,29 @@ public sealed partial class TownSimulation
         {
             if (!ok) throw new InvalidOperationException(message);
         }
-        var brain = intelligence!;
-        var wagon = cars[Wagon];
+        var brain = Intelligence!;
+        var wagon = cars[PoliceDispatch.Wagon];
         Configure("eventFrequency", 0);
         Configure("time", 10);
         Configure("traffic", 8);
         Configure("people", 96);
         Advance(0);
-        Check(wagon.CurrentBay == policeBase && wagon.OwnerId == 81, "The station must have one dedicated wagon");
-        Check(Officers.Count(OnShift) == 2 && OnShift(DeskOfficer) && OnShift(BeatOfficer), "Day roster");
+        Check(wagon.CurrentBay == Police.BaseBay && wagon.OwnerId == 81, "The station must have one dedicated wagon");
+        Check(PoliceDispatch.Officers.Count(Police.OnShift) == 2 && Police.OnShift(PoliceDispatch.DeskOfficer) && Police.OnShift(PoliceDispatch.BeatOfficer), "Day roster");
         // Start on the open path clear of the fountain and flower beds.
         var pair = PrepareFighters(new(-2.4, 6.6));
         var bystanders = PrepareFighters(new(-4.7, 7.55), pair[1].Id + 1);
         // A call at the far end of the district can still reach a knockout.
-        foreach (var officer in new[] { DeskOfficer, BeatOfficer })
+        foreach (var officer in new[] { PoliceDispatch.DeskOfficer, PoliceDispatch.BeatOfficer })
         {
             var n = neighbors[officer];
-            ResetJourney(n);
+            Homes.ResetJourney(n);
             n.VisitStage = "";
-            n.Position = new(14.9, officer == DeskOfficer ? 104.9 : 95.1);
-            n.Node = NearestWalkNode(n.Position);
+            n.Position = new(14.9, officer == PoliceDispatch.DeskOfficer ? 104.9 : 95.1);
+            n.Node = WalkDetours.NearestWalkNode(n.Position);
         }
-        DispatchFight(pair[0].Id, pair[1].Id, DeskOfficer);
-        var call = policeRun ?? throw new Exception("Eligible pair ignored");
+        Police.DispatchFight(pair[0].Id, pair[1].Id, PoliceDispatch.DeskOfficer);
+        var call = Police.Run ?? throw new Exception("Eligible pair ignored");
         var incident = call.Incident!;
         var stages = new HashSet<PoliceStage>();
         var poses = new HashSet<string>();
@@ -50,7 +51,7 @@ public sealed partial class TownSimulation
                 watchers.Add(spectator.Id);
                 var position = new Point(spectator.X, spectator.Z);
                 var center = new Point(incident.X, incident.Z);
-                Check(position.Distance(center) is > 2.4 and < 3.2 && !OnRoad(position) &&
+                Check(position.Distance(center) is > 2.4 and < 3.2 && !Courtesy.OnRoad(position) &&
                     spectator.Appearance?.Category != "child", "Unsafe spectator spot");
             }
             Check(call.Spectators.Count <= 8, "Overcrowded fight");
@@ -78,13 +79,13 @@ public sealed partial class TownSimulation
             foreach (var id in call.People.Append(call.Officer))
             {
                 if (frame.Neighbors[id].Interaction is { } interaction) poses.Add(interaction.Kind);
-                Check(wagon.Occupants.Contains(id) == (neighbors[id].VehicleId == Wagon), "Occupants disagree with the wagon");
+                Check(wagon.Occupants.Contains(id) == (neighbors[id].VehicleId == PoliceDispatch.Wagon), "Occupants disagree with the wagon");
                 if (wagon.Occupants.Contains(id)) Check(wagon.Position == neighbors[id].Position, "Rider separated from wagon");
             }
             if (call.Stage == PoliceStage.Return)
             {
                 Check(wagon.Occupants.Count == 3 && wagon.Occupants.Contains(call.Officer), "Both residents must ride with the officer");
-                Check(Moments().Single(m => m.Id == incident.Id).Car == Wagon, "The return shortcut must follow the wagon");
+                Check(Moments.Capture().Single(m => m.Id == incident.Id).Car == PoliceDispatch.Wagon, "The return shortcut must follow the wagon");
             }
             if (k == 10)
             {
@@ -93,7 +94,7 @@ public sealed partial class TownSimulation
                 Configure("paused", false);
             }
         }
-        Check(incident.Resolved && brain.Custody.Count == 2 && wagon.CurrentBay == policeBase, $"Intake failed at {call.Stage}");
+        Check(incident.Resolved && brain.Custody.Count == 2 && wagon.CurrentBay == Police.BaseBay, $"Intake failed at {call.Stage}");
         Check(stages.IsSupersetOf([PoliceStage.Dispatch, PoliceStage.Outward, PoliceStage.Approach, PoliceStage.Arrest,
             PoliceStage.Boarding, PoliceStage.Return, PoliceStage.Booking]), "A response step was skipped");
         Check(poses.IsSupersetOf(["fight", "knockout", "standingback", "recovering", "arrest", "detained", "prisoner"]), "Police activity poses");
@@ -110,12 +111,12 @@ public sealed partial class TownSimulation
         Check(Math.Abs(until - elapsed - 4 / TownHoursPerSecond) < .21, "Jail duration started before arrival");
         loaded.Configure("paused", false);
         while (loaded.elapsed < until - .3) loaded.Advance(.2);
-        Check(loaded.intelligence!.Custody.Count == 2, "Early release");
+        Check(loaded.Intelligence!.Custody.Count == 2, "Early release");
         loaded.Advance(.35);
-        Check(loaded.intelligence.Custody.Count == 0, "Sentence did not expire on elapsed time");
+        Check(loaded.Intelligence.Custody.Count == 0, "Sentence did not expire on elapsed time");
         Check(pair.All(n => loaded.GetActivity(n.Id) is { Kind: "prisoner", Progress: < 1 }), "Missing walk out of the cells");
         for (int i = 0; i < 30; i++) loaded.Advance(.2);
-        Check(pair.All(n => !loaded.InsideStation(loaded.neighbors[n.Id])), "Released residents did not leave");
+        Check(pair.All(n => !loaded.Police.InsideStation(loaded.neighbors[n.Id])), "Released residents did not leave");
         Console.WriteLine("PASS · fight, dispatch, arrest, transport, custody and release");
         // Both drinkers in the two-seat fixture must be awake for booking.
         new TownSimulation(2046, true).CheckClosingPatrol();
@@ -132,20 +133,20 @@ public sealed partial class TownSimulation
         Configure("time", 21);
         Configure("people", 96);
         Configure("traffic", 8);
-        var wagon = cars[Wagon];
+        var wagon = cars[PoliceDispatch.Wagon];
         while (elapsed < 90 && !(wagon.Trip && wagon.CurrentBay < 0)) Advance(.1);
-        if (policeRun is not { Incident: null, Stage: PoliceStage.Outward } || !wagon.Trip)
+        if (Police.Run is not { Incident: null, Stage: PoliceStage.Outward } || !wagon.Trip)
             throw new Exception("Missing moving closing patrol");
         var pair = PrepareFighters(new(-1.2, 4));
         var position = wagon.Position;
-        DispatchFight(pair[0].Id, pair[1].Id, NightOfficer);
-        if (waitingFight == null) throw new Exception($"Test pair ineligible: {pair[0].Id} {pair[0].State}, {pair[1].Id} {pair[1].State}");
+        Police.DispatchFight(pair[0].Id, pair[1].Id, PoliceDispatch.NightOfficer);
+        if (Police.WaitingFight == null) throw new Exception($"Test pair ineligible: {pair[0].Id} {pair[0].State}, {pair[1].Id} {pair[1].State}");
         Advance(.1);
-        if (policeRun is not { Incident.Kind: "fight" } call || waitingFight != null ||
-            wagon.Position.Distance(position) > .5 || !wagon.Occupants.Contains(NightOfficer))
-            throw new Exception($"Moving patrol missed call at {policeRun.Stage}, moved {wagon.Position.Distance(position):F2} with {wagon.Occupants.Count} on board");
+        if (Police.Run is not { Incident.Kind: "fight" } call || Police.WaitingFight != null ||
+            wagon.Position.Distance(position) > .5 || !wagon.Occupants.Contains(PoliceDispatch.NightOfficer))
+            throw new Exception($"Moving patrol missed call at {Police.Run.Stage}, moved {wagon.Position.Distance(position):F2} with {wagon.Occupants.Count} on board");
         while (elapsed < 420 && !call.Incident.Resolved) Advance(.2);
-        if (!pair.All(p => intelligence!.Custody.ContainsKey(p.Id))) throw new Exception("Diverted patrol failed to book both fighters");
+        if (!pair.All(p => Intelligence!.Custody.ContainsKey(p.Id))) throw new Exception("Diverted patrol failed to book both fighters");
         Console.WriteLine("PASS · moving patrol diverted and booked both fighters");
     }
 
@@ -157,15 +158,15 @@ public sealed partial class TownSimulation
         Configure("people", 96);
         Advance(0);
         var pair = PrepareFighters(new(-2.4, 6.6));
-        var beat = neighbors[BeatOfficer];
-        ResetJourney(beat);
+        var beat = neighbors[PoliceDispatch.BeatOfficer];
+        Homes.ResetJourney(beat);
         beat.VisitStage = "";
         beat.Position = new(-2, 9.3);
-        beat.Node = NearestWalkNode(beat.Position);
-        DispatchFight(pair[0].Id, pair[1].Id, DeskOfficer);
-        var call = policeRun!;
+        beat.Node = WalkDetours.NearestWalkNode(beat.Position);
+        Police.DispatchFight(pair[0].Id, pair[1].Id, PoliceDispatch.DeskOfficer);
+        var call = Police.Run!;
         Advance(.1);
-        if (FootCall != call || !PoliceResponding || !beat.Walking) throw new Exception("Late dispatch");
+        if (Police.FootCall != call || !Police.PoliceResponding || !beat.Walking) throw new Exception("Late dispatch");
         var detained = false;
         while (elapsed < 440 && !call.Incident!.Resolved)
         {
@@ -175,25 +176,25 @@ public sealed partial class TownSimulation
             if (call.SecuredAt >= 0 && call.Stage < PoliceStage.Approach && call.Spectators.Count == 0 &&
                 pair.All(p => state.Neighbors[p.Id].Interaction?.Kind == "detained")) detained = true;
         }
-        if (!detained || call.SecuredAt is < 0 or >= 10 || !pair.All(p => intelligence!.Custody.ContainsKey(p.Id)))
+        if (!detained || call.SecuredAt is < 0 or >= 10 || !pair.All(p => Intelligence!.Custody.ContainsKey(p.Id)))
             throw new Exception($"Missed immediate intervention or booking at {call.SecuredAt}, {call.Stage}");
         Console.WriteLine("PASS · beat officer intervened before knockout, wagon transported both fighters");
     }
 
     private Resident[] PrepareFighters(Point first, int from = 16)
     {
-        var pair = neighbors.Skip(from).Take(population - from).Where(n => intelligence!.Residents[n.Id].Appearance!.Category != "child" &&
-            intelligence.CanAttend(n.Id) && !n.VehicleId.HasValue && !n.Crossing && !duties.ContainsKey(n.Id) &&
-            n.State != "Waiting to cross" && n.CourtesyPoint == null && !IsRecoveryDuty(n.Id)).Take(2).ToArray();
+        var pair = neighbors.Skip(from).Take(population - from).Where(n => Intelligence!.Residents[n.Id].Appearance!.Category != "child" &&
+            Intelligence.CanAttend(n.Id) && !n.VehicleId.HasValue && !n.Crossing && !Schedule.Duties.ContainsKey(n.Id) &&
+            n.State != "Waiting to cross" && n.CourtesyPoint == null && !Recovery.IsRecoveryDuty(n.Id)).Take(2).ToArray();
         for (int i = 0; i < pair.Length; i++)
         {
             var n = pair[i];
-            ResetJourney(n);
+            Homes.ResetJourney(n);
             n.VisitStage = "";
             n.Position = first + new Point(i * 1.2, 0);
-            n.Node = NearestWalkNode(n.Position);
+            n.Node = WalkDetours.NearestWalkNode(n.Position);
         }
-        RebuildSpatialIndex();
+        Society.RebuildSpatialIndex();
         return pair;
     }
 
@@ -206,25 +207,25 @@ public sealed partial class TownSimulation
         Advance(0);
         var first = PrepareFighters(new(11.8, 37.9));
         var second = PrepareFighters(new(-1.2, 4), first[1].Id + 1);
-        DispatchFight(first[0].Id, first[1].Id, DeskOfficer);
-        var conflict = policeRun?.Incident ?? throw new Exception("Station fight missed");
+        Police.DispatchFight(first[0].Id, first[1].Id, PoliceDispatch.DeskOfficer);
+        var conflict = Police.Run?.Incident ?? throw new Exception("Station fight missed");
         Advance(.2);
-        DispatchFight(second[0].Id, second[1].Id, DeskOfficer);
-        var queued = waitingFight?.Incident ?? throw new Exception("Second fight lost while the wagon was busy");
-        while (elapsed < 500 && !(policeRun?.Incident == queued && policeRun.Stage == PoliceStage.Return))
+        Police.DispatchFight(second[0].Id, second[1].Id, PoliceDispatch.DeskOfficer);
+        var queued = Police.WaitingFight?.Incident ?? throw new Exception("Second fight lost while the wagon was busy");
+        while (elapsed < 500 && !(Police.Run?.Incident == queued && Police.Run.Stage == PoliceStage.Return))
             Advance(.2);
-        if (!conflict.Resolved || policeRun?.Incident != queued || cars[Wagon].Occupants.Count != 3)
-            throw new Exception($"Police call did not advance through the queue. Current phase {policeRun?.Stage}");
+        if (!conflict.Resolved || Police.Run?.Incident != queued || cars[PoliceDispatch.Wagon].Occupants.Count != 3)
+            throw new Exception($"Police call did not advance through the queue. Current phase {Police.Run?.Stage}");
         Configure("paused", true);
         Configure("people", 15);
         Configure("traffic", 0);
         var after = Advance(0);
-        if (PoliceResponding || !queued.Resolved || cars[Wagon].Occupants.Count > 0 ||
-            neighbors.Any(n => n.VehicleId == Wagon) || after.Moments!.Any(m => m.Id == queued.Id))
+        if (Police.PoliceResponding || !queued.Resolved || cars[PoliceDispatch.Wagon].Occupants.Count > 0 ||
+            neighbors.Any(n => n.VehicleId == PoliceDispatch.Wagon) || after.Moments!.Any(m => m.Id == queued.Id))
             throw new Exception("Orphaned police activity after shrinking the population");
         Configure("traffic", 2);
         Advance(0);
-        if (cars[Wagon].CurrentBay != policeBase) throw new Exception("Wagon lost its station bay after reactivation");
+        if (cars[PoliceDispatch.Wagon].CurrentBay != Police.BaseBay) throw new Exception("Wagon lost its station bay after reactivation");
         Console.WriteLine("PASS · station call, queue, density change and reactivation");
     }
 
@@ -233,15 +234,15 @@ public sealed partial class TownSimulation
         Configure("eventFrequency", 0);
         Configure("time", 21);
         Advance(.05);
-        if (policeRun is not { Stage: PoliceStage.Dispatch, Incident: null }) throw new Exception("No closing patrol");
+        if (Police.Run is not { Stage: PoliceStage.Dispatch, Incident: null }) throw new Exception("No closing patrol");
         var pair = PrepareFighters(new(-1.2, 4));
-        DispatchFight(pair[0].Id, pair[1].Id, NightOfficer);
+        Police.DispatchFight(pair[0].Id, pair[1].Id, PoliceDispatch.NightOfficer);
         Advance(.1);
-        if (policeRun is not { Incident.Kind: "fight", Officer: NightOfficer } || waitingFight != null)
+        if (Police.Run is not { Incident.Kind: "fight", Officer: PoliceDispatch.NightOfficer } || Police.WaitingFight != null)
             throw new Exception("The routine closing patrol took priority over an active fight");
         Configure("time", 7);
         Advance(.1);
-        if (Officers.Count(OnShift) != 2 || !OnShift(BeatOfficer) || !OnShift(NightOfficer))
+        if (PoliceDispatch.Officers.Count(Police.OnShift) != 2 || !Police.OnShift(PoliceDispatch.BeatOfficer) || !Police.OnShift(PoliceDispatch.NightOfficer))
             throw new Exception("A shift change must preserve the driver and the two daytime posts");
         Console.WriteLine("PASS · active fight takes precedence over a routine closing patrol");
     }
@@ -254,7 +255,7 @@ public sealed partial class TownSimulation
         for (int i = 0; i < 170; i++)
         {
             Advance(.25);
-            if (PoliceResponding || intelligence!.Custody.Count != 0)
+            if (Police.PoliceResponding || Intelligence!.Custody.Count != 0)
                 throw new Exception("Seeking to closing time must not invent completed drinks");
         }
         Configure(BarClosing, true);
@@ -262,8 +263,8 @@ public sealed partial class TownSimulation
         for (int i = 0; i < 140; i++)
         {
             Advance(.25);
-            if (PoliceResponding || intelligence!.Custody.Count != 0 ||
-                duties.Values.Any(d => d.WalkHome is { Staged: true, CompletedRounds: > 0 }))
+            if (Police.PoliceResponding || Intelligence!.Custody.Count != 0 ||
+                Schedule.Duties.Values.Any(d => d.WalkHome is { Staged: true, CompletedRounds: > 0 }))
                 throw new Exception("The bulletin shortcut invented rounds or an arrest.");
         }
         if (!GetIncidents().Any(m => m.Id == closing.Id && m.Resolved))
@@ -280,15 +281,15 @@ public sealed partial class TownSimulation
         for (int i = 0; i < 6.5 / TownHoursPerSecond; i++)
         {
             var frame = evening.Advance(.25);
-            foreach (var d in evening.duties.Values)
+            foreach (var d in evening.Schedule.Duties.Values)
             {
                 if (d.Visit?.Drinks == 3) served.Add(d.Actor);
                 if (d.Visit is { SleepDuration: > 0 } || d.WalkHome is { Severe: true }) severe.Add(d.Actor);
             }
-            if (evening.policeRun is not { Incident.Kind: "arrest" } run) continue;
-            if (frame.Time is < 2 or >= 2.5 || run.Officer != NightOfficer || run.People.Length == 0 ||
+            if (evening.Police.Run is not { Incident.Kind: "arrest" } run) continue;
+            if (frame.Time is < 2 or >= 2.5 || run.Officer != PoliceDispatch.NightOfficer || run.People.Length == 0 ||
                 run.People.Any(id => !served.Contains(id) || severe.Contains(id) ||
-                    evening.neighbors[id].Position.Distance(evening.neighbors[NightOfficer].Position) > 5.1))
+                    evening.neighbors[id].Position.Distance(evening.neighbors[PoliceDispatch.NightOfficer].Position) > 5.1))
                 throw new Exception("Closing arrest without a nearby officer or three completed rounds");
             Console.WriteLine("PASS · closing encounter on a moving clock and no arrest on a direct clock jump");
             return;
@@ -300,7 +301,7 @@ public sealed partial class TownSimulation
     {
         Configure("eventFrequency", 0);
         Configure("time", 0);
-        var wagon = cars[Wagon];
+        var wagon = cars[PoliceDispatch.Wagon];
         var served = new HashSet<int>();
         var severe = new HashSet<int>();
         var lastRound = false;
@@ -310,12 +311,12 @@ public sealed partial class TownSimulation
         {
             var s = Advance(.2);
             if (tick % 25 == 0) SocietyChecks.VerifyFootprints(s);
-            if (!closing && (PoliceResponding || !OnShift(NightOfficer) || OnShift(DeskOfficer) || OnShift(BeatOfficer)))
+            if (!closing && (Police.PoliceResponding || !Police.OnShift(PoliceDispatch.NightOfficer) || Police.OnShift(PoliceDispatch.DeskOfficer) || Police.OnShift(PoliceDispatch.BeatOfficer)))
                 throw new InvalidOperationException("Incorrect night shift or premature arrest");
             // Refill the last two stools together, then observe every round.
             // Editing the clock alone cannot credit even one of the drinks.
-            if (!lastRound && policeRun?.Stage == PoliceStage.Patrol &&
-                neighbors[NightOfficer].Position.Distance(venues[0].Doorstep) < 2)
+            if (!lastRound && Police.Run?.Stage == PoliceStage.Patrol &&
+                neighbors[PoliceDispatch.NightOfficer].Position.Distance(VenueVisits.Places[0].Doorstep) < 2)
             {
                 Configure("time", 11);
                 Advance(0);
@@ -326,26 +327,26 @@ public sealed partial class TownSimulation
             }
             if (lastRound && !closing)
             {
-                foreach (var d in duties.Values.Where(d => d.Visit?.Drinks == 3)) served.Add(d.Actor);
+                foreach (var d in Schedule.Duties.Values.Where(d => d.Visit?.Drinks == 3)) served.Add(d.Actor);
                 if (served.Count < 2) continue;
                 Configure("dayCycle", true);
                 closing = true;
             }
-            foreach (var d in duties.Values)
+            foreach (var d in Schedule.Duties.Values)
                 if (d.Visit is { SleepDuration: > 0 } || d.WalkHome is { Severe: true }) severe.Add(d.Actor);
-            if (policeRun?.Incident != null && policeRun.People.Any(id => !served.Contains(id) || severe.Contains(id)))
+            if (Police.Run?.Incident != null && Police.Run.People.Any(id => !served.Contains(id) || severe.Contains(id)))
                 throw new Exception("An unserved or severely unwell resident was detained");
-            if (policeRun is { Incident.Kind: "arrest", Stage: PoliceStage.Return } run)
-                transported |= wagon.Occupants.SetEquals(run.People.Append(NightOfficer));
-            if (intelligence!.Custody.Count > 0)
+            if (Police.Run is { Incident.Kind: "arrest", Stage: PoliceStage.Return } run)
+                transported |= wagon.Occupants.SetEquals(run.People.Append(PoliceDispatch.NightOfficer));
+            if (Intelligence!.Custody.Count > 0)
             {
-                if (!transported || intelligence.Custody.Count is < 1 or > 2 || intelligence.Custody.Any(entry => !served.Contains(entry.Key) ||
+                if (!transported || Intelligence.Custody.Count is < 1 or > 2 || Intelligence.Custody.Any(entry => !served.Contains(entry.Key) ||
                     Math.Abs(entry.Value - elapsed - 2 / TownHoursPerSecond) > .21))
                     throw new Exception("Invalid Ott’s Bar booking");
                 Console.WriteLine("PASS · night shift, real drinks, closing patrol and two-hour booking");
                 return;
             }
         }
-        throw new Exception($"Closing patrol failed at {policeRun?.Stage} after closing={closing}");
+        throw new Exception($"Closing patrol failed at {Police.Run?.Stage} after closing={closing}");
     }
 }

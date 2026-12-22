@@ -1,17 +1,18 @@
-using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Events;
-using IsometricTownSimulation.Events.Scheduled;
 using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Housing;
 using IsometricTownSimulation.Intelligence;
 using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Transportation.Roads;
+using static IsometricTownSimulation.TownSimulation;
 
-namespace IsometricTownSimulation;
+namespace IsometricTownSimulation.Activities;
 
-public sealed partial class TownSimulation
+/// <summary>
+/// Assigns each resident a daily appointment and updates it as the clock, weather, or population changes.
+/// </summary>
+internal sealed class DailySchedule(TownSimulation town)
 {
-    /// <summary>The Saturday bulletin in start-time order, including scenes that run past midnight.</summary>
-    public static readonly DailyScene[] Saturday = SaturdayProgram.Scenes;
-
     internal static readonly Point SchoolGate = new(7.5, 60.9), Bandstand = new(7.5, -9.8);
 
     // Each resident ID maps to one current appointment to prevent double booking.
@@ -32,20 +33,27 @@ public sealed partial class TownSimulation
     // Rain at the last refresh, so outdoor plans update as soon as rain starts or stops.
     private bool lastWet;
 
-    // Wrap the town clock into [0, 24) even when the hour is negative.
-    internal double ClockHour => (hour % 24 + 24) % 24;
-
     // Rain can come from the selected weather or a temporary simulation event.
-    private bool Wet => weather == "rain" || intelligence!.WeatherOverride == "rain";
+    internal bool Wet => town.Weather == "rain" || town.Brain.WeatherOverride == "rain";
 
-    private void ResetDay()
+    internal bool RefreshPending => dayChanged;
+    internal bool LastWet => lastWet;
+    internal int? PreviousPopulation => previousPopulation;
+    internal IReadOnlyDictionary<int, Appointment> Duties => duties;
+
+    internal void RecordPopulationChange(int count) => previousPopulation ??= count;
+    internal bool HasDuty(int id) => duties.ContainsKey(id);
+    internal bool RemoveDuty(int id) => duties.Remove(id);
+    internal void RequestRefresh() => dayChanged = true;
+
+    internal void ResetDay()
     {
         duties.Clear();
-        mail.Reset();
-        bijou.ClearLine();
-        Program.Reset();
-        meals.Reset();
-        shopHours.Reset();
+        town.Scheduled.Mail.Reset();
+        town.Scheduled.Bijou.ClearLine();
+        town.Program.Reset();
+        town.Scheduled.Meals.Reset();
+        town.Scheduled.ShopHours.Reset();
         dayChanged = true;
         nextProgram = 0;
     }
@@ -54,19 +62,19 @@ public sealed partial class TownSimulation
     {
         Resident? best = null;
         var distance = double.MaxValue;
-        for (int i = 0; i < population; i++)
+        for (int i = 0; i < town.Population; i++)
         {
-            var n = neighbors[i];
+            var n = town.Residents[i];
             if (n.VehicleId.HasValue || n.Crossing || n.VisitStage is "entering" or "exiting" ||
-                duties.ContainsKey(i) || IsDining(i) || !intelligence!.CanAttend(i)) continue;
-            if (meal && meals.RecentlyAte(i)) continue;
-            var r = intelligence.Residents[i];
+                duties.ContainsKey(i) || town.Scheduled.IsDining(i) || !town.Brain.CanAttend(i)) continue;
+            if (meal && town.Scheduled.Meals.RecentlyAte(i)) continue;
+            var r = town.Brain.Residents[i];
             if (r.Role == "newsboy") continue;
             if ((r.Appearance?.Category == "child") != child || workplace != null && r.Workplace.Id != workplace) continue;
             var d = n.Position.Distance(point);
-            if (preferSameSide && CrossesRoad(n.Position, point)) d += 36;
-            if (n.VisitStage.Length > 0) d += child && ClockHour < 8.5 ? 35 : 2;
-            if (i == preferred && (!dayCycle || d < 32)) return n;
+            if (preferSameSide && town.WalkDetours.CrossesRoad(n.Position, point)) d += 36;
+            if (n.VisitStage.Length > 0) d += child && town.ClockHour < 8.5 ? 35 : 2;
+            if (i == preferred && (!town.DayCycle || d < 32)) return n;
             if (d < distance) { distance = d; best = n; }
         }
         return best;
@@ -75,7 +83,7 @@ public sealed partial class TownSimulation
     internal Appointment? Book(Resident? n, string kind, string site, Point target, double yaw = 0, int slot = 0)
     {
         if (n is null) return null;
-        var duty = new Appointment(n.Id, kind, site, target, yaw, elapsed) { Slot = slot };
+        var duty = new Appointment(n.Id, kind, site, target, yaw, town.Elapsed) { Slot = slot };
         duties.Add(n.Id, duty);
         n.CachedGoalDestination = null;
         n.GoalNode = -1;
@@ -84,76 +92,75 @@ public sealed partial class TownSimulation
 
     internal void SkipWalkTo(Appointment d)
     {
-        var n = neighbors[d.Actor];
-        if (n.VehicleId.HasValue || n.Crossing || !WalkingBodyClear(d.Target, d.Target, cars.Where(c => !c.Pending))) return;
-        ResetJourney(n);
+        var n = town.Residents[d.Actor];
+        if (n.VehicleId.HasValue || n.Crossing || !WalkDetours.WalkingBodyClear(d.Target, d.Target, town.Cars.Where(c => !c.Pending))) return;
+        Homes.ResetJourney(n);
         n.VisitStage = "";
-        n.Node = NearestWalkNode(d.Target);
+        n.Node = town.WalkDetours.NearestWalkNode(d.Target);
         n.Position = d.Target;
         n.Yaw = d.Yaw;
     }
 
-    internal bool StillExpected(Appointment d) => d.Actor < population && duties.GetValueOrDefault(d.Actor) == d &&
-        (d.Started >= elapsed - .001 || intelligence!.Assigned(d.Actor));
+    internal bool StillExpected(Appointment d) => d.Actor < town.Population && duties.GetValueOrDefault(d.Actor) == d &&
+        (d.Started >= town.Elapsed - .001 || town.Brain.Assigned(d.Actor));
 
     internal bool AtMark(Appointment d)
     {
-        var n = neighbors[d.Actor];
+        var n = town.Residents[d.Actor];
         return !n.Crossing && n.VisitStage == "" && n.Position.Distance(d.Target) < .04;
     }
 
-    private void UpdateDay(IntelligenceWorld brain)
+    internal void Update(IntelligenceWorld brain)
     {
-        var h = ClockHour;
+        var h = town.ClockHour;
         var wet = Wet;
         // Cross schedule boundaries before releasing the previous appointments.
         // In particular, dismissal must take ownership of the children still in class.
         var halfHour = (int)(h * 2);
-        var refresh = dayChanged || elapsed >= nextProgram || lastWet != wet || plannedHalfHour != halfHour;
+        var refresh = dayChanged || town.Elapsed >= nextProgram || lastWet != wet || plannedHalfHour != halfHour;
         // Replacing the seed can restore both the chosen time and a running
         // clock in a single batch. Only an explicit clock setting skips trips.
-        var skipped = manualTimeChange && previousClock != h;
-        var firstNewResident = previousPopulation ?? population;
-        var stageClosing = closingSeek;
+        var skipped = town.Homes.ManualTimeChange && town.Homes.PreviousClock != h;
+        var firstNewResident = previousPopulation ?? town.Population;
+        var stageClosing = town.VenueVisits.ClosingSeek;
         if (refresh)
         {
             plannedHalfHour = halfHour;
-            nextProgram = elapsed + .45;
+            nextProgram = town.Elapsed + .45;
             dayChanged = false;
             lastWet = wet;
-            previousClock = h;
+            town.Homes.RecordClock(h);
             // A resident newly enabled at midnight starts at home or their
             // appointment. Nearby live crossings and car trips keep moving.
             previousPopulation = null;
-            manualTimeChange = false;
-            closingSeek = false;
-            if (skipped) CloseMissedVisits(brain, h, stageClosing);
-            WakeHouseholds(brain, h, skipped);
+            town.VenueVisits.ClosingSeek = false;
+            if (skipped) town.VenueVisits.CloseMissedVisits(brain, h, stageClosing);
+            town.Homes.WakeHouseholds(brain, h, skipped);
             // Establish who is still at home before a shop, school escort or
             // commute can recruit a resident from their initial pavement node.
-            if (openingMorning && skipped) PlanHomes(brain, h, wet, skipped, firstNewResident);
-            UpdateCommutes(brain, h, skipped);
-            PlanWorkdays(brain, h, skipped, firstNewResident);
-            shopHours.Plan(brain, h);
-            school.Plan(brain, h, wet, skipped);
-            band.Plan(brain, h, wet, skipped);
-            victoryGarden.Plan(h, wet);
-            meals.Plan(brain, h, wet);
-            bijou.Plan(brain, h, skipped);
-            PlanVenueVisits(h, skipped, firstNewResident, stageClosing);
-            mail.Plan(brain, skipped);
+            if (town.Homes.OpeningMorning && skipped) town.Homes.PlanHomes(brain, h, wet, skipped, firstNewResident);
+            town.Commutes.Update(brain, h, skipped);
+            town.Workdays.Plan(brain, h, skipped, firstNewResident);
+            town.Scheduled.ShopHours.Plan(brain, h);
+            town.Scheduled.School.Plan(brain, h, wet, skipped);
+            town.Scheduled.Band.Plan(brain, h, wet, skipped);
+            town.Scheduled.VictoryGarden.Plan(h, wet);
+            town.Scheduled.Meals.Plan(brain, h, wet);
+            town.Scheduled.Bijou.Plan(brain, h, skipped);
+            town.VenueVisits.Plan(h, skipped, firstNewResident, stageClosing);
+            town.Scheduled.Mail.Plan(brain, skipped);
         }
 
-        bijou.AdvanceAdmissions(h);
-        ServeCounter(h);
+        town.Scheduled.Bijou.AdvanceAdmissions(h);
+        town.NightWalks.ServeCounter(h);
         departing.Clear();
         foreach (var (id, duty) in duties)
         {
-            if (id >= population || duty.Started < elapsed - .001 && !brain.Assigned(id) ||
-                !Direct(duty, neighbors[id], h, wet))
+            if (id >= town.Population || duty.Started < town.Elapsed - .001 && !brain.Assigned(id) ||
+                !Direct(duty, town.Residents[id], h, wet))
                 departing.Add(id);
-            else if (!paused && !duty.Remembered && duty.Arrived >= 0 && elapsed - duty.Arrived >= 7)
-                RememberOuting(brain, duty);
+            else if (!town.Paused && !duty.Remembered && duty.Arrived >= 0 && town.Elapsed - duty.Arrived >= 7)
+                town.Stories.RememberOuting(brain, duty);
         }
         foreach (var id in departing)
         {
@@ -162,12 +169,12 @@ public sealed partial class TownSimulation
             if (d.WalkHome is { } walk)
             {
                 if (ReferenceEquals(d.LastIntent, brain.GetCurrentIntent(id)) &&
-                    !SleepOffHangover(brain, id, walk, h)) brain.ReleaseDuty(id);
+                    !town.Homes.SleepOffHangover(brain, id, walk, h)) brain.ReleaseDuty(id);
                 continue;
             }
-            if (StartWalkHome(brain, d)) continue;
+            if (town.NightWalks.StartWalkHome(brain, d)) continue;
             brain.ReleaseDuty(id);
-            if (id >= population || brain.CurrentGoal(id) is not null || !brain.CanAttend(id)) continue;
+            if (id >= town.Population || brain.CurrentGoal(id) is not null || !brain.CanAttend(id)) continue;
             if (d.Kind is "opening" or "server") brain.RequestActivity(id, "shift-" + id);
             if (d.Kind == "home" && d.Playground) brain.RequestActivity(id, "play");
             else if (d.Kind is "closing" or "home") brain.RequestActivity(id, "bed-" + id);
@@ -176,25 +183,25 @@ public sealed partial class TownSimulation
         {
             // Include people whose earlier work or school appointment just
             // ended. A skipped evening does not leave a class on the street.
-            PlanHomes(brain, h, wet, skipped, firstNewResident);
-            Program.Update(h, wet);
+            town.Homes.PlanHomes(brain, h, wet, skipped, firstNewResident);
+            town.Program.Update(h, wet);
         }
     }
 
     // Walks take the same physical time at any calendar rate. A held clock
     // starts the walk when the player selects the event.
-    internal double TravelLead(double seconds) => dayCycle ? seconds * TownHoursPerSecond : 0;
+    internal double TravelLead(double seconds) => town.DayCycle ? seconds * TownHoursPerSecond : 0;
 
-    private void DayMoments(List<LiveMoment> items)
+    internal void DayMoments(List<LiveMoment> items)
     {
-        foreach (var e in Program.Bulletin)
+        foreach (var e in town.Program.Bulletin)
             if (!e.Resolved) items.Add(new(e.Id, e.Kind, e.Title, e.X, e.Z, Person: e.TargetId));
         foreach (var d in duties.Values)
         {
-            if (d.Actor >= population || neighbors[d.Actor].VisitStage == "inside" || paused && !VisibleAtClock(d)) continue;
-            if (d.WalkHome != null && d.Pose.Length > 0 && neighbors[d.Actor].VisitStage == "")
+            if (d.Actor >= town.Population || town.Residents[d.Actor].VisitStage == "inside" || town.Paused && !VisibleAtClock(d)) continue;
+            if (d.WalkHome != null && d.Pose.Length > 0 && town.Residents[d.Actor].VisitStage == "")
             {
-                var person = neighbors[d.Actor];
+                var person = town.Residents[d.Actor];
                 var headline = d.Pose == "passedout" ? "Passed out outside Ott’s Bar" :
                     d.Pose == "sittingup" ? "Waking up on the sidewalk" : "An unsteady walk home";
                 items.Add(new(d.Key, "stagger", headline, person.Position.X, person.Position.Z, Person: d.Actor));
@@ -202,10 +209,10 @@ public sealed partial class TownSimulation
             }
             var title = d.Kind switch
             {
-                "opening" when d.Pose == "opening" => "Opening " + intelligence!.Site(d.Site).Name,
-                "closing" when d.Pose == "closing" => "Closing " + intelligence!.Site(d.Site).Name,
+                "opening" when d.Pose == "opening" => "Opening " + town.Brain.Site(d.Site).Name,
+                "closing" when d.Pose == "closing" => "Closing " + town.Brain.Site(d.Site).Name,
                 "escort" when !d.Meeting.HasValue && duties.Values.Any(p => p.Guide == d.Actor &&
-                    neighbors[p.Actor].Position.Distance(neighbors[d.Actor].Position) < 4) => "Walking to school together",
+                    town.Residents[p.Actor].Position.Distance(town.Residents[d.Actor].Position) < 4) => "Walking to school together",
                 "server" when d.Pose == "clearing" => "Clearing a table at Zofia’s",
                 _ => ""
             };
@@ -218,10 +225,10 @@ public sealed partial class TownSimulation
     // movement tick. Hide obsolete actions until the residents can replan.
     private bool VisibleAtClock(Appointment d)
     {
-        var h = ClockHour;
+        var h = town.ClockHour;
         return d.Kind switch
         {
-            "nightpost" => mail.MailHours || dayCycle && h >= 20,
+            "nightpost" => town.Scheduled.Mail.MailHours || town.DayCycle && h >= 20,
             "usher" or "moviegoer" => h is >= 19 and < 20,
             "garden" => h is >= 9.5 and < 11 && !Wet,
             "band" or "audience" => h is >= 16 and < 17 && !Wet,
@@ -230,46 +237,46 @@ public sealed partial class TownSimulation
             "pickup" or "leaving" => h is >= 16 and < 17.5,
             "pupil" => h is >= 7 and < 16,
             "escort" => h is >= 7 and < 9.5,
-            "opening" => h >= intelligence!.Site(d.Site).Opens && h < intelligence.Site(d.Site).Opens + .5,
-            "closing" => h >= intelligence!.Site(d.Site).Closes && h < intelligence.Site(d.Site).Closes + .5,
+            "opening" => h >= town.Brain.Site(d.Site).Opens && h < town.Brain.Site(d.Site).Opens + .5,
+            "closing" => h >= town.Brain.Site(d.Site).Closes && h < town.Brain.Site(d.Site).Closes + .5,
             _ => true
         };
     }
 
-    private ActivityPose? AppointmentPose(Resident n)
+    internal ActivityPose? AppointmentPose(Resident n)
     {
         // Postal deliveries already use the articulated envelope and handoff in life.js.
         if (!duties.TryGetValue(n.Id, out var d) || d.Kind == "daypost" ||
             (n.Walking && d.Kind != "server") || d.Pose.Length == 0 ||
-            n.VisitStage.Length > 0 || paused && !VisibleAtClock(d)) return null;
+            n.VisitStage.Length > 0 || town.Paused && !VisibleAtClock(d)) return null;
         return new($"day/{d.Site}/{n.Id}", d.Pose, n.Position.X, n.Position.Z, n.Yaw, d.Progress);
     }
 
     private bool Direct(Appointment d, Resident n, double h, bool wet)
     {
-        if (d.Kind == "evacuation") return incidents.Fire.IsEvacuating(n.Id);
-        if (d.Visit != null) return DirectVisit(d, n, h);
-        if (d.WalkHome != null) return DirectWalkHome(d, n, d.WalkHome);
-        if (d.Kind is "shopkeeper" or "daypost") return DirectWorkday(d, n, h);
-        if (d.Kind == "recess") return Recess.Direct(d, n, h, wet);
-        if (d.Kind == "band") return band.Direct(d, n, h, wet);
-        if (d.Kind is "pupil" or "escort") school.SchoolWalk(d, n, h);
+        if (d.Kind == "evacuation") return town.Events.Incidents.Fire.IsEvacuating(n.Id);
+        if (d.Visit != null) return town.VenueVisits.DirectVisit(d, n, h);
+        if (d.WalkHome != null) return town.NightWalks.DirectWalkHome(d, n, d.WalkHome);
+        if (d.Kind is "shopkeeper" or "daypost") return town.Workdays.DirectWorkday(d, n, h);
+        if (d.Kind == "recess") return town.Scheduled.Recess.Direct(d, n, h, wet);
+        if (d.Kind == "band") return town.Scheduled.Band.Direct(d, n, h, wet);
+        if (d.Kind is "pupil" or "escort") town.Scheduled.School.SchoolWalk(d, n, h);
         var gap = n.Position.Distance(d.Target);
         var at = d.Kind is "usher" or "moviegoer" or "nightpost" ? AtMark(d) :
             gap < (d.Kind is "leaving" or "opening" or "closing" or "audience" or "garden" ? .08 : .32) && !n.Crossing && n.VisitStage == "";
-        if (at && d.Arrived < 0) d.Arrived = elapsed;
-        var age = d.Arrived < 0 ? 0 : elapsed - d.Arrived;
+        if (at && d.Arrived < 0) d.Arrived = town.Elapsed;
+        var age = d.Arrived < 0 ? 0 : town.Elapsed - d.Arrived;
         d.Pose = "";
         d.Progress = 0;
         return d.Kind switch
         {
-            "opening" or "closing" => shopHours.Direct(d, n, h, at, age),
-            "escort" or "pickup" or "pupil" or "leaving" or "home" => school.Direct(d, n, h, wet, at, age),
-            "nightpost" => mail.DirectNight(d, n, h, at),
-            "usher" or "moviegoer" => bijou.PictureShowStory(d, h, at) is { } title && DirectToMark(d, n, title, at),
-            "garden" => victoryGarden.Direct(d, n, h, wet, at, age),
-            "audience" => band.DirectAudience(d, n, h, wet, at),
-            "server" => meals.Direct(d, n, h, wet, at, age),
+            "opening" or "closing" => town.Scheduled.ShopHours.Direct(d, n, h, at, age),
+            "escort" or "pickup" or "pupil" or "leaving" or "home" => town.Scheduled.School.Direct(d, n, h, wet, at, age),
+            "nightpost" => town.Scheduled.Mail.DirectNight(d, n, h, at),
+            "usher" or "moviegoer" => town.Scheduled.Bijou.PictureShowStory(d, h, at) is { } title && DirectToMark(d, n, title, at),
+            "garden" => town.Scheduled.VictoryGarden.Direct(d, n, h, wet, at, age),
+            "audience" => town.Scheduled.Band.DirectAudience(d, n, h, wet, at),
+            "server" => town.Scheduled.Meals.Direct(d, n, h, wet, at, age),
             _ => DirectToMark(d, n, "", at)
         };
     }
@@ -282,10 +289,10 @@ public sealed partial class TownSimulation
         var last = d.LastIntent;
         if (last is not null && last.Activity == d.Kind && last.Narrative == title && last.Gesture == d.Pose &&
             last.AffordanceId == site && last.Travelling == travel && last.Inside == d.Inside && last.DestinationX == target.X &&
-            last.DestinationZ == target.Z && last.ActionProgress == d.Progress && last.CommitmentUntil > elapsed) return true;
+            last.DestinationZ == target.Z && last.ActionProgress == d.Progress && last.CommitmentUntil > town.Elapsed) return true;
         var intent = d.LastIntent = new AgentIntent(d.Kind, title, target.X, target.Z, travel, d.Inside,
-            false, null, null, site, d.Pose, elapsed + 5, [], d.Progress);
-        intelligence!.Assign(n.Id, intent);
+            false, null, null, site, d.Pose, town.Elapsed + 5, [], d.Progress);
+        town.Brain.Assign(n.Id, intent);
         return true;
     }
 }

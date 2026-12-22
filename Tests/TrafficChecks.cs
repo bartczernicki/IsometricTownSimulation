@@ -38,12 +38,12 @@ public static class TrafficChecks
         foreach (var car in layout.SceneryCars)
         {
             var center = new Point(car.X, car.Z);
-            Check(TownSimulation.ClearOfBuildings(center, center, car.Yaw, "sedan"), $"Scenery car {car.Id} clips a building");
+            Check(ParkingManager.ClearOfBuildings(center, center, car.Yaw, "sedan"), $"Scenery car {car.Id} clips a building");
         }
         foreach (var bay in layout.ParkingBays)
         {
             var center = new Point(bay.X, bay.Z);
-            Check(TownSimulation.ClearOfBuildings(center, center, bay.Yaw, "delivery"), $"Parking bay {bay.Id} intersects a wall");
+            Check(ParkingManager.ClearOfBuildings(center, center, bay.Yaw, "delivery"), $"Parking bay {bay.Id} intersects a wall");
         }
         town.CheckParkingPaths();
         new TownSimulation(1946, true).CheckBlockedParkingTurns();
@@ -132,19 +132,19 @@ namespace IsometricTownSimulation
             foreach (var kindB in kinds)
             foreach (var yaw in new[] { 0, .19, Math.PI / 2, Math.PI })
             {
-                var a = VehicleHull(default, 0, kindA);
-                var edge = a.Width + VehicleHull(default, 0, kindB).Width + .05;
+                var a = Society.VehicleHull(default, 0, kindA);
+                var edge = a.Width + Society.VehicleHull(default, 0, kindB).Width + .05;
                 foreach (var x in new[] { 0, Math.BitDecrement(edge), edge, Math.BitIncrement(edge), 3.5, 8 })
                 {
                     var p = new Point(x, 0);
-                    var b = VehicleHull(p, yaw, kindB);
-                    if (VehicleFootprintsOverlap(default, 0, p, yaw, kindA, kindB) != Reference(a, b, default, default))
+                    var b = Society.VehicleHull(p, yaw, kindB);
+                    if (Society.VehicleFootprintsOverlap(default, 0, p, yaw, kindA, kindB) != Reference(a, b, default, default))
                         throw new InvalidOperationException("Vehicle overlap changed at a clearance boundary");
                     foreach (var travel in new[] { default(Point), new Point(1, 2), new Point(-2, 3) })
                     {
                         var end = p + travel;
                         var motion = new Point(3, 1);
-                        if (SweptBodiesOverlap((default, motion, 0), kindA, (p, end, yaw), kindB) != Reference(a, b, motion, end - p))
+                        if (Maneuvers.SweptBodiesOverlap((default, motion, 0), kindA, (p, end, yaw), kindB) != Reference(a, b, motion, end - p))
                             throw new InvalidOperationException("Swept vehicle overlap disagrees with reference projections");
                     }
                 }
@@ -165,15 +165,15 @@ namespace IsometricTownSimulation
 
         internal void CheckSharedPaths()
         {
-            foreach (var lane in lanes)
+            foreach (var lane in Parking.Lanes)
             {
-                var legal = lanes.Where(next => next.From == lane.To && next.To != lane.From);
-                var loop = FindLanePath(lane.Id, lane.Id);
-                if (!legal.SequenceEqual(laneSuccessors[lane.Id]) || loop.Count < 3 || loop[0] != lane.Id ||
+                var legal = Parking.Lanes.Where(next => next.From == lane.To && next.To != lane.From);
+                var loop = Parking.FindLanePath(lane.Id, lane.Id);
+                if (!legal.SequenceEqual(Parking.LaneSuccessors[lane.Id]) || loop.Count < 3 || loop[0] != lane.Id ||
                     loop[1] != legal.First().Id || loop[^1] != lane.Id)
                     throw new InvalidOperationException("Lane order or legal return circuit changed");
             }
-            lanePaths.Clear();
+            Parking.ClearLanePaths();
             var route = FindPath(walks, 0, 15);
             var first = new Resident { Path = new ArraySegment<int>(route).Slice(1) };
             var second = new Resident { Path = new ArraySegment<int>(FindPath(walks, 0, 15)).Slice(1) };
@@ -185,7 +185,7 @@ namespace IsometricTownSimulation
 
         internal void CheckWalkingClearance()
         {
-            RebuildSpatialIndex();
+            Society.RebuildSpatialIndex();
             // Compare with a full fleet scan, including points on either side
             // of grid boundaries and a driver stepping out beside their own car.
             foreach (var car in cars.Where(c => !c.Pending))
@@ -210,12 +210,12 @@ namespace IsometricTownSimulation
                 var expected = cars.Take(traffic).Any(car =>
                 {
                     if (car.Pending || car == except) return false;
-                    var hull = VehicleHull(car.Position, car.Yaw, car.Kind);
+                    var hull = Society.VehicleHull(car.Position, car.Yaw, car.Kind);
                     var delta = next - hull.Center;
                     return Math.Abs(delta.X * hull.Forward.X + delta.Z * hull.Forward.Z) < hull.Length + .15 &&
                         Math.Abs(delta.X * hull.Side.X + delta.Z * hull.Side.Z) < hull.Width + .15;
                 });
-                if (VehicleBlocksStep(origin, next, except) != expected)
+                if (Society.VehicleBlocksStep(origin, next, except) != expected)
                     throw new InvalidOperationException($"Vehicle blocked-step query disagrees with full footprint scan at ({next.X}, {next.Z})");
             }
         }
@@ -225,18 +225,18 @@ namespace IsometricTownSimulation
             // All four previous end-of-road intersections now lead to the
             // new street. Check both directions, including every turn back.
             var lastRow = (RoadZ.Length - 1) * RoadX.Length;
-            var extension = lanes.Where(l => l.From >= lastRow || l.To >= lastRow).ToArray();
+            var extension = Parking.Lanes.Where(l => l.From >= lastRow || l.To >= lastRow).ToArray();
             if (extension.Length != 2 * (RoadX.Length + RoadX.Length - 1 + 6))
                 throw new InvalidOperationException("The new street row needs two-way links at every existing avenue");
-            var downtown = lanes.First(l => l.From == 0 && l.To == 1);
+            var downtown = Parking.Lanes.First(l => l.From == 0 && l.To == 1);
             foreach (var lane in extension)
             {
-                var approach = FindLanePath(downtown.Id, lane.Id);
-                var departure = FindLanePath(lane.Id, downtown.Id);
+                var approach = Parking.FindLanePath(downtown.Id, lane.Id);
+                var departure = Parking.FindLanePath(lane.Id, downtown.Id);
                 if (approach[^1] != lane.Id || departure[^1] != downtown.Id)
                     throw new InvalidOperationException("An extension lane cannot be reached and left");
             }
-            lanePaths.Clear();
+            Parking.ClearLanePaths();
 
             foreach (var id in new[] { "tavern", "press", "home-7", "home-8" })
             {
@@ -254,13 +254,13 @@ namespace IsometricTownSimulation
                     throw new InvalidOperationException($"{id} needs a connected doorway and a legal crossing from downtown");
             }
             var links = extension.Where(l => l.Length == 20).ToArray();
-            var bays = parkingBays.Where(b => !b.IsBicycle && links.Contains(lanes[b.LaneId])).ToArray();
+            var bays = Parking.Bays.Where(b => !b.IsBicycle && links.Contains(Parking.Lanes[b.LaneId])).ToArray();
             if (links.Length != 8 || bays.Length == 0 || bays.Any(b => b.Position.Z != 100) ||
                 bays.Select(b => b.LaneId).Distinct().Count() != bays.Length)
                 throw new InvalidOperationException("Only one mid-block bay fits per short lane beside the courts");
-            var rail = bikeRacks.Single(r => r.Name == "North Elm Court");
+            var rail = Bicycles.Racks.Single(r => r.Name == "North Elm Court");
             if (rail.Z != 100 || rail.Spaces.Length != 2 ||
-                rail.Spaces.Any(s => bays.Any(b => b.LaneId == parkingBays[s.Id].LaneId)))
+                rail.Spaces.Any(s => bays.Any(b => b.LaneId == Parking.Bays[s.Id].LaneId)))
                 throw new InvalidOperationException("The North Elm Court rack needs its own curb");
             var garden = Layout.Garden!;
             foreach (var (a, b) in garden.Path.Zip(garden.Path.Skip(1)))
@@ -271,7 +271,7 @@ namespace IsometricTownSimulation
             }
             foreach (var seat in garden.Benches.SelectMany(b => TownLayout.ActivitySlots[b.Id]))
             {
-                var path = FindPath(walks, 0, activityApproaches[seat.Id]);
+                var path = FindPath(walks, 0, ActivityLocations.Approaches[seat.Id]);
                 if (path.Length < 2 || walks[path[^1]].Position.Distance(new Point(seat.X, seat.Z)) > 1.01)
                     throw new InvalidOperationException($"No path from downtown to {seat.Id}");
             }
@@ -280,11 +280,11 @@ namespace IsometricTownSimulation
             foreach (var p in new[] { new Point(-32.2, 71.1), new Point(32.2, 71.1),
                 new Point(-9.35, 95.1), new Point(9.35, 104.9) })
             {
-                var join = walks[NearestWalkNode(p)].Position;
-                if (Math.Abs(join.Z - p.Z) > .01 || CrossesRoad(p, join))
+                var join = walks[WalkDetours.NearestWalkNode(p)].Position;
+                if (Math.Abs(join.Z - p.Z) > .01 || WalkDetours.CrossesRoad(p, join))
                     throw new InvalidOperationException($"Walkers at {p.X},{p.Z} must join along the sidewalk");
             }
-            if (!parkingBays.Any(b => b.Position.Z > RoadZ[^1]))
+            if (!Parking.Bays.Any(b => b.Position.Z > RoadZ[^1]))
                 throw new InvalidOperationException("The new street lacks parking for arriving drivers");
         }
 
@@ -292,20 +292,20 @@ namespace IsometricTownSimulation
         {
             static string[] Bodies(ParkingBay bay) => bay.IsBicycle ? ["bicycle"] : ["delivery", "sedan"];
             var signs = Layout.StopSigns;
-            foreach (var bay in parkingBays)
+            foreach (var bay in Parking.Bays)
             {
                 var bodies = Bodies(bay);
-                var lane = lanes[bay.LaneId];
+                var lane = Parking.Lanes[bay.LaneId];
                 foreach (var kind in bodies)
-                    if (walks.Any(w => PointInsideVehicle(w.Position, bay.Position, bay.Yaw, kind)))
+                    if (walks.Any(w => Society.PointInsideVehicle(w.Position, bay.Position, bay.Yaw, kind)))
                         throw new InvalidOperationException($"A parked {kind} at {bay.Id} blocks a walking waypoint");
                 if (!bay.IsService)
                 {
-                    if (bay.Approach.Distance(streets[lane.From].Position + new Point(-lane.Direction.Z, lane.Direction.X) * LaneOffset) < 4.4 ||
-                        bay.Exit.Distance(streets[lane.To].Position + new Point(-lane.Direction.Z, lane.Direction.X) * LaneOffset) < 4.4)
+                    if (bay.Approach.Distance(streets[lane.From].Position + new Point(-lane.Direction.Z, lane.Direction.X) * ParkingManager.LaneOffset) < 4.4 ||
+                        bay.Exit.Distance(streets[lane.To].Position + new Point(-lane.Direction.Z, lane.Direction.X) * ParkingManager.LaneOffset) < 4.4)
                         throw new InvalidOperationException($"Bay {bay.Id} would reverse into an intersection turn");
-                    var stand = VehicleDoorStand(new Car { Position = bay.Position, Yaw = bay.Yaw, CurrentBay = bay.Id });
-                    if (CrossesRoad(stand, walks[NearestWalkNode(stand)].Position))
+                    var stand = Society.VehicleDoorStand(new Car { Position = bay.Position, Yaw = bay.Yaw, CurrentBay = bay.Id });
+                    if (WalkDetours.CrossesRoad(stand, walks[WalkDetours.NearestWalkNode(stand)].Position))
                         throw new InvalidOperationException($"A driver leaving bay {bay.Id} would jaywalk");
                 }
                 if (Layout.SignalSites.Any(s => s.Node == lane.To))
@@ -317,32 +317,32 @@ namespace IsometricTownSimulation
                 }
                 var path = new Route();
                 path.Add(bay.Approach);
-                AddParkingCurve(path, bay.Approach, bay.Position, bay.Direction, true, bay.IsBicycle);
-                AddParkingCurve(path, bay.Position, bay.Exit, bay.Direction, false, bay.IsBicycle);
-                var adjacent = parkingBays.Where(other => other != bay && other.Position.Distance(bay.Position) < 14).ToArray();
+                ParkingManager.AddParkingCurve(path, bay.Approach, bay.Position, bay.Direction, true, bay.IsBicycle);
+                ParkingManager.AddParkingCurve(path, bay.Position, bay.Exit, bay.Direction, false, bay.IsBicycle);
+                var adjacent = Parking.Bays.Where(other => other != bay && other.Position.Distance(bay.Position) < 14).ToArray();
                 foreach (var run in path.SweptRuns(0, path.Length))
                 foreach (var kind in bodies)
                 {
-                    if (!ClearOfBuildings(run.A, run.B, run.Yaw, kind))
+                    if (!ParkingManager.ClearOfBuildings(run.A, run.B, run.Yaw, kind))
                         throw new InvalidOperationException($"{kind} clips an obstacle entering or leaving bay {bay.Id}");
                     // A turned octagonal sign projects farther into a pullout than its pole.
                     foreach (var sign in signs)
                     {
                         var center = new Point(sign.X, sign.Z);
                         if (center.Distance(run.B) > 5) continue;
-                        var hull = VehicleHull(run.B, run.Yaw, kind);
+                        var hull = Society.VehicleHull(run.B, run.Yaw, kind);
                         for (var i = -6; i <= 6; i++)
-                            if (VehicleClearance(center + new Point(0, i * .1), hull) < .15)
+                            if (Society.VehicleClearance(center + new Point(0, i * .1), hull) < .15)
                                 throw new InvalidOperationException($"Stop sign at junction {sign.Node} obstructs bay {bay.Id}");
                     }
                     foreach (var other in adjacent)
                     foreach (var parked in Bodies(other))
-                        if (SweptBodiesOverlap(run, kind, (other.Position, other.Position, other.Yaw), parked))
+                        if (Maneuvers.SweptBodiesOverlap(run, kind, (other.Position, other.Position, other.Yaw), parked))
                             throw new InvalidOperationException($"{kind} at {bay.Id} is blocked by {parked} at {other.Id}");
                     foreach (var prop in TownLayout.ParkedScenery)
                     {
                         var position = new Point(prop.X, prop.Z);
-                        if (SweptBodiesOverlap(run, kind, (position, position, prop.Yaw), "sedan"))
+                        if (Maneuvers.SweptBodiesOverlap(run, kind, (position, position, prop.Yaw), "sedan"))
                             throw new InvalidOperationException($"Scenery car {prop.Id} blocks bay {bay.Id}");
                     }
                 }
@@ -354,9 +354,9 @@ namespace IsometricTownSimulation
         // route or prevent a clear exit from the intersection at their stop.
         internal bool BreakdownInPath(int id, HashSet<int>? checkedCars = null)
         {
-            if (!breakdowns.HasBreakdowns) return false;
+            if (!Events.Breakdowns.HasBreakdowns) return false;
             var car = cars[id];
-            if (car.Broken) return breakdowns.IsBroken(id);
+            if (car.Broken) return Events.Breakdowns.IsBroken(id);
             if (!car.Trip || !(checkedCars ??= []).Add(id)) return false;
             var end = car.Distance + 6;
             var stop = car.Route.Stops.FirstOrDefault(s => s.Distance >= car.Distance && s.Distance <= car.Distance + 9);
@@ -367,7 +367,7 @@ namespace IsometricTownSimulation
             {
                 if (other.Pending || other.Velocity >= .05 || checkedCars.Contains(other.Id) ||
                     (!other.Broken && !other.Trip) || car.Position.Distance(other.Position) > end - car.Distance + 7) continue;
-                if (CorridorHits(car, car.Distance, end, other.Position, other.Yaw, other.Kind) &&
+                if (Maneuvers.CorridorHits(car, car.Distance, end, other.Position, other.Yaw, other.Kind) &&
                     BreakdownInPath(other.Id, checkedCars)) return true;
             }
             return false;
@@ -379,28 +379,28 @@ namespace IsometricTownSimulation
             // market. Each truck's final turn clips the other's stopped nose.
             Configure("traffic", 0);
             traffic = 16;
-            var pair = cars.Take(traffic).Where(c => c.Kind == "delivery" && c.Id != Wrecker).Take(2).ToArray();
+            var pair = cars.Take(traffic).Where(c => c.Kind == "delivery" && c.Id != VehicleRecovery.Wrecker).Take(2).ToArray();
             void StageTruck(Car truck, int from, Point destination)
             {
-                var inbound = lanes.Single(l => l.From == from && l.To == 13);
-                var bay = parkingBays.Single(b => b.Position.Distance(destination) < .01);
+                var inbound = Parking.Lanes.Single(l => l.From == from && l.To == 13);
+                var bay = Parking.Bays.Single(b => b.Position.Distance(destination) < .01);
                 var direction = inbound.Direction;
-                truck.Position = streets[13].Position - direction * 8.41 + new Point(-direction.Z, direction.X) * LaneOffset;
+                truck.Position = streets[13].Position - direction * 8.41 + new Point(-direction.Z, direction.X) * ParkingManager.LaneOffset;
                 truck.Yaw = Math.Atan2(direction.X, direction.Z);
                 truck.Pending = truck.Parking = false;
                 truck.StopTime = 32;
-                FollowLanes(truck, [inbound.Id, bay.LaneId], bay, null);
+                Society.FollowLanes(truck, [inbound.Id, bay.LaneId], bay, null);
             }
             StageTruck(pair[0], 17, new(-5.85, 47.4));
             StageTruck(pair[1], 14, new(-24.4, 57.7));
-            RebuildSpatialIndex();
+            Society.RebuildSpatialIndex();
             if (pair.Any(t => HasExitRoom(t, t.Route.Stops.Single())))
                 throw new InvalidOperationException("Expected two conflicting parking turns");
             var first = pair[0];
             var position = first.Position;
             var target = first.TargetBay;
-            foreach (var truck in pair) TryAlternateParking(truck);
-            if (first.Position != position || first.TargetBay != target || parkingBays[target].CarId != first.Id ||
+            foreach (var truck in pair) Parking.TryAlternateParking(truck);
+            if (first.Position != position || first.TargetBay != target || Parking.Bays[target].CarId != first.Id ||
                 first.Route.Stops.Count < 2 || !HasExitRoom(first, first.Route.Stops[0]) || pair[1].Route.Stops.Count != 1)
                 throw new InvalidOperationException("One truck should take a legal circuit while keeping its reserved bay");
         }
@@ -413,8 +413,8 @@ namespace IsometricTownSimulation
             traffic = 34;
             foreach (var c in cars.Take(traffic)) c.Pending = true;
             var van = cars[33];
-            var inbound = lanes.Single(l => l.From == 9 && l.To == 8);
-            var bay = parkingBays.Single(b => b.Position.Distance(new(-40.4, -5.85)) < .01);
+            var inbound = Parking.Lanes.Single(l => l.From == 9 && l.To == 8);
+            var bay = Parking.Bays.Single(b => b.Position.Distance(new(-40.4, -5.85)) < .01);
             van.Position = new(-38.6, 18.35);
             van.Yaw = -Math.PI / 2;
             van.Pending = van.Parking = false;
@@ -422,17 +422,17 @@ namespace IsometricTownSimulation
             van.TripX = bay.Position.X;
             van.TripZ = bay.Position.Z;
             van.StopTime = 15;
-            FollowLanes(van, [inbound.Id, bay.LaneId], bay, null);
+            Society.FollowLanes(van, [inbound.Id, bay.LaneId], bay, null);
             var motor = cars[22];
             motor.Position = new(-48.65, 4);
             motor.Yaw = 0;
             motor.Pending = false;
             motor.Broken = true;
-            var blocked = lanes.Single(l => l.From == 4 && l.To == 8);
-            var onward = lanes.Single(l => l.From == 8 && l.To == 12);
-            var incident = intelligence!.NotifyEvent("breakdown", "Queue by the shops", -48.65, 4, 3600, motor.Id);
-            breakdowns.Update();
-            repairs[motor.Id] = new(motor, incident, 0, blocked, onward) { Stage = RecoveryStage.Responding };
+            var blocked = Parking.Lanes.Single(l => l.From == 4 && l.To == 8);
+            var onward = Parking.Lanes.Single(l => l.From == 8 && l.To == 12);
+            var incident = Intelligence!.NotifyEvent("breakdown", "Queue by the shops", -48.65, 4, 3600, motor.Id);
+            Events.Breakdowns.Update();
+            Recovery.RegisterRepair(new(motor, incident, 0, blocked, onward) { Stage = RecoveryStage.Responding });
             if (!HasExitRoom(van, van.Route.Stops.Single()))
                 throw new InvalidOperationException("The stalled motor should be clear of the turn");
             var queued = cars[27];
@@ -440,13 +440,13 @@ namespace IsometricTownSimulation
             queued.Yaw = 0;
             queued.Pending = queued.Parking = false;
             queued.Trip = true;
-            RebuildSpatialIndex();
+            Society.RebuildSpatialIndex();
             if (HasExitRoom(van, van.Route.Stops.Single()))
                 throw new InvalidOperationException("The queue should block the pullout");
             var position = van.Position;
-            TryAlternateParking(van);
+            Parking.TryAlternateParking(van);
             if (van.Position != position || van.TargetBay < 0 || van.TargetBay == bay.Id ||
-                bay.CarId != -1 || parkingBays[van.TargetBay].CarId != van.Id)
+                bay.CarId != -1 || Parking.Bays[van.TargetBay].CarId != van.Id)
                 throw new InvalidOperationException("Driver failed to reroute away from the breakdown queue");
         }
 
@@ -456,18 +456,18 @@ namespace IsometricTownSimulation
             // northbound pullout from Miller's. Turn onto a different block.
             Configure("traffic", 0);
             var car = cars[30];
-            var inbound = lanes.Single(l => l.From == 14 && l.To == 10);
-            var stalled = lanes.Single(l => l.From == 10 && l.To == 9);
-            var onward = lanes.Single(l => l.From == 9 && l.To == 5);
-            var bay = parkingBays.First(b => lanes[b.LaneId].From == 5 && lanes[b.LaneId].To != 9 && CanUseBay(car, b));
-            var incident = intelligence!.NotifyEvent("breakdown", "Blocked lane", -1, 18.35, 3600, 16);
-            repairs[16] = new(cars[16], incident, 0, stalled, onward) { Stage = RecoveryStage.Responding };
+            var inbound = Parking.Lanes.Single(l => l.From == 14 && l.To == 10);
+            var stalled = Parking.Lanes.Single(l => l.From == 10 && l.To == 9);
+            var onward = Parking.Lanes.Single(l => l.From == 9 && l.To == 5);
+            var bay = Parking.Bays.First(b => Parking.Lanes[b.LaneId].From == 5 && Parking.Lanes[b.LaneId].To != 9 && Parking.CanUseBay(car, b));
+            var incident = Intelligence!.NotifyEvent("breakdown", "Blocked lane", -1, 18.35, 3600, 16);
+            Recovery.RegisterRepair(new(cars[16], incident, 0, stalled, onward) { Stage = RecoveryStage.Responding });
             var line = new Point(21.65, 28.4);
             car.Position = line;
             car.Yaw = Math.PI;
             car.StopTime = 14;
-            FollowLanes(car, [inbound.Id, stalled.Id, onward.Id, bay.LaneId], bay, null);
-            TryAlternateParking(car);
+            Society.FollowLanes(car, [inbound.Id, stalled.Id, onward.Id, bay.LaneId], bay, null);
+            Parking.TryAlternateParking(car);
             if (car.Position != line || car.Route.Stops[0].Node != 10 || car.Route.Stops[1].Node == 9 ||
                 car.TargetBay != bay.Id || bay.CarId != car.Id || car.StopTime < 14)
                 throw new InvalidOperationException("A driver should reroute around a tow and keep the original bay and queue priority");
@@ -480,34 +480,34 @@ namespace IsometricTownSimulation
         {
             Configure("traffic", 0);
             traffic = 3;
-            var inbound = lanes.Single(l => l.From == 7 && l.To == 6);
-            var closed = lanes.Single(l => l.From == 6 && l.To == 10);
-            var target = parkingBays.Single(b => b.LaneId == closed.Id && Math.Abs(b.Position.Z + 5.85) < .01);
+            var inbound = Parking.Lanes.Single(l => l.From == 7 && l.To == 6);
+            var closed = Parking.Lanes.Single(l => l.From == 6 && l.To == 10);
+            var target = Parking.Bays.Single(b => b.LaneId == closed.Id && Math.Abs(b.Position.Z + 5.85) < .01);
             var stalled = cars[2];
             stalled.Pending = false;
             stalled.Broken = true;
             stalled.Position = new(18.35, -5.37);
             stalled.Yaw = 0;
-            repairs[stalled.Id] = new(stalled, new() { Id = "test", Kind = "breakdown", Title = "Breakdown" },
-                0, closed, lanes.Single(l => l.From == 10 && l.To == 14));
-            var wagon = cars[Wagon];
+            Recovery.RegisterRepair(new(stalled, new() { Id = "test", Kind = "breakdown", Title = "Breakdown" },
+                0, closed, Parking.Lanes.Single(l => l.From == 10 && l.To == 14)));
+            var wagon = cars[PoliceDispatch.Wagon];
             wagon.Pending = wagon.Parking = false;
             wagon.Position = new(28.4, -21.65);
             wagon.Yaw = -Math.PI / 2;
             wagon.StopTime = 13;
             wagon.TripX = 11.4;
             wagon.TripZ = -8.3;
-            FollowLanes(wagon, [inbound.Id, closed.Id], target, null);
+            Society.FollowLanes(wagon, [inbound.Id, closed.Id], target, null);
             var position = wagon.Position;
-            RebuildSpatialIndex();
-            policeRun = new(DeskOfficer, target) { Stage = PoliceStage.Return };
-            TryAlternateParking(wagon);
+            Society.RebuildSpatialIndex();
+            Police.Run = new(PoliceDispatch.DeskOfficer, target) { Stage = PoliceStage.Return };
+            Parking.TryAlternateParking(wagon);
             if (wagon.TargetBay != target.Id) throw new InvalidOperationException("Redirected a booking trip");
-            policeRun.Stage = PoliceStage.Outward;
-            TryAlternateParking(wagon);
+            Police.Run.Stage = PoliceStage.Outward;
+            Parking.TryAlternateParking(wagon);
             if (wagon.Position != position || wagon.TargetBay == target.Id || target.CarId != -1 ||
-                policeRun.Curb.Id != wagon.TargetBay || policeRun.Curb.CarId != Wagon ||
-                policeRun.Curb.LaneId == closed.Id || wagon.Route.Stops[0].Node != inbound.To)
+                Police.Run.Curb.Id != wagon.TargetBay || Police.Run.Curb.CarId != PoliceDispatch.Wagon ||
+                Police.Run.Curb.LaneId == closed.Id || wagon.Route.Stops[0].Node != inbound.To)
                 throw new InvalidOperationException("Police wagon failed to reroute from a blocked final turn");
         }
 
@@ -544,7 +544,7 @@ namespace IsometricTownSimulation
                     if (driver[c.Id] >= 180)
                         throw new InvalidOperationException($"Car {c.Id} stuck at {c.X:F2}, {c.Z:F2} at {hour:F2}h ({c.Status}), including {blocked[c.Id]:F1}s in a breakdown queue. " +
                             $"Bays {cars[c.Id].CurrentBay} to {cars[c.Id].TargetBay}, distance {cars[c.Id].Distance:F2}, blocked by {cars[c.Id].BlockedBy}. " +
-                            string.Join(" / ", NearbyResidents(cars[c.Id].Position, 8).Select(p =>
+                            string.Join(" / ", Society.NearbyResidents(cars[c.Id].Position, 8).Select(p =>
                                 $"#{p.Id} ({p.Position.X:F2},{p.Position.Z:F2}) {p.Activity} {p.State}, crossing={p.Crossing}, yielding={p.CourtesyPoint.HasValue}")));
                 }
                 foreach (var n in snapshot.Neighbors)
@@ -607,7 +607,7 @@ namespace IsometricTownSimulation
                 foreach (var car in cars.Take(traffic))
                 {
                     if (car.Pending) continue;
-                    if (!ClearOfBuildings(car.Position, car.Position, car.Yaw, car.Kind))
+                    if (!ParkingManager.ClearOfBuildings(car.Position, car.Position, car.Yaw, car.Kind))
                         throw new InvalidOperationException($"Car {car.Id} intersects an obstacle at {elapsed:F2}s");
                     foreach (var site in signals)
                     {

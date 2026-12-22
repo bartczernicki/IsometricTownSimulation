@@ -3,22 +3,25 @@ using IsometricTownSimulation.Employment;
 using IsometricTownSimulation.Intelligence;
 using IsometricTownSimulation.Transportation.Commuting;
 
-namespace IsometricTownSimulation;
+namespace IsometricTownSimulation.Residents;
 
-public sealed partial class TownSimulation
+/// <summary>
+/// Records outings and explains each resident's current plans, work, home life, and social encounters.
+/// </summary>
+internal sealed class Stories(TownSimulation town)
 {
     // A booking alone is not an experience. Only remember time spent at
     // a station or inside the theatre, once per actual visit.
-    private void RememberOuting(IntelligenceWorld brain, Appointment d)
+    internal void RememberOuting(IntelligenceWorld brain, Appointment d)
     {
-        var watching = d.Kind == "moviegoer" && d.Inside && neighbors[d.Actor].VisitStage == "inside";
+        var watching = d.Kind == "moviegoer" && d.Inside && town.Residents[d.Actor].VisitStage == "inside";
         if (!watching && d.Pose.Length == 0) return;
         var task = watching ? "film" : d.Pose;
         int? companion = null;
         if (task is "supper" or "swingdance")
-            foreach (var other in duties.Values)
+            foreach (var other in town.Schedule.Duties.Values)
                 if (other.Site == d.Site && other.Slot == (d.Slot ^ 1) && other.Pose == task &&
-                    other.Actor < population && neighbors[other.Actor].VisitStage == "inside")
+                    other.Actor < town.Population && town.Residents[other.Actor].VisitStage == "inside")
                 {
                     companion = other.Actor;
                     break;
@@ -62,7 +65,7 @@ public sealed partial class TownSimulation
         d.Remembered = true;
     }
 
-    private string HomeRoutine(int id)
+    internal string HomeRoutine(int id)
     {
         // These are the resident's usual hours. A late shift, an errand or an
         // unfinished crossing may keep their window dark past the return time.
@@ -71,11 +74,11 @@ public sealed partial class TownSimulation
             var time = TimeOnly.MinValue.AddMinutes(Math.Round(hour * 4) * 15);
             return time.ToString(time.Minute == 0 ? "h\u00a0tt" : "h:mm\u00a0tt", System.Globalization.CultureInfo.InvariantCulture);
         }
-        var resident = intelligence!.Residents[id];
+        var resident = town.Brain.Residents[id];
         var first = resident.Name.Split(' ', 2)[0];
         if (id == TownStaff.Publican)
             return $"{first} closes up at 3:30 AM, sleeps through the morning and leaves for Ott’s Bar at 3 PM.";
-        var home = homes[id];
+        var home = town.Homes.Households[id];
         if (home.Return >= 36)
             return $"{first} is one of the few neighbors still out when the rest of the block goes dark.";
         if (resident.Appearance!.Category == "child")
@@ -91,20 +94,20 @@ public sealed partial class TownSimulation
         return $"{first} usually {evening} before bed around {About(home.Bed)}. The lamp comes back on around {About(home.Rise)}.";
     }
 
-    private InspectorReport PersonalStory(int id, InspectorReport report)
+    internal InspectorReport PersonalStory(int id, InspectorReport report)
     {
-        var person = neighbors[id];
-        var activity = intelligence!.GetCurrentIntent(id);
-        if (homes[id].Commute is { } commute && ReferenceEquals(commute.Intent, activity))
+        var person = town.Residents[id];
+        var activity = town.Brain.GetCurrentIntent(id);
+        if (town.Homes.Households[id].Commute is { } commute && ReferenceEquals(commute.Intent, activity))
         {
-            var resident = intelligence.Residents[id];
+            var resident = town.Brain.Residents[id];
             var destination = commute.Phase == CommutePhase.Returning ? resident.Home : resident.Workplace;
             var doing = commute.Phase switch
             {
                 CommutePhase.Working => "At work",
                 _ when activity.Inside => person.State,
                 _ when activity.VehicleId is null => "On foot",
-                _ when activity.VehicleId is int vehicle && cars[vehicle].Kind == "bicycle" =>
+                _ when activity.VehicleId is int vehicle && town.Cars[vehicle].Kind == "bicycle" =>
                     person.VehicleId.HasValue ? "Cycling" : "Walking to the rack",
                 _ => person.VehicleId.HasValue ? "Driving" : "Walking to the car"
             };
@@ -160,7 +163,7 @@ public sealed partial class TownSimulation
             "recess" => "School recess",
             "escort" => "School walk",
             "leaving" or "pickup" => "School dismissal",
-            "server" => duties.GetValueOrDefault(id)?.MealHour == 18 ? "Dinner service" : "Lunch service",
+            "server" => town.Schedule.Duties.GetValueOrDefault(id)?.MealHour == 18 ? "Dinner service" : "Lunch service",
             "opening" => "Opening up",
             "closing" => "Closing time",
             "audience" => "In the audience",
@@ -176,7 +179,7 @@ public sealed partial class TownSimulation
         if (heading is null) return report;
         var place = activity.Activity switch
         {
-            "evening" or "nightwalk" => intelligence.Residents[id].Home.Name,
+            "evening" or "nightwalk" => town.Brain.Residents[id].Home.Name,
             "garden" => "Maple Court",
             _ => report.Destination
         };

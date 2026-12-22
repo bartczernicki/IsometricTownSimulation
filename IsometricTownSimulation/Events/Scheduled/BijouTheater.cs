@@ -2,7 +2,7 @@ using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
 using IsometricTownSimulation.Residents;
-using static IsometricTownSimulation.TownSimulation;
+using IsometricTownSimulation.Transportation.Roads;
 
 namespace IsometricTownSimulation.Events.Scheduled;
 
@@ -39,7 +39,7 @@ internal sealed class BijouTheater(TownSimulation town)
 
     internal void Plan(IntelligenceWorld brain, double h, bool skipped)
     {
-        var booking = h >= 19 - town.TravelLead(40) && h < 20;
+        var booking = h >= 19 - town.Schedule.TravelLead(40) && h < 20;
         if (!booking) { town.Program.CloseWindow("bijou"); return; }
         if (town.Program.HasWindow("bijou"))
         {
@@ -50,17 +50,17 @@ internal sealed class BijouTheater(TownSimulation town)
         ClearLine();
         var available = Math.Min(6, brain.Site("theater").Capacity - brain.Site("theater").Occupancy);
         if (available <= 0) return;
-        var staff = town.NearbyResident(TicketStand, workplace: brain.Site("theater").PlaceId);
-        if (staff is null || staff.Position.Distance(TicketStand) > 26 || town.CrossesRoad(staff.Position, TicketStand))
-            staff = town.NearbyResident(TicketStand, preferSameSide: true);
-        usher = town.Book(staff, "usher", "theater", TicketStand, Math.PI / 2);
+        var staff = town.Schedule.NearbyResident(TicketStand, workplace: brain.Site("theater").PlaceId);
+        if (staff is null || staff.Position.Distance(TicketStand) > 26 || town.WalkDetours.CrossesRoad(staff.Position, TicketStand))
+            staff = town.Schedule.NearbyResident(TicketStand, preferSameSide: true);
+        usher = town.Schedule.Book(staff, "usher", "theater", TicketStand, Math.PI / 2);
         if (usher is null) return;
         for (var i = 0; i < available; i++)
         {
             var mark = TicketPosition(i);
-            var guest = town.NearbyResident(mark, preferSameSide: true);
+            var guest = town.Schedule.NearbyResident(mark, preferSameSide: true);
             if (guest == null) break;
-            ticketLine.Add(town.Book(guest, "moviegoer", "theater", mark, -Math.PI / 2, i)!);
+            ticketLine.Add(town.Schedule.Book(guest, "moviegoer", "theater", mark, -Math.PI / 2, i)!);
         }
         // Only consume the show once an usher and at least one guest can attend.
         // Empty towns can try again when the population is restored.
@@ -71,23 +71,23 @@ internal sealed class BijouTheater(TownSimulation town)
 
     private void PlaceTicketLine()
     {
-        if (usher is null || !town.StillExpected(usher) || ticketLine.Count == 0) return;
-        if (!town.AtMark(usher)) town.SkipWalkTo(usher);
+        if (usher is null || !town.Schedule.StillExpected(usher) || ticketLine.Count == 0) return;
+        if (!town.Schedule.AtMark(usher)) town.Schedule.SkipWalkTo(usher);
         for (var i = 0; i < Math.Min(3, ticketLine.Count); i++)
-            if (town.StillExpected(ticketLine[i]) && !town.AtMark(ticketLine[i])) town.SkipWalkTo(ticketLine[i]);
+            if (town.Schedule.StillExpected(ticketLine[i]) && !town.Schedule.AtMark(ticketLine[i])) town.Schedule.SkipWalkTo(ticketLine[i]);
     }
 
     internal void AdvanceAdmissions(double h)
     {
         if (usher == null) return;
-        if (h < 19 - town.TravelLead(40) || h >= 20 || !town.StillExpected(usher) || town.Elapsed - usher.Started > 145)
+        if (h < 19 - town.Schedule.TravelLead(40) || h >= 20 || !town.Schedule.StillExpected(usher) || town.Elapsed - usher.Started > 145)
         {
             ClearLine();
             return;
         }
         for (var i = ticketLine.Count - 1; i >= 0; i--)
         {
-            if (town.StillExpected(ticketLine[i])) continue;
+            if (town.Schedule.StillExpected(ticketLine[i])) continue;
             if (i == 0) ticketStart = -1;
             ticketLine.RemoveAt(i);
         }
@@ -98,7 +98,7 @@ internal sealed class BijouTheater(TownSimulation town)
         for (var i = 1; i < ticketLine.Count; i++)
         {
             var current = ticketLine[i];
-            if (!town.AtMark(current)) continue;
+            if (!town.Schedule.AtMark(current)) continue;
             var front = i;
             while (front > 0 && town.Resident(ticketLine[front - 1].Actor).Position.Distance(TicketStand) > 6.5)
                 front--;
@@ -108,7 +108,7 @@ internal sealed class BijouTheater(TownSimulation town)
         }
         for (var i = 0; i < ticketLine.Count; i++) ticketLine[i].Target = TicketPosition(i);
         var holder = ticketLine[0];
-        if (h < 19 || !town.AtMark(usher) || !town.AtMark(holder)) { ticketStart = -1; return; }
+        if (h < 19 || !town.Schedule.AtMark(usher) || !town.Schedule.AtMark(holder)) { ticketStart = -1; return; }
         if (ticketStart < 0) ticketStart = town.Elapsed;
         if (town.Elapsed - ticketStart < TicketDuration) return;
         ticketStart = -1;
@@ -147,7 +147,7 @@ internal sealed class BijouTheater(TownSimulation town)
     {
         if (n.VisitStage != "" || n.Crossing || Math.Abs(n.Position.Z - TicketStand.Z) > .08 ||
             n.Position.X < TicketStand.X - .1 || n.Position.X > TicketPosition(5).X + .1 ||
-            n.Position.Distance(target) > 5.5 || !WalkingBodyClear(n.Position, target, town.NearbyCars(n.Position, 10)))
+            n.Position.Distance(target) > 5.5 || !WalkDetours.WalkingBodyClear(n.Position, target, town.Society.NearbyCars(n.Position, 10)))
             return false;
         var delta = target - n.Position;
         n.Path = ArraySegment<int>.Empty;

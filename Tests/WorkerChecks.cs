@@ -23,6 +23,7 @@ public static class WorkerChecks
         Check(SnapshotJson.Serialize(initial.Advance(.2)) == SnapshotJson.Serialize(direct.Advance(.2)),
             "Requesting an opening frame changed the morning rush");
         CheckWorkerJson();
+        CheckDeveloperLenses();
         CheckTransport();
         var points = Enumerable.Range(0, 40).Select(i => new AgentObservation(i,
             i < 12 ? 0 : (i - 20) * 4, i == 13 ? 4 : 0,
@@ -99,6 +100,35 @@ public static class WorkerChecks
                 "Unavailable helpers use the exact serial calculation");
         await CheckObservationOwnership();
         Console.WriteLine("Worker checks passed: crowding, observation ownership, density changes, simulation parity, memory and serial fallback.");
+    }
+
+    private static void CheckDeveloperLenses()
+    {
+        var town = new TownSimulation(2046, true);
+        town.Configure("time", 16);
+        // Let the afternoon events and social connections appear before inspecting them.
+        for (var i = 0; i < 160; i++) town.Advance(.25);
+
+        foreach (var (mode, kind) in new[]
+        {
+            ("navigation", "lane"), ("traffic", "stop"), ("social", "link"), ("perception", "range"),
+            ("occupancy", "seat"), ("intentions", "intent"), ("events", "event")
+        })
+        {
+            town.Configure("debug", mode);
+            var view = town.Advance(0).Debug;
+            Check(view?.Mode == mode && (view.Lines.Any(l => l.Kind == kind) || view.Markers.Any(m => m.Kind == kind)),
+                $"The {mode} lens should show {kind} data");
+        }
+
+        var other = new TownSimulation(1946, true);
+        town.Configure("debug", "navigation");
+        other.Configure("debug", "navigation");
+        var map = town.Advance(0).Debug;
+        var otherMap = other.Advance(0).Debug;
+        Check(map is not null && otherMap is not null && !ReferenceEquals(map, otherMap) &&
+            ReferenceEquals(map, town.Advance(0).Debug),
+            "Each town reuses its own navigation overlay");
     }
 
     private static void CheckWorkerJson()
@@ -231,7 +261,7 @@ public static class WorkerChecks
             {
                 var expected = SnapshotJson.Serialize(serial.Advance(.1));
                 var callback = await external.AdvanceParallel(.1, PublicHelper);
-                var packed = await worker.AdvancePacked(.1, PackedHelper);
+                var packed = await worker.Society.AdvancePacked(.1, PackedHelper);
                 Check(expected == SnapshotJson.Serialize(callback) && expected == SnapshotJson.Serialize(packed),
                     $"Delayed and packed helpers preserve snapshots at {people}/{cars}, sample {i}");
             }
@@ -244,7 +274,7 @@ public static class WorkerChecks
 
         try
         {
-            await worker.AdvancePacked(.05, _ => Task.FromException<int[]?>(new OperationCanceledException()));
+            await worker.Society.AdvancePacked(.05, _ => Task.FromException<int[]?>(new OperationCanceledException()));
             throw new InvalidOperationException("Helper cancellation was swallowed");
         }
         catch (OperationCanceledException) { }
@@ -320,7 +350,7 @@ public static class WorkerChecks
             "The static graph can be reused beyond the half-second refresh");
         town.Configure("debug", "traffic");
         while (town.Advance(0).Elapsed < 17.8) town.Advance(.1);
-        town.InvalidateWorkerDebug();
+        town.WorkerDebug.Invalidate();
         var beforeAmber = town.Advance(0);
         var amber = town.Advance(.3);
         Check(beforeAmber.Signals![0] == "east-west" && amber.Signals![0] == "east-amber" &&

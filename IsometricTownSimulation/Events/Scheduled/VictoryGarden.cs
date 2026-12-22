@@ -15,17 +15,17 @@ internal sealed class VictoryGarden(TownSimulation town)
 
     internal void Plan(double h, bool wet)
     {
-        if (town.Program.Enter("garden", !wet && h >= 9.5 - town.TravelLead(32) && h < 11 &&
+        if (town.Program.Enter("garden", !wet && h >= 9.5 - town.Schedule.TravelLead(32) && h < 11 &&
             !town.Program.IsResolved("garden")))
         {
-            town.Book(town.NearbyResident(CabbageRow), "garden", "allotment", CabbageRow, -Math.PI / 2);
-            town.Book(town.NearbyResident(TomatoRow), "garden", "allotment", TomatoRow, Math.PI / 2, 1);
+            town.Schedule.Book(town.Schedule.NearbyResident(CabbageRow), "garden", "allotment", CabbageRow, -Math.PI / 2);
+            town.Schedule.Book(town.Schedule.NearbyResident(TomatoRow), "garden", "allotment", TomatoRow, Math.PI / 2, 1);
         }
     }
 
     internal bool Direct(Appointment d, Resident n, double h, bool wet, bool at, double age)
     {
-        if (wet || h < 9.5 - town.TravelLead(32) || h >= 11) return false;
+        if (wet || h < 9.5 - town.Schedule.TravelLead(32) || h >= 11) return false;
         var title = !at ? "Walking to the victory plots at Maple Court." :
             d.Slot == 0 ? "Watering cabbages in the victory garden." : "Picking ripe tomatoes for the diner.";
         if (at && h >= 9.5)
@@ -33,6 +33,6 @@ internal sealed class VictoryGarden(TownSimulation town)
             d.Pose = d.Slot == 0 ? "watering" : "harvest";
             d.Progress = age % 8 / 8;
         }
-        return town.DirectToMark(d, n, title, at);
+        return town.Schedule.DirectToMark(d, n, title, at);
     }
 }

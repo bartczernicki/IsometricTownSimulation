@@ -1,14 +1,17 @@
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
 using IsometricTownSimulation.Layouts;
+using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Transportation.Commuting;
 using IsometricTownSimulation.Transportation.Parking;
 using IsometricTownSimulation.Transportation.Roads;
-using IsometricTownSimulation.Transportation.Vehicles;
 
-namespace IsometricTownSimulation;
+namespace IsometricTownSimulation.Transportation.Vehicles;
 
-public sealed partial class TownSimulation
+/// <summary>
+/// Builds the bike racks and coordinates bicycle parking, route choices, and rider status.
+/// </summary>
+internal sealed class Bicycles(TownSimulation town)
 {
     // A steel rail serves two bicycles end to end. Each rider can pull out
     // independently. Keep the walking strip between the rack and the road.
@@ -16,7 +19,10 @@ public sealed partial class TownSimulation
     private BikeRack[] bikeRacks = [];
     private readonly Dictionary<Point, int> bikeApproaches = [];
 
-    private bool ReservedForRack(Lane lane, Point position)
+    internal BikeRack[] Racks => bikeRacks;
+    internal IReadOnlyDictionary<Point, int> Approaches => bikeApproaches;
+
+    internal bool ReservedForRack(Lane lane, Point position)
     {
         foreach (var plan in TownLayout.RackPlans)
         {
@@ -27,8 +33,8 @@ public sealed partial class TownSimulation
             // around that corner. Do not regenerate it in the freed strip.
             if (lane.To == plan.From || lane.From == plan.To)
             {
-                var origin = streets[plan.From].Position;
-                var direction = (streets[plan.To].Position - origin).Normalized;
+                var origin = town.Streets[plan.From].Position;
+                var direction = (town.Streets[plan.To].Position - origin).Normalized;
                 var curb = direction.X == 0 ? new Point(origin.X, plan.Center) : new Point(plan.Center, origin.Z);
                 var rack = curb + new Point(-direction.Z, direction.X) * RackOffset;
                 var pullout = position + new Point(-lane.Direction.Z, lane.Direction.X) * 6.6;
@@ -38,30 +44,30 @@ public sealed partial class TownSimulation
         return false;
     }
 
-    private void BuildBikeRacks()
+    internal void BuildBikeRacks()
     {
         var rackPlans = TownLayout.RackPlans;
         bikeRacks = new BikeRack[rackPlans.Length];
         for (var i = 0; i < rackPlans.Length; i++)
         {
             var plan = rackPlans[i];
-            var lane = lanes.Single(l => l.From == plan.From && l.To == plan.To);
-            var origin = streets[lane.From].Position;
+            var lane = town.Parking.Lanes.Single(l => l.From == plan.From && l.To == plan.To);
+            var origin = town.Streets[lane.From].Position;
             var forward = lane.Direction;
             var curb = forward.X == 0 ? new Point(origin.X, plan.Center) : new Point(plan.Center, origin.Z);
             var center = curb + new Point(-forward.Z, forward.X) * RackOffset;
             BikeSpace AddSpace(double along)
             {
                 var position = center + forward * along;
-                var bay = new ParkingBay(parkingBays.Count, lane.Id, position, forward, RackOffset, false, i);
-                parkingBays.Add(bay);
+                var bay = new ParkingBay(town.Parking.Bays.Count, lane.Id, position, forward, RackOffset, false, i);
+                town.Parking.AddBicycleBay(bay);
                 // Join the graph along the sidewalk. A door behind the rack
                 // (or on the far side of the diner) can be closer in a straight
                 // line, but using it would walk through the rail or a wall.
                 var stand = BikeStand(bay);
-                bikeApproaches[stand] = walks.Where(w => !w.Entrance &&
+                bikeApproaches[stand] = town.Walks.Where(w => !w.Entrance &&
                         Math.Abs(forward.X == 0 ? w.Position.X - stand.X : w.Position.Z - stand.Z) < .01 &&
-                        !CrossesRoad(stand, w.Position))
+                        !town.WalkDetours.CrossesRoad(stand, w.Position))
                     .MinBy(w => w.Position.Distance(stand))!.Id;
                 return new(bay.Id, position.X, position.Z);
             }
@@ -70,26 +76,26 @@ public sealed partial class TownSimulation
         }
     }
 
-    private static Point BikeStand(ParkingBay bay) => bay.Position +
+    internal static Point BikeStand(ParkingBay bay) => bay.Position +
         new Point(bay.Direction.Z, -bay.Direction.X) * (RackOffset - TownLayout.SidewalkOffset);
 
     // Owner and bicycle never teleport to one another. Skip the round trip
     // to unlock a remote bicycle when it would be shorter to walk the errand.
-    private bool BicycleUnhelpful(int id, double x, double z)
+    internal bool BicycleUnhelpful(int id, double x, double z)
     {
-        var car = cars[id];
+        var car = town.Cars[id];
         if (car.Kind != "bicycle") return false;
         if (car.CurrentBay < 0) return true;
-        var owner = neighbors[car.OwnerId].Position;
+        var owner = town.Residents[car.OwnerId].Position;
         var destination = new Point(x, z);
-        var budget = owner.Distance(destination) - owner.Distance(BikeStand(parkingBays[car.CurrentBay]));
+        var budget = owner.Distance(destination) - owner.Distance(BikeStand(town.Parking.Bays[car.CurrentBay]));
         if (budget <= 0) return true;
         foreach (var rack in bikeRacks)
         {
-            if (rack.Id == parkingBays[car.CurrentBay].RackId) continue;
+            if (rack.Id == town.Parking.Bays[car.CurrentBay].RackId) continue;
             foreach (var space in rack.Spaces)
             {
-                var bay = parkingBays[space.Id];
+                var bay = town.Parking.Bays[space.Id];
                 if (bay.CarId < 0 && bay.Position.Distance(destination) < Math.Min(budget, 40)) return false;
             }
         }
@@ -98,30 +104,30 @@ public sealed partial class TownSimulation
 
     // Rank the remaining walk, including crossings. A rack across a wide
     // street can be much farther on foot than the next one on the same side.
-    private ParkingBay? NearestBikeSpace(Car car, Point destination)
+    internal ParkingBay? NearestBikeSpace(Car car, Point destination)
     {
         // A rider who left a suitable space near home this morning tries it
         // first. This keeps riders with a choice of two racks from filling the
         // only rail accessible to a neighbor living farther down the block.
-        var preferred = homes[car.OwnerId].Commute is { Phase: CommutePhase.Returning } trip ? trip.HomeBay : -1;
-        var goal = NearestWalkNode(destination);
+        var preferred = town.Homes.Households[car.OwnerId].Commute is { Phase: CommutePhase.Returning } trip ? trip.HomeBay : -1;
+        var goal = town.WalkDetours.NearestWalkNode(destination);
         var best = double.PositiveInfinity;
         ParkingBay? result = null;
         foreach (var rack in bikeRacks)
         {
-            if (car.CurrentBay >= 0 && rack.Id == parkingBays[car.CurrentBay].RackId) continue;
+            if (car.CurrentBay >= 0 && rack.Id == town.Parking.Bays[car.CurrentBay].RackId) continue;
             foreach (var space in rack.Spaces)
             {
-                var bay = parkingBays[space.Id];
-                if (!CanUseBay(car, bay) || bay.CarId >= 0 || bay.Position.Distance(destination) > 40) continue;
+                var bay = town.Parking.Bays[space.Id];
+                if (!town.Parking.CanUseBay(car, bay) || bay.CarId >= 0 || bay.Position.Distance(destination) > 40) continue;
                 var stand = BikeStand(bay);
-                var start = NearestWalkNode(stand);
-                var path = FindPath(walks, start, goal);
-                var distance = stand.Distance(walks[start].Position) + destination.Distance(walks[goal].Position);
+                var start = town.WalkDetours.NearestWalkNode(stand);
+                var path = town.FindWalkPath(start, goal);
+                var distance = stand.Distance(town.Walks[start].Position) + destination.Distance(town.Walks[goal].Position);
                 for (var i = 1; i < path.Length; i++)
-                    distance += walks[path[i - 1]].Position.Distance(walks[path[i]].Position);
-                if (bay.Id != preferred && distance >= best || cars.Take(traffic).Any(c => c != car && !c.Pending &&
-                    VehicleFootprintsOverlap(bay.Position, bay.Yaw, c.Position, c.Yaw, car.Kind, c.Kind))) continue;
+                    distance += town.Walks[path[i - 1]].Position.Distance(town.Walks[path[i]].Position);
+                if (bay.Id != preferred && distance >= best || town.Cars.Take(town.Traffic).Any(c => c != car && !c.Pending &&
+                    Society.VehicleFootprintsOverlap(bay.Position, bay.Yaw, c.Position, c.Yaw, car.Kind, c.Kind))) continue;
                 if (bay.Id == preferred) return bay;
                 best = distance;
                 result = bay;
@@ -130,24 +136,24 @@ public sealed partial class TownSimulation
         return result;
     }
 
-    private string BikeStatus(Car car)
+    internal string BikeStatus(Car car)
     {
         if (car.CurrentBay < 0) return "Away from the rack";
-        var rack = bikeRacks[parkingBays[car.CurrentBay].RackId];
+        var rack = bikeRacks[town.Parking.Bays[car.CurrentBay].RackId];
         return car.Occupants.Count > 0 ? "Locking the bicycle" : car.Boarding > 0 ? "Unlocking the bicycle" : rack.LockedStatus;
     }
 
-    private InspectorReport BikeReport(Car car, InspectorReport report)
+    internal InspectorReport BikeReport(Car car, InspectorReport report)
     {
         var target = car.TargetBay >= 0 ? car.TargetBay : car.CurrentBay;
-        var rack = target >= 0 ? bikeRacks[parkingBays[target].RackId] : null;
+        var rack = target >= 0 ? bikeRacks[town.Parking.Bays[target].RackId] : null;
         return report with
         {
-            Name = $"{neighbors[car.OwnerId].Name}’s bicycle",
+            Name = $"{town.Residents[car.OwnerId].Name}’s bicycle",
             Behavior = car.Status,
             StoryReason = rack is null ? report.StoryReason : car.Trip
                 ? $"A space is reserved at the {rack.Name} rack. The rest of the trip is on foot."
-                : $"The {rack.Name} rack has {rack.Spaces.Count(s => parkingBays[s.Id].CarId < 0)} of {rack.Spaces.Length} spaces free."
+                : $"The {rack.Name} rack has {rack.Spaces.Count(s => town.Parking.Bays[s.Id].CarId < 0)} of {rack.Spaces.Length} spaces free."
         };
     }
 }

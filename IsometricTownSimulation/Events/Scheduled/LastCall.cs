@@ -19,7 +19,7 @@ internal sealed class LastCall(TownSimulation town, int seed)
     internal bool Planned { get; private set; }
     internal IReadOnlySet<int> Guests => guests;
     internal bool CrowdAtDoor => guests.Any(id => id < town.Population &&
-        town.Resident(id) is { VisitStage: "inside" or "exiting" or "retreating" } n && n.Node == town.Tavern.Door);
+        town.Resident(id) is { VisitStage: "inside" or "exiting" or "retreating" } n && n.Node == town.VenueVisits.Tavern.Door);
 
     internal static bool InWindow(double hour) => hour is >= CloseHour and < 2.5;
     internal static bool FinalSet(double hour, bool dayCycle) => dayCycle && hour is >= 1 and < CloseHour;
@@ -40,25 +40,25 @@ internal sealed class LastCall(TownSimulation town, int seed)
         PlanDepartures(staged);
     }
 
-    internal bool IsGuest(Appointment d) => d.Actor < town.Population && d.Site == town.Tavern.Id && d.Slot >= 2 &&
-        d.Visit is { Leaving: false } && town.Resident(d.Actor) is { VisitStage: "inside" } n && n.Node == town.Tavern.Door &&
-        town.Brain.Residents[d.Actor].Appearance!.Category != "child" && town.StillExpected(d);
+    internal bool IsGuest(Appointment d) => d.Actor < town.Population && d.Site == town.VenueVisits.Tavern.Id && d.Slot >= 2 &&
+        d.Visit is { Leaving: false } && town.Resident(d.Actor) is { VisitStage: "inside" } n && n.Node == town.VenueVisits.Tavern.Door &&
+        town.Brain.Residents[d.Actor].Appearance!.Category != "child" && town.Schedule.StillExpected(d);
 
     private void StageCrowd()
     {
-        var club = town.Tavern;
-        var occupied = town.Duties.Values.Where(d => d.Visit?.Building == club).Select(d => d.Slot).ToHashSet();
+        var club = town.VenueVisits.Tavern;
+        var occupied = town.Schedule.Duties.Values.Where(d => d.Visit?.Building == club).Select(d => d.Slot).ToHashSet();
         for (var slot = 2; slot < club.Stations.Length; slot++)
         {
             if (occupied.Contains(slot)) continue;
-            if (!town.TryBookVisitor(club, slot, staging: true)) break;
+            if (!town.VenueVisits.TryBookVisitor(club, slot, staging: true)) break;
         }
     }
 
     private void PlanDepartures(bool staged)
     {
         Planned = true;
-        var patrons = town.Duties.Values.Where(IsGuest).OrderBy(d => random.Next()).ToArray();
+        var patrons = town.Schedule.Duties.Values.Where(IsGuest).OrderBy(d => random.Next()).ToArray();
         guests.UnionWith(patrons.Select(d => d.Actor));
         if (patrons.Length == 0) return;
         int RoundShare(double share) => (int)(share + random.Next());

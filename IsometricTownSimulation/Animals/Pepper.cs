@@ -1,11 +1,15 @@
-using IsometricTownSimulation.Animals;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Transportation.Roads;
+using static IsometricTownSimulation.TownSimulation;
 
-namespace IsometricTownSimulation;
+namespace IsometricTownSimulation.Animals;
 
-public sealed partial class TownSimulation
+/// <summary>
+/// Keeps Pepper close to the owner while allowing scent stops, changes of pace, and safe crossings.
+/// </summary>
+internal sealed class Pepper(TownSimulation town)
 {
     internal const int DogOwner = 10;
     private const double SniffSeconds = 1.8, TurnSeconds = .35, MarkSeconds = 1.65;
@@ -14,16 +18,19 @@ public sealed partial class TownSimulation
     private double scentCooldown;
     private int scentStops;
 
-    private void ResetPepper()
+    internal DogCompanion? Companion => pepper;
+    internal double ScentCooldown => scentCooldown;
+
+    internal void Reset()
     {
         pepper = null;
         scentCooldown = 0;
         scentStops = 0;
     }
 
-    private DogPose? PepperPose()
+    internal DogPose? PepperPose()
     {
-        if (pepper is not { } dog || DogOwner >= population) return null;
+        if (pepper is not { } dog || DogOwner >= town.Population) return null;
         var progress = dog.Action switch
         {
             "sniff" => dog.Age / SniffSeconds,
@@ -33,10 +40,10 @@ public sealed partial class TownSimulation
         return new(dog.Position.X, dog.Position.Z, dog.Yaw, dog.Action, progress, dog.Distance);
     }
 
-    private bool HoldForPepper(Resident n)
+    internal bool HoldForPepper(Resident n)
     {
         if (n.Id != DogOwner || pepper is not { Scent: not null } dog || n.Crossing ||
-            n.WaitingCrossing >= 0 || n.CourtesyPoint.HasValue || duties.ContainsKey(n.Id)) return false;
+            n.WaitingCrossing >= 0 || n.CourtesyPoint.HasValue || town.Schedule.HasDuty(n.Id)) return false;
         var look = dog.Position - n.Position;
         n.Yaw = Math.Atan2(look.X, look.Z);
         n.Walking = false;
@@ -44,11 +51,11 @@ public sealed partial class TownSimulation
         return true;
     }
 
-    private void StepPepper()
+    internal void Step()
     {
-        var owner = neighbors[DogOwner];
-        if (DogOwner >= population || owner.VehicleId.HasValue || owner.VisitStage.Length > 0 ||
-            GetActivity(DogOwner) != null)
+        var owner = town.Residents[DogOwner];
+        if (DogOwner >= town.Population || owner.VehicleId.HasValue || owner.VisitStage.Length > 0 ||
+            town.GetActivity(DogOwner) != null)
         {
             pepper = null;
             return;
@@ -59,19 +66,19 @@ public sealed partial class TownSimulation
         {
             pepper = new(owner);
             var beside = owner.Position + side * .62;
-            if (ClearScenePath(owner.Position, beside)) pepper.Position = beside;
+            if (town.SceneGeometry.ClearScenePath(owner.Position, beside)) pepper.Position = beside;
         }
         var dog = pepper;
         var crossing = owner.Crossing || owner.WaitingCrossing >= 0 || owner.ReturningToCurb;
         if (owner.Walking) scentCooldown -= FixedStep;
-        if (crossing || owner.CourtesyPoint.HasValue || duties.ContainsKey(owner.Id) || OnRoad(owner.Position))
+        if (crossing || owner.CourtesyPoint.HasValue || town.Schedule.HasDuty(owner.Id) || town.Courtesy.OnRoad(owner.Position))
             dog.Scent = null;
         else if (dog.Scent == null && scentCooldown <= 0 && owner.Walking)
             FindScent(dog, owner);
 
         if (dog.Scent is { } scent)
         {
-            if (!WalkingBodyClear(dog.Position, dog.Stand, NearbyCars(dog.Position, 9), .24))
+            if (!WalkDetours.WalkingBodyClear(dog.Position, dog.Stand, town.Society.NearbyCars(dog.Position, 9), .24))
                 dog.Scent = null;
             else if (dog.Position.Distance(dog.Stand) > .01)
             {
@@ -99,14 +106,14 @@ public sealed partial class TownSimulation
 
         // Stay alongside in a crossing. On pavement a changing lead and a
         // limited pursuit speed let the owner overtake Pepper and vice versa.
-        var lead = crossing ? 0 : owner.Walking ? .83 * Math.Sin(elapsed * 1.13) - .15 : -.34;
+        var lead = crossing ? 0 : owner.Walking ? .83 * Math.Sin(town.Elapsed * 1.13) - .15 : -.34;
         var target = owner.Position + forward * lead + side * (crossing ? .48 : .65);
-        if (!crossing && !ClearScenePath(owner.Position, target))
+        if (!crossing && !town.SceneGeometry.ClearScenePath(owner.Position, target))
         {
             target = owner.Position + forward * lead - side * .56;
-            if (!ClearScenePath(owner.Position, target)) target = owner.Position;
+            if (!town.SceneGeometry.ClearScenePath(owner.Position, target)) target = owner.Position;
         }
-        if (!WalkingBodyClear(dog.Position, target, NearbyCars(owner.Position, 8), .22)) target = owner.Position;
+        if (!WalkDetours.WalkingBodyClear(dog.Position, target, town.Society.NearbyCars(owner.Position, 8), .22)) target = owner.Position;
         var gap = dog.Position.Distance(target);
         if (gap > .035) MovePepper(dog, target, Math.Clamp(4 * gap, .45, 2.85));
         else
@@ -130,8 +137,8 @@ public sealed partial class TownSimulation
             var direction = owner.Position - scent;
             if (direction.Length < 1.6 || direction.Length > reach) return false;
             var stand = scent + direction.Normalized * .92;
-            if (!StandingRoom(stand) || !ClearScenePath(owner.Position, stand) ||
-                !ClearScenePath(dog.Position, stand) || NearbyResidents(stand, 2).Any(n =>
+            if (!SceneGeometry.StandingRoom(stand) || !town.SceneGeometry.ClearScenePath(owner.Position, stand) ||
+                !town.SceneGeometry.ClearScenePath(dog.Position, stand) || town.Society.NearbyResidents(stand, 2).Any(n =>
                     n != owner && n.Position.Distance(stand) < .75)) return false;
             dog.Scent = scent;
             dog.Stand = stand;

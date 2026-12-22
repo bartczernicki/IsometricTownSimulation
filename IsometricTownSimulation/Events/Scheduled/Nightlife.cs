@@ -58,12 +58,12 @@ internal sealed class Nightlife(TownSimulation town)
         // A small population may have borrowed a bartender. Hand the single
         // counter station back to the owner when the population is restored.
         if (firstNewResident > TownStaff.Publican || town.Population <= TownStaff.Publican ||
-            town.Duties.Values.FirstOrDefault(d => d.Site == Site && d.Slot == 0 && d.Actor != TownStaff.Publican) is not { } relief)
+            town.Schedule.Duties.Values.FirstOrDefault(d => d.Site == Site && d.Slot == 0 && d.Actor != TownStaff.Publican) is not { } relief)
             return;
-        town.RemoveDuty(relief.Actor);
+        town.Schedule.RemoveDuty(relief.Actor);
         town.Brain.ReleaseDuty(relief.Actor);
         var n = town.Resident(relief.Actor);
-        if (n.VisitStage == "inside" && n.Node == town.Tavern.Door) town.ResumeDayOut(town.Brain, n);
+        if (n.VisitStage == "inside" && n.Node == town.VenueVisits.Tavern.Door) town.Homes.ResumeDayOut(town.Brain, n);
         ResetCounter();
     }
 
@@ -72,11 +72,11 @@ internal sealed class Nightlife(TownSimulation town)
     // A clock edit can fill the stools but cannot credit unobserved drinks.
     internal void ServeCounter(double hour)
     {
-        if (!town.Tavern.IsOpen(hour)) { ResetCounter(); return; }
+        if (!town.VenueVisits.Tavern.IsOpen(hour)) { ResetCounter(); return; }
         Appointment? bartender = null, next = null;
-        foreach (var d in town.Duties.Values)
+        foreach (var d in town.Schedule.Duties.Values)
         {
-            if (d.Site != Site || d.Actor >= town.Population || d.Slot >= town.Tavern.StaffAndGuests(hour) ||
+            if (d.Site != Site || d.Actor >= town.Population || d.Slot >= town.VenueVisits.Tavern.StaffAndGuests(hour) ||
                 d.Arrived < 0 || d.Visit is not { Leaving: false } visit || town.Resident(d.Actor).VisitStage != "inside" ||
                 !town.Brain.Assigned(d.Actor)) continue;
             if (visit.Station.Task == "bartender") { bartender = d; continue; }
@@ -88,7 +88,7 @@ internal sealed class Nightlife(TownSimulation town)
             {
                 if (!LastCall.FinalSet(hour, town.DayCycle) || visit.Station.Task is not ("supper" or "swingdance")) continue;
                 if (visit.ServedAt < 0 && town.Elapsed >= visit.FinishedAt + 4 + d.Slot % 3 &&
-                    town.Duties.Values.Any(b => b.Pose == "bartender" && b.Arrived >= 0))
+                    town.Schedule.Duties.Values.Any(b => b.Pose == "bartender" && b.Arrived >= 0))
                     visit.ServedAt = town.Elapsed;
                 if (visit.ServedAt < 0) continue;
             }

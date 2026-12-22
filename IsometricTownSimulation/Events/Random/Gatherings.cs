@@ -1,8 +1,10 @@
 using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Housing;
 using IsometricTownSimulation.Intelligence;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Transportation.Roads;
 using static IsometricTownSimulation.TownSimulation;
 
 namespace IsometricTownSimulation.Events.Random;
@@ -40,11 +42,11 @@ internal sealed class Gatherings(TownSimulation town)
     }
 
     private bool ChatSpot(Point center, Point mark) =>
-        StandingRoom(mark) && town.ClearScenePath(center, mark) &&
+        SceneGeometry.StandingRoom(mark) && town.SceneGeometry.ClearScenePath(center, mark) &&
         !TownLayout.ParkPlantings.Any(t => mark.Distance(new(t.X, t.Z)) < 1) &&
         !TownLayout.StreetHydrants.Any(t => mark.Distance(new(t.X, t.Z)) < 1) &&
         !TownLayout.ParkedScenery.Any(c => mark.Distance(new(c.X, c.Z)) < 3) &&
-        !town.NearEntrance(mark);
+        !town.SceneGeometry.NearEntrance(mark);
 
     private void InviteNeighbors(IntelligenceWorld brain, string title, Point origin, bool station)
     {
@@ -52,8 +54,8 @@ internal sealed class Gatherings(TownSimulation town)
             n.Role == "walker" && brain.Residents[n.Id].Appearance?.Category != "child" &&
             n.VisitStage == "" && !n.Crossing && n.WaitingCrossing < 0 && n.State != "Waiting to cross" &&
             !n.VehicleId.HasValue && !n.CourtesyPoint.HasValue && !n.ReturningToCurb &&
-            !town.HasDuty(n.Id) && !town.IsDining(n.Id) && brain.CanAttend(n.Id) &&
-            !brain.GetCurrentIntent(n.Id).WantsVehicle && !town.OnRoad(n.Position)).ToArray();
+            !town.Schedule.HasDuty(n.Id) && !town.Scheduled.IsDining(n.Id) && brain.CanAttend(n.Id) &&
+            !brain.GetCurrentIntent(n.Id).WantsVehicle && !town.Courtesy.OnRoad(n.Position)).ToArray();
         if (available.Length < 3) return;
 
         // The platform has a low roof and a narrow deck. Meet beside its
@@ -70,7 +72,7 @@ internal sealed class Gatherings(TownSimulation town)
             if (groups.Any(g => center.Distance(g.Center) < 6) ||
                 brain.Events.Any(e => e is { Kind: "fight", Resolved: false } && center.Distance(new(e.X, e.Z)) < 6))
                 continue;
-            var locals = available.Where(n => n.Position.Distance(center) < 10 && !town.CrossesRoad(n.Position, center))
+            var locals = available.Where(n => n.Position.Distance(center) < 10 && !town.WalkDetours.CrossesRoad(n.Position, center))
                 .OrderBy(n => n.Position.Distance(center)).Take(8).ToArray();
             if (locals.Length < 3) continue;
 
@@ -82,7 +84,7 @@ internal sealed class Gatherings(TownSimulation town)
             foreach (var n in locals)
             {
                 var mark = marks.MinBy(m => n.Position.Distance(m));
-                if (!town.ClearScenePath(n.Position, mark) || CutsThroughLot(n.Position, mark)) continue;
+                if (!town.SceneGeometry.ClearScenePath(n.Position, mark) || WalkDetours.CutsThroughLot(n.Position, mark)) continue;
                 group.Members.Add(new(n.Id, mark));
                 marks.Remove(mark);
                 if (marks.Count == 0) break;
@@ -91,7 +93,7 @@ internal sealed class Gatherings(TownSimulation town)
             groups.Add(group);
             foreach (var guest in group.Members)
             {
-                ResetJourney(town.Resident(guest.Id));
+                Homes.ResetJourney(town.Resident(guest.Id));
                 brain.Assign(guest.Id, new("gathering", "Walking over to join the neighbors.", guest.Mark.X,
                     guest.Mark.Z, true, false, false, null, null, null, "", town.Elapsed + 20, []));
             }
@@ -185,7 +187,7 @@ internal sealed class Gatherings(TownSimulation town)
         var delta = new Point(intent.DestinationX, intent.DestinationZ) - n.Position;
         if (delta.Length < .04) return;
         var next = n.Position + delta.Normalized * Math.Min(delta.Length, n.WalkingPace * dt);
-        if (town.VehicleBlocksStep(n.Position, next)) return;
+        if (town.Society.VehicleBlocksStep(n.Position, next)) return;
         n.Position = next;
         n.Walking = true;
         n.Yaw = Math.Atan2(delta.X, delta.Z);

@@ -22,7 +22,7 @@ public sealed partial class TownSimulation
             {
                 var here = new Point(pose.X, pose.Z);
                 Check(double.IsFinite(pose.Yaw) && pose.Progress is >= 0 and <= 1, "Invalid stray pose");
-                Check(!OnRoad(here) && (tick == 0 || here.Distance(last[pose.Id]) <= FixedStep * 2.76), "Unsafe stray shortcut");
+                Check(!Courtesy.OnRoad(here) && (tick == 0 || here.Distance(last[pose.Id]) <= FixedStep * 2.76), "Unsafe stray shortcut");
                 if (pose.X < 28.12) runners.Add(pose.Id);
                 if (tick > 0 && (pose.X - 28.12) * (last[pose.Id].X - 28.12) <= 0)
                     Check(pose.Z is > 81.6 and < 82.8 or > 84.85, "Animal crossed a fence");

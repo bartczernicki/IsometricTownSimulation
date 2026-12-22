@@ -24,7 +24,7 @@ internal sealed class Band(TownSimulation town)
     // from the path. Leave extra time to exit the house and yield to cars.
     private double BandDeparture(Resident n, Point mark)
     {
-        var route = town.FindWalkPath(town.HomeDoor(n.Id), town.NearestWalkNode(mark));
+        var route = town.FindWalkPath(town.Homes.HomeDoor(n.Id), town.WalkDetours.NearestWalkNode(mark));
         var distance = town.WalkPosition(route[^1]).Distance(mark);
         for (var i = 1; i < route.Length; i++)
             distance += town.WalkPosition(route[i]).Distance(town.WalkPosition(route[i - 1]));
@@ -34,14 +34,14 @@ internal sealed class Band(TownSimulation town)
     internal void Plan(IntelligenceWorld brain, double h, bool wet, bool skipped)
     {
         PlanMusicians(brain, h, wet, skipped);
-        if (town.Program.Enter("audience", !wet && h >= 16 - town.TravelLead(45) && h < 17 && !town.Program.IsResolved("concert")))
+        if (town.Program.Enter("audience", !wet && h >= 16 - town.Schedule.TravelLead(45) && h < 17 && !town.Program.IsResolved("concert")))
         {
             for (var i = 0; i < 6; i++)
-                town.Book(town.NearbyResident(Bandstand), "audience", "gazebo",
-                    Bandstand + new Point(-2.55 + i * 1.01, 2.67 + (i % 2) * .44), Math.PI + (i - 2.5) * .24, i);
+                town.Schedule.Book(town.Schedule.NearbyResident(DailySchedule.Bandstand), "audience", "gazebo",
+                    DailySchedule.Bandstand + new Point(-2.55 + i * 1.01, 2.67 + (i % 2) * .44), Math.PI + (i - 2.5) * .24, i);
             for (var i = 0; i < 2; i++)
             {
-                var spectator = town.NearbyResident(new(7, -6));
+                var spectator = town.Schedule.NearbyResident(new(7, -6));
                 if (spectator is not null && !brain.RequestActivity(spectator.Id, "bench-2", true)) break;
             }
         }
@@ -52,18 +52,18 @@ internal sealed class Band(TownSimulation town)
         if (wet || h < BandCall || h >= 17 || town.Program.IsResolved("concert")) return;
         for (var slot = 0; slot < Instruments.Length; slot++)
         {
-            if (town.Duties.Values.Any(d => d.Kind == "band" && d.Slot == slot)) continue;
+            if (town.Schedule.Duties.Values.Any(d => d.Kind == "band" && d.Slot == slot)) continue;
             // Keep the same four local musicians from home to performance.
             var musician = town.ActiveResidents
-                .Where(n => town.HomeBuilding(n.Id) < 3 && n.Role == "walker"
+                .Where(n => town.Homes.HomeBuilding(n.Id) < 3 && n.Role == "walker"
                     && brain.Residents[n.Id].Appearance!.Category != "child"
-                    && !town.HasDuty(n.Id) && !town.IsDining(n.Id) && !n.Crossing && !n.VehicleId.HasValue
+                    && !town.Schedule.HasDuty(n.Id) && !town.Scheduled.IsDining(n.Id) && !n.Crossing && !n.VehicleId.HasValue
                     && n.VisitStage is "" or "inside" && brain.CanAttend(n.Id, scheduled: true))
-                .MinBy(n => town.WalkPosition(town.HomeDoor(n.Id)).Distance(Bandstand));
+                .MinBy(n => town.WalkPosition(town.Homes.HomeDoor(n.Id)).Distance(DailySchedule.Bandstand));
             if (musician == null) break;
-            var door = town.HomeDoor(musician.Id);
-            var mark = Bandstand + new Point((slot - 1.5) * .97, slot is 1 or 2 ? -.42 : .35);
-            var member = town.Book(musician, "band", "gazebo", town.WalkPosition(door), (slot - 1.5) * .19, slot)!;
+            var door = town.Homes.HomeDoor(musician.Id);
+            var mark = DailySchedule.Bandstand + new Point((slot - 1.5) * .97, slot is 1 or 2 ? -.42 : .35);
+            var member = town.Schedule.Book(musician, "band", "gazebo", town.WalkPosition(door), (slot - 1.5) * .19, slot)!;
             musician.ConcertPace = 0;
             member.LeaveHome = BandDeparture(musician, mark) - slot * 1.5 * TownHoursPerSecond;
             member.Meeting = mark;
@@ -75,9 +75,9 @@ internal sealed class Band(TownSimulation town)
                 {
                     member.Target = mark;
                     member.Meeting = null;
-                    town.SkipWalkTo(member);
+                    town.Schedule.SkipWalkTo(member);
                 }
-                else town.ArriveDuringClockJump(musician, door);
+                else town.Homes.ArriveDuringClockJump(musician, door);
             }
         }
     }
@@ -89,20 +89,20 @@ internal sealed class Band(TownSimulation town)
         d.Progress = 0;
         if (d.Meeting is { } mark)
         {
-            var home = town.HomeDoor(n.Id);
+            var home = town.Homes.HomeDoor(n.Id);
             var inside = n.Node == home && n.VisitStage == "inside";
             if (!inside || h < d.LeaveHome)
             {
                 var at = n.Node == home && n.Position.Distance(d.Target) < .32 && !n.Crossing;
                 d.Inside = inside || at || n.Node == home && n.VisitStage == "entering";
-                return town.DirectToMark(d, n, inside ? "Getting ready for the concert at home." :
+                return town.Schedule.DirectToMark(d, n, inside ? "Getting ready for the concert at home." :
                     "Heading home to pick up an instrument.", at, town.Brain.Residents[n.Id].HomePlaceId);
             }
             d.Target = mark;
             d.Meeting = null;
             d.Inside = false;
         }
-        var ready = town.AtMark(d);
+        var ready = town.Schedule.AtMark(d);
         // The player can start the clock while the quartet is still walking
         // from home at 3:30. Allow a brisk dash to make up lost time without
         // skipping the trip or bypassing the crossing controller.
@@ -118,18 +118,18 @@ internal sealed class Band(TownSimulation town)
             d.Pose = Instruments[d.Slot];
             d.Progress = town.Elapsed % 4 / 4;
         }
-        return town.DirectToMark(d, n, !ready ? "Walking to the Saturday Bandstand." :
+        return town.Schedule.DirectToMark(d, n, !ready ? "Walking to the Saturday Bandstand." :
             h < 16 ? "Waiting for the four o’clock concert." : "Playing in the Maplewood Municipal Band.", ready);
     }
 
     internal bool DirectAudience(Appointment d, Resident n, double h, bool wet, bool at)
     {
-        if (wet || h < 16 - town.TravelLead(45) || h >= 17) return false;
+        if (wet || h < 16 - town.Schedule.TravelLead(45) || h >= 17) return false;
         if (at && h >= 16)
         {
             d.Pose = "applause";
             d.Progress = town.Elapsed % 4 / 4;
         }
-        return town.DirectToMark(d, n, "Enjoying the concert in the square.", at);
+        return town.Schedule.DirectToMark(d, n, "Enjoying the concert in the square.", at);
     }
 }

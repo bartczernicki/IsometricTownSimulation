@@ -1,5 +1,9 @@
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Layouts;
+using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Services.Police;
+using IsometricTownSimulation.Transportation.Parking;
+using IsometricTownSimulation.Transportation.Recovery;
 using IsometricTownSimulation.Transportation.Roads;
 
 namespace IsometricTownSimulation;
@@ -11,17 +15,17 @@ public sealed partial class TownSimulation
         var car = cars.First(c => !c.Pending && c.CurrentBay >= 0 && c.Kind == "sedan");
         var source = car.CurrentBay;
         car.Occupants.Add(car.OwnerId);
-        StartJourney(car, new(10, -27));
-        if (car.Id != serviceCar || !car.Trip) throw new InvalidOperationException("Missing fuel booking");
-        var pump = parkingBays[car.TargetBay];
-        WaitForManeuver(car);
+        Fuel.StartJourney(car, new(10, -27));
+        if (car.Id != Fuel.VehicleId || !car.Trip) throw new InvalidOperationException("Missing fuel booking");
+        var pump = Parking.Bays[car.TargetBay];
+        Parking.WaitForManeuver(car);
         elapsed += 91;
-        WaitForManeuver(car);
+        Parking.WaitForManeuver(car);
         if (!car.Trip || pump.CarId != car.Id) throw new InvalidOperationException("Released an active fuel reservation");
         elapsed += 1;
-        WaitForManeuver(car);
-        if (car.Trip || !car.Parking || car.CurrentBay != source || parkingBays[source].CarId != car.Id ||
-            pump.CarId != -1 || car.TargetBay != -1 || FuelServiceSnapshot() != null)
+        Parking.WaitForManeuver(car);
+        if (car.Trip || !car.Parking || car.CurrentBay != source || Parking.Bays[source].CarId != car.Id ||
+            pump.CarId != -1 || car.TargetBay != -1 || Fuel.FuelServiceSnapshot() != null)
             throw new InvalidOperationException("Blocked departure stranded a motorist or the attendant");
     }
 
@@ -50,14 +54,14 @@ public sealed partial class TownSimulation
             car.Distance = car.StopTime = car.DepartureEnd = car.ManeuverUntil = car.ManeuverRetry = 0;
             car.ParkingStart = double.MaxValue;
             var direction = horizontal ? new Point(sign, 0) : new Point(0, sign);
-            var center = streets[node].Position + new Point(-direction.Z, direction.X) * LaneOffset;
+            var center = streets[node].Position + new Point(-direction.Z, direction.X) * ParkingManager.LaneOffset;
             car.Position = center - direction * (line + StopGap + .4);
             car.Yaw = Math.Atan2(direction.X, direction.Z);
             car.Velocity = car.Cruise;
             car.Route = new();
             car.Route.AddLine(car.Position, center + direction * 18);
             car.Route.Stops.Add(new(node, line + StopGap, horizontal, line + StopGap + 9.4));
-            RebuildSpatialIndex();
+            Society.RebuildSpatialIndex();
         }
 
         void Tick()
@@ -78,14 +82,14 @@ public sealed partial class TownSimulation
         }
 
         ApproachJunction(13);
-        var traits = intelligence!.Residents[car.OwnerId].Personality;
+        var traits = Intelligence!.Residents[car.OwnerId].Personality;
         Check(Math.Abs(car.Cruise - 1.1 * (2.8 + traits.RiskTolerance * 1.5 - traits.Conscientiousness * .2)) < 1e-8,
             "Civilian cruising speed");
         car.Velocity = 0;
         Tick();
         Check(Math.Abs(car.Velocity - 1.1 * (1.4 + traits.RiskTolerance) * FixedStep) < 1e-8, "Civilian acceleration");
-        Check(DriverPace(cars.First(c => c.Kind == "bicycle")) == 1 && DriverPace(cars[Wrecker]) == 1 &&
-            DriverPace(cars[Wagon]) == 1, "Bicycle and service speeds changed");
+        Check(Society.DriverPace(cars.First(c => c.Kind == "bicycle")) == 1 && Society.DriverPace(cars[VehicleRecovery.Wrecker]) == 1 &&
+            Society.DriverPace(cars[PoliceDispatch.Wagon]) == 1, "Bicycle and service speeds changed");
 
         Check(Layout.StopSigns.Length == 0 && Layout.SignalSites.Length == 4, "Shop signals must replace stop signs");
         foreach (var site in Layout.SignalSites)
@@ -140,7 +144,7 @@ public sealed partial class TownSimulation
         n.Path = new ArraySegment<int>([n.Node + 1]);
         n.Crossing = false;
         elapsed = 21;
-        RebuildSpatialIndex();
+        Society.RebuildSpatialIndex();
         FollowWalkingPath(n, FixedStep, true);
         Check(!n.Crossing && n.State == "Waiting to cross", "Started walking on DONT WALK");
         elapsed = 46;
@@ -161,13 +165,13 @@ public sealed partial class TownSimulation
         n.State = "Waiting to cross";
         n.Crossing = false;
         reservations[13] = (0, 0, 0, 3);
-        RebuildSpatialIndex();
+        Society.RebuildSpatialIndex();
         CheckPassage(); // Parallel crosswalk on the opposite side.
         ApproachJunction(13);
         population = 1;
         n.Crossing = true;
         n.Position = streets[13].Position + new Point(0, -TownLayout.SidewalkOffset);
-        RebuildSpatialIndex();
+        Society.RebuildSpatialIndex();
         CheckPassage(); // Crossing actively, still outside the driver's path.
         n.Crossing = false;
         n.Position = walks[n.Node].Position;
@@ -176,7 +180,7 @@ public sealed partial class TownSimulation
         n.Path = new ArraySegment<int>([n.Node + 3]);
         n.WaitingCrossing = n.Path[0];
         reservations[13] = (0, 0, 0, 3);
-        RebuildSpatialIndex();
+        Society.RebuildSpatialIndex();
         for (var i = 0; i < 48; i++) Tick();
         Check(car.Velocity == 0 && car.Passed.Count == 0, "Ignored a pedestrian's turn");
         FollowWalkingPath(n, FixedStep, true);
@@ -185,7 +189,7 @@ public sealed partial class TownSimulation
         Check(car.Passed.Count == 0, "Entered before a walker cleared the crossing");
         // The walker is still crossing, but the remaining steps are beyond the lane.
         n.Position = streets[13].Position + new Point(-TownLayout.SidewalkOffset, 3.8);
-        RebuildSpatialIndex();
+        Society.RebuildSpatialIndex();
         Tick();
         Check(car.Passed.Contains(13), "Hesitated after a walker cleared the crossing");
         Check(Math.Abs(car.Velocity - 1.25 * 1.1 * (1.4 + traits.RiskTolerance) * FixedStep) < 1e-8,
@@ -199,17 +203,17 @@ public sealed partial class TownSimulation
         blocker.Position = streets[13].Position;
         blocker.Passed.Add(13);
         reservations[13] = (blocker.Id, 0, 0, 0);
-        RebuildSpatialIndex();
+        Society.RebuildSpatialIndex();
         for (var i = 0; i < 50; i++) Tick();
         Check(car.Passed.Count == 0, "Took another driver's reservation");
         blocker.Passed.Clear();
         blocker.Position = car.Route.At(line + StopGap + 9.4).Position;
         blocker.Yaw = car.Yaw;
-        RebuildSpatialIndex();
+        Society.RebuildSpatialIndex();
         Tick();
         Check(car.Passed.Count == 0, "Blocked exit ignored");
         blocker.Pending = true;
-        RebuildSpatialIndex();
+        Society.RebuildSpatialIndex();
         Tick();
         Check(car.Passed.Contains(13), "Failed to take a newly clear exit");
 
@@ -220,39 +224,39 @@ public sealed partial class TownSimulation
         blocker.Trip = true;
         blocker.Pending = blocker.Parking = false;
         blocker.CurrentBay = blocker.TargetBay = -1;
-        blocker.Position = center + new Point(4, -LaneOffset);
+        blocker.Position = center + new Point(4, -ParkingManager.LaneOffset);
         blocker.Yaw = -Math.PI / 2;
         blocker.Distance = blocker.StopTime = 0;
         blocker.Route = new();
-        blocker.Route.AddLine(blocker.Position, center + new Point(-16, -LaneOffset));
+        blocker.Route.AddLine(blocker.Position, center + new Point(-16, -ParkingManager.LaneOffset));
         blocker.Route.Stops.Add(new(13, 4, true));
         blocker.Passed.Add(13);
         reservations[13] = (blocker.Id, 10, 10, 13);
-        RebuildSpatialIndex();
+        Society.RebuildSpatialIndex();
         CheckPassage();
         var third = cars[1];
         third.Distance = 0;
         third.Route = new();
-        third.Route.AddLine(center + new Point(-LaneOffset, -9), center + new Point(-LaneOffset, 15));
+        third.Route.AddLine(center + new Point(-ParkingManager.LaneOffset, -9), center + new Point(-ParkingManager.LaneOffset, 15));
         var vertical = new Stop(13, 9);
         car.Passed.Clear();
-        Check(JunctionBlocked(third, vertical), "An older grant was lost when admitting an opposite lane");
+        Check(Maneuvers.JunctionBlocked(third, vertical), "An older grant was lost when admitting an opposite lane");
         blocker.Position = blocker.Route.At(10).Position;
         blocker.Distance = 10;
-        Check(!JunctionBlocked(third, vertical), "Outgoing car held an already clear path");
+        Check(!Maneuvers.JunctionBlocked(third, vertical), "Outgoing car held an already clear path");
         blocker.Passed.Clear();
         blocker.Trip = false;
         blocker.StopTime = 10;
         blocker.Distance = 0;
-        blocker.Position = center + new Point(8, -LaneOffset);
-        RebuildSpatialIndex();
+        blocker.Position = center + new Point(8, -ParkingManager.LaneOffset);
+        Society.RebuildSpatialIndex();
         Check(!OlderLaneWaiter(car, car.Route.Stops[0]), "Inactive vehicle held a place in the queue");
 
         ApproachJunction(13);
         car.DepartureEnd = line + 1;
         reservations[13] = (0, 0, 0, 3);
-        Check(AdmitManeuver(car), "Empty crossing delayed a near-corner pullout");
-        foreach (var vehicle in new[] { car, cars.First(c => c.Kind == "bicycle"), cars[Wagon], cars[Wrecker] })
+        Check(Maneuvers.AdmitManeuver(car), "Empty crossing delayed a near-corner pullout");
+        foreach (var vehicle in new[] { car, cars.First(c => c.Kind == "bicycle"), cars[PoliceDispatch.Wagon], cars[VehicleRecovery.Wrecker] })
         {
             car = vehicle;
             traffic = car.Id + 1;
@@ -261,15 +265,15 @@ public sealed partial class TownSimulation
             ApproachJunction(6);
             car.DepartureEnd = line + 1;
             car.Velocity = 0;
-            Check(!AdmitManeuver(car), "A pullout ran a red signal");
+            Check(!Maneuvers.AdmitManeuver(car), "A pullout ran a red signal");
             elapsed = 23;
-            Check(AdmitManeuver(car), "A pullout missed a clear green");
+            Check(Maneuvers.AdmitManeuver(car), "A pullout missed a clear green");
             ApproachJunction(13);
             car.DepartureEnd = line + 1;
             population = 1;
             n.Crossing = true;
-            RebuildSpatialIndex();
-            Check(!AdmitManeuver(car), "A near-corner pullout cut off a pedestrian");
+            Society.RebuildSpatialIndex();
+            Check(!Maneuvers.AdmitManeuver(car), "A near-corner pullout cut off a pedestrian");
         }
         Console.WriteLine("Clear crossings, shop signals, lights, pedestrian priority and blocked exits passed.");
     }
