@@ -24,6 +24,16 @@ public sealed partial class IntelligenceWorld
         }
     }
 
+    /// <summary>
+    /// Holds the state <see cref="IntelligenceWorld"/> uses to make decisions for one resident
+    /// and track their progress toward a goal.
+    /// </summary>
+    /// <remarks>
+    /// Each mind holds the resident's identity and seeded random stream, along with their needs,
+    /// emotions, schedule, preferences, relationships, memories, and knowledge of the town.
+    /// It tracks the current goal, plan step, and commitment timing. The world uses physical
+    /// observations to advance the plan and updates <see cref="Intent"/> to guide the resident's actions.
+    /// </remarks>
     private sealed class Mind(ResidentIdentity identity, SeededRandom random)
     {
         public ResidentIdentity Identity { get; } = identity;

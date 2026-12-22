@@ -37,6 +37,14 @@ internal sealed class ReactiveSequence<T>(string name, params BehaviorNode<T>[] 
     }
 }
 
+/// <summary>
+/// Generates a repeatable stream of pseudorandom numbers.
+/// </summary>
+/// <remarks>
+/// A stream is an ordered sequence that advances with each call to <see cref="Next"/>.
+/// <see cref="Derive"/> combines the simulation seed with a stream ID, such as a resident ID,
+/// to produce the starting state for that stream.
+/// </remarks>
 internal sealed class SeededRandom(ulong seed)
 {
     public static ulong Derive(int seed, int stream)
@@ -69,6 +77,17 @@ internal readonly record struct NeedState(double Hunger, double Fatigue, double 
     public Needs ToRecord() => new(Hunger, Fatigue, Social, Stimulation, Safety, WorkObligation, Comfort);
 }
 
+/// <summary>
+/// Stores a resident's current emotional state during simulation updates.
+/// </summary>
+/// <param name="Valence">How pleasant the resident feels, from -1 (negative) to 1 (positive).</param>
+/// <param name="Arousal">How activated the resident feels, from 0 (calm) to 1 (highly activated).</param>
+/// <param name="Stress">How much strain the resident feels, from 0 (low) to 1 (high).</param>
+/// <remarks>
+/// The simulation updates these values as needs change and in response to events such as
+/// conversations and disputes. Each resident's mind stores this value directly. API calls
+/// and save data use the public <see cref="Emotion"/> record.
+/// </remarks>
 internal readonly record struct EmotionState(double Valence, double Arousal, double Stress)
 {
     public EmotionState(Emotion source) : this(source.Valence, source.Arousal, source.Stress) { }
@@ -76,6 +95,16 @@ internal readonly record struct EmotionState(double Valence, double Arousal, dou
     public Emotion ToRecord() => new(Valence, Arousal, Stress);
 }
 
+/// <summary>
+/// Calculates scores and probabilities for residents' activity choices and social invitations.
+/// </summary>
+/// <remarks>
+/// <see cref="Utility"/> scores an activity using the resident's needs, personality, and context,
+/// including schedule, travel distance, and familiarity. <see cref="Softmax"/> turns candidate
+/// scores into probabilities. A higher temperature spreads probability more evenly across options.
+/// <see cref="SocialAcceptance"/> estimates how likely a resident is to accept an invitation
+/// based on traits, social need, fatigue, stress, trust, and the town's sociability setting.
+/// </remarks>
 public static class DecisionPolicy
 {
     public static double SocialAcceptance(Personality p, Needs needs, Emotion emotion, double trust, double sociability = 1) =>
@@ -184,6 +213,15 @@ internal static class GoapPlanner
     }
 }
 
+/// <summary>
+/// Indexes outdoor pedestrians by position for nearby-resident searches and crowd counts.
+/// </summary>
+/// <remarks>
+/// <see cref="Rebuild"/> groups active pedestrians into eight-unit cells on the X-Z plane.
+/// <see cref="Nearby"/> searches the surrounding cells and returns observations within the requested radius.
+/// <see cref="FillCrowds"/> counts pedestrians within four units, up to nine per resident.
+/// Pedestrian counts include the resident themselves. Riders receive a count of nearby pedestrians.
+/// </remarks>
 internal sealed class SpatialHash
 {
     private const double Cell = SpatialCells<AgentSample>.Size, CrowdRadius = 4;
