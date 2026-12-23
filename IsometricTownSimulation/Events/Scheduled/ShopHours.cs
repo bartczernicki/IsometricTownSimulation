@@ -35,7 +35,8 @@ internal sealed class ShopHours(TownSimulation town)
                 var door = town.NearestEntrance(entry);
                 // Give the keys to a member of the actual staff. Prefer the
                 // same keeper at closing if they can get back to the door.
-                var keeper = town.Schedule.NearbyResident(entry, workplace: store.PlaceId, preferred: keepers.GetValueOrDefault(id, -1));
+                var keeper = town.Schedule.NearbyResident(entry, workplace: store.PlaceId,
+                    preferred: keepers.GetValueOrDefault(id, -1), mandatory: true);
                 if (keeper is null) return;
                 keepers[id] = keeper.Id;
                 var outwards = door.Outward;

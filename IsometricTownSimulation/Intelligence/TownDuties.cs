@@ -9,20 +9,23 @@ public sealed partial class IntelligenceWorld
     internal Func<int, int>? FaultPriority { get; set; }
     internal Func<int, bool>? Inspecting { get; set; }
 
-    // Physical appointments use the usual pedestrian controller. They are transient,
-    // like vehicle boarding, and are rebuilt from the clock after a reload.
-    internal bool CanAttend(int id, bool scheduled = false)
+    private bool CanYield(Mind m, bool deadline = false) => CommitmentPolicy.CanYield(m.Decisions.Priority,
+        m.Goal is null || now >= m.CommitmentUntil, deadline);
+
+    // The same eligibility check runs before a controller books a resident or
+    // reserves a place. A mandatory shift can take priority over leisure.
+    internal bool CanAttend(int id, bool scheduled = false, bool mandatory = false)
     {
         var m = minds[id];
         return !(expanded && TownStaff.Roster.ContainsKey(id)) && Inspecting?.Invoke(id) != true &&
-            !m.OnDuty && (scheduled || m.Partner is null && m.Slot is null) && m.Goal?.Activity != "assist" &&
+            !m.OnDuty && CanYield(m, mandatory) && (scheduled || m.Partner is null && m.Slot is null) && m.Goal?.Activity != "assist" &&
             m.Stage != "Acquire" && m.Identity.Role is not ("postal" or "mechanic" or "officer");
     }
 
-    internal bool CanGoHome(int id, bool missedJourney)
+    internal bool CanGoHome(int id, bool missedJourney, bool deadline = true)
     {
         var m = minds[id];
-        if (m.OnDuty || m.Goal?.Activity == "assist" || m.Stage == "Acquire") return false;
+        if (m.OnDuty || m.Goal?.Activity == "assist" || m.Stage == "Acquire" || !CanYield(m, deadline || missedJourney)) return false;
         if (!missedJourney) return m.Playmate is null && m.Partner is null;
         // A chat or game in the afternoon cannot stay booked through a
         // jump to midnight. End both sides before the next reservation.
@@ -68,10 +71,14 @@ public sealed partial class IntelligenceWorld
         if (!ReferenceEquals(m.Decisions.DutyOwner, owner))
         {
             var destination = intent.AffordanceId is { } key ? byAffordance.GetValueOrDefault(key)?.Name : null;
-            m.Decisions.Begin(now, ++decisionSequence, type, intent.Activity, intent.AffordanceId, destination, trigger, owner);
+            m.Decisions.Begin(now, ++decisionSequence, type, intent.Activity, intent.AffordanceId, destination, trigger,
+                CommitmentPolicy.Classify(type, intent.Activity, intent.AffordanceId, in m.Needs), owner);
+            m.InitialTravel = null;
         }
         m.GeneratedIntent = null;
         m.Intent = intent;
+        if (intent.Travelling) m.InitialTravel ??= RemainingTravel(m);
+        else m.InitialTravel = null;
         m.Reason = intent.Narrative;
     }
 
@@ -116,14 +123,25 @@ public sealed partial class IntelligenceWorld
         Resolve(incident, $"Assistance completed by {minds[mechanic].Identity.Name} at Miller’s Service Station.");
         minds[mechanic].Memory.Remember(now, "activity", "Completed assist at the garage after a tow.", owner, incident.Id, .85);
         minds[owner].Memory.Remember(now, "help", "Collected my repaired car from Miller’s.", mechanic, incident.Id, .9);
-        UpdateRelationship(minds[owner], minds[mechanic], .2);
+        UpdateRelationship(minds[owner], minds[mechanic], .2, conversation: false);
     }
 
     internal string? CurrentGoal(int id) => minds[id].Goal?.Id;
+
+    // A guest who already has a patio reservation can join meal service
+    // without another invitation, reservation or recorded decision.
+    internal bool JoinMeal(int id)
+    {
+        var m = minds[id];
+        if (m.Goal?.Id != "cafe" || m.OnDuty || m.Slot is null || m.Stage == "Perform") return false;
+        m.Lunch = true;
+        return true;
+    }
+
     internal bool Meal(int id, string place, bool dinner)
     {
         var start = dinner ? 18 : 12;
-        if (!CanAttend(id) || !RequestActivity(id, place, true, DecisionType.AssignedActivity,
+        if (!CanAttend(id) || !RequestActivity(id, place, false, DecisionType.AssignedActivity,
             new(dinner ? "Dinner invitation" : "Lunch invitation", "The diner invited a nearby guest for the meal.",
                 start, start + 1, Eligibility: "The resident was free to attend and a seat was available."))) return false;
         var m = minds[id];

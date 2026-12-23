@@ -88,23 +88,52 @@ public sealed partial class IntelligenceWorld
             (int)(rng.Next() * 3), (int)(rng.Next() * 4), (int)(rng.Next() * 5));
     }
 
-    private bool TryVisibleFood(Mind mind, AgentSample observation)
+    private bool TryNearbyRelief(Mind mind, AgentSample observation)
     {
-        if (!expanded || observation.Inside || observation.VehicleId is not null || mind.Needs.Hunger < .68 ||
-            mind.Goal?.Activity == "eat" || mind.Goal?.Id == "cafe" || mind.Stage == "Perform" || mind.Goal?.Activity == "assist") return false;
-        var shop = publicAffordances.Where(a => (a.Indoor && a.Activity == "eat" || a.Id == "cafe") && Eligible(mind, a) &&
-            Distance(observation.X, observation.Z, a.X, a.Z) <= 18).MinBy(a => Distance(observation.X, observation.Z, a.X, a.Z));
-        if (shop is null) return false;
-        mind.Memory.Discovered.Add(shop.Id);
-        if (mind.Goal is not null) Interrupt(mind, "A hungry neighbor has noticed an open food store.", true);
-        return StartGoal(mind, shop, $"Hungry ({mind.Needs.Hunger:P0}) and sees open {shop.Name}; walk there, purchase and eat.",
-            DecisionType.ReactiveDecision, new("Visible food store", $"Hunger reached {mind.Needs.Hunger:0.00%}. " +
-                $"{shop.Name} was the closest open food stop within sight.", Eligibility: "Hunger was at least 68%."));
+        var hunger = mind.Needs.Hunger;
+        var fatigue = mind.Needs.Fatigue;
+        if (!expanded || hunger < CommitmentPolicy.Hungry && fatigue < CommitmentPolicy.Urgent ||
+            observation.Inside || observation.VehicleId is not null || mind.Stage == "Perform" ||
+            mind.Goal?.Activity == "assist" || mind.Decisions.Priority == DecisionPriority.Critical) return false;
+
+        var eating = mind.Goal is { } goal && CommitmentPolicy.ProvidesFood(goal.Activity, goal.Id);
+        var resting = mind.Goal?.Activity == "rest";
+        // When both needs are urgent, stick to the one already being addressed.
+        if (eating && hunger >= CommitmentPolicy.Urgent || resting && fatigue >= CommitmentPolicy.Urgent) return false;
+        var food = !eating && hunger >= CommitmentPolicy.Hungry && (hunger >= CommitmentPolicy.Urgent || CanYield(mind));
+        var rest = !resting && fatigue >= CommitmentPolicy.Urgent;
+        if (!food && !rest) return false;
+
+        SemanticAffordance? nearest = null;
+        var best = double.MaxValue;
+        foreach (var site in publicAffordances)
+        {
+            var meal = CommitmentPolicy.ProvidesFood(site.Activity, site.Id);
+            if (meal ? !food : !rest || site.Activity != "rest") continue;
+            var distance = Distance(observation.X, observation.Z, site.X, site.Z);
+            if (distance > 18 || !Eligible(mind, site) || !Feasible(mind, site, distance)) continue;
+            // Urgent relief wins over an ordinary offer, then prefer the shortest walk.
+            var cost = meal && hunger < CommitmentPolicy.Urgent ? distance + 18 : distance;
+            if (cost >= best) continue;
+            best = cost;
+            nearest = site;
+        }
+        if (nearest is null) return false;
+        var trigger = nearest.Activity == "rest"
+            ? new DecisionTrigger("Urgent rest", $"Fatigue reached {fatigue:0.00%}. {nearest.Name} was close enough for a rest.",
+                Eligibility: "Fatigue was at least 90%.")
+            : new DecisionTrigger("Visible food store", $"Hunger reached {hunger:0.00%}. {nearest.Name} was the closest open food stop within sight.",
+                Eligibility: hunger >= CommitmentPolicy.Urgent ? "Hunger was urgent at 90% or more." : "Hunger was at least 68%.");
+        mind.Memory.Discovered.Add(nearest.Id);
+        if (mind.Goal is not null) Interrupt(mind, trigger.Explanation, true);
+        return StartGoal(mind, nearest, trigger.Explanation, DecisionType.ReactiveDecision, trigger);
     }
 
-    private string Carrying(Mind m)
+    private string Carrying(Mind m) => Carrying(m, now);
+
+    private static string Carrying(Mind m, double elapsed)
     {
-        if (m.CarryUntil > now) return m.CarriedItem;
+        if (m.CarryUntil > elapsed) return m.CarriedItem;
         return m.Identity.Role switch
         {
             "newsboy" => "newspaper", "postal" => "mailbag",

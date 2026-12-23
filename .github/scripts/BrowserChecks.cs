@@ -22,8 +22,15 @@ builder.Logging.ClearProviders();
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 var app = builder.Build();
 if (prefix != "/") app.UsePathBase(prefix.TrimEnd('/'));
+var journeyChecks = args.Contains("JourneyGraphChecks");
+if (journeyChecks)
+{
+    foreach (var name in new[] { "MaryHarris", "ArthurClark" })
+        app.MapGet($"/fixtures/{name}.json", () => Results.File(Path.Combine(Repo(), "Tests", "Fixtures", name + ".json"), "application/json"));
+}
 app.MapGet("/js/town.js", () => Results.Text(File.ReadAllText(Path.Combine(root, "js", "town.js")) +
-    "\nwindow.__renderState = () => town; window.__lights = () => town.lampLights;", "text/javascript"));
+    "\nwindow.__renderState = () => town; window.__lights = () => town.lampLights;" +
+    (journeyChecks ? "\nwindow.__journeyOwner = () => [...lifeOwners][0];" : ""), "text/javascript"));
 app.UseRouting();
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions { ServeUnknownFileTypes = true });
@@ -45,6 +52,14 @@ await using var context = await browser.NewContextAsync(new() {
     HasTouch = mobile, IsMobile = mobile, ReducedMotion = mobile ? ReducedMotion.Reduce : ReducedMotion.NoPreference
 });
 var page = await context.NewPageAsync();
+if (journeyChecks)
+{
+    // Send trusted browser input, including the native focus traversal that
+    // dispatchEvent(new KeyboardEvent(...)) cannot exercise.
+    await page.ExposeFunctionAsync("__journeyKey", (string key) => page.Keyboard.PressAsync(key));
+    if (mobile) await page.ExposeFunctionAsync("__journeyTap", (string selector) =>
+        page.Locator(selector).TapAsync(new() { Timeout = 5000 }));
+}
 page.PageError += (_, message) => Console.Error.WriteLine(message);
 page.Response += (_, response) => { if (response.Status >= 400) Console.Error.WriteLine($"{response.Status} {response.Url}"); };
 page.Console += (_, msg) => { if (msg.Type == "error") Console.Error.WriteLine(msg.Text); };
@@ -64,6 +79,8 @@ try
         throw new InvalidOperationException(await page.Locator(".scene-error").InnerTextAsync());
     await page.Locator(".scene-loading").WaitForAsync(new() { State = WaitForSelectorState.Hidden });
     Console.WriteLine("Ready after " + await page.EvaluateAsync<int>("Math.round(performance.now())") + " ms");
+    if (journeyChecks && await page.EvaluateAsync<bool>("window.__renderState().ownerWorker") == args.Contains("--local"))
+        throw new InvalidOperationException("Journey checks started in the wrong execution mode.");
     if (args.Contains("--benchmark"))
     {
         Console.WriteLine(await page.EvaluateAsync<JsonElement>("""

@@ -1,0 +1,281 @@
+{
+  "seed": 1946,
+  "residentId": 168,
+  "name": "Arthur Clark",
+  "history": [
+    {
+      "decisionId": 521,
+      "residentId": 168,
+      "simulationTime": 90.94999999999698,
+      "decisionType": 2,
+      "activity": "socialize",
+      "destinationId": "cafe",
+      "destination": "Zofia\u2019s outdoor caf\u00E9 tables",
+      "trigger": {
+        "rule": "Visible food store",
+        "explanation": "Hunger reached 68.35%. Zofia\u2019s outdoor caf\u00E9 tables was the closest open food stop within sight.",
+        "eligibility": "Hunger was at least 68%."
+      },
+      "interruptedDecisionId": 454,
+      "outcome": 1,
+      "outcomeTime": 125.29999999999502,
+      "outcomeReason": "Finished the activity at Zofia\u2019s outdoor caf\u00E9 tables."
+    },
+    {
+      "decisionId": 454,
+      "residentId": 168,
+      "simulationTime": 74.7999999999979,
+      "decisionType": 0,
+      "activity": "read",
+      "destinationId": "newsstand",
+      "destination": "Corner Newsstand",
+      "trigger": {
+        "rule": "Softmax selection",
+        "explanation": "A stronger alternative prompted a new draw after the commitment expired."
+      },
+      "probabilisticTrace": {
+        "decisionId": 454,
+        "residentId": 168,
+        "simulationTime": 74.7999999999979,
+        "decisionSource": 1,
+        "candidates": [
+          {
+            "affordanceId": "newsstand",
+            "activity": "read",
+            "utility": 3.988055420086015,
+            "probability": 0.9458209317847358,
+            "reason": "distance 17.6; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 0.5825458566768038,
+              "personality": 2.6075564240171847,
+              "preference": 0.024155099672583315,
+              "travelCost": -0.42620196028055657,
+              "destination": 1.2
+            },
+            "distance": 17.583630974368845,
+            "displayName": "Corner Newsstand"
+          },
+          {
+            "affordanceId": "diner",
+            "activity": "eat",
+            "utility": 2.5517640852514574,
+            "probability": 0.05195898228151817,
+            "reason": "distance 3.7; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "hunger": 2.318603907369759,
+              "personality": 0.2173767344533211,
+              "preference": 0.10506482918409193,
+              "travelCost": -0.08928138575571472
+            },
+            "distance": 3.6834437339878594,
+            "displayName": "Zofia\u2019s Diner"
+          },
+          {
+            "affordanceId": "bed-168",
+            "activity": "rest",
+            "utility": 0.8495726729510804,
+            "probability": 0.001668098033239686,
+            "reason": "distance 31.2; schedule 1.25; learned True",
+            "utilityBreakdown": {
+              "fatigue": 1.5656306089220906,
+              "comfort": 0.09545783333334215,
+              "personality": 0.012690604212312563,
+              "schedule": 2.1425333614041415,
+              "preference": 0.1894080276690262,
+              "travelCost": -0.7561477625898331,
+              "destination": -2.4
+            },
+            "distance": 31.196063037162073,
+            "displayName": "Elm Court \u00B7 2, apartment\u00A027"
+          },
+          {
+            "affordanceId": "gas",
+            "activity": "shop",
+            "utility": -0.013713893667802513,
+            "probability": 0.0002916125647565324,
+            "reason": "distance 31.7; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 0.2774027888937161,
+              "personality": 0.476856977798947,
+              "travelCost": -0.7679736603604657
+            },
+            "distance": 31.683959015403307,
+            "displayName": "Miller\u2019s Service Station"
+          },
+          {
+            "affordanceId": "home-6",
+            "activity": "shelter",
+            "utility": -0.1897868200192181,
+            "probability": 0.00020432731773295114,
+            "reason": "distance 31.2; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "comfort": 0.2727366666666919,
+              "personality": 0.8291772214304355,
+              "preference": 0.15737415706951857,
+              "familiarity": 0.007072897403968999,
+              "travelCost": -0.7561477625898331,
+              "weather": -0.7
+            },
+            "distance": 31.196063037162073,
+            "displayName": "Elm Court \u00B7 2"
+          },
+          {
+            "affordanceId": "hardware",
+            "activity": "shop",
+            "utility": -0.8300764573215882,
+            "probability": 5.6048018016888026E-05,
+            "reason": "distance 65.4; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 0.2774027888937161,
+              "personality": 0.476856977798947,
+              "travelCost": -1.5843362240142513
+            },
+            "distance": 65.36427820288107,
+            "displayName": "Harris Hardware"
+          }
+        ],
+        "candidateCount": 6,
+        "temperature": 0.495,
+        "randomDraw": 0.5552380313011979,
+        "intervalStart": 0.05417906821526423,
+        "intervalEnd": 1,
+        "selectedAffordanceId": "newsstand",
+        "otherProbability": 0,
+        "outcome": 2,
+        "outcomeTime": 90.94999999999698,
+        "outcomeReason": "A hungry neighbor has noticed an open food store."
+      },
+      "interruptedDecisionId": 326,
+      "outcome": 2,
+      "outcomeTime": 90.94999999999698,
+      "outcomeReason": "A hungry neighbor has noticed an open food store."
+    },
+    {
+      "decisionId": 326,
+      "residentId": 168,
+      "simulationTime": 29.050000000000278,
+      "decisionType": 0,
+      "activity": "eat",
+      "destinationId": "diner",
+      "destination": "Zofia\u2019s Diner",
+      "trigger": {
+        "rule": "Softmax selection",
+        "explanation": "The resident sampled a destination from the eligible activities."
+      },
+      "probabilisticTrace": {
+        "decisionId": 326,
+        "residentId": 168,
+        "simulationTime": 29.050000000000278,
+        "decisionSource": 0,
+        "candidates": [
+          {
+            "affordanceId": "diner",
+            "activity": "eat",
+            "utility": 1.593492549387877,
+            "probability": 0.4690480345454846,
+            "reason": "distance 34.6; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "hunger": 2.1104414073698172,
+              "personality": 0.2173767344533211,
+              "preference": 0.10506482918409193,
+              "travelCost": -0.8393904216193533
+            },
+            "distance": 34.63036961974273,
+            "displayName": "Zofia\u2019s Diner"
+          },
+          {
+            "affordanceId": "bed-168",
+            "activity": "rest",
+            "utility": 1.4013666855409053,
+            "probability": 0.3181656388312057,
+            "reason": "distance 0.0; schedule 1.25; learned True",
+            "utilityBreakdown": {
+              "fatigue": 1.3595268589220861,
+              "comfort": 0.0972078333333384,
+              "personality": 0.012690604212312563,
+              "schedule": 2.1425333614041415,
+              "preference": 0.1894080276690262,
+              "destination": -2.4
+            },
+            "distance": 0,
+            "displayName": "Elm Court \u00B7 2, apartment\u00A027"
+          },
+          {
+            "affordanceId": "police",
+            "activity": "explore",
+            "utility": 0.9130888090091587,
+            "probability": 0.1186469375083072,
+            "reason": "distance 23.0; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 0.41074447886555576,
+              "personality": 0.9127867318510337,
+              "preference": 0.14718286521578186,
+              "travelCost": -0.5576252669232125
+            },
+            "distance": 23.00570581399319,
+            "displayName": "Maplewood Police Station"
+          },
+          {
+            "affordanceId": "home-6",
+            "activity": "shelter",
+            "utility": 0.5713609425706042,
+            "probability": 0.059489084698120816,
+            "reason": "distance 0.0; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "comfort": 0.2777366666666812,
+              "personality": 0.8291772214304355,
+              "preference": 0.15737415706951857,
+              "familiarity": 0.007072897403968999,
+              "weather": -0.7
+            },
+            "distance": 0,
+            "displayName": "Elm Court \u00B7 2"
+          },
+          {
+            "affordanceId": "fountain",
+            "activity": "explore",
+            "utility": 0.12518939703573428,
+            "probability": 0.024153666430040653,
+            "reason": "distance 55.5; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 0.41074447886555576,
+              "personality": 0.9127867318510337,
+              "preference": 0.14718286521578186,
+              "travelCost": -1.3455246788966368
+            },
+            "distance": 55.511732994025685,
+            "displayName": "Founders\u2019 Fountain"
+          },
+          {
+            "affordanceId": "clock",
+            "activity": "explore",
+            "utility": -0.2873342838283539,
+            "probability": 0.01049663798684102,
+            "reason": "distance 72.5; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 0.41074447886555576,
+              "personality": 0.9127867318510337,
+              "preference": 0.14718286521578186,
+              "travelCost": -1.758048359760725
+            },
+            "distance": 72.53104507726329,
+            "displayName": "Maplewood Clock Tower"
+          }
+        ],
+        "candidateCount": 6,
+        "temperature": 0.495,
+        "randomDraw": 0.4656463699887361,
+        "intervalStart": 0.3286622768180467,
+        "intervalEnd": 0.7977103113635313,
+        "selectedAffordanceId": "diner",
+        "otherProbability": 0,
+        "outcome": 3,
+        "outcomeTime": 74.7999999999979,
+        "outcomeReason": "Commitment elapsed and a materially stronger need warrants replanning."
+      },
+      "outcome": 3,
+      "outcomeTime": 74.7999999999979,
+      "outcomeReason": "Commitment elapsed and a materially stronger need warrants replanning."
+    }
+  ]
+}

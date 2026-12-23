@@ -59,7 +59,7 @@ internal sealed class DailySchedule(TownSimulation town)
         nextProgram = 0;
     }
 
-    internal Resident? NearbyResident(Point point, bool child = false, string? workplace = null, bool meal = false, int preferred = -1, bool preferSameSide = false)
+    internal Resident? NearbyResident(Point point, bool child = false, string? workplace = null, bool meal = false, int preferred = -1, bool preferSameSide = false, bool mandatory = false)
     {
         Resident? best = null;
         var distance = double.MaxValue;
@@ -67,7 +67,7 @@ internal sealed class DailySchedule(TownSimulation town)
         {
             var n = town.Residents[i];
             if (n.VehicleId.HasValue || n.Crossing || n.VisitStage is "entering" or "exiting" ||
-                duties.ContainsKey(i) || town.Scheduled.IsDining(i) || !town.Brain.CanAttend(i)) continue;
+                duties.ContainsKey(i) || town.Scheduled.IsDining(i) || !town.Brain.CanAttend(i, mandatory: mandatory)) continue;
             if (meal && town.Scheduled.Meals.RecentlyAte(i)) continue;
             var r = town.Brain.Residents[i];
             if (r.Role == "newsboy") continue;

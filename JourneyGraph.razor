@@ -1,0 +1,205 @@
+@using System.Globalization
+@using IsometricTownSimulation.Intelligence
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+@using static IsometricTownSimulation.Intelligence.InspectorRow
+
+@{
+    var steps = Timeline.Steps;
+    var active = steps.TakeWhile(d => d.DecisionId != SelectedId).Count();
+    // Leave a column beside the current plan for its forecast, even when viewing a pinned step.
+    var pending = steps[^1].Outcome == DecisionOutcome.Pending;
+    var lastPage = Math.Max(0, steps.Count - (pending ? 2 : 3));
+    var end = active >= lastPage ? steps.Count : lastPage - (lastPage - 1 - active) / 3 * 3;
+    var first = active >= lastPage ? lastPage : Math.Max(0, end - 3);
+    var showForecast = pending && end == steps.Count && Forecast?.DecisionId == steps[^1].DecisionId;
+}
+<div class="journey-graph">
+    <div class="journey-guide">
+        <span>Step @(active + 1) of @steps.Count</span>
+        @if (lastPage > 0)
+        {
+            <button class="journey-earlier" aria-disabled="@(first == 0 ? "true" : "false")"
+                    @onclick="() => Page(first - 1)">← Earlier</button>
+            <button class="journey-later" aria-disabled="@(end == steps.Count ? "true" : "false")"
+                    @onclick="() => Page(end)">Later →</button>
+        }
+        <small>Select a plan to see why. Solid lines show recorded decisions. @if (showForecast)
+            { <text>Dashed lines show estimates.</text> }</small>
+    </div>
+    <ol class="journey-path" start="@(first + 1)" style="--legs:@(end - first + (showForecast ? 1 : 0))" aria-label="Plans in order">
+        @for (var i = first; i < end; i++)
+        {
+            var step = steps[i];
+            var selected = step.DecisionId == SelectedId;
+            var trace = step.ProbabilisticTrace;
+            var branches = trace is null ? null : DecisionJourney.Branches(trace);
+            var next = i < Timeline.Replacements.Count ? Timeline.Replacements[i] : null;
+            <li @key="step.DecisionId">
+                <div class="journey-meta">
+                    <strong>Step @(i + 1)</strong>
+                    @if (trace is not null)
+                    {
+                        <span>@trace.CandidateCount @(trace.CandidateCount == 1 ? "option" : "options")</span>
+                    }
+                    else { <span>@DecisionExplanation.Label(step.DecisionType)</span> }
+                </div>
+                <button class="journey-step" data-step="@step.DecisionId" aria-pressed="@(selected ? "true" : "false")"
+                        aria-controls="journey-evidence" data-outcome="@step.Outcome"
+                        @onclick="() => OnSelect.InvokeAsync(step.DecisionId)">
+                    <JourneyIllustration Step="step" />
+                    @if (step.Destination is not null)
+                    {
+                        <span class="journey-verb">@ActionAt(step.Activity)</span>
+                    }
+                    <strong class="journey-place">@DecisionExplanation.Title(step)</strong>
+                    @if (trace is not null)
+                    {
+                        @Bar(trace.SelectedCandidate.Probability)
+                        <span class="journey-winner"><span>Chosen</span><b>@Chance(trace.SelectedCandidate.Probability)</b></span>
+                    }
+                    else
+                    {
+                        <span class="journey-rule">
+                            @if (step.SocialEvidence is { } social)
+                            {
+                                <span>Invitation @Chance(social.Willingness) · Acceptance if invited @Chance(social.Acceptance)</span>
+                            }
+                            else
+                            {
+                                @if (step.Trigger.Rule != DecisionExplanation.Title(step)) { <b>Rule · @step.Trigger.Rule</b> }
+                                <span>@step.Trigger.Explanation</span>
+                                @if (step.Trigger.Eligibility is { } eligibility) { <span>Requirement · @eligibility</span> }
+                            }
+                        </span>
+                    }
+                    <span class="journey-status">
+                        @Status(step)
+                        @if (step.Priority is { } priority)
+                        {
+                            <span class="decision-priority" data-priority="@priority">@priority</span>
+                        }
+                    </span>
+                    @if (step.Commitment is { } commitment)
+                    {
+                        <span class="journey-phase">@commitment.Phase
+                            @if (commitment.TravelSeconds is > 0) { <text> · @Arrival(commitment.TravelSeconds.Value)</text> }
+                            · @commitment.Reason</span>
+                    }
+                    @if (i < end - 1) { <span aria-hidden="true" class="journey-arrow"></span> }
+                    else if (showForecast) { <span aria-hidden="true" class="journey-arrow future-arrow"></span> }
+                </button>
+                @if (branches?.Rival is { } rival)
+                {
+                    @if (selected)
+                    {
+                        <button class="journey-branch journey-rival" title="Compare with this alternative" aria-controls="journey-evidence"
+                                @onclick="() => OnCompare.InvokeAsync(rival.AffordanceId)">
+                            @RivalLabel(rival)
+                        </button>
+                    }
+                    else
+                    {
+                        <div class="journey-branch">@RivalLabel(rival)</div>
+                    }
+                }
+                @if (branches is { OtherCount: > 0 })
+                {
+                    <div class="journey-branch journey-others">
+                        <span>@branches.OtherCount other @(branches.OtherCount == 1 ? "option" : "options")</span>
+                        <b>@Chance(branches.OtherProbability)</b>
+                        @Bar(branches.OtherProbability)
+                    </div>
+                }
+                @if (next is not null)
+                {
+                    <div class="journey-change" data-link="replacement">
+                        <strong>@(step.Outcome == DecisionOutcome.Interrupted ? "Interrupted" : "Changed plans") after @Minutes(next.ElapsedSeconds)</strong>
+                        <span>@next.Reason</span>
+                        @if (trace is not null && steps[i + 1].ProbabilisticTrace is not null)
+                        {
+                            <b>@ShortPlace(step) · @Chance(trace.SelectedCandidate.Probability) →
+                                @(next.NewChance is { } chance ? Chance(chance) : "New chance unavailable.")</b>
+                            @if (next.ChosenAgain) { <b>Chosen again</b> }
+                        }
+                    </div>
+                }
+                else if (i + 1 < steps.Count)
+                {
+                    <div class="journey-change" data-link="later">
+                        <strong>Next plan</strong>
+                        <span>@Plan(steps[i + 1])</span>
+                    </div>
+                }
+            </li>
+        }
+        @if (showForecast)
+        {
+            <li class="journey-future"><JourneyForecast @key="steps[^1].DecisionId" Forecast="@(Forecast!)" /></li>
+        }
+    </ol>
+    @if (end == steps.Count && !pending)
+    {
+        var last = steps[^1];
+        <div class="journey-end" data-outcome="@last.Outcome">
+            <span aria-hidden="true">@(last.Outcome == DecisionOutcome.Completed ? "✓" : "•")</span>
+            <div>
+                <b>@Status(last)@(last.OutcomeTime is { } time ? $" · {Minutes(time - last.SimulationTime)} on the final plan" : "")</b>
+                @if (last.Outcome == DecisionOutcome.Completed && last.Destination is not null &&
+                    last.DecisionType is DecisionType.ProbabilisticChoice or DecisionType.ReactiveDecision)
+                {
+                    <strong>@Name.Split(' ')[0] finished the visit to @last.Destination.</strong>
+                }
+                else { <strong>@(last.OutcomeReason ?? DecisionExplanation.Title(last))</strong> }
+            </div>
+        </div>
+    }
+    else if (end < steps.Count)
+    {
+        <button class="journey-next" @onclick="() => Page(end)">Continue to step @(end + 1) →</button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DecisionTimeline Timeline { get; set; } = default!;
+    [Parameter] public DecisionForecast? Forecast { get; set; }
+    [Parameter] public long SelectedId { get; set; }
+    [Parameter] public EventCallback<long> OnSelect { get; set; }
+    [Parameter] public EventCallback<string?> OnCompare { get; set; }
+    [Parameter] public string Name { get; set; } = "";
+
+    private Task Page(int index) => index >= 0 && index < Timeline.Steps.Count
+        ? OnSelect.InvokeAsync(Timeline.Steps[index].DecisionId) : Task.CompletedTask;
+
+    private static RenderFragment Bar(double probability) => @<span class="journey-bar" aria-hidden="true">
+        <i style="width:@((100 * Math.Clamp(probability, 0, 1)).ToString("0.####", CultureInfo.InvariantCulture))%"></i>
+    </span>;
+
+    private static RenderFragment RivalLabel(ChoiceEstimate rival) => @<text>
+        <span>@($"{ActionAt(rival.Activity)} {rival.DisplayName ?? rival.AffordanceId}")</span>
+        <b>@Chance(rival.Probability)</b>
+        @Bar(rival.Probability)
+    </text>;
+
+    internal static string Status(DecisionRecord step) =>
+        step.Outcome == DecisionOutcome.Pending ? "In progress" : step.Outcome.ToString();
+    internal static string Plan(DecisionRecord step) => step.Destination is { Length: > 0 } place
+        ? $"{ActionAt(step.Activity)} {place}" : DecisionExplanation.Title(step);
+    // One elapsed simulation second corresponds to one town minute.
+    private static string Minutes(double value) => value.ToString("F1", CultureInfo.InvariantCulture) + " min";
+    internal static string Arrival(double seconds) => $"About {Math.Ceiling(seconds):0} min away";
+    private static string ShortPlace(DecisionRecord step) => step.DestinationId switch
+    {
+        "diner" => "Diner", "library" => "Reading room", _ => DecisionExplanation.Title(step)
+    };
+    internal static string ActionAt(string activity) => activity switch
+    {
+        "eat" => "Eat at", "read" => "Read at", "socialize" => "Socialize at",
+        "explore" => "Explore", "work" or "worker" or "shopkeeper" => "Work at",
+        "rest" => "Rest at", "sleep" => "Sleep at", "assist" => "Help at", "deliver" => "Deliver to",
+        "evening" => "Home at", "nightwalk" => "Walk home to", "shelter" => "Take shelter at",
+        "server" => "Serve meals at", "moviegoer" => "Watch a film at", "audience" => "Listen at",
+        "commute" => "Travel to", "evacuation" => "Evacuate", "pupil" => "Attend",
+        "recess" => "Play at", "band" => "Perform at", "gathering" => "Meet at",
+        _ => string.IsNullOrEmpty(activity) ? "Visit" : char.ToUpperInvariant(activity[0]) + activity[1..] + " ·"
+    };
+}

@@ -7,6 +7,7 @@ using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Services.Fuel;
 using IsometricTownSimulation.Services.Police;
+using IsometricTownSimulation.Transportation;
 using IsometricTownSimulation.Transportation.Roads;
 using static IsometricTownSimulation.TownSimulation;
 
@@ -32,6 +33,21 @@ internal sealed class Homes(TownSimulation town)
     internal bool IsAway(int id) => homes[id].Phase == HomePhase.Away;
     internal int HomeBuilding(int id) => homes[id].Building;
     internal bool AtHomeDoor(Resident n) => n.Node == homes[n.Id].Door;
+
+    internal (string Name, double InSeconds)? NextObligation(int id, double hour)
+    {
+        if (!town.DayCycle || id >= homes.Length) return null;
+        var home = homes[id];
+        var child = town.Brain.Residents[id].Appearance?.Category == "child";
+        var shift = home.Commute?.Shift.StartHour ?? (TownStaff.Roster.TryGetValue(id, out var job)
+            ? job.Start : child ? 8 : double.PositiveInfinity);
+        var untilShift = shift - hour;
+        if (untilShift <= 0) untilShift += 24;
+        var untilHome = home.Return - HouseholdHour(id, hour);
+        if (untilHome <= 0) untilHome += 24;
+        if (untilShift < untilHome) return (child ? "School" : "Work", untilShift / TownHoursPerSecond);
+        return home.Return < 36 ? ("Return home", untilHome / TownHoursPerSecond) : null;
+    }
 
     internal void BeginClockChange(bool opening = false)
     {
@@ -92,6 +108,14 @@ internal sealed class Homes(TownSimulation town)
                 Math.Min(work.StartHour - .2, 5.15 + 3.1 * p.Habit);
             var commute = town.Commutes.PlanCommute(r, work);
             if (commute is { Departure: < 10 }) depart = commute.Departure;
+            else if (child || r.Role == "walker" && !TownStaff.Roster.ContainsKey(r.Id) && work.StartHour < 12)
+            {
+                var n = town.Resident(r.Id);
+                var target = child ? DailySchedule.SchoolGate : new Point(r.Workplace.X, r.Workplace.Z);
+                var walk = brain.Travel!.Walk(door.Position, target, child ? n.BriskPace : n.Pace);
+                var latest = (child ? 8 : work.StartHour) - (walk + TravelTimeEstimator.ArrivalBuffer) * TownHoursPerSecond;
+                depart = Math.Min(depart, Math.Max(child ? 7 : 5, latest));
+            }
             var rise = Math.Max(4.4, depart - .35 - .65 * p.Openness);
             if (r.Id == PoliceDispatch.NightOfficer)
             {
@@ -266,14 +290,18 @@ internal sealed class Homes(TownSimulation town)
             if (now < (id == TownStaff.Carrier ? 16 : 17) || now >= 33 || town.Police.IsPoliceDuty(id)) continue;
             var home = homes[id];
             var n = town.Residents[id];
+            var deadline = true;
             if (home.Phase == HomePhase.Away)
             {
                 // On a moving clock a cross-town walk can take several town
                 // hours. Set off in time to arrive for supper or bedtime.
-                var walk = town.Walks[home.Door].Position - n.Position;
-                var travelHours = Math.Min(4.4, (Math.Abs(walk.X) + Math.Abs(walk.Z)) * TownHoursPerSecond);
+                var travelHours = Math.Min(4.4, (brain.Travel!.Homeward(n, home.Door)
+                    + TravelTimeEstimator.ArrivalBuffer) * TownHoursPerSecond);
                 home.Departure = town.DayCycle && home.Return < 36 && id is not (TownStaff.Publican or TownStaff.Carrier)
                     ? Math.Max(17.1, home.Return - travelHours) : home.Return;
+                // Return is the preferred time for supper. Leave enough time for bed even if
+                // an important appointment is still under way when supper approaches.
+                deadline = !town.DayCycle || now + travelHours >= home.Bed;
             }
             var deferred = home.FinishCrossing;
             home.FinishCrossing = false;
@@ -290,7 +318,7 @@ internal sealed class Homes(TownSimulation town)
                 home.FinishCrossing = missedJourney;
                 continue;
             }
-            if (home.Phase == HomePhase.Away && !brain.CanGoHome(id, missedJourney)) continue;
+            if (home.Phase == HomePhase.Away && !brain.CanGoHome(id, missedJourney, deadline || missedJourney)) continue;
             if (home.Phase == HomePhase.Away)
             {
                 n.CachedGoalDestination = null;

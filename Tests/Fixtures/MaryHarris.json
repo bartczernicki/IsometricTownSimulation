@@ -1,0 +1,540 @@
+{
+  "seed": 1946,
+  "residentId": 17,
+  "name": "Mary Harris",
+  "history": [
+    {
+      "decisionId": 1294,
+      "residentId": 17,
+      "simulationTime": 321.5000000000388,
+      "decisionType": 0,
+      "activity": "socialize",
+      "destinationId": "hall",
+      "destination": "Iza\u2019s Playground",
+      "trigger": {
+        "rule": "Softmax selection",
+        "explanation": "A stronger alternative prompted a new draw after the commitment expired."
+      },
+      "probabilisticTrace": {
+        "decisionId": 1294,
+        "residentId": 17,
+        "simulationTime": 321.5000000000388,
+        "decisionSource": 1,
+        "candidates": [
+          {
+            "affordanceId": "hall",
+            "activity": "socialize",
+            "utility": 4.040710317259891,
+            "probability": 0.9146009273257447,
+            "reason": "distance 0.2; schedule 0.70; learned True",
+            "utilityBreakdown": {
+              "social": 1.4203693619793516,
+              "personality": 1.3123022914747287,
+              "schedule": 1.2060106943602211,
+              "preference": 0.10607943543634717,
+              "travelCost": -0.0040514659907572885
+            },
+            "distance": 0.22881064679226526,
+            "displayName": "Iza\u2019s Playground"
+          },
+          {
+            "affordanceId": "library",
+            "activity": "read",
+            "utility": 2.52610270696367,
+            "probability": 0.042891534308890124,
+            "reason": "distance 9.0; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 1.7941341767571501,
+              "personality": 0.796839017161387,
+              "preference": 0.0949993433405593,
+              "travelCost": -0.15986983029542634
+            },
+            "distance": 9.028810646792266,
+            "displayName": "Carnegie Reading Room"
+          },
+          {
+            "affordanceId": "memorial",
+            "activity": "explore",
+            "utility": 2.341967852442324,
+            "probability": 0.02956776849679434,
+            "reason": "distance 8.4; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 1.5378292943632714,
+              "personality": 1.204282229843396,
+              "preference": -0.2519180999119011,
+              "travelCost": -0.14822557185244198
+            },
+            "distance": 8.371189353207734,
+            "displayName": "Victory Rose Garden"
+          },
+          {
+            "affordanceId": "cooperative",
+            "activity": "eat",
+            "utility": 1.3722287813034866,
+            "probability": 0.004168749185612784,
+            "reason": "distance 4.6; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "hunger": 1.2368198473411796,
+              "personality": 0.018434751884888717,
+              "preference": 0.19893483022051037,
+              "travelCost": -0.08196064814309181
+            },
+            "distance": 4.628810646792266,
+            "displayName": "Sunrise Farmers\u2019 Cooperative"
+          },
+          {
+            "affordanceId": "fountain",
+            "activity": "explore",
+            "utility": 1.3020602174229952,
+            "probability": 0.003617782831897756,
+            "reason": "distance 67.1; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 1.5378292943632714,
+              "personality": 1.204282229843396,
+              "preference": -0.2519180999119011,
+              "travelCost": -1.188133206871771
+            },
+            "distance": 67.1010266801927,
+            "displayName": "Founders\u2019 Fountain"
+          },
+          {
+            "affordanceId": "market",
+            "activity": "eat",
+            "utility": 1.1735808971885437,
+            "probability": 0.0027907410741239975,
+            "reason": "distance 15.8; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "hunger": 1.2368198473411796,
+              "personality": 0.018434751884888717,
+              "preference": 0.19893483022051037,
+              "travelCost": -0.2806085322580346
+            },
+            "distance": 15.847651173146806,
+            "displayName": "Parker\u2019s Fresh Market"
+          },
+          {
+            "affordanceId": "clock",
+            "activity": "explore",
+            "utility": 1.0570234578189013,
+            "probability": 0.002205242773160147,
+            "reason": "distance 80.9; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 1.5378292943632714,
+              "personality": 1.204282229843396,
+              "preference": -0.2519180999119011,
+              "travelCost": -1.4331699664758648
+            },
+            "distance": 80.93972595122217,
+            "displayName": "Maplewood Clock Tower"
+          },
+          {
+            "affordanceId": "hardware",
+            "activity": "shop",
+            "utility": -0.750749712281972,
+            "probability": 5.7198396954489546E-05,
+            "reason": "distance 98.7; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 0.8543496079795952,
+              "personality": 0.14218515061978498,
+              "travelCost": -1.7472844708813522
+            },
+            "distance": 98.6796608498037,
+            "displayName": "Harris Hardware"
+          },
+          {
+            "affordanceId": "home-4",
+            "activity": "shelter",
+            "utility": -0.9220315502286054,
+            "probability": 4.0467612291486925E-05,
+            "reason": "distance 23.6; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "comfort": 0.027043333333333273,
+              "personality": 0.2842062967587323,
+              "preference": -0.11471792319559088,
+              "travelCost": -0.41856325712508013,
+              "weather": -0.7
+            },
+            "distance": 23.63878403638418,
+            "displayName": "Elm Court \u00B7 1"
+          },
+          {
+            "affordanceId": "home-6",
+            "activity": "shelter",
+            "utility": -1.0117788354808557,
+            "probability": 3.37572196738496E-05,
+            "reason": "distance 28.7; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "comfort": 0.027043333333333273,
+              "personality": 0.2842062967587323,
+              "preference": -0.11471792319559088,
+              "travelCost": -0.5083105423773304,
+              "weather": -0.7
+            },
+            "distance": 28.707352903373227,
+            "displayName": "Elm Court \u00B7 2"
+          },
+          {
+            "affordanceId": "home-8",
+            "activity": "shelter",
+            "utility": -1.1621364776214467,
+            "probability": 2.491428909961737E-05,
+            "reason": "distance 37.2; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "comfort": 0.027043333333333273,
+              "personality": 0.2842062967587323,
+              "preference": -0.11471792319559088,
+              "travelCost": -0.6586681845179214,
+              "weather": -0.7
+            },
+            "distance": 37.19895308632774,
+            "displayName": "Elm Court \u00B7 3"
+          },
+          {
+            "affordanceId": "bed-17",
+            "activity": "rest",
+            "utility": -2.797019311345528,
+            "probability": 9.163543856927061E-07,
+            "reason": "distance 37.2; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "fatigue": 0.20533237500000345,
+              "comfort": 0.009465166666666644,
+              "personality": 0.1215561282108541,
+              "preference": -0.12385424683828014,
+              "familiarity": 0.04914945013314916,
+              "travelCost": -0.6586681845179214,
+              "destination": -2.4
+            },
+            "distance": 37.19895308632774,
+            "displayName": "Elm Court \u00B7 3, apartment\u00A02"
+          }
+        ],
+        "candidateCount": 13,
+        "temperature": 0.495,
+        "randomDraw": 0.0573257641417535,
+        "intervalStart": 0.00999269114505638,
+        "intervalEnd": 0.9245936184708011,
+        "selectedAffordanceId": "hall",
+        "otherProbability": 1.313711918325658E-10,
+        "outcome": 1,
+        "outcomeTime": 387.3000000000538,
+        "outcomeReason": "Finished the activity at Iza\u2019s Playground."
+      },
+      "interruptedDecisionId": 1214,
+      "outcome": 1,
+      "outcomeTime": 387.3000000000538,
+      "outcomeReason": "Finished the activity at Iza\u2019s Playground."
+    },
+    {
+      "decisionId": 1214,
+      "residentId": 17,
+      "simulationTime": 291.80000000003207,
+      "decisionType": 0,
+      "activity": "read",
+      "destinationId": "library",
+      "destination": "Carnegie Reading Room",
+      "trigger": {
+        "rule": "Softmax selection",
+        "explanation": "A stronger alternative prompted a new draw after the commitment expired."
+      },
+      "probabilisticTrace": {
+        "decisionId": 1214,
+        "residentId": 17,
+        "simulationTime": 291.80000000003207,
+        "decisionSource": 1,
+        "candidates": [
+          {
+            "affordanceId": "memorial",
+            "activity": "explore",
+            "utility": 2.1614291628490565,
+            "probability": 0.5233334039940296,
+            "reason": "distance 15.1; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 1.4764088696041757,
+              "personality": 1.204282229843396,
+              "preference": -0.2519180999119011,
+              "travelCost": -0.2673438366866136
+            },
+            "distance": 15.098514050899354,
+            "displayName": "Victory Rose Garden"
+          },
+          {
+            "affordanceId": "library",
+            "activity": "read",
+            "utility": 2.068042056752256,
+            "probability": 0.43335529067969664,
+            "reason": "distance 30.9; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 1.722477014538205,
+              "personality": 0.796839017161387,
+              "preference": 0.0949993433405593,
+              "travelCost": -0.5462733182878953
+            },
+            "distance": 30.851339136984073,
+            "displayName": "Carnegie Reading Room"
+          },
+          {
+            "affordanceId": "market",
+            "activity": "eat",
+            "utility": 0.6488675901620972,
+            "probability": 0.024644131518483766,
+            "reason": "distance 37.8; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "hunger": 1.1016848473412175,
+              "personality": 0.018434751884888717,
+              "preference": 0.19893483022051037,
+              "travelCost": -0.6701868392845193
+            },
+            "distance": 37.84948078502612,
+            "displayName": "Parker\u2019s Fresh Market"
+          },
+          {
+            "affordanceId": "diner",
+            "activity": "eat",
+            "utility": 0.39878908885444686,
+            "probability": 0.01486976127670071,
+            "reason": "distance 52.0; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "hunger": 1.1016848473412175,
+              "personality": 0.018434751884888717,
+              "preference": 0.19893483022051037,
+              "travelCost": -0.9202653405921696
+            },
+            "distance": 51.97291752708014,
+            "displayName": "Zofia\u2019s Diner"
+          },
+          {
+            "affordanceId": "home-4",
+            "activity": "shelter",
+            "utility": -0.6462168278307961,
+            "probability": 0.0018007561181013706,
+            "reason": "distance 6.5; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "personality": 0.2842062967587323,
+              "preference": -0.11471792319559088,
+              "travelCost": -0.11570520139393757,
+              "weather": -0.7
+            },
+            "distance": 6.534568481772597,
+            "displayName": "Elm Court \u00B7 1"
+          },
+          {
+            "affordanceId": "home-8",
+            "activity": "shelter",
+            "utility": -0.8861849824351014,
+            "probability": 0.0011089598363261965,
+            "reason": "distance 20.1; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "personality": 0.2842062967587323,
+              "preference": -0.11471792319559088,
+              "travelCost": -0.3556733559982428,
+              "weather": -0.7
+            },
+            "distance": 20.087013149904756,
+            "displayName": "Elm Court \u00B7 3"
+          },
+          {
+            "affordanceId": "hardware",
+            "activity": "shop",
+            "utility": -1.0157999375475515,
+            "probability": 0.0008534862025811154,
+            "reason": "distance 111.7; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 0.8202271497800976,
+              "personality": 0.14218515061978498,
+              "travelCost": -1.978212237947434
+            },
+            "distance": 111.72154047195185,
+            "displayName": "Harris Hardware"
+          },
+          {
+            "affordanceId": "bed-17",
+            "activity": "rest",
+            "utility": -2.6085857744925187,
+            "probability": 3.4177933306511415E-05,
+            "reason": "distance 20.1; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "fatigue": 0.1002362500000012,
+              "personality": 0.1215561282108541,
+              "preference": -0.12385424683828014,
+              "familiarity": 0.04914945013314916,
+              "travelCost": -0.3556733559982428,
+              "destination": -2.4
+            },
+            "distance": 20.087013149904756,
+            "displayName": "Elm Court \u00B7 3, apartment\u00A02"
+          },
+          {
+            "affordanceId": "platform",
+            "activity": "explore",
+            "utility": -6.054276981894301,
+            "probability": 3.2405985768048E-08,
+            "reason": "distance 140.2; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 1.4764088696041757,
+              "personality": 1.204282229843396,
+              "preference": -0.2519180999119011,
+              "travelCost": -2.4830499814299705,
+              "destination": -6
+            },
+            "distance": 140.23276353908554,
+            "displayName": "Maplewood Station platform"
+          },
+          {
+            "affordanceId": "station-wait",
+            "activity": "rest",
+            "utility": -9.438502865488811,
+            "probability": 3.4788207478313127E-11,
+            "reason": "distance 140.2; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "fatigue": 0.06430250000000078,
+              "personality": 0.1215561282108541,
+              "preference": -0.12385424683828014,
+              "travelCost": -10.600507246861387,
+              "destination": 1.1
+            },
+            "distance": 140.23276353908554,
+            "displayName": "Maplewood Station benches"
+          }
+        ],
+        "candidateCount": 10,
+        "temperature": 0.495,
+        "randomDraw": 0.0717401144629154,
+        "intervalStart": 0.018667141367015902,
+        "intervalEnd": 0.45202243204671255,
+        "selectedAffordanceId": "library",
+        "otherProbability": 0,
+        "outcome": 3,
+        "outcomeTime": 321.5000000000388,
+        "outcomeReason": "Commitment elapsed and a materially stronger need warrants replanning."
+      },
+      "interruptedDecisionId": 1149,
+      "outcome": 3,
+      "outcomeTime": 321.5000000000388,
+      "outcomeReason": "Commitment elapsed and a materially stronger need warrants replanning."
+    },
+    {
+      "decisionId": 1149,
+      "residentId": 17,
+      "simulationTime": 270.9000000000273,
+      "decisionType": 0,
+      "activity": "eat",
+      "destinationId": "diner",
+      "destination": "Zofia\u2019s Diner",
+      "trigger": {
+        "rule": "Softmax selection",
+        "explanation": "The resident sampled a destination from the eligible activities."
+      },
+      "probabilisticTrace": {
+        "decisionId": 1149,
+        "residentId": 17,
+        "simulationTime": 270.9000000000273,
+        "decisionSource": 0,
+        "candidates": [
+          {
+            "affordanceId": "market",
+            "activity": "eat",
+            "utility": 0.28824934998558704,
+            "probability": 0.5712854427179348,
+            "reason": "distance 52.8; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "hunger": 1.0065898473412442,
+              "personality": 0.018434751884888717,
+              "preference": 0.19893483022051037,
+              "travelCost": -0.9357100794610561
+            },
+            "distance": 52.845174803382,
+            "displayName": "Parker\u2019s Fresh Market"
+          },
+          {
+            "affordanceId": "diner",
+            "activity": "eat",
+            "utility": -0.03472092145573402,
+            "probability": 0.2975028454857676,
+            "reason": "distance 71.1; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "hunger": 1.0065898473412442,
+              "personality": 0.018434751884888717,
+              "preference": 0.19893483022051037,
+              "travelCost": -1.2586803509023772
+            },
+            "distance": 71.08524811801672,
+            "displayName": "Zofia\u2019s Diner"
+          },
+          {
+            "affordanceId": "home-8",
+            "activity": "shelter",
+            "utility": -0.5305116264368586,
+            "probability": 0.1092704941435591,
+            "reason": "distance 0.0; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "personality": 0.2842062967587323,
+              "preference": -0.11471792319559088,
+              "weather": -0.7
+            },
+            "distance": 0,
+            "displayName": "Elm Court \u00B7 3"
+          },
+          {
+            "affordanceId": "hardware",
+            "activity": "shop",
+            "utility": -1.3923886062133075,
+            "probability": 0.01915685835375709,
+            "reason": "distance 131.6; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "stimulation": 0.7962150495656363,
+              "personality": 0.14218515061978498,
+              "travelCost": -2.3307888063987288
+            },
+            "distance": 131.6336594074631,
+            "displayName": "Harris Hardware"
+          },
+          {
+            "affordanceId": "bed-17",
+            "activity": "rest",
+            "utility": -2.347066918494277,
+            "probability": 0.0027843591382895163,
+            "reason": "distance 0.0; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "fatigue": 0.00608175,
+              "personality": 0.1215561282108541,
+              "preference": -0.12385424683828014,
+              "familiarity": 0.04914945013314916,
+              "destination": -2.4
+            },
+            "distance": 0,
+            "displayName": "Elm Court \u00B7 3, apartment\u00A02"
+          },
+          {
+            "affordanceId": "station-wait",
+            "activity": "rest",
+            "utility": -10.597625463903956,
+            "probability": 1.6069184595878959E-10,
+            "reason": "distance 159.6; schedule 0.00; learned True",
+            "utilityBreakdown": {
+              "fatigue": 0.0039015,
+              "personality": 0.1215561282108541,
+              "preference": -0.12385424683828014,
+              "travelCost": -12.399228845276529,
+              "destination": 1.8
+            },
+            "distance": 159.63506037208742,
+            "displayName": "Maplewood Station benches"
+          }
+        ],
+        "candidateCount": 6,
+        "temperature": 0.495,
+        "randomDraw": 0.08512789505327722,
+        "intervalStart": 0.0027843591382895163,
+        "intervalEnd": 0.3002872046240571,
+        "selectedAffordanceId": "diner",
+        "otherProbability": 0,
+        "outcome": 3,
+        "outcomeTime": 291.80000000003207,
+        "outcomeReason": "Commitment elapsed and a materially stronger need warrants replanning."
+      },
+      "outcome": 3,
+      "outcomeTime": 291.80000000003207,
+      "outcomeReason": "Commitment elapsed and a materially stronger need warrants replanning."
+    }
+  ]
+}

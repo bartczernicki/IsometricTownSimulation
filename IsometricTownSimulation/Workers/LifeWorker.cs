@@ -87,10 +87,10 @@ public static partial class LifeWorker
     }
 
     [JSExport]
-    public static string Inspect(string id, bool detailed)
+    public static string Inspect(string id, bool detailed, bool graph)
     {
         // The client calls JSON.parse even when the selected object has no inspector.
-        var report = Current.Inspect(id, detailed);
+        var report = Current.Inspect(id, detailed, graph);
         return report is null ? "null" : JsonSerializer.Serialize(report, WorkerJsonContext.Default.InspectorReport);
     }
 

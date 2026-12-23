@@ -188,6 +188,7 @@ public sealed partial class IntelligenceWorld
         }
         RejectChange(d => d["decisionId"] = left.DecisionId);
         RejectChange(d => d["decisionType"] = (int)DecisionType.ContinuedCommitment);
+        RejectChange(d => d["priority"] = 42);
         RejectChange(d => d["socialEvidence"]!["recipientDraw"] = 1);
         RejectChange(d => d["socialEvidence"]!.AsObject().Remove("initiatorDraw"));
         RejectChange(d => d["socialEvidence"]!["recipientDraw"] = b / 2);

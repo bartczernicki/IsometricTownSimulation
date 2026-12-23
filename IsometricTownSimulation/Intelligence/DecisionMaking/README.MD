@@ -10,10 +10,13 @@ Activity probabilities change with a resident’s needs and surroundings. There 
 - [DecisionPolicy](DecisionPolicy.cs) — Calculates base utility, converts scores to probabilities with softmax and estimates social acceptance.
 - [UtilityContributions](UtilityContributions.cs) — Records each signed term as the scorer evaluates it. [UtilityBreakdown](UtilityBreakdown.cs) groups those points by factor for comparison.
 - [ActivitySelection](ActivitySelection.cs) — Converts temporary [scores](ActivityScore.cs) to probabilities and checks when to reconsider a goal. [SampledChoice](SampledChoice.cs) holds the winner, actual draw and winning interval before sorting.
-- [DecisionRecord](DecisionRecord.cs) — Identifies the original [decision type](DecisionType.cs), [trigger](DecisionTrigger.cs), evidence and [outcome](DecisionOutcome.cs). [CommitmentStatus](CommitmentStatus.cs) explains the current phase and any remaining commitment time.
+- [DecisionRecord](DecisionRecord.cs) — Identifies the original [decision type](DecisionType.cs), [priority](DecisionPriority.cs), [trigger](DecisionTrigger.cs), evidence and [outcome](DecisionOutcome.cs). [CommitmentStatus](CommitmentStatus.cs) describes the phase, protection, travel estimate and progress.
+- [CommitmentPolicy](CommitmentPolicy.cs) — Classifies plans as Flexible, Important or Critical. The [travel checks](../Travel.cs) account for progress, closing times and upcoming obligations.
 - [DecisionLifecycle](DecisionLifecycle.cs) — Keeps one ID as a commitment progresses and links a replacement to the decision it displaced. [DecisionHistory](DecisionHistory.cs) merges rule-based records with sampled choices for inspection.
+- [DecisionTimeline](DecisionTimeline.cs) — Orders recorded plans for the live graph, including single decisions and completed visits. [DecisionJourney](DecisionJourney.cs) verifies replacement links. [DecisionTransition](DecisionTransition.cs) explains a change of plan and [DecisionBranches](DecisionBranches.cs) groups the alternatives to one draw.
+- [DecisionForecast](DecisionForecast.cs) — Holds the ranked [candidates](ForecastCandidate.cs) for the next free choice. The [projection](../Forecast.cs) estimates time, position and needs after the current plan succeeds, without drawing randomness or adding to history.
 - [DecisionTrace](DecisionTrace.cs) — Preserves the [source](DecisionSource.cs), candidates and [sampling evidence](DecisionEvidence.cs) for one softmax draw. `IntelligenceWorld.GetDecisionTraces(residentId)` returns these draws newest first.
-- [ActivityDuration](ActivityDuration.cs) — Uses the Box–Muller transform to sample a lognormal duration based on the activity’s baseline and the resident’s patience. The result is clamped to 3–180 simulation seconds.
+- [ActivityDuration](ActivityDuration.cs) — Samples a lognormal duration scaled by the resident’s patience. Travel planning and forecasts use a deterministic estimate with the same activity limits.
 
 ## Related folders
 

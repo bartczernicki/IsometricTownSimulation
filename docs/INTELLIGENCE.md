@@ -45,9 +45,10 @@ body, leg or footwear style does not consume cognition randomness. The C# snapsh
 supplies category, height, width and component indices; JavaScript composes and
 animates those parts without choosing activities.
 
-The reactive tree notices nearby open food stores when hunger exceeds .68.
-Physical arrival, indoor entry and sampled purchase/eating duration must complete
-before hunger changes and a shopping bag appears. Books, bread and groceries have
+The reactive tree considers nearby food stops at 68% hunger when the resident
+can change plans. At 90% hunger or fatigue, an urgent need can take precedence.
+Residents must arrive, enter if required and finish the activity before receiving
+its benefits. Books, bread and groceries have
 bounded carrying lifetimes that persist with version-2 histories; missing fields
 in older histories default to empty hands. Mail and schoolbooks are role/context
 appropriate authoritative intents, not random renderer props.
@@ -91,7 +92,7 @@ Required public members:
 | `void Configure(string key, double value)` | `randomness`, `sociability`, `eventFrequency`, finite values clamped to 0–3; unknown keys throw. |
 | `void Step(double dt, double elapsed, double hour, string weather, int population, IReadOnlyList<AgentObservation> agents, IReadOnlyList<VehicleObservation> vehicles)` | `dt` 0–60 seconds, monotonic elapsed, finite hour. Host normally uses its fixed simulation timestep. |
 | `AgentIntent GetIntent(int id)` | Current physical request, not an asserted physical outcome. |
-| `InspectorReport Inspect(int residentId, bool detailed = true)` | Resident story, with optional decision history, personality, needs, plans, relationships and memories. |
+| `InspectorReport Inspect(int residentId, bool detailed = true)` | Resident story, with optional decision history, forecast, personality, needs, plans, relationships and memories. |
 | `InspectorReport InspectVehicle(int vehicleId, bool detailed = true)` | Owner inspector plus ownership, observed transport stage, parking, breakdowns and incidents. The host appends the route and occupants. |
 | `string ExportMemory()` / `void ImportMemory(string json)` | Source-generated, versioned, seed/capacity-checked JSON; invalid input throws `InvalidDataException`, atomically. |
 
@@ -161,10 +162,16 @@ InspectorSection(string Title, IReadOnlyList<InspectorRow> Rows);
 InspectorRow(string Label, string Value, double? Fraction = null);
 ```
 
-Detailed reports expose `InspectorReport.CurrentDecision` and `DecisionHistory`.
-In the browser, read `currentDecision` and `decisionHistory` on the result of
-`await maplewood.intelligence("person-0")`. Sampled memory rows also expose
-`InspectorRow.Trace`. Summary requests omit the history and detailed sections.
+Detailed reports expose `InspectorReport.CurrentDecision`, `DecisionHistory` and
+`Forecast`. In the browser, read `currentDecision`, `decisionHistory` and
+`forecast` on the result of `await maplewood.intelligence("person-0")`.
+Sampled memory rows also expose `InspectorRow.Trace`.
+
+An ordinary `detailed: false` request omits history, forecast and diagnostic
+sections. The compact resident card calls
+`town.Inspect("person-0", detailed: false, graph: true)`. This adds the latest
+two records, only the winning candidate from each draw, and the same forecast
+as the expanded graph. Use `detailed: true` to compare recorded alternatives.
 
 Related types include `Needs(Hunger, Fatigue, Social, Stimulation, Safety,
 WorkObligation = .2, Comfort = .2)`, `Emotion(Valence, Arousal, Stress)`,
@@ -264,28 +271,104 @@ or reports that it is running. The sequence checks every prerequisite in order.
 
 1. Respond to a nearby emergency.
 2. Honor a mutually accepted conversation.
-3. Look for a visible open food store when hungry.
+3. Look for nearby food or urgent rest when allowed to change plans.
 4. Continue the current plan unless reconsideration is warranted.
 5. Invite a nearby resident to talk.
 6. Select a goal using softmax and [plan its steps](../IsometricTownSimulation/Intelligence/Planning/GoapPlanner.cs).
 7. Remain idle if nothing is eligible.
 
-An existing commitment is protected from incidental utility changes. After its
-minimum interval, a replacement utility must exceed the current goal by 1.4 to
-cause replanning. An eligible nearby emergency may preempt a commitment and
-records why. A physical navigation timeout **fails** the goal after 240 seconds;
-it never pretends arrival or applies successful activity effects.
+### Commitment priorities and travel
+
+[`CommitmentPolicy`](../IsometricTownSimulation/Intelligence/DecisionMaking/CommitmentPolicy.cs)
+classifies a commitment when the resident accepts it. `DecisionRecord.Priority`
+describes the importance of the plan, while `DecisionType` records how it began.
+Walking inherits the destination’s priority.
+
+| Priority | How a plan can change |
+| --- | --- |
+| Flexible | A casual outing can give way to an invitation, nearby meal or stronger alternative after its initial commitment. |
+| Important | Progress protects work, school, accepted appointments, conversations, assistance, food at 68% hunger and rest at 70% fatigue. An emergency, urgent competing need or fixed deadline can still take precedence. |
+| Critical | Emergency responses and evacuations resist discretionary changes. Physical safety and the ability to complete the task still govern execution. |
+
+The initial minimum for a chosen goal is `6 + 12 × conscientiousness + 8 × patience`
+simulation seconds. Movement, a new travel stage and ordinary waits at crossings
+or in traffic count as progress. After 20 seconds without progress, an important
+trip can face a utility review once its minimum has elapsed. The usual review
+requires an alternative to beat the goal by more than 1.4 utility points.
+Reserved activity slots and active assistance have additional protection.
+
+An eligible volunteer prioritizes a known friend in a nearby vehicle incident.
+The simulation looks up the observed vehicle’s owner and checks for at least
+two conversations, trust of 0.25 and affinity of 0.20. Awareness, distance,
+tools and response capacity still matter. A garage-managed tow keeps its own crew.
+
+The [travel estimator](../IsometricTownSimulation/Transportation/TravelTimeEstimator.cs)
+uses distance and travel mode to screen candidate trips. Once a journey starts,
+it can use the sidewalk route or the remaining drive and walk. The host budgets
+time for an activity and, on a moving clock, checks closing hours and travel
+to the next known obligation. Household departures allow for the walk to school,
+work or home. These are estimates. An unavailable destination ends the plan,
+and the 240-second goal limit includes time spent at the venue. One simulation
+second advances the moving town clock by one minute.
 
 ### Reading a decision trace
+
+Select a resident. **Decision journey** appears automatically, even with just
+one plan. **Expand** and **Why this choice?** open the full timeline. Both
+sizes follow the newest decision. Choosing a step, paging through history or
+comparing alternatives pins the evidence while the town runs. **Back to live**
+resumes tracking. **Refresh** retries a failed update or reloads the selection.
+
+Solid connections show recorded plans in order. Each sampled step preserves
+the winner’s original chance, its strongest rival and the combined chance of
+the remaining alternatives. A replacement draw can show how the previous
+destination’s chance changed. Its new chance is unknown if the candidate was
+absent from the saved alternatives.
+
+In a recorded example, [Mary Harris](../Tests/Fixtures/MaryHarris.json) picked the
+diner at 29.75% even though the market had a 57.13% chance. She abandoned
+the diner and reading room plans. Only her playground visit finished.
+[Arthur Clark](../Tests/Fixtures/ArthurClark.json) interrupted his trip to
+the newsstand when hunger reached 68.35%. The 68% food rule sent him to
+the café without another draw. These fixtures retain the original behavior
+even when a fresh run of the same seed produces different plans.
+
+[`DecisionTimeline.Build(history)`](../IsometricTownSimulation/Intelligence/DecisionMaking/DecisionTimeline.cs)
+orders up to 16 plans for one resident, including completed visits. It uses
+[`DecisionJourney.Build(history, selectedId)`](../IsometricTownSimulation/Intelligence/DecisionMaking/DecisionJourney.cs)
+to verify explicit replacement links. Ordinary successive choices carry no
+claim that one displaced the other. Older steps can leave the history window.
+Elapsed intervals use simulation seconds, independent of manual clock changes.
 
 Open a resident’s **Agent Intelligence Inspector**. **Current decision** shows
 what started the activity. **Continuing** explains the present phase and shows
 the remaining commitment time in simulation seconds when there is a deadline.
 **Remembered decisions** lists earlier decisions and their outcomes.
-Expand **Live choices** to see where the resident might go if they were free
-to choose right now. Each place has a percentage and a bar. The five most
-likely places appear first. Expand the remaining choices to see each one’s
-chance. This preview leaves the current decision and random stream unchanged.
+
+#### What might happen next?
+
+Dashed branches on the live plan show the three most probable destinations
+**if the resident finishes and is free to choose**. Expand the other choices
+for the rest of the distribution. Known scheduled obligations appear separately.
+The next actual commitment replaces these estimates, even if it came from a
+rule or from outside the top three.
+
+The [forecast](../IsometricTownSimulation/Intelligence/Forecast.cs) projects the
+destination, time and needs at completion. For example, a walk to the diner
+includes travel time and a meal’s effect on hunger. Once eating begins, the
+estimate uses the actual remaining duration. Before arrival it uses the activity
+baseline scaled by patience, with the same duration limits as execution.
+It reuses eligibility, utility scoring and softmax, holding current knowledge,
+weather and other residents’ reservations fixed. Train timing continues on
+elapsed time even when the town clock is held.
+
+`DecisionForecast.DecisionId` identifies the live commitment. `Candidates`
+contains the entire ranked distribution. `Explanation` describes the estimate
+or why one is unavailable, for example during a roadside inspection.
+`EvaluateChoices` still evaluates the resident’s present situation for
+diagnostics. Neither operation draws randomness or changes the resident’s plan.
+
+#### Recorded evidence
 
 [`GetCurrentDecision`](../IsometricTownSimulation/Intelligence/Decisions.cs)
 returns the active [record](../IsometricTownSimulation/Intelligence/DecisionMaking/DecisionRecord.cs)
@@ -324,7 +407,10 @@ records signed points as the scorer evaluates the activity. Need rows include
 any additional motivation at that site. Personality includes the direct trait
 terms. Schedule includes punctuality, familiarity includes habit and travel
 cost includes patience and any extra walking penalty. Weather, assistance and
-destination rows cover the remaining adjustments. Distance is the original
+destination rows cover the remaining adjustments. For flexible activities the
+moving town clock also costs 0.03 travel points per estimated town minute beyond
+the first 25. Holding the clock leaves the ordinary distance cost in place.
+The live forecast uses the same calculation. Distance is the original
 straight-line distance. Displayed contributions are rounded individually.
 The sampler uses the original full-precision score and arithmetic order.
 
@@ -792,7 +878,9 @@ currently held tools. Older version 2 saves can contain a temporary train
 response. Import maps that destination to the platform, where the usual
 availability and capacity checks apply.
 
-Resumable goals keep their decision IDs. Reload marks discarded conversations
+Resumable goals keep their decision IDs and recorded priorities. Older records
+without a priority keep that field empty. Forecasts are recomputed from live
+observations and never saved. Reload marks discarded conversations
 and physical duties **Interrupted** and unavailable goals **Abandoned**.
 The inspector shows summaries for older version 2 decisions that lack a
 recorded draw.
@@ -990,6 +1078,10 @@ are reconstructed from the clock when a town is loaded.
 ```sh
 dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 dotnet run --project Tests/TownChecks.csproj -c Release -- --decision-lifecycle
+dotnet run --project Tests/TownChecks.csproj -c Release -- --decision-journey
+dotnet run --project Tests/TownChecks.csproj -c Release -- --commitments
+dotnet run --project Tests/TownChecks.csproj -c Release -- --forecast
+dotnet run --project Tests/TownChecks.csproj -c Release -- --decision-days
 dotnet run --project Tests/TownChecks.csproj -c Release -- --decision-capacity
 dotnet run --project Tests/TownChecks.csproj -c Release -- --station
 dotnet run --project Tests/TownChecks.csproj -c Release -- --incidents
@@ -1005,6 +1097,16 @@ an inactive resident can return without a duplicate reservation.
 
 `--decision-lifecycle` checks decision types, read-only previews, continuing
 duties, linked conversations, emergency interruptions, history limits and reloads.
+
+`--commitments` exercises priority and interruption rules. `--forecast`
+checks projected needs, venue hours, train timing, compact and detailed reports,
+worker serialization and the next real draw. `--decision-journey` checks the
+recorded examples, replacement links, probability totals and deterministic replay.
+
+`--decision-days` runs one day each for seeds 1946–1950. Append a single seed
+to inspect just that run. Rates use resolved decisions as the denominator.
+Pending plans are counted separately. Replans and timeouts are subsets of
+abandoned plans. Compare both rates and counts when tuning commitment rules.
 
 `--decision-capacity` fills all 64 episode slots for each of 300 residents,
 including 16 sampled decisions with 12 candidates each. It adds 16 scheduled

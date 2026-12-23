@@ -138,17 +138,18 @@ export async function runExperienceChecks() {
     // Keep the selected decisions stable across the API calls and DOM checks.
     key(' ');
     await until(() => state().snapshot.paused, 'Could not pause for inspection');
-    let trace, rule, choices = [];
-    for (let id = 0; id < 40 && !(trace && choices.length > 5); id++) {
+    let trace, rule, previewOwner, choices = [];
+    for (let id = 0; id < 40 && !(trace && rule && choices.length > 5); id++) {
         const report = await maplewood.intelligence('person-' + id);
         trace ??= report.decisionHistory.find(d => d.probabilisticTrace?.candidates.length >= 3)?.probabilisticTrace;
-        const rows = report.sections.find(s => s.title === 'Live choices')?.rows ?? [];
-        if (report.currentDecision && !report.currentDecision.probabilisticTrace && rows.length > choices.length) {
-            rule = report.currentDecision;
+        if (report.currentDecision && !report.currentDecision.probabilisticTrace) rule ??= report.currentDecision;
+        const rows = report.forecast?.candidates ?? [];
+        if (report.currentDecision && rows.length > choices.length) {
+            previewOwner = report.currentDecision;
             choices = rows;
         }
     }
-    check(trace && rule, 'Missing a recorded draw or a rule-based commitment with live choices');
+    check(trace && rule && previewOwner, 'Missing a recorded draw, rule-based commitment or live forecast');
     maplewood.select('person-' + rule.residentId);
     await until(() => ui('.intelligence-inspector'), 'Missing inspector for a rule-based commitment');
     ui('.intelligence-inspector > summary').click();
@@ -161,33 +162,36 @@ export async function runExperienceChecks() {
         'Missing current commitment phase');
     check(document.querySelectorAll(`[data-decision="${rule.decisionId}"]`).length === 1,
         'Continuing the same commitment duplicated the history entry');
-    const preview = ui('.decision-preview');
-    check(preview && !preview.open && preview.querySelector('summary').textContent.trim() === 'Live choices',
-        'Current alternatives must be a separate, collapsed preview');
-    preview.querySelector('summary').click();
-    const visibleChoices = () => [...preview.querySelectorAll('.inspector-row')].filter(row => row.checkVisibility());
-    check(preview.open && visibleChoices().length === Math.min(5, choices.length),
-        `Expected the five likeliest choices first, saw ${visibleChoices().length} of ${choices.length}`);
-    const more = preview.querySelector('.more-choices');
-    if (choices.length > 5) {
-        check(more && !more.open, 'Extra live choices should start collapsed');
+    check(!ui('.decision-preview') && ui('.journey-mini .journey-forecast'),
+        'The resident graph must replace the separate Live choices section');
+    key('Escape');
+    await until(() => !ui('.story-card'), 'Escape left the inspector open');
+    maplewood.select('person-' + previewOwner.residentId);
+    await until(() => ui('.journey-forecast'), 'Compact forecast missing');
+    const preview = ui('.journey-forecast');
+    check(preview.dataset.after === String(previewOwner.decisionId), 'Forecast attached to the wrong commitment');
+    const visibleChoices = () => [...preview.querySelectorAll('.forecast-option')].filter(row => row.checkVisibility());
+    check(visibleChoices().length === Math.min(3, choices.length), 'Expected the three likeliest choices first');
+    const more = preview.querySelector('.forecast-more');
+    if (choices.length > 3) {
+        check(more && !more.open, 'Extra choices should start collapsed');
         more.querySelector('summary').click();
     }
     const rows = visibleChoices();
-    const bars = preview.querySelectorAll('.need-track i');
+    const bars = preview.querySelectorAll('.journey-bar i');
     const percent = value => (value * 100).toFixed(2) + '%';
     const near = (css, value) => Math.abs(parseFloat(css) / 100 - value) < .00001;
-    check(rows.length === choices.length && bars.length === choices.length, 'Missing live choices or chance bars');
-    choices.forEach(({ label, fraction }, i) => {
-        const chance = rows[i].querySelector('strong').textContent.trim();
-        const expected = fraction > 0 && fraction < .00005 ? '<0.01%' :
-            fraction >= .99995 && fraction < 1 ? '>99.99%' : percent(fraction);
-        check(rows[i].querySelector('span').textContent.trim() === label && chance === expected && near(bars[i].style.width, fraction),
-            'Live choices must show each destination, percentage and matching bar');
-        check(!i || choices[i - 1].fraction >= fraction, 'Live choices must be sorted by likelihood');
+    check(rows.length === choices.length && bars.length === choices.length, 'Missing choices or chance bars');
+    choices.forEach(({ affordanceId, displayName, probability }, i) => {
+        const chance = rows[i].querySelector('b').textContent.trim();
+        const expected = probability > 0 && probability < .00005 ? '<0.01%' :
+            probability >= .99995 && probability < 1 ? '>99.99%' : percent(probability);
+        check(rows[i].dataset.option === affordanceId && rows[i].querySelector('span').textContent.includes(displayName) &&
+            chance === expected && near(bars[i].style.width, probability), 'Missing destination, probability or matching bar');
+        check(!i || choices[i - 1].probability >= probability, 'Forecast should be sorted by likelihood');
     });
-    check(preview.scrollWidth <= preview.clientWidth + 1, 'Live choices overflow the story card');
-    check(ui('.current-decision').dataset.decision === String(rule.decisionId), 'Preview replaced the active decision');
+    check(preview.scrollWidth <= preview.clientWidth + 1, 'Forecast overflows the story card');
+    check(ui('.journey-mini .journey-step').dataset.step === String(previewOwner.decisionId), 'Forecast replaced the active decision');
     key('Escape');
     await until(() => !ui('.story-card'), 'Escape left the preview open');
 

@@ -17,4 +17,5 @@ public sealed record DecisionEvidence(
     [property: JsonRequired] double OtherProbability,
     [property: JsonRequired] DecisionOutcome Outcome = DecisionOutcome.Pending,
     double? OutcomeTime = null, string? OutcomeReason = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? InterruptedDecisionId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? InterruptedDecisionId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DecisionPriority? Priority = null);

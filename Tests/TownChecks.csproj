@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Fixtures/*.json" />
     <Compile Include="../IsometricTownSimulation/**/*.cs" Link="IsometricTownSimulation/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Remove="../IsometricTownSimulation/Workers/LifeWorker.cs" />
     <Compile Remove="../IsometricTownSimulation/Workers/LifeHost.cs" />

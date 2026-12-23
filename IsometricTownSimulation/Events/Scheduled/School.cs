@@ -44,7 +44,7 @@ internal sealed class School(TownSimulation town)
                 var leader = i is 1 or 3
                     ? town.Schedule.Duties.Values.FirstOrDefault(g => g.Kind == "escort" && g.Slot == i - 1)
                     : null;
-                var child = town.Schedule.NearbyResident(leader?.Meeting ?? DailySchedule.SchoolGate, true);
+                var child = town.Schedule.NearbyResident(leader?.Meeting ?? DailySchedule.SchoolGate, true, mandatory: true);
                 if (child is null) break;
                 var d = town.Schedule.Book(child, "pupil", "school", DailySchedule.SchoolGate, DecisionType.ScheduledObligation,
                     new("School day", "Attend Saturday classes at Kamila Elementary.", 7, 16,

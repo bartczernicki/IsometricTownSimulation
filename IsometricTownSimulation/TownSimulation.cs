@@ -390,7 +390,7 @@ public sealed partial class TownSimulation
     public MomentVisit? PauseForMoment(string id) => Moments.PauseForMoment(id);
     public ActivityPose? GetActivity(int id) => ActivityLocations.GetActivity(id);
     public PlaceHours[] GetPlaceHours() => ActivityLocations.GetPlaceHours();
-    public InspectorReport? Inspect(string id, bool detailed = true) => Society.Inspect(id, detailed);
+    public InspectorReport? Inspect(string id, bool detailed = true, bool graph = false) => Society.Inspect(id, detailed, graph);
     public string ExportMemory() => Society.ExportMemory();
     public SocietyIncident[] GetIncidents() => Society.GetIncidents();
     public void ImportMemory(string json) => Society.ImportMemory(json);

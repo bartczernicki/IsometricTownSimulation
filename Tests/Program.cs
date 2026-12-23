@@ -4,6 +4,14 @@ using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Snapshots;
 using IsometricTownSimulation.Transportation.Vehicles;
 
+if (Array.IndexOf(args, "--decision-days") is var dayIndex && dayIndex >= 0)
+{
+    DecisionDayChecks.Run(dayIndex + 1 < args.Length ? int.Parse(args[dayIndex + 1]) : null);
+    return;
+}
+if (args.Contains("--decision-journey")) { DecisionJourneyChecks.Run(); return; }
+if (args.Contains("--forecast")) { IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckForecast(); return; }
+if (args.Contains("--commitments")) { IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckCommitments(); return; }
 if (args.Contains("--decision-lifecycle")) { IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckDecisionLifecycle(); return; }
 if (args.Contains("--decision-capacity")) { DecisionCapacityChecks.Run(); return; }
 if (args.Contains("--station"))
@@ -367,4 +375,7 @@ Check(restoredPerson.Active && !restoredPerson.Walking && restoredPerson.State =
 Check(peopleRestored.Cars.Where(c => c.Active).All(c => !Overlaps(c, restoredPerson)), "Restoring pedestrians cannot materialize one inside a vehicle");
 Console.WriteLine($"PASS · density restoration avoids occupied footprints · car {hiddenCar.Id} safely re-enters / neighbor {hiddenPerson.Id} returns to the sidewalk");
 IntelligenceChecks.Run();
+IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckForecast();
+IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckCommitments();
+DecisionJourneyChecks.Run();
 SocietyChecks.Run();

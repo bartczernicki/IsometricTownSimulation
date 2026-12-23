@@ -172,13 +172,23 @@ Repairs take five town hours from delivery, five real minutes at **1×**. The ti
 
 The road network covers **15,762 square units** with 32 intersections and 128 sidewalk corners. The 92 motor vehicle spaces include the two pumps and the tow truck’s stand. Eight shared racks provide 16 separate bicycle spaces, including two at North Elm Court. The residential street at Z = 110 connects the northern courts and garden to the rest of town.
 
-Residents are composed from independently seeded child/woman/man proportions, four head and body styles, three leg styles and four period footwear styles. Purchases, books, mail, schoolbooks and tools have authoritative carried-item states. A hungry resident who notices an available nearby food store can interrupt an errand, physically enter, spend time purchasing/eating and leave with a bag. Every resident has an address. The three cottages have four rooms each. Six apartment buildings each have 48 rooms and two furnished balconies. The C# simulation controls arrivals, rest, sleep, waking, departures and the light in each room.
+Residents are composed from independently seeded child/woman/man proportions, four head and body styles, three leg styles and four period footwear styles. The simulation tracks purchases, books, mail, schoolbooks and tools. Residents must reach a food stop and finish eating to satisfy their hunger. Every resident has an address. The three cottages have four rooms each. Six apartment buildings each have 48 rooms and two furnished balconies. The C# simulation controls arrivals, rest, sleep, waking, departures and the light in each room.
 
-The default town has **240 residents and 60 owned vehicles**, with controls up to **300/80**. Residents have seeded identities, occupations, preferences, individualized daily routines, seven changing needs, emotions and relationship histories. Softmax utility choices feed a hierarchical behavior tree and bounded GOAP search; timed commitments, social acceptance, greeting phases, cooldowns and executable semantic affordance effects prevent a collection of unrelated animation scripts.
+The default town has **240 residents and 60 owned vehicles**, with controls up to **300/80**. Residents have seeded identities, occupations, preferences, individualized daily routines, seven changing needs, emotions and relationship histories.
 
 Breakdowns, smoke emergencies, congestion, gatherings, rain you choose and real station arrivals can interrupt plans and spread through witnesses and conversations. The locomotive's physical platform phase is the same C# schedule that enables arrival and boarding affordances. Postal sorting is work at the post office. Letter-deposit gestures occur only at real mailbox goals.
 
-Open **Agent Intelligence Inspector → Current decision** to see what started a resident’s activity and why it continues. For a probabilistic choice, see the actual draw and compare the chosen destination with any retained alternative. **Remembered decisions** shows earlier commitments and their outcomes. Expand **Live choices** to see where the resident might go now, with the most likely places first. The [intelligence guide](docs/INTELLIGENCE.md#reading-a-decision-trace) explains how to read the results.
+### Follow a resident’s decisions
+
+Select a resident to see their live **Decision journey**, starting with their first plan. The compact graph shows the current plan, its priority, the previous step when available and progress or travel time when known.
+
+**What might happen next?** shows up to three likely destinations. If Mary is going to the diner, the estimates account for where she’ll be and how hungry she’ll feel after eating. Expand the other choices to see the rest. These chances assume she finishes and is free to choose. A scheduled obligation or an emergency can take precedence.
+
+Choose **Expand** or **Why this choice?** to explore up to 16 recorded plans. Solid lines follow what happened, including completed visits and changes of mind. Dashed branches show estimates. As a new plan begins, the graph adds the actual decision and updates the forecast. Selecting a step or comparing alternatives holds the view steady while the town runs. **Back to live** resumes tracking.
+
+A stroll is **Flexible**. Walking to school is **Important**. Residents protect important trips while making progress and allow time for upcoming deadlines. **Critical** plans include evacuation and emergency assistance. See the [intelligence guide](docs/INTELLIGENCE.md#reading-a-decision-trace) for how to read the original probabilities, draws and reasons for changing plans.
+
+### Saved memories
 
 Memories and decision histories are saved to this browser's **IndexedDB** by seed and site, approximately every 30 simulated seconds and when the tab becomes hidden. Returning to the tab resumes the town without advancing through time spent away. Reload restores cognition, elapsed time and the saved town hour. The town rebuilds temporary appointments and parks vehicles safely. Switching seeds from the controls keeps the hour you selected.
 
@@ -352,6 +362,10 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 | --- | --- |
 | `--intelligence` | Decisions, conversations, event sharing and retention, stories, inactive residents, persistence, train phases and fountain timing |
 | `--decision-lifecycle` | Decision types, continuing commitments, linked conversations, interruptions and restored history |
+| `--decision-journey` | [Mary and Arthur’s recorded histories](Tests/Fixtures/), replacement links, probability totals and deterministic replay with and without inspection |
+| `--commitments` | Priorities, travel protection and conditions that can interrupt a plan |
+| `--forecast` | Estimates after eating, scheduled hours, train timing, compact and expanded reports, and unchanged random draws |
+| `--decision-days` | One day per seed from 1946 through 1950, reporting outcomes by priority and activity. Append a seed to run just that day. |
 | `--decision-capacity` | Save and reload 9,600 decisions with 57,600 individual utility breakdowns under the existing size limit |
 | `--station` | Platform opportunities, selections and physical attendance across 20 train stops with two seeds |
 | `--activities` | Hours, rain, exclusive seat and equipment use, physical arrivals, meals and save restoration |
@@ -388,6 +402,10 @@ The headless harness uses the .NET Playwright package and installed Chrome by de
 dotnet publish IsometricTownSimulation.csproj -c Release -o bin/town-publish
 dotnet run --file .github/scripts/PreparePages.cs -- "$PWD/bin/town-publish" /
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot ExperienceChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot JourneyGraphChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --compact JourneyGraphChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --local JourneyGraphChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --compact --local JourneyGraphChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --mobile ExperienceChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --landscape ExperienceChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --tablet --local ExperienceChecks

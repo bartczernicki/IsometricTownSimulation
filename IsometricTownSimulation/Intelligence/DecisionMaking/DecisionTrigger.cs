@@ -7,4 +7,7 @@ public sealed record DecisionTrigger(string Rule, string Explanation,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? StartHour = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? EndHour = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EventId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Eligibility = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Eligibility = null)
+{
+    internal const string ReplanningExplanation = "A stronger alternative prompted a new draw after the commitment expired.";
+}

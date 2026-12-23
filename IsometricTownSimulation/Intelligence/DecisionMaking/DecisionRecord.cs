@@ -16,6 +16,10 @@ public sealed record DecisionRecord(long DecisionId, [property: JsonRequired] in
     double? OutcomeTime = null, string? OutcomeReason = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CommitmentStatus? Commitment = null)
 {
+    /// <summary>Priority at the start of the plan. Older histories can lack this evidence.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DecisionPriority? Priority { get; init; }
+
     /// <summary>True when the physical town controls this assignment and rebuilds it after a reload.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsDuty { get; init; }

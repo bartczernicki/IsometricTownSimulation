@@ -1,0 +1,45 @@
+@using System.Globalization
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+@using static IsometricTownSimulation.Intelligence.InspectorRow
+
+<section class="journey-forecast" aria-label="Possible next choices" data-after="@Forecast.DecisionId">
+    <div class="forecast-title">What might happen next?</div>
+    @if (Forecast.Obligation is { Length: > 0 } duty)
+    {
+        <strong class="forecast-duty">Scheduled · @duty</strong>
+    }
+    @if (Forecast.Candidates.Count > 0)
+    {
+        <ol class="forecast-options">
+            @foreach (var candidate in Forecast.Candidates.Take(Limit))
+            {
+                <li @key="candidate.AffordanceId">@Option(candidate)</li>
+            }
+        </ol>
+        @if (Forecast.Candidates.Count > Limit)
+        {
+            var remaining = Forecast.Candidates.Skip(Limit);
+            var count = Forecast.Candidates.Count - Limit;
+            <details class="forecast-more">
+                <summary>@count other @(count == 1 ? "choice" : "choices") · @Chance(remaining.Sum(c => c.Probability))</summary>
+                @foreach (var candidate in remaining)
+                {
+                    @Option(candidate)
+                }
+            </details>
+        }
+    }
+    <div class="forecast-note">@Forecast.Explanation</div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public DecisionForecast Forecast { get; set; } = default!;
+    private const int Limit = 3;
+    private static RenderFragment Option(ForecastCandidate c) => @<div class="forecast-option" data-option="@c.AffordanceId">
+        <span>@JourneyGraph.ActionAt(c.Activity) @c.DisplayName</span>
+        <b>@Chance(c.Probability)</b>
+        <span class="journey-bar" aria-hidden="true">
+            <i style="width:@((100 * c.Probability).ToString("0.####", CultureInfo.InvariantCulture))%"></i>
+        </span>
+    </div>;
+}

@@ -65,6 +65,8 @@ internal sealed class Society(TownSimulation town)
             QueueApproach = town.RoadTraffic.QueueApproach,
             BicycleUnhelpful = town.Bicycles.BicycleUnhelpful,
             InviteGathering = town.Events.Gatherings.Invite,
+            Travel = new(town),
+            NextObligation = town.Homes.NextObligation,
             Inspecting = id => town.Events.IsInspecting(id) || town.Recovery.IsRecoveryDuty(id) || town.Police.IsPoliceDuty(id)
         };
         observedPeople = new AgentSample[town.Residents.Count];
@@ -127,14 +129,15 @@ internal sealed class Society(TownSimulation town)
         }
     }
 
-    internal InspectorReport? Inspect(string id, bool detailed = true)
+    internal InspectorReport? Inspect(string id, bool detailed = true, bool graph = false)
     {
         if (intelligence is null) return null;
         var parts = id.Split('-');
         if (parts.Length != 2 || !int.TryParse(parts[1], out var index)) return null;
         var report = parts[0] switch
         {
-            "person" when index >= 0 && index < town.Residents.Count => intelligence.Inspect(index, detailed),
+            "person" when index >= 0 && index < town.Residents.Count => !detailed && graph
+                ? intelligence.InspectGraph(index) : intelligence.Inspect(index, detailed),
             "car" when index >= 0 && index < town.Cars.Count => intelligence.InspectVehicle(index, detailed),
             _ => null
         };

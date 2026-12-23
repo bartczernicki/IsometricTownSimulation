@@ -304,6 +304,9 @@ public sealed partial class IntelligenceWorld
             m.Stage = m.Goal is null ? "Idle" : "Await fresh observation";
             m.PerformUntil = 0;
             m.GoalStarted = now;
+            m.LastProgress = now;
+            m.LastLeg = null;
+            m.InitialTravel = null;
             m.Partner = null;
             m.Playmate = null;
             m.OnDuty = m.Lunch = false;

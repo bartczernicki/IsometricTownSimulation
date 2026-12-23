@@ -1,0 +1,228 @@
+@using IsometricTownSimulation.Intelligence
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+@using IsometricTownSimulation.Workers
+@using static IsometricTownSimulation.Intelligence.InspectorRow
+@implements IDisposable
+
+<div class="choice-tools">
+    @if (!IsOpen)
+    {
+        var latest = Report.DecisionHistory?.FirstOrDefault();
+        var previous = Report.DecisionHistory?.ElementAtOrDefault(1);
+        <section class="journey-mini journey-graph" aria-label="Live decision journey">
+            <div class="choice-switch">
+                <b>Decision journey</b>
+                <span class="journey-live">Live</span>
+                <button class="journey-expand" @ref="expandButton" @onclick="() => Open()">Expand ↗</button>
+            </div>
+            @if (previous is not null)
+            {
+                <button class="journey-previous" @onclick="() => Open(previous.DecisionId)">
+                    <span>@JourneyGraph.Status(previous)</span> @JourneyGraph.Plan(previous)
+                </button>
+            }
+            @if (latest is not null)
+            {
+                <button class="journey-step why-choice" data-step="@latest.DecisionId" data-outcome="@latest.Outcome"
+                        @onclick="() => Open(latest.DecisionId)">
+                    <JourneyIllustration Step="latest" />
+                    <span class="journey-verb">@(latest.Commitment?.Phase ?? JourneyGraph.Status(latest))</span>
+                    <strong class="journey-place">@JourneyGraph.Plan(latest)</strong>
+                    <span class="mini-meta">
+                        @if (latest.Priority is { } priority)
+                        {
+                            <span class="decision-priority" data-priority="@priority">@priority</span>
+                        }
+                        @if (latest.ProbabilisticTrace is { } trace)
+                        {
+                            <span>Chosen · <b>@Chance(trace.SelectedCandidate.Probability)</b></span>
+                        }
+                        @if (latest.Commitment?.TravelSeconds is > 0)
+                        {
+                            <span>@JourneyGraph.Arrival(latest.Commitment.TravelSeconds.Value)</span>
+                        }
+                    </span>
+                    @if (latest.Commitment?.Progress is { } progress)
+                    {
+                        <progress value="@progress" max="1" aria-label="Current plan progress"></progress>
+                    }
+                    <span class="mini-why">Why this choice? →</span>
+                </button>
+                @if (latest.Outcome == DecisionOutcome.Pending && Report.Forecast?.DecisionId == latest.DecisionId)
+                {
+                    <JourneyForecast Forecast="Report.Forecast" @key="latest.DecisionId" />
+                }
+            }
+            else
+            {
+                <p>Waiting for @(FirstName)’s first decision.</p>
+            }
+        </section>
+    }
+    else
+    {
+        <div class="choice-switch">
+            <b>Decision journey</b>
+            @if (pinned)
+            {
+                <button class="journey-resume" @onclick="Resume">Back to live</button>
+            }
+            else if (message is null)
+            {
+                <span class="journey-live">Live</span>
+            }
+            <button class="journey-refresh" disabled="@loading" @onclick="() => Refresh()">Refresh</button>
+            <button class="journey-close" @ref="closeButton" aria-label="Collapse decision history" @onclick="Collapse">×</button>
+        </div>
+        <section class="choice-snapshot is-wide" aria-label="Decision history">
+            <div class="journey-context"><span>Seed @Seed · Resident @Report.Id["person-".Length..]</span></div>
+            <div class="journey-message" role="status">@(loading && choice is null ? "Loading decisions…" : message)</div>
+            @if (choice is not null && timeline is not null)
+            {
+                <h2>@(Name)’s plans</h2>
+                <label class="history-picker">Recorded decision
+                    <select class="journey-history" value="@choice.DecisionId" @onchange="Pick">
+                        @foreach (var item in history)
+                        {
+                            <option @key="item.DecisionId" value="@item.DecisionId">#@item.DecisionId · @JourneyGraph.Plan(item) · @JourneyGraph.Status(item)</option>
+                        }
+                    </select>
+                </label>
+                @if (timeline.EarlierUnavailable)
+                {
+                    <p>Earlier decision unavailable.</p>
+                }
+                <JourneyGraph Timeline="timeline" SelectedId="choice.DecisionId" OnSelect="Select" OnCompare="Compare"
+                              Forecast="@(pinned ? null : forecast)" Name="@Name" />
+                <section id="journey-evidence" class="journey-detail decision-entry" aria-label="Decision evidence">
+                    <h3 aria-live="polite" aria-atomic="true">#@choice.DecisionId · @JourneyGraph.Plan(choice) · @JourneyGraph.Status(choice)</h3>
+                    <DecisionExplanation @key="choice.DecisionId" Record="choice" History="history" Embedded="true"
+                                         ComparisonId="@comparison" OnCompare="Compare" />
+                </section>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public LifeHost Host { get; set; } = default!;
+    [Parameter, EditorRequired] public InspectorReport Report { get; set; } = default!;
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+    [Parameter] public int Seed { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    public bool IsOpen { get; private set; }
+    private string FirstName => Name.Split(' ')[0];
+    private bool pinned, loading, focusToggle;
+    private ElementReference expandButton, closeButton;
+    private int revision;
+    private IReadOnlyList<DecisionRecord> history = [];
+    private DecisionRecord? choice;
+    private DecisionTimeline? timeline;
+    private DecisionForecast? forecast;
+    private string? comparison, message;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!focusToggle) return;
+        focusToggle = false;
+        await (IsOpen ? closeButton : expandButton).FocusAsync();
+    }
+
+    private async Task Open(long? id = null)
+    {
+        IsOpen = focusToggle = true;
+        await Refresh(id);
+    }
+
+    // UpdateStats drives both layouts. A pinned history stays readable as the town advances.
+    public Task RefreshLive() => IsOpen && !pinned && !loading ? Refresh() : Task.CompletedTask;
+
+    private Task Resume()
+    {
+        pinned = false;
+        return Refresh();
+    }
+
+    private async Task Refresh(long? requested = null)
+    {
+        var request = ++revision;
+        loading = true;
+        var resident = Report.Id;
+        InspectorReport? report;
+        try
+        {
+            report = await Host.Inspect(resident, true, graph: true);
+            if (request != revision) return;
+            if (report is null || report.Id != resident)
+                throw new InvalidOperationException("Resident unavailable.");
+        }
+        catch (Exception error)
+        {
+            if (request != revision) return;
+            Console.WriteLine(error.Message);
+            message = choice is null ? "Couldn’t load decisions. Try Refresh." : "Refresh failed. Showing the last update.";
+            return;
+        }
+        finally { if (request == revision) loading = false; }
+
+        var wanted = requested ?? (pinned ? choice?.DecisionId : null);
+        history = report.DecisionHistory ?? [];
+        timeline = DecisionTimeline.Build(history);
+        forecast = report.Forecast;
+        var next = history.FirstOrDefault(d => d.DecisionId == wanted) ?? history.FirstOrDefault();
+        if (choice?.DecisionId != next?.DecisionId) comparison = null;
+        choice = next;
+        var expired = wanted.HasValue && wanted != next?.DecisionId;
+        pinned = !expired && (pinned || requested.HasValue && next != history.FirstOrDefault());
+        message = next is null ? $"Waiting for {FirstName}’s first decision."
+            : expired ? "That decision is no longer available. Showing the newest decision." : null;
+    }
+
+    private void Pick(ChangeEventArgs args)
+    {
+        if (long.TryParse(args.Value?.ToString(), out var id)) Select(id);
+    }
+
+    private void Pin()
+    {
+        revision++;
+        loading = false;
+        pinned = true;
+        message = null;
+    }
+
+    private void Select(long id)
+    {
+        if (history.FirstOrDefault(d => d.DecisionId == id) is not { } selected) return;
+        Pin();
+        choice = selected;
+        comparison = null;
+    }
+
+    private void Compare(string? id)
+    {
+        Pin();
+        comparison = id;
+    }
+
+    public async Task Collapse()
+    {
+        Close();
+        focusToggle = true;
+        await OnClose.InvokeAsync();
+    }
+
+    public void Close()
+    {
+        revision++;
+        IsOpen = pinned = loading = false;
+        choice = null;
+        history = [];
+        timeline = null;
+        forecast = null;
+        comparison = message = null;
+    }
+
+    public void Dispose() => Close();
+}

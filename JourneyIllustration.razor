@@ -1,0 +1,135 @@
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+
+@* Decorative vignettes. The card supplies the action and destination as text. *@
+<svg class="journey-illustration" viewBox="0 0 180 90" preserveAspectRatio="xMidYMid meet"
+     aria-hidden="true" focusable="false" fill="#fff3d6" stroke="#214236" stroke-width="1.8"
+     stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="90" cy="81" rx="64" ry="5" fill="#cfdfd0" stroke="none" />
+    <circle cx="123" cy="25" r="20" fill="#f8dc94" stroke="none" />
+    <g fill="#729f80" stroke-width="1.5">
+        <path d="M35 70C23 70 21 63 26 57C21 43 40 38 41 54C48 59 45 70 35 70Z" />
+        <path d="M34 79V55M34 66L28 60M34 62L39 57" />
+    </g>
+    <path d="M27 79H153" stroke-width="2.4" />
+    @switch (Scene)
+    {
+        case "diner":
+        case "market":
+        case "shop":
+            <path fill="#f0ce92" d="M43 21H137V78H43Z" />
+            <rect x="51" y="42" width="49" height="27" rx="2" fill="#a2c9bc" />
+            <path d="M67 42V69M84 42V69M51 57H100" />
+            <path fill="#386e57" d="M109 78V41H129V78Z" />
+            <path fill="#abcebf" d="M113 46H125V64H113Z" />
+            <circle cx="114" cy="69" r="1.4" stroke="none" />
+            <path d="M44 21H136L142 36Q136 45 130 36Q124 45 118 36Q112 45 106 36Q100 45 94 36Q88 45 82 36Q76 45 70 36Q64 45 58 36Q53 45 48 36Q43 45 38 36Z" />
+            <path fill="@(Scene == "market" ? "#699877" : "#cc7144")"
+                  d="M44 21L38 36Q43 45 48 36L53 21M62 21L58 36Q64 45 70 36L73 21M83 21L82 36Q88 45 94 36L93 21M104 21L106 36Q112 45 118 36L115 21M125 21L130 36Q136 45 142 36L136 21" />
+            <rect x="40" y="15" width="100" height="8" rx="2" fill="#de985e" />
+            @if (Scene == "diner")
+            {
+                <ellipse cx="90" cy="15" rx="21" ry="12" />
+                <path d="M96 13Q105 12 97 18M81 21H98" fill="none" />
+                <path d="M81 11H97L95 18Q94 21 89 21T83 18Z" fill="#c56b3e" />
+            }
+            else if (Scene == "market")
+            {
+                <path d="M48 65H101L98 78H51Z" fill="#d5965d" />
+                @for (int x = 54; x < 100; x += 10)
+                {
+                    <circle cx="@x" cy="63" r="5" fill="@(x < 80 ? "#cb6240" : "#a8bf69")" />
+                }
+            }
+            break;
+        case "library":
+            <path fill="#edd193" d="M45 29H135V76H45Z" />
+            <path fill="#3b705b" d="M76 45H104V75H76Z" />
+            <path d="M90 46V74M84 59H85M95 59H96" stroke="#ffebc3" stroke-width="1.4" />
+            @foreach (var x in new[] { 50, 66, 106, 122 })
+            {
+                <path transform="translate(@x 35)" d="M0 0H8V40H0ZM-2 0H10V4H-2ZM-2 36H10V40H-2Z" />
+            }
+            <path fill="#d59458" d="M41 29H139V35H41Z" />
+            <path d="M39 29L90 5L141 29ZM44 74H136V78H44Z" />
+            <path fill="#a5cabd" d="M90 17Q84 13 78 15V23Q84 21 90 25Q96 21 102 23V15Q96 13 90 17V25" stroke-width="1.5" />
+            break;
+        case "play":
+            <path fill="#729f80" d="M133 63Q117 62 122 48C111 28 127 13 138 20Q155 16 155 39Q170 59 150 63Z" />
+            <path d="M142 78V37M142 57L132 45M142 46L149 39" stroke-width="2.5" />
+            <path fill="none" stroke-width="4" d="M38 79L51 25L64 79M104 79L117 25L130 79M45 25H123" />
+            <path d="M65 26V58M78 26V58M91 26V58M104 26V58" />
+            <circle cx="51" cy="25" r="3.5" fill="#f4c569" />
+            <circle cx="117" cy="25" r="3.5" fill="#f4c569" />
+            <rect x="62" y="57" width="19" height="5" rx="2" fill="#cc7144" />
+            <rect x="88" y="57" width="19" height="5" rx="2" fill="#f4c569" />
+            <circle cx="94" cy="72" r="7" fill="#cb663c" />
+            <path d="M90 67Q97 72 95 78" fill="none" stroke="#fff1cf" />
+            break;
+        case "cafe":
+            <path d="M90 12V78M72 78H108M64 54H116" stroke-width="3" />
+            <path fill="#d47846" d="M37 35Q90-8 143 35Q132 45 122 35Q111 45 101 35Q90 45 79 35Q68 45 58 35Q47 45 37 35Z" />
+            <path d="M58 35Q71 15 90 14Q109 15 122 35Q111 45 101 35L90 14L79 35Q68 45 58 35Z" />
+            <path fill="#729f80" d="M44 50H49L52 62H71V67H48ZM136 50H131L128 62H109V67H132Z" />
+            <path d="M52 67L49 78M66 67L69 78M128 67L131 78M114 67L111 78M99 46H111L109 53H101Z" />
+            break;
+        case "newsstand":
+            <path fill="#487960" d="M54 26H126V78H54ZM47 28L55 11H125L133 28Z" />
+            <path d="M63 33H117V53H63Z" fill="#a5cabd" />
+            <path d="M58 73L62 47H84V73ZM84 73L87 41H108V73ZM108 73V51H121V73Z" />
+            <path d="M66 53H79M91 47H104M65 58H72V65H65ZM76 58H80M76 62H80M91 53H104M91 58H104M91 63H104M112 57H117M112 62H117" />
+            <rect x="49" y="69" width="82" height="6" rx="1" fill="#d59458" />
+            break;
+        case "home":
+            <path fill="#efd092" d="M53 42L90 15L127 42V78H53Z" />
+            <path fill="#cc7144" d="M43 43L90 7L108 21V12H118V29L137 43H125L90 17L55 43Z" />
+            <path fill="#43715a" d="M81 78V49H99V78Z" />
+            <path fill="#a5cabd" d="M60 48H74V64H60ZM106 48H120V64H106Z" />
+            <path d="M67 48V64M113 48V64M60 56H74M106 56H120" />
+            <circle cx="90" cy="34" r="6" />
+            break;
+        case "talk":
+            <path d="M53 71L57 59Q43 54 43 40Q43 20 75 20Q107 20 107 40Q107 59 75 60Z" />
+            <path fill="#b6d4bd" d="M132 75L129 64Q145 60 145 48Q145 32 118 32Q91 32 91 48Q91 65 115 65Z" />
+            <path stroke-width="4" d="M61 40H62M70 40H71M79 40H80M109 48H110M118 48H119M127 48H128" />
+            break;
+        case "emergency":
+            <path fill="#d77544" d="M65 66L69 41A21 21 0 0 1 111 41L115 66Z" />
+            <path stroke="#fff3d6" stroke-width="4" fill="none" d="M77 47Q77 34 84 32" />
+            <path stroke-width="3" d="M56 47H45M59 31L49 25M69 17L63 9M90 12V4M111 17L117 9M121 31L131 25M124 47H135" />
+            <rect x="58" y="66" width="64" height="12" rx="3" fill="#44755e" />
+            break;
+        default:
+            <path fill="#729f80" d="M123 63C110 60 113 45 121 42C117 17 147 11 147 38C158 44 158 63 143 63Z" />
+            <path d="M135 78V35M135 58L126 46M135 48L143 39" stroke-width="2.5" />
+            <path fill="#d59458" d="M47 43H115V51H47ZM47 54H115V62H47ZM44 65H118V70H44Z" />
+            <path stroke-width="3" d="M53 41V64M109 41V64M53 70V78M109 70V78" />
+            @if (Scene == "garden")
+            {
+                <path fill="#729f80" d="M113 78Q104 66 118 65Q120 54 131 61Q142 53 144 66Q158 65 149 78Z" />
+                <path stroke="#cb6240" stroke-width="7" d="M118 70H119M130 63H131M143 70H144" />
+            }
+            break;
+    }
+</svg>
+
+@code {
+    [Parameter, EditorRequired] public DecisionRecord Step { get; set; } = default!;
+
+    private string Scene => Step.DecisionType switch
+    {
+        DecisionType.EmergencyOverride => "emergency",
+        DecisionType.SocialDecision => "talk",
+        _ => Step.DestinationId switch
+        {
+            "diner" or "cafe" or "library" or "newsstand" => Step.DestinationId,
+            "school" or "books" => "library",
+            "market" or "cooperative" => "market",
+            "hall" or "play" or "hopscotch" or "catch" => "play",
+            "memorial" or "garden" => "garden",
+            "press" => "newsstand",
+            var id when id?.StartsWith("bed-") == true || id?.StartsWith("home-") == true => "home",
+            _ when Step.Activity is "work" or "shop" or "groom" or "eat" or "shelter" => "shop",
+            _ => "park"
+        }
+    };
+}

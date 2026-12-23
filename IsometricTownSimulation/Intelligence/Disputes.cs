@@ -10,6 +10,11 @@ public sealed partial class IntelligenceWorld
     private (int A, int B, double Until)? dispute;
     internal Dictionary<int, double> Custody { get; } = [];
 
+    // Give the host one update to validate an argument before either party
+    // commits to a new outing. This does not reserve a slot or create a decision.
+    private bool AwaitingDispute(int id) =>
+        dispute is { } pair && pair.Until >= now && (pair.A == id || pair.B == id);
+
     private void ConsiderGrievance(Mind a, Mind b)
     {
         int first = a.Identity.Id, second = b.Identity.Id;

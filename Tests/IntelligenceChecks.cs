@@ -926,9 +926,10 @@ public static class IntelligenceChecks
         var person = w.Inspect(2);
         var car = w.InspectVehicle(0);
         foreach (var (summary, detail) in new[] { (w.Inspect(2, false), person), (w.InspectVehicle(0, false), car) })
-            Check(summary.Sections.Count == 0 && summary.DecisionHistory is null && detail.Sections.Count > 0 &&
+            Check(summary.Sections.Count == 0 && summary.DecisionHistory is null && summary.Forecast is null && detail.Sections.Count > 0 &&
                 detail.CurrentDecision?.DestinationId == "fountain" &&
-                summary with { Sections = detail.Sections, RecentMemories = detail.RecentMemories, DecisionHistory = detail.DecisionHistory } == detail &&
+                summary with { Sections = detail.Sections, RecentMemories = detail.RecentMemories,
+                    DecisionHistory = detail.DecisionHistory, Forecast = detail.Forecast } == detail &&
                 summary.RecentMemories!.SequenceEqual(detail.RecentMemories!), "Lightweight story agrees with full inspector");
         Check(person.Destination == w.Affordances.Single(a => a.Id == "fountain").Name &&
             car.Destination == person.Destination && person.RecentMemories is { Length: > 0 and <= 3 } &&

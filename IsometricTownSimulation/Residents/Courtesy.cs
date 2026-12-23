@@ -47,7 +47,7 @@ internal sealed class Courtesy(TownSimulation town)
         else if (town.Society.HasYieldingDriver)
             foreach (var candidate in town.Society.NearbyCars(n.Position, 8))
                 if (candidate.Trip && candidate.Status == "Yielding to a neighbor" &&
-                    (Society.InsideVehicle(n.Position, candidate) || n.Position.Distance(candidate.Route.At(Math.Min(candidate.Route.Length, candidate.Distance + .4)).Position) < 3.5))
+                    NeedsRoom(n.Position, candidate))
                 { blocker = candidate; break; }
         if (blocker is null) return false;
         var x = RoadColumns.MinBy(x => Math.Abs(n.Position.X - x));
@@ -119,6 +119,17 @@ internal sealed class Courtesy(TownSimulation town)
             n.State = "Giving the driver room"; return true;
         }
         return false;
+    }
+
+    // A departing van can pivot toward a walker even as its center moves away.
+    // Include the turning bumper that can stop the driver before the usual look-ahead.
+    private static bool NeedsRoom(Point position, Car vehicle)
+    {
+        // Keep a step of clearance beyond the .15 walking margin. A walker waiting
+        // just outside that margin can still block the first few degrees of a turn.
+        var margin = vehicle.Distance < vehicle.DepartureEnd ? .25 : .15;
+        return Society.VehicleClearance(position, vehicle) < margin ||
+            position.Distance(vehicle.Route.At(Math.Min(vehicle.Route.Length, vehicle.Distance + .4)).Position) < 3.5;
     }
 
     // At an outside verge a second parked car can cut the available curb

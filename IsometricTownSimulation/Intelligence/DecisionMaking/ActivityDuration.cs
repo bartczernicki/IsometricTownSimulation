@@ -12,7 +12,15 @@ internal static class ActivityDuration
         // Box–Muller consumes two draws in this order to keep seeded replays reproducible.
         var u = Math.Max(1e-12, random.Next());
         var normal = Math.Sqrt(-2 * Math.Log(u)) * Math.Cos(2 * Math.PI * random.Next());
+        return Duration(baseline, patience, gesture, Math.Exp(normal * .3 - .045));
+    }
 
+    /// <summary>Estimates the mean duration before clipping, without drawing from the resident's random stream.</summary>
+    internal static double Estimate(double baseline, double patience, string? gesture = null) =>
+        Duration(baseline, patience, gesture, 1);
+
+    private static double Duration(double baseline, double patience, string? gesture, double factor)
+    {
         // Playground gestures have their own baseline and tighter animation limits.
         var (seconds, minimum, maximum) = gesture switch
         {
@@ -20,6 +28,6 @@ internal static class ActivityDuration
             "swing" => (13d, 9d, 17d),
             _ => (baseline, 3d, 180d)
         };
-        return Math.Clamp(seconds * (.7 + .6 * patience) * Math.Exp(normal * .3 - .045), minimum, maximum);
+        return Math.Clamp(seconds * (.7 + .6 * patience) * factor, minimum, maximum);
     }
 }

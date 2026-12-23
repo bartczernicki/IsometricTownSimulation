@@ -5,7 +5,7 @@
 @{
     var chosen = Trace.SelectedCandidate;
     var options = Trace.Candidates.Where(c => c.AffordanceId != chosen.AffordanceId).ToArray();
-    var other = options.FirstOrDefault(c => c.AffordanceId == comparisonId) ?? options.MaxBy(c => c.Probability);
+    var other = options.FirstOrDefault(c => c.AffordanceId == (OnCompare.HasDelegate ? ComparisonId : comparisonId)) ?? options.MaxBy(c => c.Probability);
     var omitted = Trace.CandidateCount - Trace.Candidates.Count;
 }
 <div class="decision-context">
@@ -27,7 +27,7 @@
 @if (other is not null)
 {
     <label>Compare with
-        <select value="@other.AffordanceId" @onchange="e => comparisonId = e.Value?.ToString()">
+        <select value="@other.AffordanceId" @onchange="Compare">
             @foreach (var candidate in options)
             {
                 <option value="@candidate.AffordanceId">@Name(candidate) · @InspectorRow.Chance(candidate.Probability)</option>
@@ -41,6 +41,7 @@
     }
 }
 <table aria-label="Utility contributions at decision time">
+    <caption>Signed contributions to the score</caption>
     <thead>
         <tr>
             <th scope="col">Factor</th>
@@ -54,12 +55,12 @@
             foreach (var (label, contribution) in Factors)
             {
                 var a = contribution(weights);
-                var b = other?.UtilityBreakdown is { } alternate ? contribution(alternate) : 0;
-                if (a == 0 && b == 0) continue;
+                double? b = other?.UtilityBreakdown is { } alternate ? contribution(alternate) : null;
+                if (a == 0 && (b is null or 0)) continue;
                 <tr>
                     <th scope="row">@label</th>
                     <td>@Signed(a)</td>
-                    @if (other is not null) { <td>@Signed(b)</td> }
+                    @if (other is not null) { <td>@(b.HasValue ? Signed(b.Value) : "—")</td> }
                 </tr>
             }
         }
@@ -84,9 +85,21 @@
 
 @code {
     [Parameter, EditorRequired] public DecisionTrace Trace { get; set; } = default!;
+    [Parameter] public string? ComparisonId { get; set; }
+    [Parameter] public EventCallback<string?> OnCompare { get; set; }
     private string? comparisonId;
+    private async Task Compare(ChangeEventArgs e)
+    {
+        comparisonId = e.Value?.ToString();
+        if (OnCompare.HasDelegate) await OnCompare.InvokeAsync(comparisonId);
+    }
 
-    private static string Name(ChoiceEstimate c) => c.DisplayName ?? c.AffordanceId;
+    private string Name(ChoiceEstimate c)
+    {
+        var name = c.DisplayName ?? c.AffordanceId;
+        return Trace.Candidates.Any(other => other.Activity != c.Activity && other.DisplayName == name)
+            ? $"{JourneyGraph.ActionAt(c.Activity)} {name}" : name;
+    }
     private static string Position(double n) => Math.Clamp(n * 100, 0, 100).ToString("0.######", CultureInfo.InvariantCulture) + "%";
     private static string Signed(double n) => n == 0 ? "—" : n.ToString(Math.Abs(n) < .005 ? "+0.##E0;−0.##E0" : "+0.00;−0.00");
 

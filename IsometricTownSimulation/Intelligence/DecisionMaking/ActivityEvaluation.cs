@@ -11,7 +11,8 @@ namespace IsometricTownSimulation.Intelligence.DecisionMaking;
 internal readonly struct ActivityEvaluation(Personality personality, NeedState needs, List<ScheduleEntry> schedule,
     MemoryRetention memory, double hour, double sociability, bool raining, bool expanded, double elapsed, bool carrying)
 {
-    internal ActivityScore Estimate(SemanticAffordance site, double distance, double preference)
+    internal ActivityScore Estimate(SemanticAffordance site, double distance, double preference,
+        double travelSeconds = 0)
     {
         var importance = 0d;
         foreach (var entry in schedule)
@@ -23,6 +24,11 @@ internal readonly struct ActivityEvaluation(Personality personality, NeedState n
         if (site.Activity == "assist") utility += terms.Assistance(1.2);
         if (site.Id == "platform") utility += terms.Destination(PlatformAdjustment(distance));
         else if (expanded) utility += SiteAdjustment(site, distance, ref terms);
+        // A discretionary visit across town costs time that could be spent on the activity.
+        // Leave short local trips and necessary errands at their original distance cost.
+        if (travelSeconds > 25 && CommitmentPolicy.Classify(DecisionType.ProbabilisticChoice,
+            site.Activity, site.Id, in needs) == DecisionPriority.Flexible)
+            utility += terms.TravelCost(-.03 * (travelSeconds - 25));
         return new(site.Id, site.Activity, utility,
             $"distance {distance:F1}; schedule {importance:F2}; learned {memory.Discovered.Contains(site.Id)}",
             distance, terms.ToBreakdown());

@@ -59,8 +59,8 @@ public sealed class LifeHost : IAsyncDisposable
         if (worker is null) local!.Configure(key, value);
         else await worker.InvokeVoidAsync("configure", key, value);
     }
-    public async Task<InspectorReport?> Inspect(string id, bool detailed = true)
-        => worker is null ? local!.Inspect(id, detailed) : await worker.InvokeAsync<InspectorReport?>("inspect", id, detailed);
+    public async Task<InspectorReport?> Inspect(string id, bool detailed = true, bool graph = false)
+        => worker is null ? local!.Inspect(id, detailed, graph) : await worker.InvokeAsync<InspectorReport?>("inspect", id, detailed, graph);
     public async Task<SocietyIncident[]> GetIncidents()
         => worker is null ? local!.GetIncidents() : await worker.InvokeAsync<SocietyIncident[]>("incidents");
     public async Task<bool> StartApartmentFire(string buildingId)

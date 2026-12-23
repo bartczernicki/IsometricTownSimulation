@@ -1,6 +1,7 @@
 using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Venues;
+using ScheduledTrain = IsometricTownSimulation.Events.Scheduled.Train;
 
 namespace IsometricTownSimulation.Intelligence;
 
@@ -11,6 +12,29 @@ public sealed partial class IntelligenceWorld
 
     private static bool NeedsDryWeather(string id) =>
         id is "cafe" or "hall" or "play" or "catch" or "hopscotch" or "bench-6" or "bench-7";
+
+    // The live registry and projected choices use the same availability rules. The railway
+    // runs on elapsed time, even when the player holds the town clock at a particular hour.
+    private static bool AvailableAt(SemanticAffordance a, double atHour, double elapsed, bool rain, TownEvent? incident) =>
+        a.Enabled && ScheduleEntry.InHours(atHour, a.Opens, a.Closes) && (!rain || !NeedsDryWeather(a.Id)) &&
+        (a.Id != "platform" || ScheduledTrain.AtPlatform(elapsed)) &&
+        (a.EventId is null || incident is { Resolved: false } && (incident.Expires <= 0 || elapsed < incident.Expires));
+
+    private static NeedDelta CompletionEffects(SemanticAffordance a, string? gesture, string intentGesture) =>
+        gesture switch
+        {
+            "eating" => a.NeedDeltas with { Hunger = a.Id == "cafe" ? -.6 : -.35 },
+            "drinking" => a.NeedDeltas with { Comfort = -.3 },
+            "reading" => a.NeedDeltas with { Stimulation = -.4 },
+            "sitting" when intentGesture == "talking" => a.NeedDeltas with { Social = -.2 },
+            _ => a.NeedDeltas
+        };
+
+    private static string ItemReceived(string id) => id switch
+    {
+        "market" or "cooperative" => "shopping-bag",
+        "newsstand" => "newspaper", "bakery" => "bread", "library" or "books" => "book", _ => ""
+    };
 
     internal int? PlayPartner(int id) => minds[id].Playmate;
 
@@ -195,14 +219,16 @@ public sealed partial class IntelligenceWorld
         }
     }
 
-    private string SlotActivity(Mind m, SemanticAffordance a) => a.Id switch
+    private string SlotActivity(Mind m, SemanticAffordance a) => SlotActivity(m, a, now, m.Needs.Hunger);
+
+    private static string SlotActivity(Mind m, SemanticAffordance a, double elapsed, double hunger) => a.Id switch
     {
         "station-wait" => "waiting",
         "hall" => "talking",
         "play" => m.Slot!.Id.StartsWith("sandbox", StringComparison.Ordinal) ? "sandbox" : m.Slot.Id,
-        "cafe" => m.Lunch || m.Needs.Hunger >= .61 || m.Identity.Id % 3 == 0 ? "eating" : "drinking",
-        _ when Carrying(m) is "book" or "newspaper" or "schoolbook" => "reading",
-        _ when Carrying(m) is "shopping-bag" or "bread" => "eating",
+        "cafe" => m.Lunch || hunger >= .61 || m.Identity.Id % 3 == 0 ? "eating" : "drinking",
+        _ when Carrying(m, elapsed) is "book" or "newspaper" or "schoolbook" => "reading",
+        _ when Carrying(m, elapsed) is "shopping-bag" or "bread" => "eating",
         _ when m.Identity.Personality.Openness > .72 => "reading",
         _ => "sitting"
     };

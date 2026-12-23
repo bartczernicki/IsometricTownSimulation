@@ -27,6 +27,7 @@ internal static class DecisionValidation
         if (e.DecisionId <= 0 || e.DecisionId > world.DecisionSequence || !ids.Add(e.DecisionId) ||
             e.InterruptedDecisionId is { } prior && (prior <= 0 || prior >= e.DecisionId) ||
             !Enum.IsDefined(e.DecisionSource) || !Enum.IsDefined(e.Outcome) ||
+            e.Priority is { } priority && !Enum.IsDefined(priority) ||
             !double.IsFinite(e.Temperature) || e.Temperature < ActivitySelection.Temperature(0) ||
             e.Temperature > ActivitySelection.Temperature(3) || e.RandomDraw is not (>= 0 and < 1) ||
             e.IntervalStart is not (>= 0 and <= 1) || e.IntervalEnd is not (>= 0 and <= 1) ||
@@ -102,6 +103,7 @@ internal static class DecisionValidation
     private static bool RuleValid(DecisionRecord d, ResidentMemory resident, WorldMemory world)
     {
         if (!Enum.IsDefined(d.DecisionType) || !Enum.IsDefined(d.Outcome) ||
+            d.Priority is { } priority && !Enum.IsDefined(priority) ||
             d.DecisionType is DecisionType.ProbabilisticChoice or DecisionType.ContinuedCommitment ||
             d.ProbabilisticTrace is not null || d.Commitment is not null ||
             d.InterruptedDecisionId is { } prior && (prior <= 0 || prior >= d.DecisionId) ||

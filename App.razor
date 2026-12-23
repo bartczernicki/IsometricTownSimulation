@@ -176,7 +176,10 @@
             {
                 <div class="venue-details"><strong>@selected.Hours</strong><span>@selected.Visitors</span></div>
             }
-            <AddressBook Value="@selected.Directory" OnWindow="FindWindow" OnStory="RelatedStory" OnApartment="VisitApartment" />
+            @if (!selected.Id.StartsWith("person-"))
+            {
+                <AddressBook Value="@selected.Directory" OnWindow="FindWindow" OnStory="RelatedStory" OnApartment="VisitApartment" />
+            }
             @if (TownLayout.CourtNames.ContainsKey(selected.Id))
             {
                 <FireControl Building="@selected.Id" Status="@FireStatus" OnStart="StartApartmentFire" />
@@ -191,6 +194,16 @@
                 <button @onclick="VisitSelected">Take a closer look ↗</button>
             }
             </div>
+            @if (selected.Id.StartsWith("person-"))
+            {
+                @if (inspector is not null && simulation is not null)
+                {
+                    <ChoiceSnapshot @key="(simulationGeneration, selected.Id)" @ref="snapshot"
+                                    Host="simulation" Report="inspector" Name="@selected.Name" Seed="seed"
+                                    OnClose="RefreshStory" />
+                }
+                <AddressBook Value="@selected.Directory" OnWindow="FindWindow" OnStory="RelatedStory" OnApartment="VisitApartment" />
+            }
             @if (inspector is not null)
             {
                 <div class="story-now">
@@ -214,6 +227,7 @@
                     {
                         if (section.Title == "Remembered decisions") continue;
                         var preview = section.Title == InspectorSection.LiveChoices;
+                        if (preview && selected.Id.StartsWith("person-")) continue;
                         <details class="inspector-section @(preview ? "decision-preview" : null)" open="@(section.Title.Contains("Needs"))">
                             <summary>@section.Title</summary>
                             @if (preview && section.Rows.Count == 0)
@@ -362,6 +376,7 @@
     private string? error;
     private TownStory? selected;
     private InspectorReport? inspector;
+    private ChoiceSnapshot? snapshot;
     private string? notice;
     private TownStats stats = new();
     private LifeHost? simulation;
@@ -624,6 +639,7 @@
         if (!int.TryParse(e.Value?.ToString(), out var value) || value < 1 || value > 1000000)
         { notice = "Choose a seed from 1 to 1,000,000."; seedControlVersion++; return; }
         if (value == seed) return;
+        snapshot?.Close();
         switchingSeed = true;
         Loading("Preparing another Maplewood…", 1);
         var previous = simulation;
@@ -785,7 +801,7 @@
         if (selected is not { } story || simulation is not { } host ||
             !(story.Id.StartsWith("car-") || story.Id.StartsWith("person-"))) return;
         var detailed = inspectorOpen;
-        var report = await host.Inspect(story.Id, detailed);
+        var report = await host.Inspect(story.Id, detailed, graph: story.Id.StartsWith("person-"));
         if (ReferenceEquals(host, simulation) && ReferenceEquals(story, selected) && detailed == inspectorOpen)
             inspector = report;
     }
@@ -808,7 +824,8 @@
                 story.Status = value.SelectedStatus;
                 story.Visitors = value.Visitors;
                 story.Directory = value.Directory;
-                await RefreshStory();
+                if (snapshot?.IsOpen == true) await snapshot.RefreshLive();
+                else await RefreshStory();
                 if (!ReferenceEquals(host, simulation) || switchingSeed) return;
             }
             var latest = await host.GetIncidents();
@@ -831,7 +848,8 @@
             case "+": await ZoomIn(); break;
             case "-": await ZoomOut(); break;
             case "Escape":
-                if (moment is not null) await CloseMoment();
+                if (snapshot?.IsOpen == true) await snapshot.Collapse();
+                else if (moment is not null) await CloseMoment();
                 else if (eventsOpen) eventsOpen = false;
                 else if (selected is not null) await ClearSelection();
                 else if (panelOpen) await TogglePanel();

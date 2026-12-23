@@ -9,6 +9,7 @@ namespace IsometricTownSimulation.Intelligence.DecisionMaking;
 internal sealed class DecisionLifecycle(int residentId, MemoryRetention memory)
 {
     internal DecisionHistory History { get; } = new();
+    internal DecisionPriority Priority => History.Pending?.Priority ?? memory.ActivePriority ?? DecisionPriority.Flexible;
     internal object? DutyOwner { get; private set; }
     internal bool Reconsidered { get; set; }
     private long? displacedId;
@@ -27,16 +28,17 @@ internal sealed class DecisionLifecycle(int residentId, MemoryRetention memory)
     }
 
     internal void BeginSample(double now, long id, DecisionSource source, double temperature,
-        SampledChoice sample, List<ChoiceEstimate> choices, string reason, string? eventId) =>
-        memory.RememberDecision(now, id, source, temperature, sample, choices, reason, eventId, BeginCommitment(now));
+        SampledChoice sample, List<ChoiceEstimate> choices, string reason, string? eventId, DecisionPriority priority) =>
+        memory.RememberDecision(now, id, source, temperature, sample, choices, reason, eventId, BeginCommitment(now), priority);
 
     internal void Begin(double now, long id, DecisionType type, string activity, string? destinationId,
-        string? destination, DecisionTrigger trigger, object? owner = null, SocialDecisionEvidence? social = null)
+        string? destination, DecisionTrigger trigger, DecisionPriority priority,
+        object? owner = null, SocialDecisionEvidence? social = null)
     {
         var predecessor = BeginCommitment(now);
         DutyOwner = owner;
         History.Add(new(id, residentId, now, type, activity, destinationId, destination, trigger,
-            SocialEvidence: social, InterruptedDecisionId: predecessor) { IsDuty = owner is not null });
+            SocialEvidence: social, InterruptedDecisionId: predecessor) { IsDuty = owner is not null, Priority = priority });
     }
 
     internal void End(double now, DecisionOutcome outcome, string reason)

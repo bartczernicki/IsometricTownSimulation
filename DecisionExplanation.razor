@@ -6,93 +6,140 @@
     var trace = Record.ProbabilisticTrace;
     var commitment = Record.Commitment;
 }
-<details class="decision-entry @(Current ? "inspector-section current-decision" : null)"
-         data-decision="@Record.DecisionId" data-type="@Record.DecisionType" open="@expanded">
-    <summary @onclick:preventDefault @onclick="() => expanded = !expanded">
-        @if (Current)
+@if (Embedded)
+{
+    <div class="decision-type">
+        @PriorityBadge()
+        @Label(Record.DecisionType)
+        @if (trace is not null)
         {
-            <b>Current decision</b>
+            <span> · @Chance(trace.SelectedCandidate.Probability) chance · @Ranking(trace)</span>
         }
-        else
-        {
-            <span>@Record.SimulationTime.ToString("F1") s · @Record.Outcome</span>
-        }
-        <strong>
-            @Title(Record)
-            @if (trace is not null) { <span>@Chance(trace.SelectedCandidate.Probability)</span> }
-        </strong>
-        <small class="decision-type">@Label(Record.DecisionType)@(commitment?.Type == DecisionType.ContinuedCommitment ? " · Continuing" : "")</small>
-        @if (trace is not null) { <small> · @Ranking(trace)</small> }
-    </summary>
-    @if (expanded)
-    {
-        <div class="decision-body">
-            @if (commitment is not null)
+    </div>
+    @Evidence()
+}
+else
+{
+    <details class="decision-entry @(Current ? "inspector-section current-decision" : null)"
+             data-decision="@Record.DecisionId" data-type="@Record.DecisionType" open="@expanded">
+        <summary @onclick:preventDefault @onclick="() => expanded = !expanded">
+            @if (Current)
             {
-                <div class="decision-commitment">
-                    <strong>@commitment.Phase</strong>
-                    @if (commitment.RemainingSeconds is { } remaining)
-                    {
-                        <span>@remaining.ToString("F1") s left</span>
-                    }
-                    <div>@commitment.Reason</div>
-                </div>
-            }
-            @if (trace is not null)
-            {
-                <DecisionComparison Trace="trace" />
+                <b>Current decision</b>
             }
             else
             {
-                var trigger = Record.Trigger;
-                @if (trigger.Rule != Title(Record))
-                {
-                    <strong>@trigger.Rule</strong>
-                }
-                <p>@trigger.Explanation</p>
-                @if (trigger.StartHour is { } start && trigger.EndHour is { } end)
-                {
-                    <div class="decision-window">Scheduled from @Clock(start) to @Clock(end)</div>
-                }
-                @if (trigger.Eligibility is { Length: > 0 } eligibility)
-                {
-                    <p>@eligibility</p>
-                }
-                @if (Record.SocialEvidence is { } social)
-                {
-                    <table aria-label="Conversation probabilities and actual draws">
-                        <thead>
-                            <tr><th scope="col">Step</th><th scope="col">Chance</th><th scope="col">Draw</th></tr>
-                        </thead>
-                        <tbody>
-                            <tr><th scope="row">Willingness</th><td>@Chance(social.Willingness)</td><td>@Percent(social.InitiatorDraw)</td></tr>
-                            <tr><th scope="row">Acceptance</th><td>@Chance(social.Acceptance)</td><td>@Percent(social.RecipientDraw)</td></tr>
-                        </tbody>
-                    </table>
-                }
+                <span>@Record.SimulationTime.ToString("F1") s · @Record.Outcome</span>
             }
-            @if (Record.InterruptedDecisionId is { } interruptedId)
-            {
-                var prior = History.FirstOrDefault(d => d.DecisionId == interruptedId);
-                <p class="decision-interruption">@(prior?.Outcome == DecisionOutcome.Abandoned ? "Replaced" : "Interrupted") decision #@interruptedId@(prior is null ? "" : $" · {Title(prior)}")</p>
-            }
-            @if (Record.OutcomeTime is { } time)
-            {
-                <p><strong>@Record.Outcome at @time.ToString("F1") s.</strong> @Record.OutcomeReason</p>
-            }
-            <div class="decision-context">Decision #@Record.DecisionId · Started at @Record.SimulationTime.ToString("F1") s</div>
-        </div>
-    }
-</details>
+            <strong>
+                @Title(Record)
+                @if (trace is not null) { <span>@Chance(trace.SelectedCandidate.Probability)</span> }
+            </strong>
+            @PriorityBadge()
+            <small class="decision-type">@Label(Record.DecisionType)@(commitment?.Type == DecisionType.ContinuedCommitment ? " · Continuing" : "")</small>
+            @if (trace is not null) { <small> · @Ranking(trace)</small> }
+        </summary>
+        @if (expanded)
+        {
+            @Evidence()
+        }
+    </details>
+}
 
 @code {
     [Parameter, EditorRequired] public DecisionRecord Record { get; set; } = default!;
     [Parameter, EditorRequired] public IReadOnlyList<DecisionRecord> History { get; set; } = default!;
     [Parameter] public bool Current { get; set; }
+    [Parameter] public bool Embedded { get; set; }
+    [Parameter] public string? ComparisonId { get; set; }
+    [Parameter] public EventCallback<string?> OnCompare { get; set; }
     private bool expanded;
+    private RenderFragment PriorityBadge() => @<text>
+        @if (Record.Priority is { } priority)
+        {
+            <span class="decision-priority" data-priority="@priority">@priority</span>
+        }
+    </text>;
+    private RenderFragment Evidence() => @<div class="decision-body">
+        @if (Record.Commitment is { } commitment)
+        {
+            <div class="decision-commitment">
+                <strong>@commitment.Phase</strong>
+                @if (commitment.TravelSeconds is > 0)
+                {
+                    <span>@JourneyGraph.Arrival(commitment.TravelSeconds.Value)</span>
+                }
+                else if (commitment.RemainingSeconds is { } remaining)
+                {
+                    <span>@remaining.ToString("F1") min left</span>
+                }
+                <div>@commitment.Reason</div>
+            </div>
+        }
+        @if (Record.ProbabilisticTrace is { } trace)
+        {
+            <DecisionComparison Trace="trace" ComparisonId="@ComparisonId" OnCompare="OnCompare" />
+        }
+        else
+        {
+            var trigger = Record.Trigger;
+            @if (trigger.Rule != Title(Record))
+            {
+                <strong>@trigger.Rule</strong>
+            }
+            <p>@trigger.Explanation</p>
+            @if (Record is { DestinationId: "cafe", Activity: "socialize", DecisionType: DecisionType.ReactiveDecision })
+            {
+                <p>The café offers food and company. The town records a visit to these tables as socializing.</p>
+            }
+            @if (trigger.StartHour is { } start && trigger.EndHour is { } end)
+            {
+                <div class="decision-window">Scheduled from @Clock(start) to @Clock(end)</div>
+            }
+            @if (trigger.EventId is { Length: > 0 } incident)
+            {
+                <p>Incident · @incident</p>
+            }
+            @if (trigger.Eligibility is { Length: > 0 } eligibility)
+            {
+                <p><strong>Requirement</strong> · @eligibility</p>
+            }
+            @if (Record.SocialEvidence is { } social)
+            {
+                <p>The first draw decides whether to invite. Only then does the other resident decide whether to accept.</p>
+                <table aria-label="Conversation probabilities and actual draws">
+                    <thead>
+                        <tr><th scope="col">Step</th><th scope="col">Chance</th><th scope="col">Draw</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><th scope="row">Willingness</th><td>@Chance(social.Willingness)</td><td>@Percent(social.InitiatorDraw)</td></tr>
+                        <tr><th scope="row">Acceptance if invited</th><td>@Chance(social.Acceptance)</td><td>@Percent(social.RecipientDraw)</td></tr>
+                    </tbody>
+                </table>
+            }
+        }
+        @if (Record.InterruptedDecisionId is { } interruptedId)
+        {
+            var prior = DecisionJourney.Build(History, Record.DecisionId).Steps.FirstOrDefault(d => d.DecisionId == interruptedId);
+            @if (prior is not null)
+            {
+                <p class="decision-interruption">@(prior.Outcome == DecisionOutcome.Abandoned ? "Replaced" : "Interrupted") decision #@interruptedId · @Title(prior)</p>
+            }
+            else if (!Embedded)
+            {
+                <p class="decision-interruption">Earlier decision unavailable.</p>
+            }
+        }
+        @if (Record.OutcomeTime is { } time)
+        {
+            <p><strong>@Record.Outcome at @time.ToString("F1") s.</strong> @Record.OutcomeReason</p>
+        }
+        <div class="decision-context">Decision #@Record.DecisionId · Started at @Record.SimulationTime.ToString("F1") s</div>
+    </div>;
+
     protected override void OnInitialized() => expanded = Current;
 
-    private static string Label(DecisionType type) => type switch
+    internal static string Label(DecisionType type) => type switch
     {
         DecisionType.ProbabilisticChoice => "Probabilistic choice",
         DecisionType.ScheduledObligation => "Scheduled obligation",
@@ -104,7 +151,7 @@
         _ => type.ToString()
     };
 
-    private static string Title(DecisionRecord record) => record.SocialEvidence is { } social
+    internal static string Title(DecisionRecord record) => record.SocialEvidence is { } social
         ? social.IsInitiator ? $"Invited {social.PartnerName} to talk" : $"Accepted {social.PartnerName}’s invitation"
         : record.Destination is { Length: > 0 } place ? place : record.Trigger.Rule;
 
@@ -112,7 +159,9 @@
     {
         if (trace.CandidateCount == 1) return "Only eligible option";
         var chosen = trace.SelectedCandidate;
-        if (trace.Candidates.Any(c => c.Utility > chosen.Utility)) return "A lower score won";
+        var higher = trace.Candidates.Count(c => c.Utility > chosen.Utility);
+        if (higher == 1) return "The runner-up was chosen";
+        if (higher > 1) return "A lower score won";
         return trace.Candidates.Any(c => c.AffordanceId != chosen.AffordanceId && c.Utility == chosen.Utility)
             ? "Tied for highest score" : "Highest score";
     }

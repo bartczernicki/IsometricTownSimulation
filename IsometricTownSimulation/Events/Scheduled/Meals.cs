@@ -54,7 +54,8 @@ internal sealed class Meals(TownSimulation town)
             nextMeal = town.Elapsed;
             lastMeal.Clear();
             var door = new Point(-.5, 34.9);
-            var server = town.Schedule.NearbyResident(door, workplace: brain.Site("diner").PlaceId) ?? town.Schedule.NearbyResident(door);
+            var server = town.Schedule.NearbyResident(door, workplace: brain.Site("diner").PlaceId, mandatory: true)
+                ?? town.Schedule.NearbyResident(door);
             var hour = dinner ? 18 : 12;
             if (server != null)
                 town.Schedule.Book(server, "server", "diner", new(-.5, 35.9), DecisionType.AssignedActivity,
@@ -63,6 +64,15 @@ internal sealed class Meals(TownSimulation town)
         }
         if (!lunch && !dinner || town.Elapsed < nextMeal || diners.Count >= 10) return;
         nextMeal = town.Elapsed + 2.5;
+        if (!wet)
+        {
+            foreach (var seat in brain.Site("cafe").Slots)
+            {
+                if (diners.Count >= 10) break;
+                var id = seat.ResidentId;
+                if (!diners.ContainsKey(id) && !RecentlyAte(id) && brain.JoinMeal(id)) diners.Add(id, false);
+            }
+        }
         for (var i = 0; i < 3 && diners.Count < 10; i++)
         {
             var guest = town.Schedule.NearbyResident(new(-6, 36), meal: true);

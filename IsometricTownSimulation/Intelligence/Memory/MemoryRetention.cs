@@ -19,6 +19,8 @@ internal sealed class MemoryRetention
     // behavioral history. Pinning a slot in Entries would change future familiarity.
     private MemoryEntry? tracked;
     internal long? ActiveDecisionId => tracked?.Decision?.Evidence is { Outcome: DecisionOutcome.Pending } e ? e.DecisionId : null;
+    internal DecisionPriority? ActivePriority =>
+        tracked?.Decision?.Evidence is { Outcome: DecisionOutcome.Pending } e ? e.Priority : null;
     internal MemoryEntry? RetainedDecision => tracked is { } saved &&
         !Entries.Any(e => ReferenceEquals(e.Decision, saved.Decision)) ? saved : null;
 
@@ -38,7 +40,8 @@ internal sealed class MemoryRetention
 
     /// <summary>Retains the selected choice even when it falls outside the most probable alternatives.</summary>
     internal void RememberDecision(double now, long id, DecisionSource source, double temperature,
-        SampledChoice sample, List<ChoiceEstimate> choices, string reason, string? eventId, long? interruptedId = null)
+        SampledChoice sample, List<ChoiceEstimate> choices, string reason, string? eventId, long? interruptedId = null,
+        DecisionPriority? priority = null)
     {
         var choice = sample.Choice;
         var ranked = choices.OrderByDescending(c => c.Probability).ToArray();
@@ -62,7 +65,7 @@ internal sealed class MemoryRetention
                 $"{reason} {choice.Reason}", Array.AsReadOnly(candidates))
             {
                 Evidence = new(id, source, choices.Count, temperature, sample.RandomDraw,
-                    sample.IntervalStart, sample.IntervalEnd, other, InterruptedDecisionId: interruptedId)
+                    sample.IntervalStart, sample.IntervalEnd, other, InterruptedDecisionId: interruptedId, Priority: priority)
             });
         tracked = Entries[^1];
     }

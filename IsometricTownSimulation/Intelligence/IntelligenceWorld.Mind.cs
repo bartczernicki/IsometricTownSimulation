@@ -81,6 +81,9 @@ public sealed partial class IntelligenceWorld
         public double CommitmentUntil { get; set; }
         public double NextThink { get; set; }
         public double GoalStarted { get; set; }
+        public double LastProgress, LastX, LastZ;
+        public string? LastLeg;
+        public double? InitialTravel { get; set; }
         public double LastDecay { get; set; }
         public bool HasTools { get; set; }
         public string CarriedItem { get; set; } = "";

@@ -45,7 +45,7 @@ internal sealed class Band(TownSimulation town)
             for (var i = 0; i < 2; i++)
             {
                 var spectator = town.Schedule.NearbyResident(new(7, -6));
-                if (spectator is not null && !brain.RequestActivity(spectator.Id, "bench-2", true, DecisionType.AssignedActivity,
+                if (spectator is not null && !brain.RequestActivity(spectator.Id, "bench-2", false, DecisionType.AssignedActivity,
                     new("Concert audience", "Take a seat near the bandstand for the concert.", 16, 17,
                         Eligibility: "Nearby adult with an available bench"))) break;
             }
@@ -63,7 +63,7 @@ internal sealed class Band(TownSimulation town)
                 .Where(n => town.Homes.HomeBuilding(n.Id) < 3 && n.Role == "walker"
                     && brain.Residents[n.Id].Appearance!.Category != "child"
                     && !town.Schedule.HasDuty(n.Id) && !town.Scheduled.IsDining(n.Id) && !n.Crossing && !n.VehicleId.HasValue
-                    && n.VisitStage is "" or "inside" && brain.CanAttend(n.Id, scheduled: true))
+                    && n.VisitStage is "" or "inside" && brain.CanAttend(n.Id, scheduled: true, mandatory: true))
                 .MinBy(n => town.WalkPosition(town.Homes.HomeDoor(n.Id)).Distance(DailySchedule.Bandstand));
             if (musician == null) break;
             var door = town.Homes.HomeDoor(musician.Id);

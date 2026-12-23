@@ -79,7 +79,7 @@ internal sealed class Commutes(TownSimulation town)
             {
                 if (!town.DayCycle || h < trip.Departure ||
                     home.Phase != HomePhase.Away || town.Schedule.HasDuty(id) || town.Scheduled.IsDining(id) ||
-                    !brain.CanAttend(id) || car.CurrentBay < 0 || car.Trip ||
+                    !brain.CanAttend(id, mandatory: true) || car.CurrentBay < 0 || car.Trip ||
                     n.VisitStage is not ("" or "inside")) continue;
                 if (h > trip.Shift.StartHour + .75)
                 {
