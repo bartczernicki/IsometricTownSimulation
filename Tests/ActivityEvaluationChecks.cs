@@ -18,7 +18,7 @@ internal static class ActivityEvaluationChecks
         List<ScheduleEntry> schedule = [new(22, 6, "rest", .25), new(2, 4, "rest", .5), new(1, 6, "eat", 1)];
 
         ChoiceEstimate Score(double hour, bool rain = false, bool expanded = false, bool carrying = false) =>
-            new ActivityEvaluation(traits, needs, schedule, memory, hour, 1, rain, expanded, atPlatform: false, carrying: carrying)
+            new ActivityEvaluation(traits, needs, schedule, memory, hour, 1, rain, expanded, elapsed: 0, carrying: carrying)
                 .Estimate(bench, 40, .3);
 
         double Expected(double importance) =>
@@ -34,5 +34,17 @@ internal static class ActivityEvaluationChecks
             "Rain removes the bench bonus and penalizes outdoor destinations");
         IntelligenceChecks.Check(memory.Entries.Count == 2 && memory.Familiarity(bench.Id) == .125,
             "Repeated evaluation leaves history intact and counts only completed activities");
+
+        var seats = new SemanticAffordance { Id = "station-wait", Name = "Benches", PlaceId = "station", Activity = "rest" };
+        var platform = new SemanticAffordance { Id = "platform", Name = "Platform", PlaceId = "station", Activity = "explore" };
+        double At(SemanticAffordance site, double elapsed, double distance) =>
+            new ActivityEvaluation(traits, needs, schedule, memory, 14, 1, false, true, elapsed, false)
+                .Estimate(site, distance, 0).Utility;
+        IntelligenceChecks.Check(At(seats, 117, 10) > At(seats, 116.99, 10) &&
+            At(seats, 117, 40) == At(seats, 116.99, 40) && At(seats, 162, 10) < At(seats, 117, 10),
+            "Only nearby benches gain the extra waiting bonus in the 45 seconds before arrival");
+        IntelligenceChecks.Check(At(platform, 42, 6) > At(platform, 62, 6) &&
+            At(platform, 42, 6) > At(platform, 42, 35) && At(platform, 42, 6) == At(platform, 162, 6),
+            "The value of meeting the train depends on walking time and the time before departure");
     }
 }

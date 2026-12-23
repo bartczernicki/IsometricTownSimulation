@@ -269,6 +269,13 @@ public sealed partial class IntelligenceWorld
             m.Relationships.Clear(); foreach (var relation in r.Relationships) m.Relationships.Add(relation.OtherId, relation);
             m.Memory.Information.Clear(); foreach (var information in r.Information) m.Memory.Information.Add(information.EventId, information);
             m.Memory.Discovered.Clear(); m.Memory.Discovered.UnionWith(r.Discovered);
+            // Older histories taught listeners a temporary train response.
+            foreach (var information in r.Information)
+                if (FindIncident(information.EventId)?.Kind == "train")
+                {
+                    m.Memory.Discovered.Remove("respond-" + information.EventId);
+                    m.Memory.Discovered.Add("platform");
+                }
             // Children who knew the playground in older saves also know its new lawn.
             if (expanded && m.Identity.Appearance?.Category == "child" && m.Memory.Discovered.Contains("play"))
                 m.Memory.Discovered.UnionWith(["catch", "hopscotch"]);
@@ -281,6 +288,10 @@ public sealed partial class IntelligenceWorld
             m.RideMoved = false;
             var retiredGoal = r.GoalId is not null && obsoleteResponses.ContainsKey(r.GoalId);
             m.Goal = r.GoalId is not null && !retiredGoal ? byAffordance[r.GoalId] : null;
+            // Resume an old train trip at the real platform under its usual
+            // availability and capacity checks when fresh observations arrive.
+            if (m.Goal?.EventId is { } eventId && FindIncident(eventId)?.Kind == "train")
+                m.Goal = byAffordance["platform"];
             m.Slot = null;
             m.SlotGesture = null;
             m.Plan = [];
@@ -292,6 +303,7 @@ public sealed partial class IntelligenceWorld
             m.Playmate = null;
             m.OnDuty = m.Lunch = false;
             m.GreetingUntil = 0;
+            m.NextInvitationAt = 0;
             m.LastDecay = r.LastDecay;
             m.Reason = retiredGoal ? obsoleteResponses[r.GoalId!] : CurrentVenueNames(r.Reason);
             m.Choices.Clear();

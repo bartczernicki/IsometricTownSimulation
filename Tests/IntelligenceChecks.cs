@@ -44,6 +44,7 @@ public static class IntelligenceChecks
         ReplayAndTraits();
         ObservationActivity();
         SparseObservations();
+        RandomnessSettings();
         ChoiceCaching();
         ActivityDecisions();
         EventCaching();
@@ -66,6 +67,7 @@ public static class IntelligenceChecks
         CommitmentsAndPersistence();
         OrganicEvents();
         SharedTrainTransitions();
+        StationDiscovery();
         FountainTransitions();
         RoadsideRepairStand();
         ScaleAndLod();
@@ -103,6 +105,35 @@ public static class IntelligenceChecks
             w.InspectVehicle(1, false).Behavior == "Not observed", "Missing IDs never retain last tick's samples");
     }
 
+    private static void RandomnessSettings()
+    {
+        var world = new IntelligenceWorld(capacity: 2, vehicleCapacity: 0);
+        var first = world.EvaluateChoices(0);
+        world.Configure("randomness", .5);
+        Check(first.SequenceEqual(world.EvaluateChoices(0)),
+            "Fresh native choices match an explicit randomness of 0.5");
+        world.Configure("randomness", 1);
+        var varied = world.EvaluateChoices(0);
+        Check(varied.Max(c => c.Probability) < first.Max(c => c.Probability) &&
+            varied.Select(c => c.Probability).SequenceEqual(DecisionPolicy.Softmax(first.Select(c => c.Utility).ToArray(), .87)),
+            "Explicit randomness of 1 still gives lower-scoring alternatives a larger chance");
+        var restored = new IntelligenceWorld(capacity: 2, vehicleCapacity: 0);
+        restored.ImportMemory(world.ExportMemory());
+        Check(Snapshot(restored).Randomness == 1, "Standalone version-2 imports retain the saved randomness");
+
+        var local = IsometricTownSimulation.TownSimulation.CreateGame(1946);
+        var worker = IsometricTownSimulation.TownSimulation.CreateGame(1946, worker: true);
+        Check(Snapshot(local.Brain).Randomness == .5 && Snapshot(worker.Brain).Randomness == .5,
+            "Fresh local and worker games use the same default as the control panel");
+        worker.Configure("randomness", 1);
+        var saved = worker.ExportMemory();
+        local.ImportMemory(saved);
+        Check(Snapshot(local.Brain).Randomness == .5, "A hosted reload applies the active default");
+        local.Configure("randomness", .25);
+        local.ImportMemory(saved);
+        Check(Snapshot(local.Brain).Randomness == .25, "A hosted reload respects a user-selected override");
+    }
+
     private static void ChoiceCaching()
     {
         var utilities = Enumerable.Range(0, 67).Select(i => 1000d - i % 9).ToArray();
@@ -125,7 +156,7 @@ public static class IntelligenceChecks
         var updated = w.EvaluateChoices(0);
         var ids = updated.Select(c => c.AffordanceId).ToArray();
         Check(ids.Contains("barber") && ids.SequenceEqual(ids.Order(StringComparer.Ordinal)) &&
-            updated.Select(c => c.Probability).SequenceEqual(DecisionPolicy.Softmax(updated.Select(c => c.Utility).ToArray(), .12 + .75)),
+            updated.Select(c => c.Probability).SequenceEqual(DecisionPolicy.Softmax(updated.Select(c => c.Utility).ToArray(), .495)),
             "A new discovery updates the ordinal candidate sequence and probabilities");
         w.EvaluateChoices(1);
         w.ImportMemory(baseline);
@@ -323,6 +354,41 @@ public static class IntelligenceChecks
         w.Step(23, 66, 15.5, "clear", 1, [At(0, -33, -47.5)], []);
         Check(!w.Affordances.Single(a => a.Id == "platform").Available && !w.Train.Arriving &&
             w.Events.Single(e => e.Kind == "train").Resolved, "actual departure closes platform activity and expires arrival incident");
+    }
+
+    private static void StationDiscovery()
+    {
+        var world = New(capacity: 2);
+        AgentObservation[] people = [At(0, 50, 35), At(1, -33, -27.95)];
+        world.Step(1, 1, 14, "clear", 2, people, []);
+        var before = Snapshot(world);
+        Check(!before.Residents[0].Discovered.Contains("platform") &&
+            before.Residents[1].Discovered.Contains("station") && before.Residents[1].Discovered.Contains("platform") &&
+            world.EvaluateChoices(1).All(c => c.AffordanceId != "platform"),
+            "Learning the station entrance reveals the platform without opening it early");
+        world.Step(41, 42, 14, "clear", 2, people, []);
+        var arrival = world.Events.Single(e => e.Kind == "train");
+        var legacyResponse = "respond-" + arrival.Id;
+        var choices = world.EvaluateChoices(0);
+        Check(choices.Count(c => c.AffordanceId == "platform") == 1 && choices.All(c => c.AffordanceId != legacyResponse) &&
+            !world.RequestActivity(0, legacyResponse, urgent: true),
+            "Distant listeners learn one platform destination from an arrival");
+
+        var legacy = Snapshot(world);
+        legacy.Residents[0].Discovered.Remove("platform");
+        legacy.Residents[0].Discovered.Add(legacyResponse);
+        legacy.Residents[0].GoalId = legacyResponse;
+        legacy.Residents[0].Plan.Clear();
+        legacy.Residents[0].PlanIndex = 0;
+        world.ImportMemory(JsonSerializer.Serialize(legacy, IntelligenceJsonContext.Default.WorldMemory));
+        choices = world.EvaluateChoices(0);
+        Check(world.CurrentGoal(0) == "platform" && choices.Any(c => c.AffordanceId == "platform") &&
+            choices.All(c => c.AffordanceId != legacyResponse),
+            "Version-2 histories with a temporary train response recover the platform");
+        world.Step(23, 65, 14, "clear", 2, people, []);
+        Check(world.EvaluateChoices(0).All(c => c.AffordanceId != "platform") &&
+            Snapshot(world).Residents[0].Discovered.Contains("platform"),
+            "Departure closes the platform without erasing knowledge of the destination");
     }
 
     private static void FountainTransitions()

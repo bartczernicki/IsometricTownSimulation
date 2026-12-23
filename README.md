@@ -74,7 +74,7 @@ The workflow installs the SDK in `global.json` and its `wasm-tools` workload, pu
 - **Cinematic orbit** sits directly below the Town Controls heading. Turn it on to circle the model slowly. Moving the camera yourself stops the orbit.
 - Drag the time slider or choose **Town Events → Set the clock for…** to jump to a new hour without changing **Let the day unfold**. If it’s on, the clock keeps running from the new time. If it’s off, the hour stays fixed. Clock presets still hold the chosen hour.
 - The town starts with **Windy** selected. Watch gusts lift small leaves and roll twigs along the dry streets all the way to the tunnel blocks. Switch to **Clear**, **Cloudy** or **Rain** at any time. Rain brings umbrellas, puddles and a bulletin entry. Choosing a dry sky clears the rain immediately, even while paused.
-- Change the pace and population. Under **The artificial society**, adjust the seed, randomness, sociability and event frequency. **Developer lens** shows navigation, traffic, social links, perception, occupancy, intentions or the spread of news.
+- Change the pace and population. Under **The artificial society**, adjust the seed, randomness, sociability and event frequency. Randomness starts at 0.5 in fresh towns. **Developer lens** shows navigation, traffic, social links, perception, occupancy, intentions or the spread of news.
 
 ### Around town
 
@@ -349,6 +349,7 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 | Option | What it checks |
 | --- | --- |
 | `--intelligence` | Decisions, conversations, event sharing and retention, stories, inactive residents, persistence, train phases and fountain timing |
+| `--station` | Platform opportunities, selections and physical attendance across 20 train stops with two seeds |
 | `--activities` | Hours, rain, exclusive seat and equipment use, physical arrivals, meals and save restoration |
 | `--traffic` | Morning commutes, parking at work, return trips, vehicle clearance, signals, bicycle racks and interrupted rides |
 | `--visitors` | Outside routes in both directions, road safety, traffic controls and resetting the clock |

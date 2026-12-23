@@ -19,6 +19,9 @@ namespace IsometricTownSimulation.Intelligence;
 /// </summary>
 public sealed partial class IntelligenceWorld
 {
+    /// <summary>Initial choice randomness shared by standalone worlds, hosted towns and the control panel.</summary>
+    internal const double DefaultRandomness = .5;
+
     private readonly int seed;
     private readonly bool expanded;
     private readonly int vehicleCapacity;
@@ -42,7 +45,7 @@ public sealed partial class IntelligenceWorld
     private readonly BehaviorNode<CognitionContext> cognitionTree;
     private double now;
     private double hour = 15.5;
-    private double randomness = 1;
+    private double randomness = DefaultRandomness;
     private double sociability = 1;
     private double eventFrequency = 1;
     private string weather = "clear";
@@ -410,27 +413,39 @@ public sealed partial class IntelligenceWorld
         }
     }
 
-    public bool OfferConversation(int initiatorId, int recipientId)
+    /// <summary>Returns true only when both residents have agreed to begin a greeting.</summary>
+    public bool OfferConversation(int initiatorId, int recipientId) =>
+        Invite(initiatorId, recipientId) == InvitationOutcome.Accepted;
+
+    private InvitationOutcome Invite(int initiatorId, int recipientId)
     {
         var a = GetMind(initiatorId);
         var b = GetMind(recipientId);
-        if (Inspecting?.Invoke(initiatorId) == true || Inspecting?.Invoke(recipientId) == true ||
+        if (now < a.NextInvitationAt ||
+            Inspecting?.Invoke(initiatorId) == true || Inspecting?.Invoke(recipientId) == true ||
             a.OnDuty || b.OnDuty || initiatorId == recipientId ||
             !observations.TryGetValue(initiatorId, out var oa) || !observations.TryGetValue(recipientId, out var ob) ||
             !ConversationPolicy.CanMeet(in oa, in ob) ||
             !ConversationPolicy.IsAvailable(a.Partner, a.Goal is not null, a.CommitmentUntil, a.Cooldowns.GetValueOrDefault(recipientId), now) ||
             !ConversationPolicy.IsAvailable(b.Partner, b.Goal is not null, b.CommitmentUntil, b.Cooldowns.GetValueOrDefault(initiatorId), now))
-            return false;
+            return InvitationOutcome.Ineligible;
         var ap = ConversationPolicy.Acceptance(a.Identity.Personality, in a.Needs, in a.Emotion,
             a.Relationships.GetValueOrDefault(recipientId), sociability);
         var bp = ConversationPolicy.Acceptance(b.Identity.Personality, in b.Needs, in b.Emotion,
             b.Relationships.GetValueOrDefault(initiatorId), sociability);
-        if (a.Random.Next() > ap || b.Random.Next() > bp)
+        var outcome = ConversationPolicy.Sample(a.Random, ap, b.Random, bp);
+        if (outcome == InvitationOutcome.Hesitated)
         {
-            a.Cooldowns[recipientId] = b.Cooldowns[initiatorId] = now + 6;
+            a.NextInvitationAt = now + ConversationPolicy.RetryDelay;
+            a.Memory.Remember(now, "hesitation", "Thought about saying hello but held back.", null, null, .2);
+            return outcome;
+        }
+        if (outcome == InvitationOutcome.Declined)
+        {
+            a.Cooldowns[recipientId] = b.Cooldowns[initiatorId] = now + ConversationPolicy.RetryDelay;
             a.Memory.Remember(now, "social", $"Invitation to {b.Identity.Name} was declined.", recipientId, null, .2);
             if (expanded) ConsiderGrievance(a, b);
-            return false;
+            return outcome;
         }
         Interrupt(a, "Mutually accepted conversation.", false);
         Interrupt(b, "Mutually accepted conversation.", false);
@@ -451,7 +466,7 @@ public sealed partial class IntelligenceWorld
         a.Memory.Remember(now, "greeting", a.Reason, recipientId, null, .55);
         b.Memory.Remember(now, "greeting", b.Reason, initiatorId, null, .55);
         conversationCount++;
-        return true;
+        return InvitationOutcome.Accepted;
     }
 
     public TownEvent NotifyEvent(string kind, string title, double x, double z, double duration = 60, int? targetId = null)
@@ -795,7 +810,9 @@ public sealed partial class IntelligenceWorld
             activity == "assist" ? "incident resolved; trust grows" : "information; social satisfaction", e.Id);
         // In the physical town, the garage owns a breakdown through delivery
         // and collection. A volunteer must not release the car mid-tow.
-        if (e.Kind is "fight" or "arrest" || e.Kind == "breakdown" && FaultPriority != null ||
+        // The platform owns train visits. Keep the legacy response ID for v2
+        // save validation without offering a second way to reserve a visit.
+        if (e.Kind is "train" or "fight" or "arrest" || e.Kind == "breakdown" && FaultPriority != null ||
             e.Kind == "gathering" && InviteGathering != null) response.Enabled = false;
         response.Available = response.Enabled && !e.Resolved;
         publicAffordances.Add(response);
@@ -886,7 +903,7 @@ public sealed partial class IntelligenceWorld
     {
         var choices = new List<ChoiceEstimate>();
         var evaluation = new ActivityEvaluation(m.Identity.Personality, m.Needs, m.Schedule, m.Memory,
-            hour, sociability, raining: EffectiveRain, expanded: expanded, atPlatform: expanded && AtPlatform,
+            hour, sociability, raining: EffectiveRain, expanded: expanded, elapsed: now,
             carrying: m.CarryUntil > now);
         // Preserve the mapping between seeded draws and eligible sites across save and reload.
         foreach (var id in m.Memory.Discovered.Ordered)
@@ -1212,9 +1229,13 @@ public sealed partial class IntelligenceWorld
 
     private bool TrySocial(Mind m, AgentSample o)
     {
-        if (!ConversationPolicy.ShouldInitiate(in o, m.Needs.Social, sociability)) return false;
+        if (now < m.NextInvitationAt || !ConversationPolicy.ShouldInitiate(in o, m.Needs.Social, sociability)) return false;
         foreach (var other in spatial.Nearby(o.X, o.Z, ConversationPolicy.Range).Where(n => n.Id != o.Id).OrderBy(n => n.Id))
-            if (OfferConversation(o.Id, other.Id)) return true;
+        {
+            var outcome = Invite(o.Id, other.Id);
+            if (outcome == InvitationOutcome.Accepted) return true;
+            if (outcome == InvitationOutcome.Hesitated) break;
+        }
         return false;
     }
 

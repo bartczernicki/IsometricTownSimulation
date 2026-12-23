@@ -323,7 +323,7 @@
     private Task? settingsTask;
     private readonly SemaphoreSlim saveLock = new(1, 1);
     private bool memoryWritable = true;
-    private double randomness = .5, sociability = 1, eventFrequency = 1, lastSave;
+    private double randomness = IntelligenceWorld.DefaultRandomness, sociability = 1, eventFrequency = 1, lastSave;
     private string debugMode = "none";
     private string quality = "auto";
     private string bubbles = "events";

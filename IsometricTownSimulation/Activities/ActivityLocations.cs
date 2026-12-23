@@ -67,6 +67,8 @@ internal sealed class ActivityLocations(TownSimulation town)
         foreach (var bench in garden.Benches)
             parkAisles[bench.Id] = Existing(bench.X, bench.Z + Math.Cos(bench.Yaw));
 
+        var platform = town.Brain.Site("platform");
+        var platformNode = Existing(platform.X, platform.Z);
         foreach (var (goal, slots) in TownLayout.ActivitySlots)
         foreach (var slot in slots)
         {
@@ -82,6 +84,9 @@ internal sealed class ActivityLocations(TownSimulation town)
             var approach = new Point(slot.ApproachX, slot.ApproachZ);
             activityApproaches[slot.Id] = town.Walks[origin].Position.Distance(approach) < .01
                 ? origin : Branch(origin, approach.X, approach.Z);
+            // Both benches face the same deck. A passenger can walk directly to the
+            // platform from the aisle instead of leaving via the far street corner.
+            if (goal == "station-wait") town.ConnectWalks(activityApproaches[slot.Id], platformNode);
             // The playground sidewalk is open from either end. Visitors
             // approaching from school can step off at their own spot.
             if (goal == "hall" && approach.X > town.Walks[gate].Position.X)

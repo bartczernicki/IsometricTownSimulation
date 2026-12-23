@@ -28,7 +28,7 @@ internal sealed class Society(TownSimulation town)
 {
     private IntelligenceWorld? intelligence;
     private double motionRemainder;
-    private double cognitiveRandomness = .5, cognitiveSociability = 1, cognitiveEvents = 1;
+    private double cognitiveRandomness = IntelligenceWorld.DefaultRandomness, cognitiveSociability = 1, cognitiveEvents = 1;
     private readonly SpatialCells<Car> carCells = new();
     private bool hasYieldingDriver;
     private readonly SpatialCells<Resident> residentCells = new();

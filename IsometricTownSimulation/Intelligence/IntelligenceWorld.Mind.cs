@@ -83,6 +83,8 @@ public sealed partial class IntelligenceWorld
         public int? Playmate { get; set; }
         public int? Partner { get; set; }
         public double GreetingUntil { get; set; }
+        // Hesitation delays only outgoing invitations. Pair cooldowns block both directions.
+        public double NextInvitationAt { get; set; }
         public string Reason { get; set; } = "Discovering the neighborhood.";
         public AgentIntent? GeneratedIntent { get; set; }
         // An inactive resident's idle intent usually changes only in timestamp.

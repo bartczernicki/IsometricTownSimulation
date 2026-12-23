@@ -4,6 +4,8 @@ export async function runLocalSnapshotChecks() {
     const { suspendSimulation, resumeSimulation } = await import('/js/town.js');
     const state = window.__renderState();
     if (state.ownerWorker) throw new Error('LocalSnapshotChecks requires --local');
+    if (document.getElementById('randomness')?.valueAsNumber !== .5)
+        throw new Error('The behavioral randomness slider should start at 0.5');
     await suspendSimulation();
     const original = state.dotnet.invokeMethodAsync;
     let packet;

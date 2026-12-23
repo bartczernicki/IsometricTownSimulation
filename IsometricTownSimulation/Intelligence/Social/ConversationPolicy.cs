@@ -5,12 +5,12 @@ using IsometricTownSimulation.Intelligence.Perception;
 namespace IsometricTownSimulation.Intelligence.Social;
 
 /// <summary>
-/// Determines when nearby residents can talk and how likely each is to accept an invitation.
-/// The world draws from the residents' random streams after both probabilities are known.
+/// Checks when nearby residents can talk and samples each side of a social invitation in order.
 /// </summary>
 internal static class ConversationPolicy
 {
     internal const double Range = 3;
+    internal const double RetryDelay = 6;
 
     /// <summary>Checks whether a resident should actively seek a conversation.</summary>
     internal static bool ShouldInitiate(in AgentSample resident, double socialNeed, double sociability) =>
@@ -34,4 +34,12 @@ internal static class ConversationPolicy
     internal static double Acceptance(Personality personality, in NeedState needs, in EmotionState emotion,
         Relationship? relationship, double sociability) =>
         DecisionPolicy.SocialAcceptanceCore(personality, in needs, in emotion, relationship?.Trust ?? .1, sociability);
+
+    /// <summary>Only a spoken invitation uses a draw from the recipient's random stream.</summary>
+    internal static InvitationOutcome Sample(SeededRandom initiator, double willingness,
+        SeededRandom recipient, double acceptance)
+    {
+        if (initiator.Next() > willingness) return InvitationOutcome.Hesitated;
+        return recipient.Next() > acceptance ? InvitationOutcome.Declined : InvitationOutcome.Accepted;
+    }
 }

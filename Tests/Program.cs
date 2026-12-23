@@ -4,6 +4,11 @@ using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Snapshots;
 using IsometricTownSimulation.Transportation.Vehicles;
 
+if (args.Contains("--station"))
+{
+    IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckStationAttendance();
+    return;
+}
 if (args.Contains("--incident-day"))
 {
     try { TownSimulation.CreateGame(1946).CheckIncidentDay(int.Parse(args[1]), args.Length > 2 ? int.Parse(args[2]) : 1); }

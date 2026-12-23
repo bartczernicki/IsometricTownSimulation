@@ -1,3 +1,4 @@
+using IsometricTownSimulation.Events.Scheduled;
 using IsometricTownSimulation.Intelligence.Memory;
 using IsometricTownSimulation.Intelligence.Motivation;
 
@@ -8,7 +9,7 @@ namespace IsometricTownSimulation.Intelligence.DecisionMaking;
 /// the factors displayed by the inspector. Evaluation never samples the resident's random stream.
 /// </summary>
 internal readonly struct ActivityEvaluation(Personality personality, NeedState needs, List<ScheduleEntry> schedule,
-    MemoryRetention memory, double hour, double sociability, bool raining, bool expanded, bool atPlatform, bool carrying)
+    MemoryRetention memory, double hour, double sociability, bool raining, bool expanded, double elapsed, bool carrying)
 {
     internal ChoiceEstimate Estimate(SemanticAffordance site, double distance, double preference)
     {
@@ -20,9 +21,20 @@ internal readonly struct ActivityEvaluation(Personality personality, NeedState n
             preference, importance, raining, memory.Familiarity(site.Id), sociability);
         if (raining && !site.Indoor) utility -= .8 * (1 + personality.Neuroticism);
         if (site.Activity == "assist") utility += 1.2;
-        if (expanded) utility += SiteAdjustment(site, distance);
+        if (site.Id == "platform") utility += PlatformAdjustment(distance);
+        else if (expanded) utility += SiteAdjustment(site, distance);
         return new(site.Id, site.Activity, utility, 0,
             $"distance {distance:F1}; schedule {importance:F2}; learned {memory.Discovered.Contains(site.Id)}");
+    }
+
+    // The timetable uses elapsed simulation time, even when the town clock is held.
+    // Leave two seconds to settle on the platform. Use a typical walking pace to
+    // estimate the time left for a visit without coupling cognition to pathfinding.
+    private double PlatformAdjustment(double distance)
+    {
+        const double walkingPace = .85;
+        var visitTime = Train.CurrentDeparture(elapsed) - elapsed - distance / walkingPace - 2;
+        return Math.Clamp(visitTime * .3, -6, 2.4);
     }
 
     private double SiteAdjustment(SemanticAffordance a, double distance)
@@ -37,7 +49,12 @@ internal readonly struct ActivityEvaluation(Personality personality, NeedState n
         if (a.Id == "play")
             return (hour >= 15 || hour < 9 ? 2.3 : .8) + 1.6 * needs.Stimulation - walkCost;
         if (a.Id == "station-wait")
-            return 1.1 + (distance < 28 ? 1.2 : 0) + (atPlatform ? 0 : .7) - walkCost;
+        {
+            var nearby = distance < 28;
+            var approaching = Train.NextArrival(elapsed) - elapsed <= 45;
+            var waiting = Train.AtPlatform(elapsed) ? 0 : nearby && approaching ? 1.9 : .7;
+            return 1.1 + (nearby ? 1.2 : 0) + waiting - walkCost;
+        }
         if (a.Id == "cafe") return 1.7 * needs.Hunger - walkCost;
         if (a.Id == "hall") return -walkCost;
         if (a.Id.StartsWith("bed-", StringComparison.Ordinal))

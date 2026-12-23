@@ -11,6 +11,8 @@ export async function runWorkerSnapshotChecks() {
             await owner.configure('people', 300);
         };
         await start(2046);
+        check(JSON.parse(await owner.exportMemory()).randomness === .5,
+            'A fresh worker should use the default behavioral randomness of 0.5');
         const first = await owner.advance(0);
         const compact = await owner.advance(.2);
         const metrics = await owner.metrics();

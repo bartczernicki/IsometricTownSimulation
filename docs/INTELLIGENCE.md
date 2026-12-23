@@ -69,7 +69,7 @@ Code that calls `DecisionPolicy` directly also needs the
 
 ```csharp
 var brain = new IntelligenceWorld(seed: 1946, capacity: 300, vehicleCapacity: 80, expanded: true);
-brain.Configure("randomness", 1);
+brain.Configure("randomness", .5);
 brain.Configure("sociability", 1);
 brain.Configure("eventFrequency", 1);
 brain.SetFocus(cameraX, cameraZ); // Optional camera-distance cognition LOD.
@@ -239,6 +239,10 @@ activity slightly reinforces the resident’s preference for it.
 [`DecisionPolicy`](../IsometricTownSimulation/Intelligence/DecisionMaking/DecisionPolicy.cs)
 converts scores to probabilities using softmax. It subtracts the largest score
 before exponentiation and uses a temperature of `0.12 + 0.75 * randomness`.
+Fresh native worlds, browser towns and workers start at randomness `0.5`,
+which gives a temperature of `0.495`. A standalone world restores the value
+stored in a version 2 save. A hosted town reapplies its current settings
+after loading, including any user override.
 [`ActivitySelection`](../IsometricTownSimulation/Intelligence/DecisionMaking/ActivitySelection.cs)
 assigns the probabilities and uses one draw from the resident’s seeded random
 stream to pick a goal. Inspecting the probabilities or finding no candidates
@@ -451,9 +455,14 @@ groups nearby pedestrians in eight-unit cells.
 checks that both residents are active, outside, on foot and within three units.
 A protected goal, current conversation or pair cooldown prevents a new commitment.
 Acceptance depends on extraversion, agreeableness, social pressure, stress,
-fatigue and prior trust. The world draws for the initiator first and samples the
-recipient only if the initiator accepts. A decline adds a short cooldown.
-Acceptance creates reciprocal partner IDs and a shared commitment deadline.
+fatigue and prior trust. The world draws for the initiator first. If they
+hesitate, they keep a private memory and wait six simulation seconds before
+trying again. They can still receive invitations. The other resident's random
+stream, memory and cooldowns stay unchanged.
+
+Only a spoken invitation prompts a draw from the recipient. A refusal gives
+the pair a six-second cooldown and can lead to a grievance. Acceptance creates
+reciprocal partner IDs and a shared commitment deadline.
 
 Accepted partners first perform a real C# **greeting** phase (1.8 seconds for
 introductions, 1.2 when both recognize prior meetings). The intent exposes
@@ -553,8 +562,8 @@ group back past 11 AM. Rain ends outdoor play. `Band` uses each musician’s
 route and walking pace to schedule departures for the 4–5 PM performance.
 Lunch at noon and dinner at 6 PM each have an hour of guest turnover.
 
-`Disputes.cs` tracks declined greetings between stressed adults with little
-mutual goodwill. A grievance can escalate while both are still nearby. The
+`Disputes.cs` tracks refusals between stressed adults with little mutual
+goodwill. A grievance can escalate while both are still nearby. The
 town-wide cooldown lasts 120 simulation seconds and the pair’s cooldown lasts
 one town day. [`PoliceDispatch`](../IsometricTownSimulation/Services/Police/PoliceDispatch.cs)
 assigns officers 3 and 12 from 7 AM to 7 PM and
@@ -665,7 +674,16 @@ The engine announces an arrival only when
 reaches the platform at second 42 and departs at second 65. Moving the town clock
 leaves this cycle unchanged. The `platform` activity is available only during
 the stop. Passengers can still wait at the station or explore it at other times.
-An arrival can prompt a station gathering and expires at the sampled departure.
+
+Residents learn the way to the platform when they discover the station entrance
+or its benches, hear an arrival announcement or learn the news in conversation.
+All visits use the same platform capacity. During the 45 seconds before arrival,
+nearby residents give extra weight to waiting at the benches. Direct paths link
+the benches to the platform. Once the train stops, residents weigh the time left
+before departure against the estimated walk and two seconds to settle in.
+They still choose voluntarily and keep existing commitments. The arrival
+announcement expires when the train departs.
+
 `IntelligenceWorld.Train` exposes an [`Intelligence.TrainSchedule`](../IsometricTownSimulation/Intelligence/TrainSchedule.cs)
 record with the legacy nominal `NextHour` and platform presence in `Arriving`.
 The same physical schedule supplies the departure time (`Until`) and next arrival (`NextElapsed`).
@@ -685,8 +703,11 @@ invalid identities, nonfinite/out-of-range needs, invalid relationships,
 unreciprocal social state and overbooked reservations fail explicitly.
 
 **Navigation is not restored as a physical fact.** Import drops transient
-reservations, partners, boarding, indoor state and performance timers. Saved
-goals replan from the next active physical observation and currently held tools.
+reservations, partners, boarding, indoor state, hesitation delays and performance
+timers. Saved goals replan from the next active physical observation and
+currently held tools. Older version 2 saves can contain a temporary train
+response. Import maps that destination to the platform, where the usual
+availability and capacity checks apply.
 The host restores both `brain.Elapsed` and the saved hour, clears its motion
 remainder and rebuilds the corresponding scene. When switching town seeds the
 user's current time takes precedence. Re-export may differ in transient fields.
@@ -874,6 +895,7 @@ are reconstructed from the clock when a town is loaded.
 
 ```sh
 dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
+dotnet run --project Tests/TownChecks.csproj -c Release -- --station
 dotnet run --project Tests/TownChecks.csproj -c Release -- --incidents
 dotnet run --project Tests/TownChecks.csproj -c Release -- --saturday
 ```
@@ -884,6 +906,14 @@ updates and the town bulletin. It also tests train stops and fountain timing
 across midnight, clock changes and held hours. It checks that three resolved stories cannot
 block fresh news, that evicted information updates informed counts, and that
 an inactive resident can return without a duplicate reservation.
+
+`--station` runs seeds 1946 and 2046 for 1,200 simulated seconds each at a
+fixed 2 PM with 300 residents, 80 vehicles and randomness 0.5. It samples the
+full list at each new decision, including candidates beyond the 12 saved in
+history. The baseline included the platform in 153 of 10,804 decisions.
+The check requires at least twice that share and actual platform occupancy
+during at least one of the 20 stops. A second count includes people waiting
+on benches. Both counts exclude residents who have only reserved a spot.
 
 `--incidents` runs seed 2046 at 240 residents, 60 vehicles and frequency 3 for
 1,000 simulated seconds, then stops new calls and allows up to 800 more seconds

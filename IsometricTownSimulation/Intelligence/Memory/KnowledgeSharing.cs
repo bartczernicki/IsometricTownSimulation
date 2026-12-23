@@ -32,7 +32,9 @@ internal sealed class KnowledgeSharing(IReadOnlyDictionary<string, TownEvent> ev
         information[incident.Id] = new(incident.Id, now, source?.Id, confidence);
         if (information.Count > InformationLimit)
             Forget(memory, information.Values.MinBy(i => i.Learned)!.EventId);
-        memory.Discovered.Add("respond-" + incident.Id);
+        // Train news points to the actual platform. A second, temporary destination
+        // would compete for the same trip without respecting the platform's capacity.
+        memory.Discovered.Add(incident.Kind == "train" ? "platform" : "respond-" + incident.Id);
         var text = source is null ? $"Witnessed {incident.Title}." : $"{source.Name} told me: {incident.Title}.";
         memory.Remember(now, "information", text, source?.Id, incident.Id, confidence * .8);
     }

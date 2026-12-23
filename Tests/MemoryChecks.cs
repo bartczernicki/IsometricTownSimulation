@@ -55,5 +55,19 @@ internal static class MemoryChecks
         news.Expire(recipient, 1204);
         IntelligenceChecks.Check(first.KnownBy == 1 && recipient.Discovered.Count == 0 && source.Discovered.Count == 5,
             "A listener forgetting a response site leaves the speaker's knowledge intact");
+
+        var train = new TownEvent { Id = "event-5", Kind = "train", Title = "Chicago train" };
+        events.Add(train.Id, train);
+        var witness = new MemoryRetention();
+        news.Witness(witness, train, 1300);
+        news.Share(speaker, witness, recipient, 1301);
+        IntelligenceChecks.Check(recipient.Information[train.Id].SourceId == speaker.Id && train.KnownBy == 2 &&
+            recipient.Discovered.Ordered is ["platform"], "Train news shared in conversation teaches the platform itself");
+        news.Expire(recipient, 2502);
+        IntelligenceChecks.Check(recipient.Discovered.Contains("platform") && train.KnownBy == 1,
+            "Forgetting an old arrival leaves the permanent platform discovery intact");
+        var places = new Discoveries();
+        places.Add("station-wait");
+        IntelligenceChecks.Check(places.Ordered is ["platform", "station-wait"], "Knowing the waiting benches reveals the platform");
     }
 }

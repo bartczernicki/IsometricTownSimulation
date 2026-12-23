@@ -6,7 +6,8 @@ Residents decide whether to talk and remember how previous encounters went. Each
 
 ## Main classes
 
-- [ConversationPolicy](ConversationPolicy.cs) — Checks proximity, availability and cooldowns, then estimates each resident's chance of accepting an invitation.
+- [ConversationPolicy](ConversationPolicy.cs) — Checks proximity and availability, then samples the initiator's willingness to speak before the recipient's response.
+- [InvitationOutcome](InvitationOutcome.cs) — Distinguishes an ineligible encounter, hesitation, a decline and acceptance. Hesitation creates a private memory and delays outgoing invitations for six seconds. The resident can still accept an invitation. Only a recipient's refusal can lead to a grievance.
 - [RelationshipDynamics](RelationshipDynamics.cs) — Updates trust and affinity after encounters, applies decay and keeps each resident's contact list within 32 entries.
 
 ## Related folders
