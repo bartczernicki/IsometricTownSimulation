@@ -1,5 +1,6 @@
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Rendering;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Transportation.Roads;
@@ -62,9 +63,11 @@ internal sealed class NightWalks(TownSimulation town)
         if (old.Visit is not { Building.Id: VenueVisits.Club, Leaving: true, Leg: < 0 } visit ||
             !(visit.ClosingUnsteady ?? visit.Drinks == 3) || old.Actor >= town.Population || !brain.Assigned(old.Actor)) return false;
         var guest = town.Residents[old.Actor];
+        brain.EndDutyDecision(guest.Id, old, DecisionOutcome.Completed, "Finished the visit to Ott’s Bar.");
         var ordinarySickness = visit.ClosingUnsteady == null && nightDepartures++ % 5 == 0 &&
             !town.Schedule.Duties.Values.Any(d => d.WalkHome is { NextStop: NightStop.Sick });
-        var walk = town.Schedule.Book(guest, "nightwalk", $"bed-{guest.Id}", town.Walks[town.Homes.Households[guest.Id].Door].Position)!;
+        var walk = town.Schedule.Book(guest, "nightwalk", $"bed-{guest.Id}", town.Walks[town.Homes.Households[guest.Id].Door].Position,
+            DecisionType.ReactiveDecision, new("Leaving the bar", "Walk home after finishing drinks at Ott’s Bar."))!;
         walk.WalkHome = new(visit, ordinarySickness,
             visit.SleepDuration > 0 ? town.VenueVisits.LastCall.ChooseRestSlot(RestOffsets.Length) : 0);
         return DirectWalkHome(walk, guest, walk.WalkHome);
@@ -137,7 +140,7 @@ internal sealed class NightWalks(TownSimulation town)
         {
             d.LastIntent = new(d.Kind, narrative, d.Target.X, d.Target.Z, !atDoor, atDoor,
                 false, null, null, d.Site, d.Pose, town.Elapsed + 3600, []);
-            town.Brain.Assign(n.Id, d.LastIntent);
+            d.Assign(town.Brain, d.LastIntent);
         }
         return true;
     }

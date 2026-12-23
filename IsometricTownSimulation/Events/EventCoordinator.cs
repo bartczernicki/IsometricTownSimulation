@@ -1,6 +1,8 @@
+using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Events.Random;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Housing;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Residents;
 
 namespace IsometricTownSimulation.Events;
@@ -29,16 +31,21 @@ internal sealed class EventCoordinator(TownSimulation town, int seed)
     internal void BeginEvacuation(Resident n)
     {
         town.Homes.EndStay(town.Brain, n.Id);
-        if (town.Schedule.RemoveDuty(n.Id)) town.Brain.ReleaseDuty(n.Id);
+        if (town.Schedule.Duties.TryGetValue(n.Id, out var appointment) && town.Schedule.RemoveDuty(n.Id))
+            town.Brain.ReleaseDuty(n.Id, appointment, DecisionOutcome.Interrupted, "A fire alarm required evacuation.");
         Homes.ResetJourney(n);
         n.VisitStage = "";
         n.AtWorkstation = false;
     }
 
-    internal void BookEvacuation(Resident n, string site, Point spot) => town.Schedule.Book(n, "evacuation", site, spot);
-    internal void ReleaseEvacuation(int id)
+    internal Appointment BookEvacuation(Resident n, string site, Point spot, DecisionTrigger trigger) =>
+        town.Schedule.Book(n, "evacuation", site, spot, DecisionType.EmergencyOverride, trigger)!;
+
+    internal void ReleaseEvacuation(int id, ApartmentFire scene)
     {
-        if (town.Schedule.Duties.GetValueOrDefault(id)?.Kind == "evacuation") town.Schedule.RemoveDuty(id);
-        town.Brain.ReleaseDuty(id);
+        if (town.Schedule.Duties.GetValueOrDefault(id) is not { Kind: "evacuation" } appointment) return;
+        town.Schedule.RemoveDuty(id);
+        town.Brain.ReleaseDuty(id, appointment, scene.ClearAt >= 0 ? DecisionOutcome.Completed : DecisionOutcome.Interrupted,
+            scene.ClearAt >= 0 ? "Firefighters gave the all clear." : "The evacuation was cut short.");
     }
 }

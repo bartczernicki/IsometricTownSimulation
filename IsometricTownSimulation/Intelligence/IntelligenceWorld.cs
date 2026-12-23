@@ -51,6 +51,7 @@ public sealed partial class IntelligenceWorld
     private string weather = "clear";
     private int population;
     private int eventSequence;
+    private long decisionSequence;
     private long cognitiveUpdates;
     private long plannerExpansions;
     private long perceptionCandidates;
@@ -185,7 +186,7 @@ public sealed partial class IntelligenceWorld
                 new BehaviorLeaf<CognitionContext>("Has goal", c => c.Mind.Goal is not null ? BehaviorStatus.Success : BehaviorStatus.Failure),
                 new BehaviorLeaf<CognitionContext>("Protect or reconsider", ProtectGoal)),
             new BehaviorLeaf<CognitionContext>("Mutual invitation", c => TrySocial(c.Mind, c.Observation) ? BehaviorStatus.Running : BehaviorStatus.Failure),
-            new BehaviorLeaf<CognitionContext>("Softmax goal and GOAP", c => { Choose(c.Mind, c.Observation); return c.Mind.Goal is not null ? BehaviorStatus.Running : BehaviorStatus.Failure; }),
+            new BehaviorLeaf<CognitionContext>("Softmax goal and GOAP", Choose),
             new BehaviorLeaf<CognitionContext>("Idle fallback", c => { c.Mind.Intent = Idle(c.Mind, c.Observation); return BehaviorStatus.Success; }));
     }
 
@@ -299,7 +300,7 @@ public sealed partial class IntelligenceWorld
                     Decay(mind);
                     if (mind.Intent.Activity is not ("nightwalk" or "pupil" or "recess" or "band" or "police" or "custody" or "daypost" or "shopkeeper") &&
                         mind.Identity.Id != TownStaff.Publican &&
-                        !observation.Inside && TryEmergency(mind, observation)) mind.OnDuty = false;
+                        !observation.Inside) TryEmergency(mind, observation);
                 }
                 continue;
             }
@@ -307,7 +308,10 @@ public sealed partial class IntelligenceWorld
             if (onDuty && mind.Goal?.Id != "shift-2")
             {
                 Interrupt(mind, "Opening the service station.", false);
-                StartGoal(mind, byAffordance["shift-2"], "Tending the pumps during the service station’s opening hours.");
+                var shift = byAffordance["shift-2"];
+                StartGoal(mind, shift, "Tending the pumps during the service station’s opening hours.",
+                    DecisionType.ScheduledObligation, new("Service station shift", "The mechanic is scheduled to tend the pumps.",
+                        shift.Opens, shift.Closes));
             }
             else Execute(mind, observation);
             if (now < mind.NextThink) continue;
@@ -317,7 +321,7 @@ public sealed partial class IntelligenceWorld
             mind.NextThink = now + Math.Max(lod, observation.Inside ? 3.5 : observation.VehicleId is not null ? 2.5 : .8 + mind.Identity.Id % 7 * .1);
             Perceive(mind, observation);
             Decay(mind);
-            if (!onDuty) cognitionTree.Tick(new(mind, observation));
+            if (!onDuty) cognitionTree.Tick(new(mind, observation, mind.Goal is not null));
         }
         if (expanded) UpdatePlayRounds();
         foreach (var a in affordances)
@@ -381,18 +385,62 @@ public sealed partial class IntelligenceWorld
     {
         var m = GetMind(residentId);
         var o = ObservationOf(residentId) ?? new(residentId, m.Identity.Home.X, m.Identity.Home.Z, true, false, false, null, "unknown");
-        return Evaluate(m, o).AsReadOnly();
+        return Evaluate(m, o, out _).AsReadOnly();
+    }
+
+    /// <summary>
+    /// Returns the resident's retained softmax draws, newest first. Reading history never
+    /// evaluates current choices. Legacy episodes with no recorded draw remain in the inspector.
+    /// </summary>
+    public IReadOnlyList<DecisionTrace> GetDecisionTraces(int residentId) =>
+        GetMind(residentId).Memory.SampledDecisions()
+            .Select(e => Trace(residentId, e)).ToList().AsReadOnly();
+
+    private DecisionTrace Trace(int residentId, MemoryEntry entry)
+    {
+        var decision = entry.Decision!;
+        var data = decision.Evidence!;
+        // Only names are looked up today. The distance, scores and draw are historical.
+        var candidates = decision.Candidates.Select(c => c with
+        {
+            DisplayName = byAffordance.GetValueOrDefault(c.AffordanceId)?.Name ?? c.AffordanceId
+        }).ToArray();
+        return new(data.DecisionId, residentId, entry.At, data.DecisionSource, Array.AsReadOnly(candidates),
+            data.CandidateCount, data.Temperature, data.RandomDraw, data.IntervalStart, data.IntervalEnd,
+            decision.SelectedAffordanceId, data.OtherProbability, data.Outcome, data.OutcomeTime, data.OutcomeReason);
+    }
+
+    private InspectorRow DecisionRow(int residentId, MemoryEntry entry, IReadOnlyList<DecisionRecord> history)
+    {
+        var decision = entry.Decision!;
+        if (decision.Evidence is null)
+            return new($"{entry.At:F1} · {decision.SelectedAffordanceId}",
+                $"u={decision.Utility:F3}; p={decision.Probability:0.00%}; {decision.Reason}; candidates: " +
+                string.Join("; ", decision.Candidates.Select(c => $"{c.AffordanceId} u={c.Utility:F3} p={c.Probability:0.00%} {c.Reason}")),
+                decision.Probability);
+        var trace = history.FirstOrDefault(d => d.DecisionId == decision.Evidence.DecisionId)?.ProbabilisticTrace
+            ?? Trace(residentId, entry);
+        return new($"{entry.At:F1} · {trace.SelectedCandidate.DisplayName}",
+            $"{trace.Outcome} · {decision.Probability:0.00%} · draw {trace.RandomDraw:0.00%}", decision.Probability) { Trace = trace };
     }
 
     // A host may communicate a player-requested errand, but cannot bypass eligibility, commitments or navigation.
-    public bool RequestActivity(int residentId, string affordanceId, bool urgent = false)
+    public bool RequestActivity(int residentId, string affordanceId, bool urgent = false) =>
+        RequestActivity(residentId, affordanceId, urgent, DecisionType.AssignedActivity,
+            new("Requested errand", urgent ? "An urgent request took priority." : "The resident accepted a requested errand.",
+                Eligibility: "The destination was available and the resident was eligible."));
+
+    internal bool RequestActivity(int residentId, string affordanceId, bool urgent, DecisionType type, DecisionTrigger trigger)
     {
         var m = GetMind(residentId);
+        // A physical controller must release its duty first. While on duty the
+        // resident cannot execute an errand, and the town omits it from saves.
+        if (m.OnDuty) return false;
         if (!byAffordance.TryGetValue(affordanceId, out var a) || !Eligible(m, a)) return false;
         if (!urgent && (m.Partner is not null || m.Goal is not null && now < m.CommitmentUntil)) return false;
         Interrupt(m, urgent ? "Urgent host request interrupted the prior commitment." : "Accepted a requested errand.", false);
         m.Memory.Discovered.Add(a.Id);
-        return StartGoal(m, a, "Accepted requested errand; physical prerequisites still apply.");
+        return StartGoal(m, a, "Accepted requested errand; physical prerequisites still apply.", type, trigger);
     }
 
     public void NotifyInterrupted(int residentId, string reason)
@@ -433,7 +481,7 @@ public sealed partial class IntelligenceWorld
             a.Relationships.GetValueOrDefault(recipientId), sociability);
         var bp = ConversationPolicy.Acceptance(b.Identity.Personality, in b.Needs, in b.Emotion,
             b.Relationships.GetValueOrDefault(initiatorId), sociability);
-        var outcome = ConversationPolicy.Sample(a.Random, ap, b.Random, bp);
+        var outcome = ConversationPolicy.Sample(a.Random, ap, b.Random, bp, out var invitation, out var response);
         if (outcome == InvitationOutcome.Hesitated)
         {
             a.NextInvitationAt = now + ConversationPolicy.RetryDelay;
@@ -449,6 +497,13 @@ public sealed partial class IntelligenceWorld
         }
         Interrupt(a, "Mutually accepted conversation.", false);
         Interrupt(b, "Mutually accepted conversation.", false);
+        var interaction = ++decisionSequence;
+        a.Decisions.Begin(now, interaction, DecisionType.SocialDecision, "conversation", null, null,
+            new("Mutual invitation", $"{b.Identity.Name} accepted the invitation to talk."),
+            social: new(interaction, recipientId, b.Identity.Name, true, ap, bp, invitation, response!.Value));
+        b.Decisions.Begin(now, ++decisionSequence, DecisionType.SocialDecision, "conversation", null, null,
+            new("Mutual invitation", $"Accepted an invitation from {a.Identity.Name}."),
+            social: new(interaction, initiatorId, a.Identity.Name, false, ap, bp, invitation, response.Value));
         var until = now + ActivityDuration.Sample(a.Random, 9 + 8 * b.Identity.Personality.Patience,
             a.Identity.Personality.Patience);
         a.Partner = recipientId;
@@ -458,7 +513,7 @@ public sealed partial class IntelligenceWorld
         var familiarA = a.Relationships.GetValueOrDefault(recipientId)?.Conversations > 0;
         var familiarB = b.Relationships.GetValueOrDefault(initiatorId)?.Conversations > 0;
         a.GreetingUntil = b.GreetingUntil = now + (familiarA && familiarB ? 1.2 : 1.8);
-        var acceptance = $"Both accepted (p={ap:F2}, {bp:F2}); holding a reciprocal commitment. ";
+        var acceptance = $"Both accepted (p={ap:0.00%}, {bp:0.00%}); holding a reciprocal commitment. ";
         a.Reason = acceptance + (familiarA ? $"Recognizes {b.Identity.Name} from prior meetings." : $"Introduces themself to {b.Identity.Name}.");
         b.Reason = acceptance + (familiarB ? $"Recognizes {a.Identity.Name} from prior meetings." : $"Introduces themself to {a.Identity.Name}.");
         a.Intent = SocialIntent(a, oa);
@@ -505,7 +560,8 @@ public sealed partial class IntelligenceWorld
             RecentMemories(m), StoryReason(m));
         if (!detailed) return story;
         var p = m.Identity.Personality;
-        var choices = m.Choices.Count > 0 ? m.Choices : EvaluateChoices(residentId);
+        var choices = EvaluateChoices(residentId);
+        var history = GetDecisionHistory(residentId);
         var currentAffordance = m.Goal ?? (m.Intent.AffordanceId is not null ? byAffordance.GetValueOrDefault(m.Intent.AffordanceId) : null);
         InspectorRow[] personality =
         [
@@ -514,8 +570,11 @@ public sealed partial class IntelligenceWorld
             Row("Curiosity", p.Curiosity), Row("Punctuality", p.Punctuality), Row("Generosity", p.Generosity),
             Row("Risk tolerance", p.RiskTolerance), Row("Habit", p.Habit)
         ];
-        return story with { Sections =
+        return story with { DecisionHistory = history, Sections =
         [
+            new(InspectorSection.LiveChoices, choices.OrderByDescending(c => c.Probability)
+                .Select(c => new InspectorRow(byAffordance[c.AffordanceId].Name,
+                    InspectorRow.Chance(c.Probability), c.Probability)).ToArray()),
             new("Identity", [new("Home", m.Identity.Home.Name), new("Workplace", m.Identity.Workplace.Name),
                 new("Render role (not a policy)", m.Identity.Role),
                 new("Vehicle", expanded && m.Identity.VehicleId == PoliceDispatch.Wagon ? "None" : m.Identity.VehicleId?.ToString(CultureInfo.InvariantCulture) ?? "None")]),
@@ -529,8 +588,6 @@ public sealed partial class IntelligenceWorld
                  new("Executable effects", currentAffordance.Effects)]),
             new("Preferences and schedule", [.. m.Preferences.Select(kv => new InspectorRow(kv.Key, F(kv.Value))),
                 .. m.Schedule.Select(s => new InspectorRow(s.Activity, $"{s.StartHour:0.#}–{s.EndHour:0.#}; importance {s.Importance:0.##}"))]),
-            new("Utility and softmax", choices.Select(c => new InspectorRow(c.Activity + " · " + c.AffordanceId,
-                $"u={c.Utility:F3}; p={c.Probability:P1}; {c.Reason}", c.Probability)).ToArray()),
             new("Hierarchical BT and GOAP", [new("Root", "Reactive selector: emergency > reciprocal social > committed sequence > utility > idle"),
                 new("Leaf", m.Stage), new("Goal", m.Goal?.Id ?? "None"), new("Commitment until", F(m.CommitmentUntil)),
                 new("Tools", m.HasTools.ToString()), .. m.Plan.Select((a, i) => new InspectorRow($"{(i == m.PlanIndex ? "▶" : "·")} {a.Name}",
@@ -538,11 +595,8 @@ public sealed partial class IntelligenceWorld
             new("Relationships", m.Relationships.Values.OrderByDescending(r => r.Affinity).Select(r =>
                 new InspectorRow(residents[r.OtherId].Name, $"trust {r.Trust:F2}; affinity {r.Affinity:F2}; meetings {r.Conversations}", r.Trust)).ToArray()),
             new("Memory", m.Memory.Entries.AsEnumerable().Reverse().Select(e => new InspectorRow($"{e.At:F1} · {e.Kind}", e.Text, e.Salience)).ToArray()),
-            new("Remembered decisions", m.Memory.Entries.AsEnumerable().Reverse().Where(e => e.Decision is not null).Select(e =>
-                new InspectorRow($"{e.At:F1} · {e.Decision!.SelectedAffordanceId}",
-                    $"u={e.Decision.Utility:F3}; p={e.Decision.Probability:P1}; {e.Decision.Reason}; candidates: " +
-                    string.Join("; ", e.Decision.Candidates.Select(c => $"{c.AffordanceId} u={c.Utility:F3} p={c.Probability:P1} {c.Reason}")),
-                    e.Decision.Probability)).ToArray()),
+            new("Remembered decisions", m.Memory.Entries.AsEnumerable().Reverse().Where(e => e.Decision is not null)
+                .Select(e => DecisionRow(residentId, e, history)).ToArray()),
             new("Information", m.Memory.Information.Values.Select(i => new InspectorRow(i.EventId,
                 $"source {i.SourceId?.ToString() ?? "witness"}; confidence {i.Confidence:F2}; learned {i.Learned:F1}", i.Confidence)).ToArray()),
             new("Destination and perception", [new("Stand position", $"{m.Intent.DestinationX:F2}, {m.Intent.DestinationZ:F2}"),
@@ -893,15 +947,20 @@ public sealed partial class IntelligenceWorld
     {
         var m = context.Mind;
         if (now < m.CommitmentUntil || m.Slot is not null || expanded && m.Goal?.Activity == "assist") return BehaviorStatus.Running;
-        m.Choices = Evaluate(m, context.Observation);
-        if (!ActivitySelection.ShouldReplan(m.Choices, m.Goal!.Id)) return BehaviorStatus.Running;
-        Interrupt(m, "Commitment elapsed and a materially stronger need warrants replanning.", true);
+        m.Choices = Evaluate(m, context.Observation, out _);
+        if (!ActivitySelection.ShouldReplan(m.Choices, m.Goal!.Id))
+        {
+            m.Decisions.Reconsidered = true;
+            return BehaviorStatus.Running;
+        }
+        Interrupt(m, "Commitment elapsed and a materially stronger need warrants replanning.", true, DecisionOutcome.Abandoned);
         return BehaviorStatus.Failure;
     }
 
-    private List<ChoiceEstimate> Evaluate(Mind m, AgentSample o)
+    private List<ChoiceEstimate> Evaluate(Mind m, AgentSample o, out double temperature)
     {
-        var choices = new List<ChoiceEstimate>();
+        var scores = activitySelection.ScoreBuffer(m.Memory.Discovered.Count);
+        var count = 0;
         var evaluation = new ActivityEvaluation(m.Identity.Personality, m.Needs, m.Schedule, m.Memory,
             hour, sociability, raining: EffectiveRain, expanded: expanded, elapsed: now,
             carrying: m.CarryUntil > now);
@@ -910,28 +969,44 @@ public sealed partial class IntelligenceWorld
         {
             if (!byAffordance.TryGetValue(id, out var a) || !Eligible(m, a)) continue;
             var distance = Distance(o.X, o.Z, a.X, a.Z);
-            choices.Add(evaluation.Estimate(a, distance, m.Preferences.GetValueOrDefault(a.Activity)));
+            scores[count++] = evaluation.Estimate(a, distance, m.Preferences.GetValueOrDefault(a.Activity));
         }
-        activitySelection.AssignProbabilities(choices, randomness);
-        return choices;
+        temperature = ActivitySelection.Temperature(randomness);
+        return activitySelection.AssignProbabilities(scores[..count], temperature);
     }
 
-    private void Choose(Mind m, AgentSample o)
+    private BehaviorStatus Choose(CognitionContext context)
     {
-        m.Choices = Evaluate(m, o);
-        var choice = ActivitySelection.Sample(m.Choices, m.Random);
-        if (choice is null) { m.Reason = "No discovered, open, compatible, unreserved affordance."; return; }
-        if (StartGoal(m, byAffordance[choice.AffordanceId],
-            $"Softmax selected {choice.Activity} (utility {choice.Utility:F2}, probability {choice.Probability:P1}); needs, traits, schedule and travel cost contributed."))
-            m.Memory.RememberDecision(now, choice, m.Choices, m.Reason, m.Goal?.EventId);
+        var m = context.Mind;
+        m.Choices = Evaluate(m, context.Observation, out var temperature);
+        if (ActivitySelection.Sample(m.Choices, m.Random) is not { } sample)
+        {
+            m.Reason = "No discovered, open, compatible, unreserved affordance.";
+            return BehaviorStatus.Failure;
+        }
+        var source = context.HadGoal ? DecisionSource.Replanning : DecisionSource.FreeChoice;
+        StartDecision(m, sample, temperature, source);
+        return m.Goal is not null ? BehaviorStatus.Running : BehaviorStatus.Failure;
     }
 
-    private bool StartGoal(Mind m, SemanticAffordance a, string reason)
+    private void StartDecision(Mind m, SampledChoice sample, double temperature, DecisionSource source)
+    {
+        var choice = sample.Choice;
+        var site = byAffordance[choice.AffordanceId];
+        var reason = $"Softmax selected {choice.Activity} (utility {choice.Utility:F2}, probability {choice.Probability:0.00%}); needs, traits, schedule and travel cost contributed.";
+        m.Decisions.BeginSample(now, ++decisionSequence, source, temperature, sample, m.Choices, reason, site.EventId);
+        if (!StartGoal(m, site, reason, DecisionType.ProbabilisticChoice, null))
+            m.Decisions.End(now, DecisionOutcome.Abandoned, "The selected activity could not be started.");
+    }
+
+    private bool StartGoal(Mind m, SemanticAffordance a, string reason, DecisionType type, DecisionTrigger? trigger)
     {
         if (!Eligible(m, a)) return false;
         var plan = GoapPlanner.Plan(a, byAffordance["hardware"], m.HasTools, out var expanded);
         plannerExpansions += expanded;
         if (plan.Count == 0 || plan.Any(p => !byAffordance[p.AffordanceId].Available)) return false;
+        if (type != DecisionType.ProbabilisticChoice)
+            m.Decisions.Begin(now, ++decisionSequence, type, a.Activity, a.Id, a.Name, trigger!);
         Reserve(m, a, now + 120);
         m.Goal = a;
         m.HasRidden = false;
@@ -955,12 +1030,16 @@ public sealed partial class IntelligenceWorld
             "hall" or "play" or "catch" or "hopscotch" => "library",
             _ => null
         };
-        Interrupt(m, "This stop is no longer available. Deciding where to go next.", false);
+        var reason = now - m.GoalStarted > 240 ? "The trip exceeded the 240-second time limit." :
+            "This stop is no longer available. Deciding where to go next.";
+        Interrupt(m, reason, false, DecisionOutcome.Abandoned);
         m.Intent = Idle(m, o);
         if (shelter is not null && byAffordance[shelter] is { Available: true } indoors && Eligible(m, indoors))
         {
             m.Memory.Discovered.Add(shelter);
-            StartGoal(m, indoors, "Moving indoors after the outdoor activity closed.");
+            var cause = EffectiveRain && NeedsDryWeather(site) ? "Rain closed the outdoor activity." : reason;
+            StartGoal(m, indoors, "Moving indoors after the outdoor activity closed.", DecisionType.ReactiveDecision,
+                new("Indoor fallback", $"{cause} Moving inside to {indoors.Name}.", Eligibility: "An indoor space was available."));
         }
     }
 
@@ -1009,7 +1088,7 @@ public sealed partial class IntelligenceWorld
         var ownReservation = m.Goal.Slots.FindIndex(m.OwnsSlot);
         if (ownReservation < 0)
         {
-            if (!Eligible(m, m.Goal)) { Interrupt(m, "Reservation lost; retry utility selection.", false); return; }
+            if (!Eligible(m, m.Goal)) { Interrupt(m, "Reservation lost; retry utility selection.", false, DecisionOutcome.Abandoned); return; }
             Reserve(m, m.Goal, now + 30);
         }
         else m.Goal.Slots[ownReservation] = new(m.Identity.Id, now + 30);
@@ -1018,7 +1097,7 @@ public sealed partial class IntelligenceWorld
         var target = byAffordance[action.AffordanceId];
         if (!target.Available)
         {
-            Interrupt(m, "GOAP prerequisite location closed.", false);
+            Interrupt(m, "GOAP prerequisite location closed.", false, DecisionOutcome.Abandoned);
             return;
         }
         if (action.Name.StartsWith("Navigate", StringComparison.Ordinal))
@@ -1055,7 +1134,7 @@ public sealed partial class IntelligenceWorld
         {
             if (m.Stage == "Perform" || !Navigate(m, o, target)) return;
             if (m.Stage != "Ready") { m.Stage = "Ready"; m.PerformStarted = now; }
-            if (now - m.PerformStarted > 45) Interrupt(m, "No playmate arrived in time.", false);
+            if (now - m.PerformStarted > 45) Interrupt(m, "No playmate arrived in time.", false, DecisionOutcome.Abandoned);
             else m.Intent = Intent(m, target, false, false, false, null, "waiting");
             return;
         }
@@ -1146,6 +1225,7 @@ public sealed partial class IntelligenceWorld
     private void Finish(Mind m)
     {
         if (m.Goal is null) return;
+        m.Decisions.End(now, DecisionOutcome.Completed, $"Finished the activity at {m.Goal.Name}.");
         var purchasedPaper = expanded && m.Goal.Id == "newsstand" && !EffectiveRain;
         m.Memory.Remember(now, "activity", $"Completed {m.Goal.Activity} at {m.Goal.Id}; observed arrival and duration elapsed.", null, m.Goal.EventId, .6);
         m.Preferences[m.Goal.Activity] = Math.Clamp(m.Preferences.GetValueOrDefault(m.Goal.Activity) + .03, -1, 1);
@@ -1252,7 +1332,9 @@ public sealed partial class IntelligenceWorld
                 var repair = byAffordance["respond-" + incident.Id];
                 if (Distance(o.X, o.Z, repair.X, repair.Z) > 18 || !Eligible(m, repair)) continue;
                 Interrupt(m, "A stalled motor nearby needs the tools I carry.", true);
-                return StartGoal(m, repair, "Heard about a nearby breakdown and already have the tools to help.");
+                return StartGoal(m, repair, "Heard about a nearby breakdown and already have the tools to help.",
+                    DecisionType.EmergencyOverride, new("Roadside assistance", incident.Title, EventId: incident.Id,
+                        Eligibility: "The resident was nearby on foot and had the tools to help."));
             }
         }
         // Scan in event order and stop at the first known emergency in range.
@@ -1269,7 +1351,10 @@ public sealed partial class IntelligenceWorld
         var goal = byAffordance["respond-" + emergency.Id];
         if (!Eligible(m, goal) || !m.HasTools && !byAffordance["hardware"].Available) return false;
         Interrupt(m, "Emergency reactive BT branch preempted the commitment.", true);
-        return StartGoal(m, goal, "Emergency: helping outweighs the current commitment; planning prerequisites before assistance.");
+        return StartGoal(m, goal, "Emergency: helping outweighs the current commitment; planning prerequisites before assistance.",
+            DecisionType.EmergencyOverride, new("Emergency assistance", emergency.Title, EventId: emergency.Id,
+                Eligibility: m.HasTools ? "The resident was close enough to help and had tools." :
+                    "The resident was close enough to help and could collect tools first."));
     }
 
     private void Share(Mind source, Mind recipient) =>
@@ -1283,6 +1368,7 @@ public sealed partial class IntelligenceWorld
         UpdateRelationship(b, a, .08);
         foreach (var m in new[] { a, b })
         {
+            m.Decisions.End(now, DecisionOutcome.Completed, $"Finished talking with {residents[m.Partner!.Value].Name}.");
             m.Needs = NeedDynamics.AfterConversation(in m.Needs);
             m.Emotion = EmotionDynamics.AfterConversation(in m.Emotion);
             m.Cooldowns[m.Partner!.Value] = now + 25 + 35 * m.Identity.Personality.Habit;
@@ -1305,11 +1391,20 @@ public sealed partial class IntelligenceWorld
     private void UpdateRelationship(Mind a, Mind b, double amount, bool conversation = true) =>
         RelationshipDynamics.Update(a.Relationships, a.Identity.Id, b.Identity.Id, amount, now, conversation);
 
-    private void Interrupt(Mind m, string reason, bool memory)
+    private void Interrupt(Mind m, string reason, bool memory, DecisionOutcome outcome = DecisionOutcome.Interrupted,
+        bool keepDuty = false)
     {
+        if (!keepDuty)
+        {
+            m.Decisions.End(now, outcome, reason);
+            // Once the owner is gone, its later release will be ignored. A
+            // returning resident must be free to consider another activity.
+            m.OnDuty = false;
+        }
         if (m.Partner is int partner)
         {
             var other = minds[partner];
+            other.Decisions.End(now, DecisionOutcome.Interrupted, reason);
             other.Partner = null;
             other.Stage = "Idle";
             other.CommitmentUntil = now;
@@ -1508,7 +1603,7 @@ public sealed partial class IntelligenceWorld
         {
             m.Memory.Information.Remove(e.Id);
             m.Memory.Discovered.Remove("respond-" + e.Id);
-            if (m.Goal?.EventId == e.Id) Interrupt(m, "Resolved incident retired from the bounded event registry.", false);
+            if (m.Goal?.EventId == e.Id) Interrupt(m, "Resolved incident retired from the bounded event registry.", false, DecisionOutcome.Abandoned);
         }
     }
     private void Resolve(TownEvent e, string resolution)

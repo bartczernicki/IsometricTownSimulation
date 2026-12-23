@@ -1,0 +1,136 @@
+using IsometricTownSimulation.Intelligence.DecisionMaking;
+
+namespace IsometricTownSimulation.Intelligence.Memory;
+
+/// <summary>
+/// Checks historical scores, sampling evidence and goal ownership before a saved town
+/// is restored. Legacy summaries have no draw and can only be checked against their winner.
+/// </summary>
+internal static class DecisionValidation
+{
+    private const double Tolerance = 1e-12;
+
+    internal static bool IsValid(MemoryEntry entry, string? goalId, WorldMemory world, HashSet<long> ids)
+    {
+        var decision = entry.Decision!;
+        var candidates = decision.Candidates;
+        if (decision.Reason is not { Length: <= 4096 } || decision.Activity is not { Length: <= 4096 } ||
+            candidates is not { Count: > 0 and <= MemoryRetention.CandidateLimit } ||
+            candidates.Any(c => c is null || c.AffordanceId is not { Length: > 0 and <= 4096 } ||
+                c.Activity is not { Length: <= 4096 } || c.Reason is not { Length: <= 4096 } ||
+                !double.IsFinite(c.Utility) || c.Probability is not (>= 0 and <= 1))) return false;
+        var winner = candidates.FirstOrDefault(c => c.AffordanceId == decision.SelectedAffordanceId);
+        if (winner is null || winner.Utility != decision.Utility || winner.Probability != decision.Probability ||
+            winner.Activity != decision.Activity) return false;
+        if (decision.Evidence is not { } e) return true;
+
+        if (e.DecisionId <= 0 || e.DecisionId > world.DecisionSequence || !ids.Add(e.DecisionId) ||
+            e.InterruptedDecisionId is { } prior && (prior <= 0 || prior >= e.DecisionId) ||
+            !Enum.IsDefined(e.DecisionSource) || !Enum.IsDefined(e.Outcome) ||
+            !double.IsFinite(e.Temperature) || e.Temperature < ActivitySelection.Temperature(0) ||
+            e.Temperature > ActivitySelection.Temperature(3) || e.RandomDraw is not (>= 0 and < 1) ||
+            e.IntervalStart is not (>= 0 and <= 1) || e.IntervalEnd is not (>= 0 and <= 1) ||
+            e.IntervalStart > e.IntervalEnd || e.RandomDraw < e.IntervalStart - Tolerance ||
+            e.RandomDraw > e.IntervalEnd + Tolerance ||
+            Math.Abs(e.IntervalEnd - e.IntervalStart - winner.Probability) > Tolerance ||
+            candidates.Count != Math.Min(e.CandidateCount, MemoryRetention.CandidateLimit) ||
+            e.OtherProbability is not (>= 0 and <= 1) ||
+            e.CandidateCount == candidates.Count && e.OtherProbability != 0 ||
+            Math.Abs(candidates.Sum(c => c.Probability) + e.OtherProbability - 1) > Tolerance ||
+            candidates.Select(c => c.AffordanceId).Distinct().Count() != candidates.Count) return false;
+
+        var beforeWinner = 0d;
+        var previousProbability = 1d;
+        foreach (var c in candidates)
+        {
+            if (c.Distance is not double distance || !double.IsFinite(distance) || distance < 0 ||
+                c.UtilityBreakdown is not { } factors || !double.IsFinite(factors.Total) ||
+                Math.Abs(factors.Total - c.Utility) > Tolerance * Math.Max(1, Math.Abs(c.Utility)) ||
+                c.Probability > previousProbability) return false;
+            previousProbability = c.Probability;
+            if (StringComparer.Ordinal.Compare(c.AffordanceId, winner.AffordanceId) < 0)
+                beforeWinner += c.Probability;
+        }
+        // Discovery order is ordinal. Only the omitted mass can be missing from the prefix.
+        if (e.IntervalStart < beforeWinner - Tolerance ||
+            e.IntervalStart > beforeWinner + e.OtherProbability + Tolerance) return false;
+        if (e.Outcome == DecisionOutcome.Pending)
+            return e.OutcomeTime is null && e.OutcomeReason is null &&
+                (goalId == winner.AffordanceId || goalId is null && winner.AffordanceId == "general");
+        return e.OutcomeTime is { } end && end >= entry.At && end <= world.Elapsed &&
+            e.OutcomeReason is { Length: > 0 and <= 4096 };
+    }
+
+    /// <summary>Validates both histories together. A resident can have only one active commitment.</summary>
+    internal static bool HistoryValid(ResidentMemory resident, WorldMemory world, HashSet<long> ids)
+    {
+        var newest = 0L;
+        var pending = 0L;
+        bool CheckOrder(long id, DecisionOutcome outcome)
+        {
+            newest = Math.Max(newest, id);
+            if (outcome != DecisionOutcome.Pending) return true;
+            if (pending != 0) return false;
+            pending = id;
+            return true;
+        }
+
+        foreach (var entry in resident.Memories)
+            if (entry.Decision?.Evidence is { } sample && !CheckOrder(sample.DecisionId, sample.Outcome)) return false;
+        // Only the latest sample can survive eviction outside the episode list.
+        if (resident.RetainedDecision is { } retained &&
+            (retained is not { Kind: "decision", Decision.Evidence: { } e, Text.Length: <= 4096 } ||
+             e.DecisionId <= newest || resident.Memories.Count(m => m.Kind == "decision") >= MemoryRetention.DecisionLimit ||
+             retained.At < 0 || retained.At > world.Elapsed || retained.Salience is < 0 or > 1 ||
+             !IsValid(retained, resident.GoalId, world, ids) || !CheckOrder(e.DecisionId, e.Outcome))) return false;
+
+        if (resident.Decisions is { } records)
+        {
+            if (records.Count > DecisionHistory.Limit) return false;
+            var previous = 0L;
+            foreach (var record in records)
+            {
+                if (record is null || record.ResidentId != resident.Id || record.DecisionId <= previous ||
+                    record.DecisionId > world.DecisionSequence || !ids.Add(record.DecisionId) ||
+                    !CheckOrder(record.DecisionId, record.Outcome) || !RuleValid(record, resident, world)) return false;
+                previous = record.DecisionId;
+            }
+        }
+        return pending == 0 || pending == newest;
+    }
+
+    private static bool RuleValid(DecisionRecord d, ResidentMemory resident, WorldMemory world)
+    {
+        if (!Enum.IsDefined(d.DecisionType) || !Enum.IsDefined(d.Outcome) ||
+            d.DecisionType is DecisionType.ProbabilisticChoice or DecisionType.ContinuedCommitment ||
+            d.ProbabilisticTrace is not null || d.Commitment is not null ||
+            d.InterruptedDecisionId is { } prior && (prior <= 0 || prior >= d.DecisionId) ||
+            d.SimulationTime < 0 || d.SimulationTime > world.Elapsed ||
+            d.Activity is not { Length: > 0 and <= 4096 } || d.DestinationId?.Length > 4096 || d.Destination?.Length > 4096 ||
+            d.Trigger is not { Rule.Length: > 0 and <= 4096, Explanation.Length: > 0 and <= 4096 } ||
+            d.Trigger.StartHour is < 0 or > 24 || d.Trigger.EndHour is < 0 or > 24 ||
+            d.Trigger.Eligibility?.Length > 4096 || d.Trigger.EventId?.Length > 4096) return false;
+        if ((d.DecisionType == DecisionType.SocialDecision) != (d.SocialEvidence is not null)) return false;
+        if (d.SocialEvidence is { } s &&
+            (d.IsDuty || s.PartnerId < 0 || s.PartnerId >= world.Capacity || s.PartnerId == resident.Id ||
+             s.PartnerName is not { Length: > 0 and <= 4096 } || s.InteractionId <= 0 ||
+             s.InteractionId != (s.IsInitiator ? d.DecisionId : d.DecisionId - 1) ||
+             s.Willingness is < .01 or > .98 || s.Acceptance is < .01 or > .98 ||
+             s.InitiatorDraw < 0 || s.InitiatorDraw > s.Willingness ||
+             s.RecipientDraw < 0 || s.RecipientDraw > s.Acceptance)) return false;
+        if (d.Outcome != DecisionOutcome.Pending)
+            return d.OutcomeTime is { } end && end >= d.SimulationTime && end <= world.Elapsed &&
+                d.OutcomeReason is { Length: > 0 and <= 4096 };
+        if (d.OutcomeReason is not null || d.OutcomeTime is not null) return false;
+        if (d.SocialEvidence is { } partner) return resident.PartnerId == partner.PartnerId;
+        if (d.IsDuty) return resident.GoalId is null && resident.PartnerId is null;
+        return d.DestinationId is not null && (d.DestinationId == resident.GoalId ||
+            d.DestinationId == "general" && resident.GoalId is null);
+    }
+
+    internal static bool Paired(SocialDecisionEvidence left, ResidentMemory partner) =>
+        partner.Decisions?.LastOrDefault() is { Outcome: DecisionOutcome.Pending, SocialEvidence: { } right } &&
+        left.InteractionId == right.InteractionId && left.IsInitiator != right.IsInitiator &&
+        left.Willingness == right.Willingness && left.Acceptance == right.Acceptance &&
+        left.InitiatorDraw == right.InitiatorDraw && left.RecipientDraw == right.RecipientDraw;
+}

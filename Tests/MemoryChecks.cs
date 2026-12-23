@@ -1,4 +1,5 @@
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Intelligence.Memory;
 
 /// <summary>Exercises bounded decision history, memory decay and the spread of event information.</summary>
@@ -14,7 +15,11 @@ internal static class MemoryChecks
 
         var choices = Enumerable.Range(1, 13).Select(i => new ChoiceEstimate($"site-{i}", "rest", i, i / 91d, "")).ToList();
         for (var i = 0; i < 17; i++)
-            memory.RememberDecision(65 + i, choices[0], choices, "Selected a seat", null);
+        {
+            memory.RememberDecision(65 + i, i + 1, DecisionSource.FreeChoice, .495,
+                ActivitySelection.Select(choices, .005), choices, "Selected a seat", null);
+            memory.EndDecision(65 + i, DecisionOutcome.Completed, "Finished.");
+        }
         var decisions = memory.Entries.Where(e => e.Decision is not null).ToList();
         IntelligenceChecks.Check(decisions.Count == 16 && decisions[0].At == 66 && memory.Entries.Count == 64,
             "The decision limit evicts an old decision before another episode");

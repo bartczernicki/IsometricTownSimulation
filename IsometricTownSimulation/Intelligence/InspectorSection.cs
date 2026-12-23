@@ -1,3 +1,6 @@
 namespace IsometricTownSimulation.Intelligence;
 
-public sealed record InspectorSection(string Title, IReadOnlyList<InspectorRow> Rows);
+public sealed record InspectorSection(string Title, IReadOnlyList<InspectorRow> Rows)
+{
+    internal const string LiveChoices = "Live choices";
+}

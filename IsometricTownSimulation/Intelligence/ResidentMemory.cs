@@ -1,3 +1,6 @@
+using System.Text.Json.Serialization;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
+
 namespace IsometricTownSimulation.Intelligence;
 
 public sealed class ResidentMemory
@@ -9,6 +12,13 @@ public sealed class ResidentMemory
     public Needs Needs { get; set; } = new(.2, .2, .2, .2, .1);
     public Emotion Emotion { get; set; } = new(0, .2, .1);
     public List<MemoryEntry> Memories { get; set; } = [];
+    /// <summary>Rule-based commitments are kept separate from the episodes that affect future choices.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<DecisionRecord>? Decisions { get; set; }
+
+    /// <summary>Preserves a sampled decision if its episode was evicted during a long commitment.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MemoryEntry? RetainedDecision { get; set; }
     public List<Relationship> Relationships { get; set; } = [];
     public List<KnownInformation> Information { get; set; } = [];
     public List<string> Discovered { get; set; } = [];

@@ -4,6 +4,8 @@ using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Snapshots;
 using IsometricTownSimulation.Transportation.Vehicles;
 
+if (args.Contains("--decision-lifecycle")) { IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckDecisionLifecycle(); return; }
+if (args.Contains("--decision-capacity")) { DecisionCapacityChecks.Run(); return; }
 if (args.Contains("--station"))
 {
     IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckStationAttendance();

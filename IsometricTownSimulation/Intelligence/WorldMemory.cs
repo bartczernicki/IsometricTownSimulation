@@ -10,6 +10,7 @@ public sealed class WorldMemory
     public double Elapsed { get; set; }
     public ulong RandomState { get; set; }
     public int EventSequence { get; set; }
+    public long DecisionSequence { get; set; }
     public double Hour { get; set; }
     public double PreviousHour { get; set; }
     public string Weather { get; set; } = "clear";

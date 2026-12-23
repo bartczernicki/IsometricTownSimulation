@@ -1,11 +1,13 @@
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Venues;
 
 namespace IsometricTownSimulation.Activities;
 
 /// <summary>Tracks one resident’s current duty, destination, and progress through the activity.</summary>
-internal sealed class Appointment(int actor, string kind, string site, Point target, double yaw, double start)
+internal sealed class Appointment(int actor, string kind, string site, Point target, double yaw, double start,
+    DecisionType type, DecisionTrigger trigger)
 {
     public readonly int Actor = actor;
     public string Kind = kind;
@@ -30,4 +32,25 @@ internal sealed class Appointment(int actor, string kind, string site, Point tar
     public string Pose = "";
     public double Progress;
     public string Key => $"{Kind}/{Site}/{Actor}/{Started:R}";
+
+    // Arrived can reset between legs of the same assignment, for instance on the mail route.
+    private bool attended;
+
+    internal void Assign(IntelligenceWorld brain, AgentIntent intent)
+    {
+        attended |= Arrived >= 0 || Kind == "server" && Inside;
+        brain.Assign(Actor, intent, this, type, trigger);
+    }
+
+    internal void Release(IntelligenceWorld brain, bool interrupted, bool wet)
+    {
+        if (interrupted)
+            brain.ReleaseDuty(Actor, this, DecisionOutcome.Interrupted, "The clock or population changed during the appointment.");
+        else if (wet && Kind is "garden" or "band" or "audience")
+            brain.ReleaseDuty(Actor, this, DecisionOutcome.Abandoned, "Rain ended the outdoor event.");
+        else if (attended || Arrived >= 0)
+            brain.ReleaseDuty(Actor, this, DecisionOutcome.Completed, "The appointment ended after the resident arrived.");
+        else
+            brain.ReleaseDuty(Actor, this, DecisionOutcome.Abandoned, "The appointment ended before the resident arrived.");
+    }
 }

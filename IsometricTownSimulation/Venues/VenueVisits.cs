@@ -4,6 +4,7 @@ using IsometricTownSimulation.Events.Scheduled;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Housing;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Residents;
 using static IsometricTownSimulation.TownSimulation;
 
@@ -81,7 +82,8 @@ internal sealed class VenueVisits(TownSimulation town, int seed)
         foreach (var d in town.Schedule.Duties.Values.Where(d => d.WalkHome != null).ToArray())
         {
             town.Schedule.RemoveDuty(d.Actor);
-            if (ReferenceEquals(d.LastIntent, brain.GetCurrentIntent(d.Actor))) brain.ReleaseDuty(d.Actor);
+            if (ReferenceEquals(d.LastIntent, brain.GetCurrentIntent(d.Actor)))
+                brain.ReleaseDuty(d.Actor, d, DecisionOutcome.Interrupted, "A clock change cut short the walk home.");
         }
         foreach (var d in town.Schedule.Duties.Values.Where(d => d.Visit != null).ToArray())
         {
@@ -94,7 +96,7 @@ internal sealed class VenueVisits(TownSimulation town, int seed)
                 continue;
             }
             town.Schedule.RemoveDuty(n.Id);
-            brain.ReleaseDuty(n.Id);
+            brain.ReleaseDuty(n.Id, d, DecisionOutcome.Interrupted, "A clock change cut short the venue visit.");
             if (n.Id < town.Population && n.Node == v.Building.Door && n.VisitStage == "inside")
                 town.Homes.ResumeDayOut(brain, n);
         }
@@ -104,7 +106,9 @@ internal sealed class VenueVisits(TownSimulation town, int seed)
     {
         if (ChooseVisitor(town.Brain, place, staging) is not { } guest) return false;
         town.Homes.EndStay(town.Brain, guest.Id);
-        var duty = town.Schedule.Book(guest, place.Id, place.Id, place.Doorstep, Math.PI, slot)!;
+        var duty = town.Schedule.Book(guest, place.Id, place.Id, place.Doorstep, DecisionType.AssignedActivity,
+            new("Venue booking", "The venue had an open place for this visit.", place.Open, place.Close,
+                Eligibility: "Available adult with a reserved place"), Math.PI, slot)!;
         var visit = duty.Visit = new(place, slot);
         if (staging) SeatVisitor(duty, guest, visit);
         return true;
@@ -195,7 +199,7 @@ internal sealed class VenueVisits(TownSimulation town, int seed)
         {
             var intent = d.LastIntent = new AgentIntent(d.Kind, title, d.Target.X, d.Target.Z, !d.Inside, d.Inside,
                 false, null, null, d.Site, d.Pose, town.Elapsed + 3600, [], 0);
-            town.Brain.Assign(n.Id, intent);
+            d.Assign(town.Brain, intent);
         }
         return true;
     }

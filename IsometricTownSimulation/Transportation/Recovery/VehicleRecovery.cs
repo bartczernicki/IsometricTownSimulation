@@ -1,6 +1,7 @@
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Housing;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Services.Fuel;
@@ -137,7 +138,7 @@ internal sealed class VehicleRecovery(TownSimulation town)
                     break;
                 case RecoveryStage.Departing when motor.Position.X > 42.4 && job.Door <= 0:
                     brain.CompleteGarageRepair(job.Call, motor.OwnerId, FuelService.Mechanic);
-                    brain.ReleaseDuty(motor.OwnerId);
+                    brain.ReleaseDuty(motor.OwnerId, job, DecisionOutcome.Completed, "Collected the repaired car and left the garage.");
                     repairs.Remove(motor.Id);
                     continue;
             }
@@ -154,7 +155,9 @@ internal sealed class VehicleRecovery(TownSimulation town)
     {
         var n = town.Residents[job.Motor.OwnerId];
         town.Brain.Assign(n.Id, new("recovery", description, goal.X, goal.Z, true, false, false,
-            null, null, null, "", town.Elapsed + 600, []));
+            null, null, null, "", town.Elapsed + 600, []), job, DecisionType.ReactiveDecision,
+            new("Vehicle recovery", "Leave the stalled car for repair and collect it at Miller’s.",
+                EventId: job.Call.Id, Eligibility: "Owner of the stalled car"));
     }
 
     internal void ReleaseDriver(int carId, Resident n)
@@ -409,7 +412,7 @@ internal sealed class VehicleRecovery(TownSimulation town)
         {
             var c = job.Motor;
             if (!reset && c.Id < town.Traffic && c.OwnerId < town.Population && WreckerAvailable) continue;
-            town.Brain.ReleaseDuty(c.OwnerId);
+            town.Brain.ReleaseDuty(c.OwnerId, job, DecisionOutcome.Interrupted, "Vehicle recovery was cancelled.");
             town.Events.Breakdowns.CancelInspection(c.OwnerId);
             // An import can replace a job even with the driver already in
             // the cab. Break both sides of that association before respawn.

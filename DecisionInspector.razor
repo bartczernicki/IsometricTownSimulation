@@ -1,0 +1,40 @@
+@using IsometricTownSimulation.Intelligence
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+
+@{
+    var current = Report.CurrentDecision;
+    var history = Report.DecisionHistory ?? [];
+    var legacy = Report.Sections.FirstOrDefault(s => s.Title == "Remembered decisions")?.Rows
+        .Where(row => row.Trace is null).ToArray() ?? [];
+}
+@if (current is not null)
+{
+    <DecisionExplanation @key="current.DecisionId" Record="current" Current="true" History="history" />
+}
+else
+{
+    <details class="inspector-section current-decision" open>
+        <summary>Current decision</summary>
+        <div class="inspector-current"><strong>@Report.Behavior</strong><span>@Report.Reasoning</span></div>
+    </details>
+}
+<details class="inspector-section decision-history">
+    <summary>Remembered decisions</summary>
+    @foreach (var decision in history)
+    {
+        if (decision.DecisionId == current?.DecisionId) continue;
+        <DecisionExplanation @key="decision.DecisionId" Record="decision" History="history" />
+    }
+    @foreach (var row in legacy)
+    {
+        <div class="inspector-row"><span>@row.Label</span><strong>@row.Value</strong></div>
+    }
+    @if (legacy.Length == 0 && history.All(d => d.DecisionId == current?.DecisionId))
+    {
+        <p class="decision-reason">No earlier decisions recorded.</p>
+    }
+</details>
+
+@code {
+    [Parameter, EditorRequired] public InspectorReport Report { get; set; } = default!;
+}

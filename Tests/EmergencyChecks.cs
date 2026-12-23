@@ -1,3 +1,4 @@
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Residents;
 
@@ -103,6 +104,15 @@ public sealed partial class TownSimulation
             throw new Exception("Wrong pause state, target, rescue or event");
         Configure("paused", false);
         var scene = Events.Incidents.Fire.Current!;
+        var evacuations = new Dictionary<int, long>();
+        foreach (var id in scene.Evacuees.Keys)
+        {
+            if (Brain.GetDecisionHistory(id) is not
+                [{ DecisionType: DecisionType.EmergencyOverride, Trigger.EventId: not null } evacuation,
+                 { Outcome: DecisionOutcome.Interrupted } prior, ..] || evacuation.InterruptedDecisionId != prior.DecisionId)
+                throw new Exception($"Resident {id} lost the link from their home routine to evacuation.");
+            evacuations.Add(id, evacuation.DecisionId);
+        }
         var engines = Events.Incidents.Fire.Engines;
         bool help = false, stairs = false, rescued = false, assembled = false;
         for (int i = 0; i < 6400 && Events.Incidents.Fire.Current != null; i++)
@@ -128,6 +138,9 @@ public sealed partial class TownSimulation
             Math.Abs(scene.ClearAt - scene.WaterAt - 120) > FixedStep)
             throw new Exception($"Fire {building} failed at {elapsed} " + string.Join(" / ", Events.Incidents.Fire.Engines.Select(c =>
                 $"{c.Status} {c.Position.X:F2},{c.Position.Z:F2} blocked by {c.BlockedBy} at {c.Distance:F2}/{c.Route.Length:F2}")));
+        foreach (var (id, decisionId) in evacuations)
+            if (!Brain.GetDecisionHistory(id).Any(d => d.DecisionId == decisionId && d.Outcome == DecisionOutcome.Completed))
+                throw new Exception($"The all-clear did not complete resident {id}'s evacuation.");
         Console.WriteLine($"PASS · court {building}, {(empty ? "vacant" : "ladder rescue")}, water {scene.ClearAt - scene.WaterAt:F1}s, both engines back at {elapsed:F1}");
     }
 

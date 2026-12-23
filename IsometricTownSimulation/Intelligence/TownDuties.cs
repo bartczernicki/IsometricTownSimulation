@@ -1,4 +1,5 @@
 using IsometricTownSimulation.Employment;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Intelligence.Perception;
 
 namespace IsometricTownSimulation.Intelligence;
@@ -55,13 +56,19 @@ public sealed partial class IntelligenceWorld
     internal bool Assigned(int id) => minds[id].OnDuty;
     internal SemanticAffordance Site(string key) => byAffordance[key];
 
-    internal void Assign(int id, AgentIntent intent)
+    internal void Assign(int id, AgentIntent intent, object owner, DecisionType type, DecisionTrigger trigger)
     {
         var m = minds[id];
         if (!m.OnDuty)
         {
             Interrupt(m, intent.Narrative, false);
             m.OnDuty = true;
+        }
+        // The same physical appointment can send a fresh intent every frame.
+        if (!ReferenceEquals(m.Decisions.DutyOwner, owner))
+        {
+            var destination = intent.AffordanceId is { } key ? byAffordance.GetValueOrDefault(key)?.Name : null;
+            m.Decisions.Begin(now, ++decisionSequence, type, intent.Activity, intent.AffordanceId, destination, trigger, owner);
         }
         m.GeneratedIntent = null;
         m.Intent = intent;
@@ -75,10 +82,27 @@ public sealed partial class IntelligenceWorld
         mind.Memory.Remember(now, "saturday", text, companion, null, .73);
     }
 
-    internal void ReleaseDuty(int id)
+    /// <summary>Ends the record at a direct handoff without resetting the resident's physical intent.</summary>
+    internal void EndDutyDecision(int id, object owner, DecisionOutcome outcome, string reason)
+    {
+        var decisions = minds[id].Decisions;
+        if (ReferenceEquals(decisions.DutyOwner, owner)) decisions.End(now, outcome, reason);
+    }
+
+    /// <summary>Releases only the assignment owned by this controller, ignoring stale callbacks.</summary>
+    internal void ReleaseDuty(int id, object owner, DecisionOutcome outcome, string reason)
+    {
+        if (ReferenceEquals(minds[id].Decisions.DutyOwner, owner)) ReleaseDuty(id, outcome, reason);
+    }
+
+    // Only a town-wide reset or another unconditional intervention can release any owner.
+    internal void ReleaseDuty(int id) => ReleaseDuty(id, DecisionOutcome.Interrupted, "The town released this assignment.");
+
+    private void ReleaseDuty(int id, DecisionOutcome outcome, string reason)
     {
         var m = minds[id];
         if (!m.OnDuty) return;
+        if (m.Decisions.DutyOwner is not null) m.Decisions.End(now, outcome, reason);
         EndRecess(id);
         m.OnDuty = false;
         m.Reason = "Finished a stop and deciding where to go next.";
@@ -98,7 +122,10 @@ public sealed partial class IntelligenceWorld
     internal string? CurrentGoal(int id) => minds[id].Goal?.Id;
     internal bool Meal(int id, string place, bool dinner)
     {
-        if (!CanAttend(id) || !RequestActivity(id, place, true)) return false;
+        var start = dinner ? 18 : 12;
+        if (!CanAttend(id) || !RequestActivity(id, place, true, DecisionType.AssignedActivity,
+            new(dinner ? "Dinner invitation" : "Lunch invitation", "The diner invited a nearby guest for the meal.",
+                start, start + 1, Eligibility: "The resident was free to attend and a seat was available."))) return false;
         var m = minds[id];
         m.Lunch = true;
         m.Reason = dinner ? "Going for dinner at Zofia’s Diner." : "Taking a lunch break at Zofia’s Diner.";

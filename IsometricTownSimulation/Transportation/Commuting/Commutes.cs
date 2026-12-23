@@ -1,6 +1,7 @@
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Housing;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Transportation.Roads;
 using IsometricTownSimulation.Transportation.Vehicles;
@@ -33,9 +34,18 @@ internal sealed class Commutes(TownSimulation town)
     internal Point InitialParkingTarget(Car car) => town.Homes.Households[car.OwnerId].Commute is not null
         ? town.Walks[town.Homes.Households[car.OwnerId].Door].Position : town.Residents[car.OwnerId].Position;
 
-    private void ReleaseCommute(IntelligenceWorld brain, int id, Commute trip)
+    private static void AssignCommute(IntelligenceWorld brain, int id, Commute trip)
     {
-        if (ReferenceEquals(trip.Intent, brain.GetCurrentIntent(id))) brain.ReleaseDuty(id);
+        brain.Assign(id, trip.Intent!, trip, DecisionType.ScheduledObligation, new("Work commute",
+            trip.Phase == CommutePhase.Returning ? "Return home after the shift." : "Travel to work and complete the assigned shift.",
+            trip.Shift.StartHour, trip.Shift.EndHour));
+    }
+
+    private static void ReleaseCommute(IntelligenceWorld brain, int id, Commute trip, bool completed = false)
+    {
+        if (ReferenceEquals(trip.Intent, brain.GetCurrentIntent(id)))
+            brain.ReleaseDuty(id, trip, completed ? DecisionOutcome.Completed : DecisionOutcome.Interrupted,
+                completed ? "Arrived home after work." : "The commute was cut short.");
         trip.Intent = null;
         trip.Phase = CommutePhase.Finished;
     }
@@ -101,6 +111,7 @@ internal sealed class Commutes(TownSimulation town)
             else if (trip.Phase == CommutePhase.Working)
             {
                 if (h < trip.Shift.EndHour) continue;
+                brain.EndDutyDecision(id, trip, DecisionOutcome.Completed, "The work shift ended.");
                 trip.Phase = CommutePhase.Returning;
                 StartCommuteLeg(brain, n, car, trip);
             }
@@ -112,7 +123,7 @@ internal sealed class Commutes(TownSimulation town)
                 {
                     if (returning)
                     {
-                        ReleaseCommute(brain, id, trip);
+                        ReleaseCommute(brain, id, trip, completed: true);
                         // PlanHomes takes over a real arrival without another trip outside.
                         if (h >= 17)
                         {
@@ -131,7 +142,7 @@ internal sealed class Commutes(TownSimulation town)
                 {
                     trip.Intent = leg with { Travelling = false, Inside = true, Gesture = returning ? "settling" : "working",
                         Narrative = returning ? "Home after work." : $"Working at {brain.Residents[id].Workplace.Name}." };
-                    brain.Assign(id, trip.Intent);
+                    AssignCommute(brain, id, trip);
                 }
             }
         }
@@ -157,7 +168,7 @@ internal sealed class Commutes(TownSimulation town)
         trip.WorkBay = car.CurrentBay;
         trip.Intent = new("work", $"Working at {brain.Residents[n.Id].Workplace.Name}.",
             work.X, work.Z, false, true, false, null, null, "shift-" + n.Id, "working", town.Elapsed + 3600, []);
-        brain.Assign(n.Id, trip.Intent);
+        AssignCommute(brain, n.Id, trip);
         return true;
     }
 
@@ -172,7 +183,7 @@ internal sealed class Commutes(TownSimulation town)
         n.GoalNode = -1;
         trip.Intent = new(returning ? "evening" : "work", story, target.X, target.Z, true, false,
             ride, ride ? car.Id : null, null, (returning ? "bed-" : "shift-") + n.Id, "walking", town.Elapsed + 3600, []);
-        brain.Assign(n.Id, trip.Intent);
+        AssignCommute(brain, n.Id, trip);
     }
 
     internal void LeaveCommuteVehicle(Resident n, Car car, AgentIntent intent)
@@ -182,6 +193,6 @@ internal sealed class Commutes(TownSimulation town)
         if (outbound && car.CurrentBay != trip.HomeBay) trip.WorkBay = car.CurrentBay;
         trip.Intent = intent with { WantsVehicle = false, VehicleId = null,
             Narrative = outbound ? $"Walking to {town.Brain.Residents[n.Id].Workplace.Name}." : "Walking home from the curb." };
-        town.Brain.Assign(n.Id, trip.Intent);
+        AssignCommute(town.Brain, n.Id, trip);
     }
 }

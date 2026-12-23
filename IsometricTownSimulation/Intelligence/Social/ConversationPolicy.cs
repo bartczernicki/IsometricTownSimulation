@@ -37,9 +37,12 @@ internal static class ConversationPolicy
 
     /// <summary>Only a spoken invitation uses a draw from the recipient's random stream.</summary>
     internal static InvitationOutcome Sample(SeededRandom initiator, double willingness,
-        SeededRandom recipient, double acceptance)
+        SeededRandom recipient, double acceptance, out double initiatorDraw, out double? recipientDraw)
     {
-        if (initiator.Next() > willingness) return InvitationOutcome.Hesitated;
-        return recipient.Next() > acceptance ? InvitationOutcome.Declined : InvitationOutcome.Accepted;
+        initiatorDraw = initiator.Next();
+        recipientDraw = null;
+        if (initiatorDraw > willingness) return InvitationOutcome.Hesitated;
+        recipientDraw = recipient.Next();
+        return recipientDraw > acceptance ? InvitationOutcome.Declined : InvitationOutcome.Accepted;
     }
 }

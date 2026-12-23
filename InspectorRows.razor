@@ -1,0 +1,16 @@
+@using System.Globalization
+@using IsometricTownSimulation.Intelligence
+
+@foreach (var row in Rows)
+{
+    <div class="inspector-row"><span>@row.Label</span><strong>@row.Value</strong></div>
+    @if (row.Fraction is { } fraction)
+    {
+        var width = (100 * Math.Clamp(fraction, 0, 1)).ToString("0.###", CultureInfo.InvariantCulture);
+        <div class="need-track" aria-hidden="true"><i style="width:@(width)%"></i></div>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public IEnumerable<InspectorRow> Rows { get; set; } = [];
+}

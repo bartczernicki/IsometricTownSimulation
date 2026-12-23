@@ -1,3 +1,4 @@
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Intelligence.Perception;
 using IsometricTownSimulation.Layouts;
 
@@ -96,7 +97,9 @@ public sealed partial class IntelligenceWorld
         if (shop is null) return false;
         mind.Memory.Discovered.Add(shop.Id);
         if (mind.Goal is not null) Interrupt(mind, "A hungry neighbor has noticed an open food store.", true);
-        return StartGoal(mind, shop, $"Hungry ({mind.Needs.Hunger:P0}) and sees open {shop.Name}; walk there, purchase and eat.");
+        return StartGoal(mind, shop, $"Hungry ({mind.Needs.Hunger:P0}) and sees open {shop.Name}; walk there, purchase and eat.",
+            DecisionType.ReactiveDecision, new("Visible food store", $"Hunger reached {mind.Needs.Hunger:0.00%}. " +
+                $"{shop.Name} was the closest open food stop within sight.", Eligibility: "Hunger was at least 68%."));
     }
 
     private string Carrying(Mind m)

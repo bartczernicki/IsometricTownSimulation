@@ -1,6 +1,7 @@
 using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Residents;
 
 namespace IsometricTownSimulation.Events.Scheduled;
@@ -22,7 +23,7 @@ internal sealed class School(TownSimulation town)
         {
             foreach (var pupil in town.Schedule.Duties.Values.Where(d => d.Kind is "pupil" or "escort" or "recess").ToArray())
             {
-                brain.ReleaseDuty(pupil.Actor);
+                brain.ReleaseDuty(pupil.Actor, pupil, DecisionOutcome.Interrupted, "The clock returned to the start of the school day.");
                 town.Schedule.RemoveDuty(pupil.Actor);
             }
         }
@@ -45,14 +46,18 @@ internal sealed class School(TownSimulation town)
                     : null;
                 var child = town.Schedule.NearbyResident(leader?.Meeting ?? DailySchedule.SchoolGate, true);
                 if (child is null) break;
-                var d = town.Schedule.Book(child, "pupil", "school", DailySchedule.SchoolGate, Math.PI, i)!;
+                var d = town.Schedule.Book(child, "pupil", "school", DailySchedule.SchoolGate, DecisionType.ScheduledObligation,
+                    new("School day", "Attend Saturday classes at Kamila Elementary.", 7, 16,
+                        Eligibility: "Pupil with an available desk"), Math.PI, i)!;
                 if (i is 0 or 2 && h < 8.5 && !town.Schedule.Duties.Values.Any(g => g.Kind == "escort" && g.Slot == i))
                 {
                     var adult = town.Schedule.NearbyResident(child.Position);
                     if (adult != null)
                     {
                         var guide = town.Schedule.Book(adult, "escort", "school",
-                            DailySchedule.SchoolGate + new Point(i == 0 ? -1.6 : 1.6, .45), Math.PI, i)!;
+                            DailySchedule.SchoolGate + new Point(i == 0 ? -1.6 : 1.6, .45), DecisionType.AssignedActivity,
+                            new("School escort", "Walk children to summer classes.", 7, 9.5,
+                                Eligibility: "Available adult near a pupil"), Math.PI, i)!;
                         // Assemble at a shared pavement node before starting the school walk.
                         guide.Meeting = Enumerable.Range(0, town.StreetCornerCount).Select(town.WalkPosition)
                             .MinBy(p => p.Distance(child.Position) + p.Distance(adult.Position) +
@@ -68,7 +73,9 @@ internal sealed class School(TownSimulation town)
         {
             for (int i = 0; i < 2; i++)
                 town.Schedule.Book(town.Schedule.NearbyResident(DailySchedule.SchoolGate), "pickup", "school",
-                    DailySchedule.SchoolGate + new Point(i == 0 ? -2.5 : 2.5, .76), i == 0 ? Math.PI / 2 : -Math.PI / 2, i);
+                    DailySchedule.SchoolGate + new Point(i == 0 ? -2.5 : 2.5, .76), DecisionType.AssignedActivity,
+                    new("School pickup", "Meet pupils at dismissal.", 16, 17,
+                        Eligibility: "Available adult near school"), i == 0 ? Math.PI / 2 : -Math.PI / 2, i);
         }
         if (town.Program.Enter("dismissal", h >= 16 && h < 16.5))
         {
@@ -87,7 +94,9 @@ internal sealed class School(TownSimulation town)
             // A direct clock jump has no earlier attendance to replay. Use real
             // pupils at the gate or nearby for the walk home.
             for (; count < 5; count++)
-                town.Schedule.Book(town.Schedule.NearbyResident(DailySchedule.SchoolGate, true), "leaving", "school", GatePosition(count), 0, count);
+                town.Schedule.Book(town.Schedule.NearbyResident(DailySchedule.SchoolGate, true), "leaving", "school", GatePosition(count),
+                    DecisionType.AssignedActivity, new("School dismissal", "Leave school with the other pupils.", 16, 17.5,
+                        Eligibility: "Pupil near the school gate"), slot: count);
         }
     }
 

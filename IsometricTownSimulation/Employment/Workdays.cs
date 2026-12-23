@@ -1,6 +1,7 @@
 using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Events.Scheduled;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Venues;
 using static IsometricTownSimulation.TownSimulation;
@@ -25,7 +26,7 @@ internal sealed class Workdays(TownSimulation town)
             if (skipped && previous != null && (previous.Kind != "nightpost" || active))
             {
                 town.Schedule.RemoveDuty(id);
-                brain.ReleaseDuty(id);
+                brain.ReleaseDuty(id, previous, DecisionOutcome.Interrupted, "The clock changed during the shift.");
                 if (!active && n.VisitStage == "inside" && n.Node != town.Homes.Households[id].Door) town.Homes.ResumeDayOut(brain, n);
             }
             if (!active || town.Schedule.HasDuty(id) || n.VehicleId.HasValue || n.Crossing || town.Police.IsPoliceDuty(id) ||
@@ -34,7 +35,9 @@ internal sealed class Workdays(TownSimulation town)
             town.Homes.EndStay(brain, id);
             var shop = brain.Site(shift.Site);
             var kind = id == TownStaff.Carrier ? "daypost" : id == TownStaff.Publican ? VenueVisits.Club : "shopkeeper";
-            var duty = town.Schedule.Book(n, kind, shift.Site, new(shop.X, shop.Z))!;
+            var duty = town.Schedule.Book(n, kind, shift.Site, new(shop.X, shop.Z), DecisionType.ScheduledObligation,
+                new("Staff shift", $"The staff roster calls for work at {shop.Name}.", shift.Start, shift.End,
+                    Eligibility: "Assigned employee"))!;
             if (id == TownStaff.Carrier) duty.Slot = -1; // Sorting precedes the first address.
             if (shift.Site == VenueVisits.Club) duty.Visit = new(town.VenueVisits.Places[0], 0);
 

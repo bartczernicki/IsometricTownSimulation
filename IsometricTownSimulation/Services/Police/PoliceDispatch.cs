@@ -3,6 +3,7 @@ using IsometricTownSimulation.Events.Random;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Housing;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Transportation.Parking;
@@ -33,6 +34,10 @@ internal sealed class PoliceDispatch(TownSimulation town)
         PoliceResponding ? "Police wagon · responding to a call" : "Police wagon · closing patrol";
     private PoliceRun? waitingFight;
     private readonly HashSet<int> releasing = [];
+    private static readonly DecisionTrigger DayDuty = new("Day shift", "Staff the police station and patrol the town green.", 7, 19);
+    private static readonly DecisionTrigger NightDuty = new("Night shift", "Staff the police station and patrol at closing time.", 19, 7);
+    private static readonly DecisionTrigger Custody = new("Police custody", "Serve the term imposed at booking and leave the station on release.",
+        Eligibility: "Booked at the station");
 
     internal int BaseBay => policeBase;
     internal int Door => policeDoor;
@@ -96,7 +101,8 @@ internal sealed class PoliceDispatch(TownSimulation town)
             foreach (var id in releasing)
             {
                 if (town.Residents[id].VisitStage != "" && id < town.Population) continue;
-                brain.ReleaseDuty(id);
+                brain.ReleaseDuty(id, brain.Custody, id < town.Population ? DecisionOutcome.Completed : DecisionOutcome.Interrupted,
+                    id < town.Population ? "Released from police custody." : "The resident left the simulation.");
                 releasing.Remove(id);
             }
         foreach (var (id, release) in brain.Custody)
@@ -167,7 +173,13 @@ internal sealed class PoliceDispatch(TownSimulation town)
             if (id >= town.Population) continue;
             if (!IsPoliceDuty(id))
             {
-                if (brain.GetCurrentIntent(id).Activity == "police") brain.ReleaseDuty(id);
+                if (brain.GetCurrentIntent(id).Activity == "police")
+                {
+                    // The final call may already have closed at booking while the
+                    // officer was still physically on duty until the next update.
+                    brain.EndDutyDecision(id, this, DecisionOutcome.Completed, "The police shift ended.");
+                    brain.ReleaseDuty(id);
+                }
                 continue;
             }
             town.Homes.EndStay(brain, id);
@@ -178,7 +190,7 @@ internal sealed class PoliceDispatch(TownSimulation town)
                 if (FootCall is { } call)
                 {
                     PoliceOrder(n, call.OfficerMark, call.SecuredAt < 0 ? "Responding to a fight on foot." :
-                        "Holding both fighters for the police wagon.", call.SecuredAt < 0 ? "" : "arrest");
+                        "Holding both fighters for the police wagon.", call.SecuredAt < 0 ? "" : "arrest", operation: call);
                     var toward = call.Marks[0] - n.Position;
                     if (AtPoliceMark(n, call.OfficerMark)) n.Yaw = Math.Atan2(toward.X, toward.Z);
                     continue;
@@ -196,7 +208,8 @@ internal sealed class PoliceDispatch(TownSimulation town)
     private static bool AtPoliceMark(Resident n, Point target, bool precise = false) => n.VisitStage == "" && !n.Crossing &&
         !n.VehicleId.HasValue && n.CourtesyPoint == null && n.Position.Distance(target) < (precise ? .06 : .3);
 
-    internal void PoliceOrder(Resident n, Point goal, string story, string pose = "", bool inside = false, bool precise = false)
+    internal void PoliceOrder(Resident n, Point goal, string story, string pose = "", bool inside = false, bool precise = false,
+        PoliceRun? operation = null)
     {
         var brain = town.Brain;
         var arrived = AtPoliceMark(n, goal, precise) || inside && n.VisitStage.Length > 0 && n.Node == policeDoor;
@@ -205,8 +218,20 @@ internal sealed class PoliceDispatch(TownSimulation town)
         if (brain.Assigned(n.Id) && previous.Narrative == story && previous.Gesture == pose &&
             previous.DestinationX == goal.X && previous.DestinationZ == goal.Z && previous.Inside == entering &&
             previous.Travelling == !arrived && previous.VehicleId == n.VehicleId) return;
-        brain.Assign(n.Id, new(pose == "prisoner" ? "custody" : "police", story, goal.X, goal.Z,
-            !arrived, entering, false, n.VehicleId, null, "police", pose, town.Elapsed + 3600, []));
+        var intent = new AgentIntent(pose == "prisoner" ? "custody" : "police", story, goal.X, goal.Z,
+            !arrived, entering, false, n.VehicleId, null, "police", pose, town.Elapsed + 3600, []);
+        if (operation?.Incident is { } incident)
+        {
+            var spectator = operation.Spectators.ContainsKey(n.Id);
+            var officer = operation.Officer == n.Id || n.Id == BeatOfficer;
+            brain.Assign(n.Id, intent, operation, spectator ? DecisionType.AssignedActivity : DecisionType.EmergencyOverride,
+                new(spectator ? "Fight spectator" : officer ? "Police response" : "Police intervention", incident.Title,
+                    EventId: incident.Id, Eligibility: spectator ? "Nearby adult walker" : officer ? "Officer on call" : "Involved in the incident"));
+        }
+        else if (brain.Custody.ContainsKey(n.Id) || releasing.Contains(n.Id))
+            brain.Assign(n.Id, intent, brain.Custody, DecisionType.AssignedActivity, Custody);
+        else
+            brain.Assign(n.Id, intent, this, DecisionType.ScheduledObligation, n.Id == NightOfficer ? NightDuty : DayDuty);
     }
 
     internal void DispatchFight(int a, int b, int officer)
@@ -267,7 +292,7 @@ internal sealed class PoliceDispatch(TownSimulation town)
                 _ when run.Stage == PoliceStage.Arrest || run.SecuredAt >= 0 => ("Under arrest.", "detained"),
                 _ => ("Waiting for the officer.", "")
             };
-            PoliceOrder(n, run.Marks[i], story, pose, precise: run.Incident?.Kind == "fight");
+            PoliceOrder(n, run.Marks[i], story, pose, precise: run.Incident?.Kind == "fight", operation: run);
         }
     }
 
@@ -299,7 +324,7 @@ internal sealed class PoliceDispatch(TownSimulation town)
         switch (run.Stage)
         {
             case PoliceStage.Dispatch:
-                PoliceOrder(officer, stand, "Heading to the police wagon.");
+                PoliceOrder(officer, stand, "Heading to the police wagon.", operation: run);
                 if (!run.Held(AtPoliceMark(officer, stand), town.Elapsed, 1)) return;
                 // The officer may have walked several blocks since the call.
                 // Recheck the curb reservation immediately before departing.
@@ -314,7 +339,7 @@ internal sealed class PoliceDispatch(TownSimulation town)
                 break;
             case PoliceStage.Outward:
                 if (run.Redirecting) RedirectPatrol(run, wagon);
-                PoliceOrder(officer, run.Curb.Position, PoliceResponding ? "Driving to the fight." : "Driving to Ott’s Bar for closing patrol.");
+                PoliceOrder(officer, run.Curb.Position, PoliceResponding ? "Driving to the fight." : "Driving to Ott’s Bar for closing patrol.", operation: run);
                 if (!Unload(wagon, run)) return;
                 run.Begin(run.Redirecting ? PoliceStage.Dispatch : PoliceResponding ? PoliceStage.Approach : PoliceStage.Patrol);
                 run.Redirecting = false;
@@ -325,14 +350,18 @@ internal sealed class PoliceDispatch(TownSimulation town)
                 if (!ClosingPatrol) run.Begin(PoliceStage.Boarding);
                 break;
             case PoliceStage.Approach:
-                PoliceOrder(officer, run.OfficerMark, "Approaching the disturbance.");
-                if (officer.Position.Distance(run.OfficerMark) < 1.5) run.FootResponse = false;
+                PoliceOrder(officer, run.OfficerMark, "Approaching the disturbance.", operation: run);
+                if (run.FootResponse && officer.Position.Distance(run.OfficerMark) < 1.5)
+                {
+                    brain.EndDutyDecision(BeatOfficer, run, DecisionOutcome.Completed, "The wagon officer took over at the scene.");
+                    run.FootResponse = false;
+                }
                 if (AtPoliceMark(officer, run.OfficerMark) && AtScene(run) &&
                     (run.Incident?.Kind != "fight" || town.Events.Fight.ScenePhase(run) == FightPhase.Finished))
                     run.Begin(PoliceStage.Arrest);
                 break;
             case PoliceStage.Arrest:
-                PoliceOrder(officer, run.OfficerMark, "Making an arrest.", "arrest");
+                PoliceOrder(officer, run.OfficerMark, "Making an arrest.", "arrest", operation: run);
                 var facing = run.Marks[0] - officer.Position;
                 officer.Yaw = Math.Atan2(facing.X, facing.Z);
                 if (run.Held(AtPoliceMark(officer, run.OfficerMark) && AtScene(run), town.Elapsed, 3))
@@ -346,7 +375,7 @@ internal sealed class PoliceDispatch(TownSimulation town)
                     var walker = i == 0 ? officer : town.Residents[run.People[i - 1]];
                     var target = stand + forward * (1 - i);
                     PoliceOrder(walker, target, i == 0 ? "Returning to the police wagon." : "Being escorted to the police wagon.",
-                        i == 0 ? "" : "detained");
+                        i == 0 ? "" : "detained", operation: run);
                     ready &= AtPoliceMark(walker, target);
                 }
                 if (!run.Held(ready, town.Elapsed, 1.4)) return;
@@ -356,24 +385,29 @@ internal sealed class PoliceDispatch(TownSimulation town)
                 run.Begin(PoliceStage.Return);
                 break;
             case PoliceStage.Return:
-                PoliceOrder(officer, Desk, "Driving back to the police station.");
-                foreach (var id in run.People) PoliceOrder(town.Residents[id], Desk, "Riding to the station in police custody.");
+                PoliceOrder(officer, Desk, "Driving back to the police station.", operation: run);
+                foreach (var id in run.People) PoliceOrder(town.Residents[id], Desk, "Riding to the station in police custody.", operation: run);
                 if (!Unload(wagon, run)) return;
                 run.Begin(PoliceStage.Booking);
                 break;
             case PoliceStage.Booking:
-                PoliceOrder(officer, Desk, "Back at the station.", "worker", inside: true);
+                PoliceOrder(officer, Desk, "Back at the station.", "worker", inside: true, operation: run);
                 foreach (var id in run.People)
-                    PoliceOrder(town.Residents[id], Desk, "Entering the station for booking.", "detained", inside: true);
+                    PoliceOrder(town.Residents[id], Desk, "Entering the station for booking.", "detained", inside: true, operation: run);
                 if (!InsideStation(officer) || run.People.Any(id => !InsideStation(town.Residents[id]))) return;
                 var term = run.Incident?.Kind == "fight" ? 4 : 2;
                 foreach (var id in run.People)
                 {
+                    brain.EndDutyDecision(id, run, DecisionOutcome.Completed, "Booked at the police station.");
                     brain.Custody.Add(id, town.Elapsed + term / TownHoursPerSecond);
                     brain.RecallSaturday(id, $"Booked at the police station for {term} hours.", new(), officer.Id);
                     PoliceOrder(town.Residents[id], Desk, "Serving time in the station cells.", "prisoner", inside: true);
                 }
-                if (run.Incident != null) brain.ClosePoliceEvent(run.Incident, $"Booked at the station for {term} hours.");
+                if (run.Incident != null)
+                {
+                    brain.ClosePoliceEvent(run.Incident, $"Booked at the station for {term} hours.");
+                    brain.EndDutyDecision(officer.Id, run, DecisionOutcome.Completed, "Completed booking at the police station.");
+                }
                 Run = null;
                 break;
         }
@@ -498,19 +532,25 @@ internal sealed class PoliceDispatch(TownSimulation town)
     internal void RetirePoliceCall()
     {
         if (waitingFight != null) town.Events.Fight.ReleaseSpectators(waitingFight, inactiveOnly: true);
-        if (town.Population <= BeatOfficer && FootCall is { } foot) foot.FootResponse = false;
+        if (town.Population <= BeatOfficer && FootCall is { } foot)
+        {
+            town.Brain.EndDutyDecision(BeatOfficer, foot, DecisionOutcome.Interrupted, "The beat officer left the simulation.");
+            foot.FootResponse = false;
+        }
         if (Run != null) town.Events.Fight.ReleaseSpectators(Run, inactiveOnly: true);
         if (waitingFight is { } waiting && (Wagon >= town.Traffic || waiting.People.Any(id => id >= town.Population)))
         {
-            town.Events.Fight.ReleaseSpectators(waiting);
+            town.Events.Fight.ReleaseSpectators(waiting, cancelled: true);
             town.Brain.ClosePoliceEvent(waiting.Incident!, "The patrol was stood down.");
-            foreach (var id in waiting.People) town.Brain.ReleaseDuty(id);
+            foreach (var id in waiting.People)
+                town.Brain.ReleaseDuty(id, waiting, DecisionOutcome.Interrupted, "The patrol was stood down.");
             waitingFight = null;
         }
         if (Run is not { } run || Wagon < town.Traffic && run.Officer < town.Population && run.People.All(id => id < town.Population)) return;
-        town.Events.Fight.ReleaseSpectators(run);
+        town.Events.Fight.ReleaseSpectators(run, cancelled: true);
         if (run.Incident != null) town.Brain.ClosePoliceEvent(run.Incident, "The patrol was stood down.");
-        foreach (var id in run.People) town.Brain.ReleaseDuty(id);
+        foreach (var id in run.People)
+            town.Brain.ReleaseDuty(id, run, DecisionOutcome.Interrupted, "The patrol was stood down.");
         if (Wagon < town.Traffic && run.Officer < town.Population && !town.Cars[Wagon].Pending &&
             run.Stage is PoliceStage.Outward or PoliceStage.Approach or PoliceStage.Arrest or PoliceStage.Boarding)
         {
@@ -520,7 +560,7 @@ internal sealed class PoliceDispatch(TownSimulation town)
             if (run.Stage != PoliceStage.Outward) run.Begin(PoliceStage.Boarding);
             return;
         }
-        town.Brain.ReleaseDuty(run.Officer);
+        town.Brain.ReleaseDuty(run.Officer, run.Incident == null ? this : run, DecisionOutcome.Interrupted, "The patrol was stood down.");
         if (town.Cars[Wagon].CurrentBay >= 0 && town.Cars[Wagon].CurrentBay != policeBase)
         {
             town.Parking.Bays[town.Cars[Wagon].CurrentBay].CarId = -1;

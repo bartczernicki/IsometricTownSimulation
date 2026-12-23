@@ -1,6 +1,7 @@
 using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Residents;
 using static IsometricTownSimulation.TownSimulation;
 
@@ -38,11 +39,15 @@ internal sealed class Band(TownSimulation town)
         {
             for (var i = 0; i < 6; i++)
                 town.Schedule.Book(town.Schedule.NearbyResident(DailySchedule.Bandstand), "audience", "gazebo",
-                    DailySchedule.Bandstand + new Point(-2.55 + i * 1.01, 2.67 + (i % 2) * .44), Math.PI + (i - 2.5) * .24, i);
+                    DailySchedule.Bandstand + new Point(-2.55 + i * 1.01, 2.67 + (i % 2) * .44), DecisionType.AssignedActivity,
+                    new("Concert audience", "Join the audience at the bandstand.", 16, 17,
+                        Eligibility: "Nearby adult with a free standing place"), Math.PI + (i - 2.5) * .24, i);
             for (var i = 0; i < 2; i++)
             {
                 var spectator = town.Schedule.NearbyResident(new(7, -6));
-                if (spectator is not null && !brain.RequestActivity(spectator.Id, "bench-2", true)) break;
+                if (spectator is not null && !brain.RequestActivity(spectator.Id, "bench-2", true, DecisionType.AssignedActivity,
+                    new("Concert audience", "Take a seat near the bandstand for the concert.", 16, 17,
+                        Eligibility: "Nearby adult with an available bench"))) break;
             }
         }
     }
@@ -63,7 +68,9 @@ internal sealed class Band(TownSimulation town)
             if (musician == null) break;
             var door = town.Homes.HomeDoor(musician.Id);
             var mark = DailySchedule.Bandstand + new Point((slot - 1.5) * .97, slot is 1 or 2 ? -.42 : .35);
-            var member = town.Schedule.Book(musician, "band", "gazebo", town.WalkPosition(door), (slot - 1.5) * .19, slot)!;
+            var member = town.Schedule.Book(musician, "band", "gazebo", town.WalkPosition(door), DecisionType.AssignedActivity,
+                new("Band performance", $"Play the {Instruments[slot]} at the Saturday concert.", 16, 17,
+                    Eligibility: "Available local adult living near the bandstand"), (slot - 1.5) * .19, slot)!;
             musician.ConcertPace = 0;
             member.LeaveHome = BandDeparture(musician, mark) - slot * 1.5 * TownHoursPerSecond;
             member.Meeting = mark;

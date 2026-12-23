@@ -1,0 +1,102 @@
+@using System.Globalization
+@using IsometricTownSimulation.Intelligence
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+
+@{
+    var chosen = Trace.SelectedCandidate;
+    var options = Trace.Candidates.Where(c => c.AffordanceId != chosen.AffordanceId).ToArray();
+    var other = options.FirstOrDefault(c => c.AffordanceId == comparisonId) ?? options.MaxBy(c => c.Probability);
+    var omitted = Trace.CandidateCount - Trace.Candidates.Count;
+}
+<div class="decision-context">
+    @(Trace.DecisionSource == DecisionSource.Replanning ? "Replanning" : "New choice") ·
+    @Trace.CandidateCount @(Trace.CandidateCount == 1 ? "option" : "options") ·
+    Temperature @Trace.Temperature.ToString("0.###")
+</div>
+<p>The draw of <strong class="decision-draw">@DecisionExplanation.Percent(Trace.RandomDraw)</strong>
+    landed in the range <strong>@DecisionExplanation.Percent(Trace.IntervalStart)–@DecisionExplanation.Percent(Trace.IntervalEnd)</strong>
+    for @Name(chosen).</p>
+<div class="decision-scale" aria-hidden="true">
+    0%
+    <div>
+        <span style="left:@Position(Trace.IntervalStart);width:@Position(Trace.IntervalEnd - Trace.IntervalStart)"></span>
+        <i style="left:@Position(Trace.RandomDraw)"></i>
+    </div>
+    100%
+</div>
+@if (other is not null)
+{
+    <label>Compare with
+        <select value="@other.AffordanceId" @onchange="e => comparisonId = e.Value?.ToString()">
+            @foreach (var candidate in options)
+            {
+                <option value="@candidate.AffordanceId">@Name(candidate) · @InspectorRow.Chance(candidate.Probability)</option>
+            }
+        </select>
+    </label>
+    @if (other.Probability > chosen.Probability)
+    {
+        <p>@Name(other) @(other.Distance < chosen.Distance ? "was closer and" : "was") more likely to win.
+            Each option had a chance proportional to the width of its range.</p>
+    }
+}
+<table aria-label="Utility contributions at decision time">
+    <thead>
+        <tr>
+            <th scope="col">Factor</th>
+            <th scope="col">@Name(chosen)</th>
+            @if (other is not null) { <th scope="col">@Name(other)</th> }
+        </tr>
+    </thead>
+    <tbody>
+        @if (chosen.UtilityBreakdown is { } weights)
+        {
+            foreach (var (label, contribution) in Factors)
+            {
+                var a = contribution(weights);
+                var b = other?.UtilityBreakdown is { } alternate ? contribution(alternate) : 0;
+                if (a == 0 && b == 0) continue;
+                <tr>
+                    <th scope="row">@label</th>
+                    <td>@Signed(a)</td>
+                    @if (other is not null) { <td>@Signed(b)</td> }
+                </tr>
+            }
+        }
+    </tbody>
+    <tfoot>
+        <tr>
+            <th scope="row">Total utility</th>
+            <td>@chosen.Utility.ToString("F2")</td>
+            @if (other is not null) { <td>@other.Utility.ToString("F2")</td> }
+        </tr>
+        <tr>
+            <th scope="row">Probability</th>
+            <td>@InspectorRow.Chance(chosen.Probability)</td>
+            @if (other is not null) { <td>@InspectorRow.Chance(other.Probability)</td> }
+        </tr>
+    </tfoot>
+</table>
+@if (omitted > 0)
+{
+    <p>Other (@omitted) · @InspectorRow.Chance(Trace.OtherProbability) combined probability</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public DecisionTrace Trace { get; set; } = default!;
+    private string? comparisonId;
+
+    private static string Name(ChoiceEstimate c) => c.DisplayName ?? c.AffordanceId;
+    private static string Position(double n) => Math.Clamp(n * 100, 0, 100).ToString("0.######", CultureInfo.InvariantCulture) + "%";
+    private static string Signed(double n) => n == 0 ? "—" : n.ToString(Math.Abs(n) < .005 ? "+0.##E0;−0.##E0" : "+0.00;−0.00");
+
+    private static readonly (string Label, Func<UtilityBreakdown, double> Contribution)[] Factors =
+    [
+        ("Hunger", b => b.Hunger), ("Fatigue", b => b.Fatigue), ("Social", b => b.Social),
+        ("Stimulation", b => b.Stimulation), ("Safety", b => b.Safety), ("Comfort", b => b.Comfort),
+        ("Work obligation", b => b.WorkObligation), ("Personality", b => b.Personality),
+        ("Schedule", b => b.Schedule), ("Preference", b => b.Preference), ("Familiarity", b => b.Familiarity),
+        ("Travel cost", b => b.TravelCost), ("Weather", b => b.Weather),
+        ("Assistance", b => b.Assistance), ("Destination", b => b.Destination)
+    ];
+}

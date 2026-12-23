@@ -1,3 +1,4 @@
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Intelligence.Memory;
 using IsometricTownSimulation.Intelligence.Motivation;
 using IsometricTownSimulation.Layouts;
@@ -16,10 +17,19 @@ public sealed partial class IntelligenceWorld
     /// It tracks the current goal, plan step, and commitment timing. The world uses physical
     /// observations to advance the plan and updates <see cref="Intent"/> to guide the resident's actions.
     /// </remarks>
-    private sealed class Mind(ResidentIdentity identity, SeededRandom random)
+    private sealed class Mind
     {
-        public ResidentIdentity Identity { get; } = identity;
-        public SeededRandom Random { get; } = random;
+        public Mind(ResidentIdentity identity, SeededRandom random)
+        {
+            Identity = identity;
+            Random = random;
+            OwnsSlot = slot => slot.ResidentId == identity.Id;
+            Decisions = new(identity.Id, Memory);
+        }
+
+        public ResidentIdentity Identity { get; }
+        public SeededRandom Random { get; }
+        public DecisionLifecycle Decisions { get; }
         public NeedState Needs = new(.2, .2, .3, .2, .05);
         public EmotionState Emotion = new(.1, .2, .1);
         public Dictionary<string, double> Preferences { get; } = [];
@@ -28,7 +38,7 @@ public sealed partial class IntelligenceWorld
         public MemoryRetention Memory { get; } = new();
         public Dictionary<int, double> Cooldowns { get; } = [];
         public List<ChoiceEstimate> Choices { get; set; } = [];
-        public Predicate<ReservationSlot> OwnsSlot { get; } = slot => slot.ResidentId == identity.Id;
+        public Predicate<ReservationSlot> OwnsSlot { get; }
         public SemanticAffordance? Goal { get; set; }
         public TownLayout.ActivitySlot? Slot { get; set; }
         public string? SlotGesture { get; set; }

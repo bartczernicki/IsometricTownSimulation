@@ -157,6 +157,23 @@ public static class WorkerChecks
         CheckNumbers("""[0,"3",9]""", json.Int32Array);
         CheckOutput(new InspectorReport("person-1", "Ada", "Clerk", "Walking", "Lunch",
             [new("Needs", [new("Hunger", "Half", .5)])], RecentMemories: ["Coffee & toast"]), json.InspectorReport);
+        var brain = new IntelligenceWorld(capacity: 1, vehicleCapacity: 0);
+        brain.Step(1, 1, 14, "clear", 1, [new(0, 5, 4, true, false, false, null, "standing")], []);
+        var report = brain.Inspect(0);
+        CheckOutput(report, json.InspectorReport);
+        var copy = JsonSerializer.Deserialize(JsonSerializer.Serialize(report, json.InspectorReport), json.InspectorReport)!;
+        var trace = copy.Sections.SelectMany(s => s.Rows).Single(r => r.Trace is not null).Trace!;
+        var original = brain.GetDecisionTraces(0).Single();
+        Check(trace.SelectedCandidate == original.SelectedCandidate && trace.RandomDraw == original.RandomDraw &&
+            trace.Candidates.SequenceEqual(original.Candidates), "Worker inspection retains the recorded draw and utility factors");
+        Check(copy.CurrentDecision?.ProbabilisticTrace?.RandomDraw == original.RandomDraw,
+            "The worker's current decision retains the original sampling evidence");
+        brain.RequestActivity(0, "clock", urgent: true);
+        var reassigned = JsonSerializer.Serialize(brain.Inspect(0), json.InspectorReport);
+        var replacement = JsonSerializer.Deserialize(reassigned, json.InspectorReport)!;
+        Check(replacement.CurrentDecision?.InterruptedDecisionId == original.DecisionId &&
+            replacement.DecisionHistory is [{ ProbabilisticTrace: null, Commitment: not null }, { ProbabilisticTrace: not null }],
+            "Worker inspection retains the handoff and commitment without inventing a probability");
         CheckOutput(null, json.InspectorReport);
         CheckOutput(Array.Empty<SocietyIncident>(), json.SocietyIncidentArray);
         CheckOutput(new SocietyIncident[] { new("r1", "rain", null, false, "", .25, 12) }, json.SocietyIncidentArray);

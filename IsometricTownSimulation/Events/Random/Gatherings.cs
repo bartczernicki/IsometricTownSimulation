@@ -2,6 +2,7 @@ using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Housing;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Transportation.Roads;
@@ -95,7 +96,8 @@ internal sealed class Gatherings(TownSimulation town)
             {
                 Homes.ResetJourney(town.Resident(guest.Id));
                 brain.Assign(guest.Id, new("gathering", "Walking over to join the neighbors.", guest.Mark.X,
-                    guest.Mark.Z, true, false, false, null, null, null, "", town.Elapsed + 20, []));
+                    guest.Mark.Z, true, false, false, null, null, null, "", town.Elapsed + 20, []),
+                    group, DecisionType.AssignedActivity, group.Invitation);
             }
             return;
         }
@@ -123,7 +125,12 @@ internal sealed class Gatherings(TownSimulation town)
                 if (owns && n.Id < town.Population && n.CourtesyPoint == null &&
                     (guest.Arrived || town.Elapsed - group.Invited < 20)) continue;
                 // An emergency can already have taken over this resident.
-                if (owns) brain.ReleaseDuty(n.Id);
+                if (owns)
+                {
+                    var timedOut = n.Id < town.Population && n.CourtesyPoint == null;
+                    brain.ReleaseDuty(n.Id, group, timedOut ? DecisionOutcome.Abandoned : DecisionOutcome.Interrupted,
+                        timedOut ? "The invitation expired before arrival." : "The resident had to leave the group.");
+                }
                 members.RemoveAt(j);
             }
             var assembled = members.Count(m => m.Arrived) >= 3;
@@ -137,7 +144,12 @@ internal sealed class Gatherings(TownSimulation town)
                 if (town.Elapsed - group.Invited < 20 && town.EventFrequency > 0 && town.ClockHour is >= 6 and < 22) continue;
             }
             if (group.Incident != null) brain.DisperseGathering(group.Incident);
-            foreach (var member in members) brain.ReleaseDuty(member.Id);
+            foreach (var member in members)
+            {
+                var joined = group.Incident != null && member.Arrived;
+                brain.ReleaseDuty(member.Id, group, joined ? DecisionOutcome.Completed : DecisionOutcome.Abandoned,
+                    joined ? "The neighbors finished talking." : "The group dispersed before the resident could join in.");
+            }
             groups.RemoveAt(i);
         }
     }
@@ -164,7 +176,8 @@ internal sealed class Gatherings(TownSimulation town)
             if (old.Gesture == gesture && old.PartnerId == listenerTarget) continue;
             var story = speaking ? "Telling a story to the group." : $"Listening to {town.Resident(speaker.Id).Name}.";
             brain.Assign(n.Id, new("gathering", story, member.Mark.X, member.Mark.Z,
-                false, false, false, null, listenerTarget, null, gesture, incident.Expires, []));
+                false, false, false, null, listenerTarget, null, gesture, incident.Expires, []),
+                group, DecisionType.AssignedActivity, group.Invitation);
         }
         if (age >= 20 && !group.Shared)
         {

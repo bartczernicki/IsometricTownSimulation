@@ -24,26 +24,32 @@ public static class DecisionPolicy
 
     public static double Utility(Personality p, Needs n, string activity, double distance, double preference,
         double schedule, bool rain, double familiarity, double sociality = 1) =>
-        UtilityCore(p, new NeedState(n), activity, distance, preference, schedule, rain, familiarity, sociality);
+        UtilityCore(p, new NeedState(n), activity, distance, preference, schedule, rain, familiarity, sociality, out _);
 
     // Score all candidates against the same state without copying seven doubles per candidate.
     internal static double UtilityCore(Personality p, in NeedState n, string activity, double distance, double preference,
-        double schedule, bool rain, double familiarity, double sociality)
+        double schedule, bool rain, double familiarity, double sociality, out UtilityContributions terms)
     {
+        terms = default;
         var value = activity switch
         {
-            "eat" => 3.5 * n.Hunger + .25 * p.Generosity,
-            "rest" => 3.4 * n.Fatigue + .7 * n.Comfort + .2 * p.Patience,
-            "socialize" => sociality * (2.8 * n.Social + 1.7 * p.Extraversion + .5 * p.Agreeableness),
-            "read" => 2.1 * n.Stimulation + 1.35 * p.Openness + .7 * p.Curiosity,
-            "explore" => 1.8 * n.Stimulation + 1.5 * p.Curiosity + .6 * p.RiskTolerance,
-            "work" or "deliver" => 3.1 * n.WorkObligation + 1.2 * p.Conscientiousness + .7 * p.Punctuality,
-            "assist" => 1.6 * p.Generosity + 1.1 * p.Agreeableness + .8 * p.RiskTolerance,
-            "shelter" => 3 * n.Safety + 2 * n.Comfort + (rain ? 2 : -.7) + p.Neuroticism,
-            _ => n.Stimulation + .5 * p.Openness
+            "eat" => terms.Hunger(3.5 * n.Hunger) + terms.Personality(.25 * p.Generosity),
+            "rest" => terms.Fatigue(3.4 * n.Fatigue) + terms.Comfort(.7 * n.Comfort) + terms.Personality(.2 * p.Patience),
+            "socialize" => terms.Socialize(2.8 * n.Social, 1.7 * p.Extraversion, .5 * p.Agreeableness, sociality),
+            "read" => terms.Stimulation(2.1 * n.Stimulation) +
+                terms.Personality(1.35 * p.Openness) + terms.Personality(.7 * p.Curiosity),
+            "explore" => terms.Stimulation(1.8 * n.Stimulation) +
+                terms.Personality(1.5 * p.Curiosity) + terms.Personality(.6 * p.RiskTolerance),
+            "work" or "deliver" => terms.WorkObligation(3.1 * n.WorkObligation) +
+                terms.Personality(1.2 * p.Conscientiousness) + terms.Personality(.7 * p.Punctuality),
+            "assist" => terms.Personality(1.6 * p.Generosity) +
+                terms.Personality(1.1 * p.Agreeableness) + terms.Personality(.8 * p.RiskTolerance),
+            "shelter" => terms.Safety(3 * n.Safety) + terms.Comfort(2 * n.Comfort) +
+                terms.Weather(rain ? 2 : -.7) + terms.Personality(p.Neuroticism),
+            _ => terms.Stimulation(n.Stimulation) + terms.Personality(.5 * p.Openness)
         };
-        return value + preference * .65 + schedule * (1 + p.Punctuality) +
-            familiarity * p.Habit * .5 - distance * (.013 + .012 * (1 - p.Patience));
+        return value + terms.Preference(preference * .65) + terms.Schedule(schedule * (1 + p.Punctuality)) +
+            terms.Familiarity(familiarity * p.Habit * .5) + terms.TravelCost(-distance * (.013 + .012 * (1 - p.Patience)));
     }
 
     public static IReadOnlyList<double> Softmax(IReadOnlyList<double> utilities, double temperature)

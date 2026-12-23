@@ -178,6 +178,8 @@ The default town has **240 residents and 60 owned vehicles**, with controls up t
 
 Breakdowns, smoke emergencies, congestion, gatherings, rain you choose and real station arrivals can interrupt plans and spread through witnesses and conversations. The locomotive's physical platform phase is the same C# schedule that enables arrival and boarding affordances. Postal sorting is work at the post office. Letter-deposit gestures occur only at real mailbox goals.
 
+Open **Agent Intelligence Inspector → Current decision** to see what started a resident’s activity and why it continues. For a probabilistic choice, see the actual draw and compare the chosen destination with any retained alternative. **Remembered decisions** shows earlier commitments and their outcomes. Expand **Live choices** to see where the resident might go now, with the most likely places first. The [intelligence guide](docs/INTELLIGENCE.md#reading-a-decision-trace) explains how to read the results.
+
 Memories and decision histories are saved to this browser's **IndexedDB** by seed and site, approximately every 30 simulated seconds and when the tab becomes hidden. Returning to the tab resumes the town without advancing through time spent away. Reload restores cognition, elapsed time and the saved town hour. The town rebuilds temporary appointments and parks vehicles safely. Switching seeds from the controls keeps the hour you selected.
 
 A failed write keeps the town open and offers **Retry save**. A failed read protects the original history from overwrites. If two tabs share a town, the older copy stops saving once the other tab has saved. Reload the older tab to pick up the new history. Changing seeds waits for a successful save and prepares the replacement town before switching. The camera stays in place. Older localStorage histories migrate after the database confirms the write.
@@ -349,6 +351,8 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 | Option | What it checks |
 | --- | --- |
 | `--intelligence` | Decisions, conversations, event sharing and retention, stories, inactive residents, persistence, train phases and fountain timing |
+| `--decision-lifecycle` | Decision types, continuing commitments, linked conversations, interruptions and restored history |
+| `--decision-capacity` | Save and reload 9,600 decisions with 57,600 individual utility breakdowns under the existing size limit |
 | `--station` | Platform opportunities, selections and physical attendance across 20 train stops with two seeds |
 | `--activities` | Hours, rain, exclusive seat and equipment use, physical arrivals, meals and save restoration |
 | `--traffic` | Morning commutes, parking at work, return trips, vehicle clearance, signals, bicycle racks and interrupted rides |

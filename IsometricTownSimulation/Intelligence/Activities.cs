@@ -1,3 +1,4 @@
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Venues;
 
@@ -43,7 +44,7 @@ public sealed partial class IntelligenceWorld
     {
         var m = minds[id];
         if (m.OnDuty && m.Slot != null)
-            Interrupt(m, "Putting the playground equipment away.", false);
+            Interrupt(m, "Putting the playground equipment away.", false, keepDuty: true);
     }
 
     // Weather is a manual control. Publish a single bulletin as soon as
@@ -186,7 +187,8 @@ public sealed partial class IntelligenceWorld
         foreach (int i in seats)
         {
             var bench = byAffordance["bench-" + i];
-            if (!StartGoal(m, bench, "Bought the Daily News and found a place to read in the square.")) continue;
+            if (!StartGoal(m, bench, "Bought the Daily News and found a place to read in the square.",
+                DecisionType.ReactiveDecision, new("Newspaper purchase", "The resident found a free bench to read the paper."))) continue;
             m.Memory.Discovered.Add(bench.Id);
             m.CarryUntil = Math.Max(m.CarryUntil, now + 125);
             break;

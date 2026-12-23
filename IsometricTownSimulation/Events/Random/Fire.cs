@@ -77,8 +77,10 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
             unit < 44 ? (unit - 32) / 3 : unit - 44;
         scene.Evacuees.Add(id, new(town.Elapsed + count * .68, floor, call, spot));
         n.Position = scene.Door;
-        town.Events.BookEvacuation(n, site.Id, spot);
-        town.Brain.Assign(id, new("evacuation", "Evacuating the apartment building.", spot.X, spot.Z,
+        var evacuation = town.Events.BookEvacuation(n, site.Id, spot,
+            new("Apartment fire", "Evacuate immediately and wait for the all clear.",
+                EventId: Incidents.SceneId("fire", scene.Started), Eligibility: "At home in the affected building"));
+        evacuation.Assign(town.Brain, new("evacuation", "Evacuating the apartment building.", spot.X, spot.Z,
             false, false, false, null, null, site.Id, "evacuate", town.Elapsed + 3600, []));
     }
 
@@ -260,7 +262,7 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
         foreach (var id in f.Evacuees.Keys)
         {
             var n = town.Resident(id);
-            town.Events.ReleaseEvacuation(id);
+            town.Events.ReleaseEvacuation(id, f);
             Homes.ResetJourney(n);
             n.VisitStage = "";
             n.Node = town.WalkDetours.NearestWalkNode(n.Position);

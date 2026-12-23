@@ -3,6 +3,7 @@ using IsometricTownSimulation.Animals;
 using IsometricTownSimulation.Employment;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Transportation.Recovery;
 using IsometricTownSimulation.Transportation.Roads;
@@ -72,9 +73,11 @@ internal sealed class Incidents
         retryFire = 0;
     }
 
+    internal static string SceneId(string kind, double start) => $"event-{kind}-{start:R}";
+
     private void SceneEvent(string kind, string title, Point position, double start, bool done = false)
     {
-        localIncidents[kind] = new($"event-{kind}-{start:R}", kind, null, done, done ? title : "",
+        localIncidents[kind] = new(SceneId(kind, start), kind, null, done, done ? title : "",
             start, done ? town.Elapsed : double.MaxValue, title, position.X, position.Z);
     }
 
@@ -126,7 +129,8 @@ internal sealed class Incidents
         n.Walking = false;
         n.State = "Knocked down in the crosswalk";
         town.Brain.Assign(n.Id, new("accident", n.State, n.Position.X, n.Position.Z, false, false,
-            false, null, null, null, "knockout", town.Elapsed + 34, []));
+            false, null, null, null, "knockout", town.Elapsed + 34, []), Collision, DecisionType.EmergencyOverride,
+            new("Pedestrian accident", "Recover after being struck in the crosswalk.", EventId: SceneId("accident", Collision.Start)));
     }
 
     // An impulse along the bonnet, ballistic flight and a short decelerating slide.
@@ -144,7 +148,7 @@ internal sealed class Incidents
         n.Walking = false;
         n.State = age < flight ? "Knocked down in the crosswalk" : age < flight + Fight.KnockoutDuration ?
             "Dazed after a collision" : "Getting back up";
-        if (age >= flight + Fight.KnockoutDuration + Fight.RecoveryDuration) FinishImpact();
+        if (age >= flight + Fight.KnockoutDuration + Fight.RecoveryDuration) FinishImpact(completed: true);
     }
 
     internal ActivityPose ImpactPose(Impact hit)
@@ -158,11 +162,12 @@ internal sealed class Incidents
             down / Fight.KnockoutDuration : Math.Clamp((down - Fight.KnockoutDuration) / Fight.RecoveryDuration, 0, 1));
     }
 
-    private void FinishImpact()
+    private void FinishImpact(bool completed = false)
     {
         var hit = Collision!;
         var n = hit.Person;
-        town.Brain.ReleaseDuty(n.Id);
+        town.Brain.ReleaseDuty(n.Id, hit, completed ? DecisionOutcome.Completed : DecisionOutcome.Interrupted,
+            completed ? "Recovered and stood up after the collision." : "The accident scene was reset.");
         SceneEvent("accident", $"{n.Name} is back on their feet", n.Position, hit.Start, true);
         // Keep the original path so the walker finishes crossing before replanning.
         Collision = null;

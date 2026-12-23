@@ -2,6 +2,7 @@ using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Employment;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Residents;
 
@@ -112,7 +113,8 @@ internal sealed class Mail(TownSimulation town)
         if (best == null) return;
         nightClerk = best.Id;
         town.Homes.EndStay(brain, nightClerk);
-        var shift = town.Schedule.Book(best, "nightpost", "platform", MailStand)!;
+        var shift = town.Schedule.Book(best, "nightpost", "platform", MailStand, DecisionType.ScheduledObligation,
+            new("Night mail", "Sort incoming mail at the railway station.", 22, 6, Eligibility: "Available postal worker"))!;
         if (MailHours && (skipped || town.Paused)) town.Schedule.SkipWalkTo(shift);
     }
 

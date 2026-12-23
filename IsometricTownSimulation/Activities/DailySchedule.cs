@@ -2,6 +2,7 @@ using IsometricTownSimulation.Events;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Housing;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Transportation.Roads;
 using static IsometricTownSimulation.TownSimulation;
@@ -80,10 +81,11 @@ internal sealed class DailySchedule(TownSimulation town)
         return best;
     }
 
-    internal Appointment? Book(Resident? n, string kind, string site, Point target, double yaw = 0, int slot = 0)
+    internal Appointment? Book(Resident? n, string kind, string site, Point target,
+        DecisionType type, DecisionTrigger trigger, double yaw = 0, int slot = 0)
     {
         if (n is null) return null;
-        var duty = new Appointment(n.Id, kind, site, target, yaw, town.Elapsed) { Slot = slot };
+        var duty = new Appointment(n.Id, kind, site, target, yaw, town.Elapsed, type, trigger) { Slot = slot };
         duties.Add(n.Id, duty);
         n.CachedGoalDestination = null;
         n.GoalNode = -1;
@@ -166,18 +168,25 @@ internal sealed class DailySchedule(TownSimulation town)
         {
             var d = duties[id];
             duties.Remove(id);
-            if (d.WalkHome is { } walk)
+            if (d.WalkHome != null)
             {
-                if (ReferenceEquals(d.LastIntent, brain.GetCurrentIntent(id)) &&
-                    !town.Homes.SleepOffHangover(brain, id, walk, h)) brain.ReleaseDuty(id);
+                if (ReferenceEquals(d.LastIntent, brain.GetCurrentIntent(id)) && !town.Homes.SleepOffHangover(brain, d, h))
+                    brain.ReleaseDuty(id, d, id < town.Population ? DecisionOutcome.Completed : DecisionOutcome.Interrupted,
+                        id < town.Population ? "Arrived home after walking from the bar." : "The walk home was cut short.");
                 continue;
             }
             if (town.NightWalks.StartWalkHome(brain, d)) continue;
-            brain.ReleaseDuty(id);
+            d.Release(brain, skipped || id >= town.Population, wet);
             if (id >= town.Population || brain.CurrentGoal(id) is not null || !brain.CanAttend(id)) continue;
-            if (d.Kind is "opening" or "server") brain.RequestActivity(id, "shift-" + id);
-            if (d.Kind == "home" && d.Playground) brain.RequestActivity(id, "play");
-            else if (d.Kind is "closing" or "home") brain.RequestActivity(id, "bed-" + id);
+            if (d.Kind is "opening" or "server") ResumeShift(brain, id);
+            if (d.Kind == "home" && d.Playground)
+                brain.RequestActivity(id, "play", false, DecisionType.AssignedActivity,
+                    new("After school", "Visit the playground after dismissal.", Eligibility: "Pupil with a free place in dry weather"));
+            else if (d.Kind is "closing" or "home")
+                brain.RequestActivity(id, "bed-" + id, false, DecisionType.ScheduledObligation,
+                    d.Kind == "closing" ? new("Return home", "Go home after closing the shop.",
+                        brain.Site(d.Site).Closes, (brain.Site(d.Site).Closes + .5) % 24) :
+                        new("Return home", "Go home after school.", 16, 18));
         }
         if (refresh || departing.Count != 0)
         {
@@ -186,6 +195,13 @@ internal sealed class DailySchedule(TownSimulation town)
             town.Homes.PlanHomes(brain, h, wet, skipped, firstNewResident);
             town.Program.Update(h, wet);
         }
+    }
+
+    internal static void ResumeShift(IntelligenceWorld brain, int id)
+    {
+        var shift = brain.Site("shift-" + id);
+        brain.RequestActivity(id, shift.Id, false, DecisionType.ScheduledObligation,
+            new("Return to work", "Resume the assigned shift after a break or a scheduled task.", shift.Opens, shift.Closes));
     }
 
     // Walks take the same physical time at any calendar rate. A held clock
@@ -292,7 +308,7 @@ internal sealed class DailySchedule(TownSimulation town)
             last.DestinationZ == target.Z && last.ActionProgress == d.Progress && last.CommitmentUntil > town.Elapsed) return true;
         var intent = d.LastIntent = new AgentIntent(d.Kind, title, target.X, target.Z, travel, d.Inside,
             false, null, null, site, d.Pose, town.Elapsed + 5, [], d.Progress);
-        town.Brain.Assign(n.Id, intent);
+        d.Assign(town.Brain, intent);
         return true;
     }
 }

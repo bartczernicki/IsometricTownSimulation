@@ -3,6 +3,7 @@ using IsometricTownSimulation.Employment;
 using IsometricTownSimulation.Events;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Services.Fuel;
 using IsometricTownSimulation.Services.Police;
@@ -162,14 +163,22 @@ internal sealed class Homes(TownSimulation town)
         home.NextOutside = town.Elapsed + 45 + id % 23;
     }
 
-    internal void EndStay(IntelligenceWorld brain, int id)
+    internal void EndStay(IntelligenceWorld brain, int id, bool completed = false)
     {
         var home = homes[id];
         if (home.Phase == HomePhase.Away) return;
+        if (!home.Hangover || brain.GetCurrentIntent(id).Activity == "evening")
+        {
+            if (!completed)
+                brain.ReleaseDuty(id, home, DecisionOutcome.Interrupted, "The home routine was cut short.");
+            else if (home.AtDoor)
+                brain.ReleaseDuty(id, home, DecisionOutcome.Completed, "The resident finished resting at home.");
+            else
+                brain.ReleaseDuty(id, home, DecisionOutcome.Abandoned, "It was time to leave before the resident reached home.");
+        }
         LeaveBalcony(id);
         home.Phase = HomePhase.Away;
         home.AtDoor = false;
-        if (!home.Hangover || brain.GetCurrentIntent(id).Activity == "evening") brain.ReleaseDuty(id);
         home.Hangover = false;
     }
 
@@ -207,14 +216,14 @@ internal sealed class Homes(TownSimulation town)
             if (home.Hangover)
             {
                 if (!skipped && h < 12 && id < town.Population && brain.GetCurrentIntent(id).Activity == "evening") continue;
-                EndStay(brain, id);
+                EndStay(brain, id, completed: !skipped && h >= 12 && id < town.Population);
             }
             var leave = openingMorning ? home.FirstLeave : home.Leave;
             if (skipped || id >= town.Population || now < home.Return || now >= leave) home.FinishCrossing = false;
             if (home.Phase == HomePhase.Away) continue;
             if (id >= town.Population || now >= leave || now < (town.DayCycle ? home.Departure : home.Return) || !brain.Assigned(id))
             {
-                EndStay(brain, id);
+                EndStay(brain, id, completed: !skipped && id < town.Population && (now >= leave || now < home.Departure));
                 var n = town.Residents[id];
                 if (skipped && id < town.Population && n.Node == home.Door && n.VisitStage == "inside" &&
                     !n.VehicleId.HasValue && !town.Schedule.HasDuty(id) && brain.CanGoHome(id, false))
@@ -337,11 +346,13 @@ internal sealed class Homes(TownSimulation town)
         }
     }
 
-    internal bool SleepOffHangover(IntelligenceWorld brain, int id, NightWalk walk, double h)
+    internal bool SleepOffHangover(IntelligenceWorld brain, Appointment appointment, double h)
     {
+        var id = appointment.Actor;
         var home = homes[id];
-        if (!walk.Severe || walk.PastNoon || h >= 12 || id >= town.Population ||
+        if (appointment.WalkHome is not { Severe: true, PastNoon: false } || h >= 12 || id >= town.Population ||
             town.Residents[id].Node != home.Door || town.Residents[id].VisitStage != "inside") return false;
+        brain.EndDutyDecision(id, appointment, DecisionOutcome.Completed, "Arrived home after walking from the bar.");
         home.Hangover = true;
         SetHouseholdPhase(brain, id, HomePhase.Asleep, atDoor: true);
         return true;
@@ -370,8 +381,14 @@ internal sealed class Homes(TownSimulation town)
             _ => ("Heading home for the evening.", "walking")
         };
         var door = town.Walks[home.Door].Position;
+        // Convert the shifted routines of night workers back to the public town clock.
+        var offset = id switch { PoliceDispatch.NightOfficer => 12, TownStaff.Publican => 10, _ => 0 };
         brain.Assign(id, new("evening", story, door.X, door.Z, !atDoor, atDoor,
-            false, null, null, "bed-" + id, gesture, town.Elapsed + 3600, [], phase == HomePhase.Asleep ? .5 : 0));
+            false, null, null, "bed-" + id, gesture, town.Elapsed + 3600, [], phase == HomePhase.Asleep ? .5 : 0),
+            home, home.Hangover ? DecisionType.ReactiveDecision : DecisionType.ScheduledObligation,
+            home.Hangover ? new("Recovery at home", "Rest until noon after an unsteady walk home.") :
+                new("Home routine", "Return home, rest and get ready for the day.",
+                    (home.Return + offset) % 24, ((openingMorning ? home.FirstLeave : home.Leave) + offset) % 24));
     }
 
     internal ActivityPose? BalconyPose(Resident n)

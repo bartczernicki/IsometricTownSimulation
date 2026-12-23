@@ -1,4 +1,5 @@
 using System.Text.Json;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Intelligence.Memory;
 using IsometricTownSimulation.Intelligence.Social;
 using IsometricTownSimulation.Layouts;
@@ -15,7 +16,8 @@ public sealed partial class IntelligenceWorld
         var data = new WorldMemory
         {
             Version = 2, Seed = seed, Capacity = minds.Length, VehicleCapacity = vehicleCapacity, Elapsed = now,
-            RandomState = random.State, EventSequence = eventSequence, Hour = hour, PreviousHour = previousHour,
+            RandomState = random.State, EventSequence = eventSequence, DecisionSequence = decisionSequence,
+            Hour = hour, PreviousHour = previousHour,
             Weather = weather, Randomness = randomness, Sociability = sociability, EventFrequency = eventFrequency,
             TrainUntil = trainUntil, ConversationCount = conversationCount, Stopped = new(stopped), CascadeCooldown = new(cascadeCooldown),
             Custody = new(Custody),
@@ -30,6 +32,7 @@ public sealed partial class IntelligenceWorld
             {
                 Id = m.Identity.Id, RandomState = m.Random.State, Needs = m.Needs.ToRecord(), Emotion = m.Emotion.ToRecord(),
                 Memories = [.. m.Memory.Entries], Relationships = [.. m.Relationships.Values], Information = [.. m.Memory.Information.Values],
+                Decisions = m.Decisions.History.Save(), RetainedDecision = m.Memory.RetainedDecision,
                 Discovered = [.. m.Memory.Discovered.Ordered], Preferences = new(m.Preferences), Cooldowns = new(m.Cooldowns),
                 CommitmentUntil = m.CommitmentUntil, NextThink = m.NextThink, HasTools = m.HasTools,
                 GoalId = m.OnDuty ? null : m.Goal?.Id, Plan = m.OnDuty ? [] : [.. m.Plan], PlanIndex = m.OnDuty ? 0 : m.PlanIndex,
@@ -79,17 +82,11 @@ public sealed partial class IntelligenceWorld
         static bool Unit(double v) => double.IsFinite(v) && v >= 0 && v <= 1;
         static bool Time(double v) => double.IsFinite(v) && v >= 0;
         static bool Text(string? value) => value is not null && value.Length <= 4096;
-        static bool DecisionValid(DecisionMemory decision) => Text(decision.SelectedAffordanceId) && Text(decision.Activity) &&
-            Text(decision.Reason) && double.IsFinite(decision.Utility) && Unit(decision.Probability) &&
-            decision.Candidates is not null && decision.Candidates.Count is > 0 and <= MemoryRetention.CandidateLimit &&
-            decision.Candidates.All(c => c is not null && Text(c.AffordanceId) && Text(c.Activity) && Text(c.Reason) &&
-                double.IsFinite(c.Utility) && Unit(c.Probability)) &&
-            decision.Candidates.Any(c => c.AffordanceId == decision.SelectedAffordanceId &&
-                c.Utility == decision.Utility && c.Probability == decision.Probability);
         Require(d.Version == 2, "Unsupported memory version; expected version 2.");
         Require(d.Seed == seed, "Memory seed does not match the world's identity seed.");
         Require(d.Capacity == minds.Length && d.VehicleCapacity == vehicleCapacity, "Memory population/vehicle capacities do not match.");
         Require(Time(d.Elapsed) && Time(d.TrainUntil) && d.EventSequence >= 0 && d.ConversationCount >= 0 &&
+            d.DecisionSequence is >= 0 and < long.MaxValue &&
             d.Hour >= 0 && d.Hour < 24 && d.PreviousHour >= -1 && d.PreviousHour < 24 &&
             double.IsFinite(d.Hour) && double.IsFinite(d.PreviousHour), "Invalid world clock or counters.");
         Require(Text(d.Weather) && double.IsFinite(d.Randomness) && d.Randomness is >= 0 and <= 3 &&
@@ -111,6 +108,7 @@ public sealed partial class IntelligenceWorld
             RegisterEvent(EventFromMemory(e));
         }
         var residentsById = d.Residents!.ToDictionary(r => r.Id);
+        var decisionIds = new HashSet<long>();
         string[] stages = ["Idle", "Navigate", "Ready", "Acquire", "Perform", "Greeting", "Conversation", "Walk to vehicle", "Board vehicle",
             "Drive / park", "Exit vehicle", "Walk last leg", "Await repair", "Await vehicle observation", "Await fresh observation"];
         foreach (var r in d.Residents!)
@@ -126,7 +124,8 @@ public sealed partial class IntelligenceWorld
             Require(r.Memories is not null && r.Memories.Count <= MemoryRetention.EntryLimit && r.Memories.All(m => m is not null &&
                 Time(m.At) && m.At <= d.Elapsed && Unit(m.Salience) && Text(m.Text) && Text(m.Kind) &&
                 (m.OtherId is null || m.OtherId >= 0 && m.OtherId < minds.Length) &&
-                (m.Decision is null || DecisionValid(m.Decision))) &&
+                (m.Decision is null || m.Kind == "decision" && DecisionValidation.IsValid(m, r.GoalId, d, decisionIds))) &&
+                DecisionValidation.HistoryValid(r, d, decisionIds) &&
                 r.Memories.Count(m => m.Kind == "decision") <= MemoryRetention.DecisionLimit, "Invalid episodic/decision memory.");
             Require(r.Relationships is not null && r.Relationships.Count <= RelationshipDynamics.Capacity &&
                 r.Relationships.All(v => v is not null) &&
@@ -162,6 +161,10 @@ public sealed partial class IntelligenceWorld
                 residentsById[r.PartnerId.Value].PartnerId == r.Id && r.Stage is "Greeting" or "Conversation" && r.GoalId is null,
                 "Saved conversation is not reciprocal.");
         }
+        foreach (var r in d.Residents!)
+            if (r.Decisions?.LastOrDefault() is { Outcome: DecisionOutcome.Pending, SocialEvidence: { } invitation })
+                Require(DecisionValidation.Paired(invitation, residentsById[invitation.PartnerId]),
+                    "Pending conversation evidence is not reciprocal.");
         Require(d.Custody is not null && d.Custody.Count <= 4 &&
             d.Custody.All(kv => kv.Key >= 0 && kv.Key < minds.Length && residents[kv.Key].Appearance?.Category != "child" &&
                 residents[kv.Key].Role != "officer" && Time(kv.Value) &&
@@ -217,6 +220,7 @@ public sealed partial class IntelligenceWorld
         conversationCount = d.ConversationCount;
         random.State = d.RandomState;
         eventSequence = d.EventSequence;
+        decisionSequence = d.DecisionSequence;
         stopped.Clear();
         dispute = null;
         Custody.Clear();
@@ -292,6 +296,7 @@ public sealed partial class IntelligenceWorld
             // availability and capacity checks when fresh observations arrive.
             if (m.Goal?.EventId is { } eventId && FindIncident(eventId)?.Kind == "train")
                 m.Goal = byAffordance["platform"];
+            m.Decisions.Restore(now, r, m.Goal?.Id);
             m.Slot = null;
             m.SlotGesture = null;
             m.Plan = [];

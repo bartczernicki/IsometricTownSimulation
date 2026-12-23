@@ -1,6 +1,7 @@
 using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Transportation.Roads;
 
@@ -53,14 +54,17 @@ internal sealed class BijouTheater(TownSimulation town)
         var staff = town.Schedule.NearbyResident(TicketStand, workplace: brain.Site("theater").PlaceId);
         if (staff is null || staff.Position.Distance(TicketStand) > 26 || town.WalkDetours.CrossesRoad(staff.Position, TicketStand))
             staff = town.Schedule.NearbyResident(TicketStand, preferSameSide: true);
-        usher = town.Schedule.Book(staff, "usher", "theater", TicketStand, Math.PI / 2);
+        usher = town.Schedule.Book(staff, "usher", "theater", TicketStand, DecisionType.AssignedActivity,
+            new("Picture show", "Check tickets at the Bijou.", 19, 20, Eligibility: "Available adult, preferably theater staff"), Math.PI / 2);
         if (usher is null) return;
         for (var i = 0; i < available; i++)
         {
             var mark = TicketPosition(i);
             var guest = town.Schedule.NearbyResident(mark, preferSameSide: true);
             if (guest == null) break;
-            ticketLine.Add(town.Schedule.Book(guest, "moviegoer", "theater", mark, -Math.PI / 2, i)!);
+            ticketLine.Add(town.Schedule.Book(guest, "moviegoer", "theater", mark, DecisionType.AssignedActivity,
+                new("Picture show", "Attend the evening show at the Bijou.", 19, 20,
+                    Eligibility: "Nearby adult with a place at the theater"), -Math.PI / 2, i)!);
         }
         // Only consume the show once an usher and at least one guest can attend.
         // Empty towns can try again when the population is restored.

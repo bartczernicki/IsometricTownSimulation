@@ -1,6 +1,7 @@
 using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Residents;
 
 namespace IsometricTownSimulation.Events.Scheduled;
@@ -44,7 +45,7 @@ internal sealed class Meals(TownSimulation town)
             diners.Remove(id);
             lastMeal[id] = town.Elapsed;
             if (working && id < town.Population && brain.CurrentGoal(id) is null)
-                brain.RequestActivity(id, "shift-" + id);
+                DailySchedule.ResumeShift(brain, id);
         }
         var lunchStarted = town.Program.Enter("lunch", lunch);
         var dinnerStarted = town.Program.Enter("dinner", dinner);
@@ -54,7 +55,11 @@ internal sealed class Meals(TownSimulation town)
             lastMeal.Clear();
             var door = new Point(-.5, 34.9);
             var server = town.Schedule.NearbyResident(door, workplace: brain.Site("diner").PlaceId) ?? town.Schedule.NearbyResident(door);
-            if (server != null) town.Schedule.Book(server, "server", "diner", new(-.5, 35.9))!.MealHour = dinner ? 18 : 12;
+            var hour = dinner ? 18 : 12;
+            if (server != null)
+                town.Schedule.Book(server, "server", "diner", new(-.5, 35.9), DecisionType.AssignedActivity,
+                    new("Meal service", "Serve the diners at Zofia’s.", hour, hour + 1,
+                        Eligibility: "Available adult, preferably diner staff"))!.MealHour = hour;
         }
         if (!lunch && !dinner || town.Elapsed < nextMeal || diners.Count >= 10) return;
         nextMeal = town.Elapsed + 2.5;

@@ -1,4 +1,5 @@
 using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Services.Police;
 using static IsometricTownSimulation.TownSimulation;
@@ -93,13 +94,14 @@ internal sealed class Fight(TownSimulation town)
         return null;
     }
 
-    internal void ReleaseSpectators(PoliceRun run, bool inactiveOnly = false)
+    internal void ReleaseSpectators(PoliceRun run, bool inactiveOnly = false, bool cancelled = false)
     {
         foreach (var id in run.Spectators.Keys)
         {
             if (inactiveOnly && id < town.Population) continue;
             run.Spectators.Remove(id);
-            town.Brain.ReleaseDuty(id);
+            town.Brain.ReleaseDuty(id, run, inactiveOnly || cancelled ? DecisionOutcome.Interrupted : DecisionOutcome.Completed,
+                inactiveOnly || cancelled ? "The spectator left early." : "The fight ended and the crowd dispersed.");
         }
     }
 
@@ -149,7 +151,7 @@ internal sealed class Fight(TownSimulation town)
             var facing = center - n.Position;
             n.Yaw = Math.Atan2(facing.X, facing.Z);
             town.Police.PoliceOrder(n, mark, phase == FightPhase.Down ? "Waiting for a neighbor to get up." : "Watching the fight.",
-                "spectator", precise: true);
+                "spectator", precise: true, operation: run);
         }
     }
 

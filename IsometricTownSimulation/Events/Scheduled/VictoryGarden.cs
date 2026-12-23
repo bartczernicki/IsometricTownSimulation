@@ -1,5 +1,6 @@
 using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Residents;
 
 namespace IsometricTownSimulation.Events.Scheduled;
@@ -18,8 +19,12 @@ internal sealed class VictoryGarden(TownSimulation town)
         if (town.Program.Enter("garden", !wet && h >= 9.5 - town.Schedule.TravelLead(32) && h < 11 &&
             !town.Program.IsResolved("garden")))
         {
-            town.Schedule.Book(town.Schedule.NearbyResident(CabbageRow), "garden", "allotment", CabbageRow, -Math.PI / 2);
-            town.Schedule.Book(town.Schedule.NearbyResident(TomatoRow), "garden", "allotment", TomatoRow, Math.PI / 2, 1);
+            var trigger = new DecisionTrigger("Garden work", "Help tend a row of vegetables.", 9.5, 11,
+                Eligibility: "Nearby adult available in dry weather");
+            town.Schedule.Book(town.Schedule.NearbyResident(CabbageRow), "garden", "allotment", CabbageRow,
+                DecisionType.AssignedActivity, trigger, -Math.PI / 2);
+            town.Schedule.Book(town.Schedule.NearbyResident(TomatoRow), "garden", "allotment", TomatoRow,
+                DecisionType.AssignedActivity, trigger, Math.PI / 2, 1);
         }
     }
 

@@ -64,7 +64,7 @@ per court can spend the evening on the balconies. The directory, the window
 picker and the resident inspector all use the same assignment.
 
 Import `IsometricTownSimulation.Intelligence` for the engine and its resident models.
-Code that calls `DecisionPolicy` directly also needs the
+For `DecisionPolicy`, `DecisionRecord` and `DecisionTrace`, also import the
 [`IsometricTownSimulation.Intelligence.DecisionMaking`](../IsometricTownSimulation/Intelligence/DecisionMaking/) namespace.
 
 ```csharp
@@ -91,8 +91,8 @@ Required public members:
 | `void Configure(string key, double value)` | `randomness`, `sociability`, `eventFrequency`, finite values clamped to 0–3; unknown keys throw. |
 | `void Step(double dt, double elapsed, double hour, string weather, int population, IReadOnlyList<AgentObservation> agents, IReadOnlyList<VehicleObservation> vehicles)` | `dt` 0–60 seconds, monotonic elapsed, finite hour. Host normally uses its fixed simulation timestep. |
 | `AgentIntent GetIntent(int id)` | Current physical request, not an asserted physical outcome. |
-| `InspectorReport Inspect(int residentId)` | Full identity/personality/needs/emotion/preferences/schedule/utility/BT/GOAP/relationships/memory/information/reasoning. |
-| `InspectorReport InspectVehicle(int vehicleId)` | **Complete owner inspector**, plus ownership, observed transport stage, parking/breakdown and incidents; host appends actual route/occupants. |
+| `InspectorReport Inspect(int residentId, bool detailed = true)` | Resident story, with optional decision history, personality, needs, plans, relationships and memories. |
+| `InspectorReport InspectVehicle(int vehicleId, bool detailed = true)` | Owner inspector plus ownership, observed transport stage, parking, breakdowns and incidents. The host appends the route and occupants. |
 | `string ExportMemory()` / `void ImportMemory(string json)` | Source-generated, versioned, seed/capacity-checked JSON; invalid input throws `InvalidDataException`, atomically. |
 
 Additional public members:
@@ -102,6 +102,9 @@ void SetFocus(double x, double z);
 double GetPerceptionRange(int id);
 IReadOnlyList<ScheduleEntry> GetSchedule(int id);
 IReadOnlyList<ChoiceEstimate> EvaluateChoices(int residentId);
+DecisionRecord? GetCurrentDecision(int residentId);
+IReadOnlyList<DecisionRecord> GetDecisionHistory(int residentId);
+IReadOnlyList<DecisionTrace> GetDecisionTraces(int residentId);
 bool RequestActivity(int residentId, string affordanceId, bool urgent = false);
 bool OfferConversation(int initiatorId, int recipientId);
 TownEvent NotifyEvent(string kind, string title, double x, double z,
@@ -113,13 +116,14 @@ string? WeatherOverride { get; }
 TrainSchedule Train { get; }
 ```
 
-`RequestActivity` is an optional host/player errand, not a bypass: opening hours,
-ownership, known incident, capacity, tools/supply availability and physical
-navigation still apply. Nonurgent requests respect commitments; urgent ones
-interrupt coherently. `NotifyInterrupted` releases reservations and both sides
-of a conversation; use it for an unreachable route, host-directed cancellation,
-or physical actor retirement. Merely setting observations inactive also releases
-reservations and terminates reciprocal social commitments.
+`RequestActivity` lets the host or player request an errand. Opening hours,
+ownership, knowledge of incidents, capacity, tools, supplies and physical
+navigation still apply. An urgent request can interrupt a personal commitment.
+While a physical controller owns a duty, even urgent requests return `false`.
+The caller can retry after the duty ends. `NotifyInterrupted` releases
+reservations and both sides of a conversation. Use it for an unreachable
+route, host-directed cancellation or physical actor retirement. Inactive
+observations also release reservations and end reciprocal social commitments.
 
 Observations are positional records:
 
@@ -151,15 +155,21 @@ destination and memories. Full diagnostic sections remain available on demand.
 ```csharp
 InspectorReport(string Id, string Name, string Occupation, string Behavior,
     string Reasoning, IReadOnlyList<InspectorSection> Sections,
-    string? Destination = null, string[]? RecentMemories = null);
+    string? Destination = null, string[]? RecentMemories = null,
+    string? StoryReason = null, string? HomeRoutine = null);
 InspectorSection(string Title, IReadOnlyList<InspectorRow> Rows);
 InspectorRow(string Label, string Value, double? Fraction = null);
 ```
 
+Detailed reports expose `InspectorReport.CurrentDecision` and `DecisionHistory`.
+In the browser, read `currentDecision` and `decisionHistory` on the result of
+`await maplewood.intelligence("person-0")`. Sampled memory rows also expose
+`InspectorRow.Trace`. Summary requests omit the history and detailed sections.
+
 Related types include `Needs(Hunger, Fatigue, Social, Stimulation, Safety,
 WorkObligation = .2, Comfort = .2)`, `Emotion(Valence, Arousal, Stress)`,
 `ScheduleEntry`, `Relationship`, `MemoryEntry`, `KnownInformation`,
-`ChoiceEstimate`, `Reservation`, `TrainSchedule`.
+`ChoiceEstimate`, `UtilityBreakdown`, `DecisionTrace`, `Reservation`, `TrainSchedule`.
 Needs are **deficits/pressures** in [0,1]: high `Comfort` means uncomfortable,
 not high satisfaction. Valence ranges from -1 to 1.
 
@@ -266,14 +276,84 @@ cause replanning. An eligible nearby emergency may preempt a commitment and
 records why. A physical navigation timeout **fails** the goal after 240 seconds;
 it never pretends arrival or applies successful activity effects.
 
-Successful **stochastic** goal selections also create persisted `decision`
-episodes, not just transient inspector rows. `MemoryEntry.Decision` contains a
-typed `DecisionMemory(SelectedAffordanceId, Activity, Utility, Probability, Reason,
-Candidates)`; each candidate is a `ChoiceEstimate` with utility, probability and
-reason. History retains at most 16 decisions with at most 12 candidate estimates
-each (the most probable candidates plus the selected choice). Failed eligibility
-or reservation attempts do not manufacture successful decision memories.
-The inspector exposes this historical evidence in **Remembered decisions**.
+### Reading a decision trace
+
+Open a resident’s **Agent Intelligence Inspector**. **Current decision** shows
+what started the activity. **Continuing** explains the present phase and shows
+the remaining commitment time in simulation seconds when there is a deadline.
+**Remembered decisions** lists earlier decisions and their outcomes.
+Expand **Live choices** to see where the resident might go if they were free
+to choose right now. Each place has a percentage and a bar. The five most
+likely places appear first. Expand the remaining choices to see each one’s
+chance. This preview leaves the current decision and random stream unchanged.
+
+[`GetCurrentDecision`](../IsometricTownSimulation/Intelligence/Decisions.cs)
+returns the active [record](../IsometricTownSimulation/Intelligence/DecisionMaking/DecisionRecord.cs)
+or `null`. `GetDecisionHistory` merges the latest 16 records across all types,
+newest first, including the active decision. The inspector shows that decision
+once, at the top. The type tells you how the activity began. A shift can win a
+softmax draw or start because the schedule requires it.
+
+| Decision type | Evidence |
+| --- | --- |
+| `ProbabilisticChoice` | `ProbabilisticTrace` holds the scored alternatives, draw and winning interval. |
+| `ScheduledObligation` | The trigger identifies the obligation and its scheduled hours when available. |
+| `ReactiveDecision` | A change in conditions prompted a response, such as moving indoors in the rain. |
+| `SocialDecision` | `SocialEvidence` links both partners and preserves the two invitation draws. |
+| `AssignedActivity` | The trigger explains an accepted errand or assigned duty. |
+| `EmergencyOverride` | The trigger identifies the emergency and any eligibility conditions. |
+
+`ContinuedCommitment` appears in `Commitment.Type`. Keeping a plan or refreshing
+a duty preserves its original type and decision ID. Each decision starts
+**Pending** and records its final time and reason when **Completed**,
+**Interrupted** or **Abandoned**. A replacement can link to the displaced
+decision through `InterruptedDecisionId`. IDs are unique across the town and
+survive reloads.
+
+For a sampled choice, compare the selected destination with the most probable
+alternative. Use **Compare with** to change the second column.
+
+For example, in a seeded run Park bench 2 won even though Founders’ Fountain
+was about five times as likely. The resident drew **5.90%** inside the
+bench's **3.60%–8.79%** interval. The scale shows where the draw landed.
+Higher scores give a destination a wider interval. The winner depends on
+which interval contains the draw.
+
+Each [utility breakdown](../IsometricTownSimulation/Intelligence/DecisionMaking/UtilityBreakdown.cs)
+records signed points as the scorer evaluates the activity. Need rows include
+any additional motivation at that site. Personality includes the direct trait
+terms. Schedule includes punctuality, familiarity includes habit and travel
+cost includes patience and any extra walking penalty. Weather, assistance and
+destination rows cover the remaining adjustments. Distance is the original
+straight-line distance. Displayed contributions are rounded individually.
+The sampler uses the original full-precision score and arithmetic order.
+
+Every nonempty softmax draw creates one [decision trace](../IsometricTownSimulation/Intelligence/DecisionMaking/DecisionTrace.cs).
+`FreeChoice` begins with no goal. `Replanning` follows a decision to give up
+an existing goal during the same behavior tree evaluation. Looking at choices,
+keeping a commitment, accepting an assignment or responding directly to an
+emergency produces no softmax draw.
+
+The sampler subtracts probabilities in ordinal destination ID order. An exact
+boundary goes to the earlier candidate, zero belongs to the first interval
+and the last candidate absorbs any rounding remainder. The trace records the
+winning interval before ranking the candidates for display. Each trace
+includes the winner and up to 11 of the most probable remaining choices.
+**Other** combines the omitted probabilities,
+which may occupy separate parts of the scale. The displayed probabilities
+keep their original values.
+
+```csharp
+foreach (var trace in brain.GetDecisionTraces(residentId))
+{
+    var winner = trace.SelectedCandidate;
+    Console.WriteLine($"#{trace.DecisionId} {winner.DisplayName} ({winner.Probability:0.00%}) " +
+        $"draw {trace.RandomDraw:0.00%} in {trace.IntervalStart:0.00%}–{trace.IntervalEnd:0.00%} · {trace.Outcome}");
+}
+```
+
+`GetDecisionTraces` returns only recorded softmax draws, newest first.
+Even a failed start retains its draw and the reason the goal was abandoned.
 
 ## GOAP and physical execution
 
@@ -461,8 +541,11 @@ trying again. They can still receive invitations. The other resident's random
 stream, memory and cooldowns stay unchanged.
 
 Only a spoken invitation prompts a draw from the recipient. A refusal gives
-the pair a six-second cooldown and can lead to a grievance. Acceptance creates
-reciprocal partner IDs and a shared commitment deadline.
+the pair a six-second cooldown and can lead to a grievance. Hesitation and
+refusal stay in social memory. Acceptance gives each partner a decision ID
+and both share an `InteractionId` and deadline. Each record shows willingness,
+acceptance probability and both draws. Greeting and talking share one decision
+per partner.
 
 Accepted partners first perform a real C# **greeting** phase (1.8 seconds for
 introductions, 1.2 when both recognize prior meetings). The intent exposes
@@ -708,16 +791,27 @@ timers. Saved goals replan from the next active physical observation and
 currently held tools. Older version 2 saves can contain a temporary train
 response. Import maps that destination to the platform, where the usual
 availability and capacity checks apply.
+
+Resumable goals keep their decision IDs. Reload marks discarded conversations
+and physical duties **Interrupted** and unavailable goals **Abandoned**.
+The inspector shows summaries for older version 2 decisions that lack a
+recorded draw.
+
 The host restores both `brain.Elapsed` and the saved hour, clears its motion
 remainder and rebuilds the corresponding scene. When switching town seeds the
 user's current time takes precedence. Re-export may differ in transient fields.
 Durable memories survive the round trip. Identical restored worlds and fresh
 observations replay deterministically.
 
-Bounds: 64 episodes (including at most 16 decisions, 12 candidates each) and 32 relationships/information beliefs per resident;
-16 simultaneous incidents, 48 retained incidents. Episodes decay on a 600-second
-scale; trust/affinity decay over 7200 seconds; stale relationships expire;
-information expires after 1200 seconds or incident retirement. Resolved event
+Each resident keeps up to 64 episodes, including at most 16 sampled decisions
+with 12 candidates each. An active draw survives even if newer episodes push
+it out of memory. A separate history holds up to 16 rule-based and social
+decisions so they never displace experiences that affect future choices.
+
+Each resident keeps up to 32 relationships and 32 information beliefs. The town
+allows 16 simultaneous incidents and retains 48. Episodes decay on a 600-second
+scale and trust and affinity decay over 7200 seconds. Stale relationships expire.
+Information expires after 1200 seconds or incident retirement. Resolved event
 retirement removes stale semantic discovery/information but keeps bounded
 historical episodes. These are elapsed-time model constants, not wall-clock time.
 
@@ -895,6 +989,8 @@ are reconstructed from the clock when a town is loaded.
 
 ```sh
 dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
+dotnet run --project Tests/TownChecks.csproj -c Release -- --decision-lifecycle
+dotnet run --project Tests/TownChecks.csproj -c Release -- --decision-capacity
 dotnet run --project Tests/TownChecks.csproj -c Release -- --station
 dotnet run --project Tests/TownChecks.csproj -c Release -- --incidents
 dotnet run --project Tests/TownChecks.csproj -c Release -- --saturday
@@ -906,6 +1002,15 @@ updates and the town bulletin. It also tests train stops and fountain timing
 across midnight, clock changes and held hours. It checks that three resolved stories cannot
 block fresh news, that evicted information updates informed counts, and that
 an inactive resident can return without a duplicate reservation.
+
+`--decision-lifecycle` checks decision types, read-only previews, continuing
+duties, linked conversations, emergency interruptions, history limits and reloads.
+
+`--decision-capacity` fills all 64 episode slots for each of 300 residents,
+including 16 sampled decisions with 12 candidates each. It adds 16 scheduled
+and social decisions per resident, then checks that all 9,600 decisions and
+57,600 utility breakdowns survive a save and reload within the 32-million-character
+limit. It also verifies the order of the latest 16 decisions across both histories.
 
 `--station` runs seeds 1946 and 2046 for 1,200 simulated seconds each at a
 fixed 2 PM with 300 residents, 80 vehicles and randomness 0.5. It samples the

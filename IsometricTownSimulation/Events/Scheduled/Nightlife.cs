@@ -1,6 +1,7 @@
 using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Employment;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Venues;
 
@@ -61,7 +62,8 @@ internal sealed class Nightlife(TownSimulation town)
             town.Schedule.Duties.Values.FirstOrDefault(d => d.Site == Site && d.Slot == 0 && d.Actor != TownStaff.Publican) is not { } relief)
             return;
         town.Schedule.RemoveDuty(relief.Actor);
-        town.Brain.ReleaseDuty(relief.Actor);
+        town.Brain.ReleaseDuty(relief.Actor, relief, DecisionOutcome.Interrupted,
+            "The regular bartender returned to the counter.");
         var n = town.Resident(relief.Actor);
         if (n.VisitStage == "inside" && n.Node == town.VenueVisits.Tavern.Door) town.Homes.ResumeDayOut(town.Brain, n);
         ResetCounter();

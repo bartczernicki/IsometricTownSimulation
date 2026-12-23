@@ -104,10 +104,14 @@ export async function runExperienceChecks() {
     if (nearby) {
         const incident = (await maplewood.incidents()).find(e => e.title === nearby.querySelector('h4').innerText);
         nearby.querySelector('button').click();
-        await until(() => !ui('.events-sheet') && state().eventPoint, 'Missing event marker');
+        // At 2 PM the scheduled dance class opens the studio interior.
+        const studio = incident.kind === 'studio' && state().world.interiors.get('studio');
+        await until(() => !ui('.events-sheet') && (studio ? state().visits.room === studio : state().eventPoint),
+            'Missing event location');
         await until(() => !state().viewTween, 'Event camera failed to settle');
         const target = state().controls.target;
-        check(Math.hypot(target.x - incident.x, target.z - incident.z) < .01, 'Camera missed event location');
+        const location = studio ? studio.box.getCenter(target.clone()) : incident;
+        check(Math.hypot(target.x - location.x, target.z - location.z) < .01, 'Camera missed event location');
         ui('.events-button').click();
         await until(rain, 'Could not reopen event list');
     }
@@ -130,6 +134,98 @@ export async function runExperienceChecks() {
     await until(() => maplewood.diagnostics().follow === 'person-0', 'Follow did not start');
     key('Escape');
     await until(() => !ui('.story-card') && !maplewood.diagnostics().follow, 'Escape left stale selection');
+
+    // Keep the selected decisions stable across the API calls and DOM checks.
+    key(' ');
+    await until(() => state().snapshot.paused, 'Could not pause for inspection');
+    let trace, rule, choices = [];
+    for (let id = 0; id < 40 && !(trace && choices.length > 5); id++) {
+        const report = await maplewood.intelligence('person-' + id);
+        trace ??= report.decisionHistory.find(d => d.probabilisticTrace?.candidates.length >= 3)?.probabilisticTrace;
+        const rows = report.sections.find(s => s.title === 'Live choices')?.rows ?? [];
+        if (report.currentDecision && !report.currentDecision.probabilisticTrace && rows.length > choices.length) {
+            rule = report.currentDecision;
+            choices = rows;
+        }
+    }
+    check(trace && rule, 'Missing a recorded draw or a rule-based commitment with live choices');
+    maplewood.select('person-' + rule.residentId);
+    await until(() => ui('.intelligence-inspector'), 'Missing inspector for a rule-based commitment');
+    ui('.intelligence-inspector > summary').click();
+    await until(() => ui('.current-decision[open]'), 'Current decision did not open');
+    const current = ui('.current-decision');
+    check(ui('.inspector-section') === current && current.dataset.decision === String(rule.decisionId) &&
+        current.querySelector('.decision-type') && current.textContent.includes(rule.trigger.explanation) &&
+        !current.querySelector('.decision-scale'), 'Current decision must lead with the actual rule and no softmax draw');
+    check(current.querySelector('.decision-commitment')?.textContent.includes(rule.commitment.phase),
+        'Missing current commitment phase');
+    check(document.querySelectorAll(`[data-decision="${rule.decisionId}"]`).length === 1,
+        'Continuing the same commitment duplicated the history entry');
+    const preview = ui('.decision-preview');
+    check(preview && !preview.open && preview.querySelector('summary').textContent.trim() === 'Live choices',
+        'Current alternatives must be a separate, collapsed preview');
+    preview.querySelector('summary').click();
+    const visibleChoices = () => [...preview.querySelectorAll('.inspector-row')].filter(row => row.checkVisibility());
+    check(preview.open && visibleChoices().length === Math.min(5, choices.length),
+        `Expected the five likeliest choices first, saw ${visibleChoices().length} of ${choices.length}`);
+    const more = preview.querySelector('.more-choices');
+    if (choices.length > 5) {
+        check(more && !more.open, 'Extra live choices should start collapsed');
+        more.querySelector('summary').click();
+    }
+    const rows = visibleChoices();
+    const bars = preview.querySelectorAll('.need-track i');
+    const percent = value => (value * 100).toFixed(2) + '%';
+    const near = (css, value) => Math.abs(parseFloat(css) / 100 - value) < .00001;
+    check(rows.length === choices.length && bars.length === choices.length, 'Missing live choices or chance bars');
+    choices.forEach(({ label, fraction }, i) => {
+        const chance = rows[i].querySelector('strong').textContent.trim();
+        const expected = fraction > 0 && fraction < .00005 ? '<0.01%' :
+            fraction >= .99995 && fraction < 1 ? '>99.99%' : percent(fraction);
+        check(rows[i].querySelector('span').textContent.trim() === label && chance === expected && near(bars[i].style.width, fraction),
+            'Live choices must show each destination, percentage and matching bar');
+        check(!i || choices[i - 1].fraction >= fraction, 'Live choices must be sorted by likelihood');
+    });
+    check(preview.scrollWidth <= preview.clientWidth + 1, 'Live choices overflow the story card');
+    check(ui('.current-decision').dataset.decision === String(rule.decisionId), 'Preview replaced the active decision');
+    key('Escape');
+    await until(() => !ui('.story-card'), 'Escape left the preview open');
+
+    maplewood.select('person-' + trace.residentId);
+    await until(() => ui('.intelligence-inspector'), 'Missing inspector for resident with a decision');
+    ui('.intelligence-inspector > summary').click();
+    const decision = () => ui(`[data-decision="${trace.decisionId}"]`);
+    await until(decision, 'The inspector dropped the recorded decision');
+    const section = decision().closest('.inspector-section');
+    if (!section.open) section.querySelector('summary').click();
+    if (!decision().open) decision().querySelector('summary').click();
+    await until(() => decision()?.open && decision().querySelector('table'), 'The decision did not expand');
+    const box = decision();
+    const select = box.querySelector('select');
+    const interval = box.querySelector('.decision-scale span');
+    check(box.dataset.type === 'ProbabilisticChoice' &&
+        box.querySelector('.decision-draw').textContent === percent(trace.randomDraw) &&
+        box.querySelector('.decision-body p').textContent.includes(percent(trace.intervalStart) + '–' + percent(trace.intervalEnd)),
+        'The draw and winning interval must use percentages with two decimal places');
+    check([...box.querySelectorAll('summary strong span, tfoot tr:last-child td, option')].every(
+        cell => /\d+\.\d{2}%$/.test(cell.textContent.trim())), 'Expected two decimal places on every candidate probability');
+    check(near(box.querySelector('.decision-scale i').style.left, trace.randomDraw) &&
+        near(interval.style.left, trace.intervalStart) && near(interval.style.width, trace.intervalEnd - trace.intervalStart),
+        'The displayed draw or range differs from the recorded sample');
+    const alternatives = trace.candidates.filter(c => c.affordanceId !== trace.selectedAffordanceId);
+    check(select.options.length === alternatives.length && select.value === alternatives[0].affordanceId &&
+        box.querySelector('tbody tr'), 'Missing comparison against the most likely alternative');
+    const alternate = alternatives[1];
+    select.value = alternate.affordanceId;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => box.querySelector('thead th:last-child').textContent === (alternate.displayName ?? alternate.affordanceId),
+        'Changing the comparison left the previous destination on screen');
+    check(box.scrollWidth <= box.clientWidth + 1, 'Decision comparison overflows the story card');
+    key('Escape');
+    await until(() => !ui('.story-card'), 'Escape left the comparison open');
+    key(' ');
+    await until(() => !state().snapshot.paused, 'Could not resume after inspection');
+
     await openSettings();
     ui('.weather button:first-child').click();
     await until(() => maplewood.diagnostics().weather === 'clear', 'Failed to clear rain');
@@ -181,5 +277,5 @@ export async function runExperienceChecks() {
         check(point.x >= 0 && point.x <= innerWidth && point.y >= 0 && point.y < innerHeight &&
             (point.y < sheet.top || point.x > sheet.right), 'Story obscures its subject');
     }
-    return { narrow, zoomMs, seedRecovery: true, pausedIdle: true, eventVisit: true, localEventVisit: !!nearby, hiddenTab: true };
+    return { narrow, zoomMs, decisionComparison: true, commitment: true, preview: true, seedRecovery: true, pausedIdle: true, eventVisit: true, localEventVisit: !!nearby, hiddenTab: true };
 }

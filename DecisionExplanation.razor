@@ -1,0 +1,123 @@
+@using System.Globalization
+@using static IsometricTownSimulation.Intelligence.InspectorRow
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+
+@{
+    var trace = Record.ProbabilisticTrace;
+    var commitment = Record.Commitment;
+}
+<details class="decision-entry @(Current ? "inspector-section current-decision" : null)"
+         data-decision="@Record.DecisionId" data-type="@Record.DecisionType" open="@expanded">
+    <summary @onclick:preventDefault @onclick="() => expanded = !expanded">
+        @if (Current)
+        {
+            <b>Current decision</b>
+        }
+        else
+        {
+            <span>@Record.SimulationTime.ToString("F1") s · @Record.Outcome</span>
+        }
+        <strong>
+            @Title(Record)
+            @if (trace is not null) { <span>@Chance(trace.SelectedCandidate.Probability)</span> }
+        </strong>
+        <small class="decision-type">@Label(Record.DecisionType)@(commitment?.Type == DecisionType.ContinuedCommitment ? " · Continuing" : "")</small>
+        @if (trace is not null) { <small> · @Ranking(trace)</small> }
+    </summary>
+    @if (expanded)
+    {
+        <div class="decision-body">
+            @if (commitment is not null)
+            {
+                <div class="decision-commitment">
+                    <strong>@commitment.Phase</strong>
+                    @if (commitment.RemainingSeconds is { } remaining)
+                    {
+                        <span>@remaining.ToString("F1") s left</span>
+                    }
+                    <div>@commitment.Reason</div>
+                </div>
+            }
+            @if (trace is not null)
+            {
+                <DecisionComparison Trace="trace" />
+            }
+            else
+            {
+                var trigger = Record.Trigger;
+                @if (trigger.Rule != Title(Record))
+                {
+                    <strong>@trigger.Rule</strong>
+                }
+                <p>@trigger.Explanation</p>
+                @if (trigger.StartHour is { } start && trigger.EndHour is { } end)
+                {
+                    <div class="decision-window">Scheduled from @Clock(start) to @Clock(end)</div>
+                }
+                @if (trigger.Eligibility is { Length: > 0 } eligibility)
+                {
+                    <p>@eligibility</p>
+                }
+                @if (Record.SocialEvidence is { } social)
+                {
+                    <table aria-label="Conversation probabilities and actual draws">
+                        <thead>
+                            <tr><th scope="col">Step</th><th scope="col">Chance</th><th scope="col">Draw</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><th scope="row">Willingness</th><td>@Chance(social.Willingness)</td><td>@Percent(social.InitiatorDraw)</td></tr>
+                            <tr><th scope="row">Acceptance</th><td>@Chance(social.Acceptance)</td><td>@Percent(social.RecipientDraw)</td></tr>
+                        </tbody>
+                    </table>
+                }
+            }
+            @if (Record.InterruptedDecisionId is { } interruptedId)
+            {
+                var prior = History.FirstOrDefault(d => d.DecisionId == interruptedId);
+                <p class="decision-interruption">@(prior?.Outcome == DecisionOutcome.Abandoned ? "Replaced" : "Interrupted") decision #@interruptedId@(prior is null ? "" : $" · {Title(prior)}")</p>
+            }
+            @if (Record.OutcomeTime is { } time)
+            {
+                <p><strong>@Record.Outcome at @time.ToString("F1") s.</strong> @Record.OutcomeReason</p>
+            }
+            <div class="decision-context">Decision #@Record.DecisionId · Started at @Record.SimulationTime.ToString("F1") s</div>
+        </div>
+    }
+</details>
+
+@code {
+    [Parameter, EditorRequired] public DecisionRecord Record { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<DecisionRecord> History { get; set; } = default!;
+    [Parameter] public bool Current { get; set; }
+    private bool expanded;
+    protected override void OnInitialized() => expanded = Current;
+
+    private static string Label(DecisionType type) => type switch
+    {
+        DecisionType.ProbabilisticChoice => "Probabilistic choice",
+        DecisionType.ScheduledObligation => "Scheduled obligation",
+        DecisionType.ReactiveDecision => "Reactive decision",
+        DecisionType.SocialDecision => "Social decision",
+        DecisionType.AssignedActivity => "Assigned activity",
+        DecisionType.ContinuedCommitment => "Continued commitment",
+        DecisionType.EmergencyOverride => "Emergency override",
+        _ => type.ToString()
+    };
+
+    private static string Title(DecisionRecord record) => record.SocialEvidence is { } social
+        ? social.IsInitiator ? $"Invited {social.PartnerName} to talk" : $"Accepted {social.PartnerName}’s invitation"
+        : record.Destination is { Length: > 0 } place ? place : record.Trigger.Rule;
+
+    private static string Ranking(DecisionTrace trace)
+    {
+        if (trace.CandidateCount == 1) return "Only eligible option";
+        var chosen = trace.SelectedCandidate;
+        if (trace.Candidates.Any(c => c.Utility > chosen.Utility)) return "A lower score won";
+        return trace.Candidates.Any(c => c.AffordanceId != chosen.AffordanceId && c.Utility == chosen.Utility)
+            ? "Tied for highest score" : "Highest score";
+    }
+
+    private static string Clock(double hour) =>
+        DateTime.Today.AddMinutes(Math.Round(hour * 60)).ToString("h:mm tt", CultureInfo.InvariantCulture);
+    internal static string Percent(double value) => value.ToString("0.00%", CultureInfo.InvariantCulture);
+}

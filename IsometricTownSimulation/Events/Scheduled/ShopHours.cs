@@ -2,6 +2,7 @@ using IsometricTownSimulation.Activities;
 using IsometricTownSimulation.Employment;
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Residents;
 using static IsometricTownSimulation.TownSimulation;
 
@@ -39,7 +40,9 @@ internal sealed class ShopHours(TownSimulation town)
                 keepers[id] = keeper.Id;
                 var outwards = door.Outward;
                 var target = door.Position + outwards * .92 + new Point(outwards.Z, -outwards.X) * .64;
-                town.Schedule.Book(keeper, kind, id, target, Math.Atan2(-outwards.X, -outwards.Z));
+                town.Schedule.Book(keeper, kind, id, target, DecisionType.ScheduledObligation,
+                    new("Shop hours", kind == "opening" ? $"Unlock {store.Name} for the day." : $"Close {store.Name} for the day.",
+                        at, (at + .5) % 24, Eligibility: "Available employee of the shop"), Math.Atan2(-outwards.X, -outwards.Z));
             }
             if (!TownStaff.HasOwner(id, town.Population)) Shift("opening", store.Opens);
             Shift("closing", store.Closes);

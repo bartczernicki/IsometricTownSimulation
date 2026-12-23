@@ -47,6 +47,7 @@ public static class IntelligenceChecks
         RandomnessSettings();
         ChoiceCaching();
         ActivityDecisions();
+        IntelligenceWorld.CheckDecisionTraces();
         EventCaching();
         GeneratedIntentReuse();
         InactiveResidentsAndViews();
@@ -172,11 +173,12 @@ public static class IntelligenceChecks
         Check(ActivitySelection.Sample([], random) is null && random.State == reference.State,
             "An empty choice set leaves the resident's random stream untouched");
 
-        List<ChoiceEstimate> choices = [new("bench", "read", 0, 0, ""), new("cafe", "eat", 1.4, 0, "")];
         var selector = new ActivitySelection();
-        selector.AssignProbabilities(choices, 1);
+        var choices = selector.AssignProbabilities(
+            [new("bench", "read", 0, "", 0, default), new("cafe", "eat", 1.4, "", 0, default)],
+            ActivitySelection.Temperature(1));
         var expected = reference.Next() <= choices[0].Probability ? choices[0] : choices[1];
-        Check(ActivitySelection.Sample(choices, random) == expected && random.State == reference.State,
+        Check(ActivitySelection.Sample(choices, random)?.Choice == expected && random.State == reference.State,
             "Selection uses one draw and respects the order of the candidates");
         Check(!ActivitySelection.ShouldReplan(choices, "bench") && ActivitySelection.ShouldReplan(choices, "closed"),
             "A utility gain of exactly 1.4 preserves the current goal unless it is unavailable");
@@ -240,7 +242,7 @@ public static class IntelligenceChecks
             performing.ActionProgress > arrived.ActionProgress, "Arrival and progress publish new intents without modifying retained ones");
 
         var hostDuty = performing with { };
-        world.Assign(0, hostDuty);
+        world.Assign(0, hostDuty, hostDuty, DecisionType.AssignedActivity, new("Test duty", hostDuty.Narrative));
         world.Step(.05, .3, 12, "clear", 1, [inside], []);
         Check(ReferenceEquals(hostDuty, world.GetCurrentIntent(0)),
             "A value-equal host assignment keeps its own identity");
@@ -378,6 +380,9 @@ public static class IntelligenceChecks
         legacy.Residents[0].Discovered.Remove("platform");
         legacy.Residents[0].Discovered.Add(legacyResponse);
         legacy.Residents[0].GoalId = legacyResponse;
+        // Earlier v2 towns had no sampling evidence associated with this goal.
+        legacy.Residents[0].Memories = legacy.Residents[0].Memories.Select(m => m.Decision is { } decision
+            ? m with { Decision = decision with { Evidence = null } } : m).ToList();
         legacy.Residents[0].Plan.Clear();
         legacy.Residents[0].PlanIndex = 0;
         world.ImportMemory(JsonSerializer.Serialize(legacy, IntelligenceJsonContext.Default.WorldMemory));
@@ -921,8 +926,9 @@ public static class IntelligenceChecks
         var person = w.Inspect(2);
         var car = w.InspectVehicle(0);
         foreach (var (summary, detail) in new[] { (w.Inspect(2, false), person), (w.InspectVehicle(0, false), car) })
-            Check(summary.Sections.Count == 0 && detail.Sections.Count > 0 &&
-                summary with { Sections = detail.Sections, RecentMemories = detail.RecentMemories } == detail &&
+            Check(summary.Sections.Count == 0 && summary.DecisionHistory is null && detail.Sections.Count > 0 &&
+                detail.CurrentDecision?.DestinationId == "fountain" &&
+                summary with { Sections = detail.Sections, RecentMemories = detail.RecentMemories, DecisionHistory = detail.DecisionHistory } == detail &&
                 summary.RecentMemories!.SequenceEqual(detail.RecentMemories!), "Lightweight story agrees with full inspector");
         Check(person.Destination == w.Affordances.Single(a => a.Id == "fountain").Name &&
             car.Destination == person.Destination && person.RecentMemories is { Length: > 0 and <= 3 } &&
@@ -1097,7 +1103,7 @@ public static class IntelligenceChecks
             "normal seeded controls generate vehicle breakdown, emergency, gatherings and elapsed-cycle trains without Broken input");
         Check(!rainOverride && !kinds.Contains("rain"), "random incidents cannot change the weather");
         Check(w.InspectVehicle(0).Sections.Any(s => s.Title == "Needs") &&
-            w.InspectVehicle(0).Sections.Any(s => s.Title == "Utility and softmax") &&
+            w.InspectVehicle(0).Sections.Any(s => s.Title == "Live choices") &&
             w.InspectVehicle(0).Sections.Any(s => s.Title == "Memory"), "vehicle report composes the complete owner cognition");
         var restored = new IntelligenceWorld(1946, 24, 4);
         restored.ImportMemory(w.ExportMemory());

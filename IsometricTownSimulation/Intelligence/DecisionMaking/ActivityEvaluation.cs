@@ -11,20 +11,21 @@ namespace IsometricTownSimulation.Intelligence.DecisionMaking;
 internal readonly struct ActivityEvaluation(Personality personality, NeedState needs, List<ScheduleEntry> schedule,
     MemoryRetention memory, double hour, double sociability, bool raining, bool expanded, double elapsed, bool carrying)
 {
-    internal ChoiceEstimate Estimate(SemanticAffordance site, double distance, double preference)
+    internal ActivityScore Estimate(SemanticAffordance site, double distance, double preference)
     {
         var importance = 0d;
         foreach (var entry in schedule)
             if (entry.AppliesTo(site.Activity, hour)) importance += entry.Importance;
 
         var utility = DecisionPolicy.UtilityCore(personality, in needs, site.Activity, distance,
-            preference, importance, raining, memory.Familiarity(site.Id), sociability);
-        if (raining && !site.Indoor) utility -= .8 * (1 + personality.Neuroticism);
-        if (site.Activity == "assist") utility += 1.2;
-        if (site.Id == "platform") utility += PlatformAdjustment(distance);
-        else if (expanded) utility += SiteAdjustment(site, distance);
-        return new(site.Id, site.Activity, utility, 0,
-            $"distance {distance:F1}; schedule {importance:F2}; learned {memory.Discovered.Contains(site.Id)}");
+            preference, importance, raining, memory.Familiarity(site.Id), sociability, out var terms);
+        if (raining && !site.Indoor) utility += terms.Weather(-.8 * (1 + personality.Neuroticism));
+        if (site.Activity == "assist") utility += terms.Assistance(1.2);
+        if (site.Id == "platform") utility += terms.Destination(PlatformAdjustment(distance));
+        else if (expanded) utility += SiteAdjustment(site, distance, ref terms);
+        return new(site.Id, site.Activity, utility,
+            $"distance {distance:F1}; schedule {importance:F2}; learned {memory.Discovered.Contains(site.Id)}",
+            distance, terms.ToBreakdown());
     }
 
     // The timetable uses elapsed simulation time, even when the town clock is held.
@@ -37,31 +38,32 @@ internal readonly struct ActivityEvaluation(Personality personality, NeedState n
         return Math.Clamp(visitTime * .3, -6, 2.4);
     }
 
-    private double SiteAdjustment(SemanticAffordance a, double distance)
+    private double SiteAdjustment(SemanticAffordance a, double distance, ref UtilityContributions terms)
     {
         // Don't tie up a seat for a cross-town journey if someone already nearby could use it.
         var walkCost = Math.Max(0, distance - 32) * .075;
         if (a.Id == "newsstand" && distance < 28 && !raining && !carrying)
-            return 1.2 + personality.Openness;
+            return terms.Destination(1.2) + terms.Personality(personality.Openness);
         if (a.Id is "catch" or "hopscotch")
-            return (hour >= 15 || hour < 9 ? 2.05 : .55) + 1.6 * needs.Stimulation +
-                (a.Slots.Count > 0 ? 1.5 : 0) - walkCost;
+            return terms.Destination(hour >= 15 || hour < 9 ? 2.05 : .55) + terms.Stimulation(1.6 * needs.Stimulation) +
+                terms.Destination(a.Slots.Count > 0 ? 1.5 : 0) + terms.TravelCost(-walkCost);
         if (a.Id == "play")
-            return (hour >= 15 || hour < 9 ? 2.3 : .8) + 1.6 * needs.Stimulation - walkCost;
+            return terms.Destination(hour >= 15 || hour < 9 ? 2.3 : .8) + terms.Stimulation(1.6 * needs.Stimulation) +
+                terms.TravelCost(-walkCost);
         if (a.Id == "station-wait")
         {
             var nearby = distance < 28;
             var approaching = Train.NextArrival(elapsed) - elapsed <= 45;
             var waiting = Train.AtPlatform(elapsed) ? 0 : nearby && approaching ? 1.9 : .7;
-            return 1.1 + (nearby ? 1.2 : 0) + waiting - walkCost;
+            return terms.Destination(1.1 + (nearby ? 1.2 : 0) + waiting) + terms.TravelCost(-walkCost);
         }
-        if (a.Id == "cafe") return 1.7 * needs.Hunger - walkCost;
-        if (a.Id == "hall") return -walkCost;
+        if (a.Id == "cafe") return terms.Hunger(1.7 * needs.Hunger) + terms.TravelCost(-walkCost);
+        if (a.Id == "hall") return terms.TravelCost(-walkCost);
         if (a.Id.StartsWith("bed-", StringComparison.Ordinal))
-            return needs.Fatigue * (distance < 35 ? 1.9 : 1.25) -
-                    (hour is >= 5 and < 12 && needs.Fatigue < .7 ? 2.4 : 0);
+            return terms.Fatigue(needs.Fatigue * (distance < 35 ? 1.9 : 1.25)) +
+                   terms.Destination(hour is >= 5 and < 12 && needs.Fatigue < .7 ? -2.4 : 0);
         if (!raining && a.Id.StartsWith("bench-", StringComparison.Ordinal))
-            return carrying ? 3.5 : .65 - walkCost;
+            return carrying ? terms.Destination(3.5) : terms.Destination(.65) + terms.TravelCost(-walkCost);
         return 0;
     }
 }
