@@ -28,6 +28,10 @@ internal sealed class EventCoordinator(TownSimulation town, int seed)
 
     internal bool IsInspecting(int id) => Breakdowns.IsInspecting(id);
 
+    /// <summary>
+    /// Prepares a resident for evacuation by ending their stay, marking any active duty
+    /// as interrupted, and resetting their journey, visit, and workstation state.
+    /// </summary>
     internal void BeginEvacuation(Resident n)
     {
         town.Homes.EndStay(town.Brain, n.Id);
@@ -38,9 +42,17 @@ internal sealed class EventCoordinator(TownSimulation town, int seed)
         n.AtWorkstation = false;
     }
 
+    /// <summary>
+    /// Schedules the resident's evacuation to their assigned assembly point
+    /// as an emergency override.
+    /// </summary>
     internal Appointment BookEvacuation(Resident n, string site, Point spot, DecisionTrigger trigger) =>
         town.Schedule.Book(n, "evacuation", site, spot, DecisionType.EmergencyOverride, trigger)!;
 
+    /// <summary>
+    /// Ends the resident's active evacuation duty and records it as completed
+    /// if firefighters gave the all clear, or interrupted otherwise.
+    /// </summary>
     internal void ReleaseEvacuation(int id, ApartmentFire scene)
     {
         if (town.Schedule.Duties.GetValueOrDefault(id) is not { Kind: "evacuation" } appointment) return;

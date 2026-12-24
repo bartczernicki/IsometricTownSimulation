@@ -485,6 +485,11 @@ public sealed partial class TownSimulation
         if (autonomous && (key is "traffic" or "people")) Society.RetireInactivePairs();
     }
 
+    /// <summary>
+    /// Reschedules household routines after a clock edit. In autonomous mode,
+    /// changing the time of day also clears active incidents and outside traffic
+    /// unless <paramref name="preserveTrips"/> is set.
+    /// </summary>
     private void SeekClock(double newHour, bool preserveTrips = false)
     {
         if (autonomous && !preserveTrips && newHour % 24 != ClockHour) { Events.Incidents.Reset(); Visitors.ResetOutsideTraffic(); }
@@ -505,6 +510,13 @@ public sealed partial class TownSimulation
         hour = minutes / 60 % 24;
     }
 
+    /// <summary>
+    /// Advances the simulation and returns the current town snapshot.
+    /// A paused town still produces a snapshot without advancing time.
+    /// </summary>
+    /// <param name="realSeconds">
+    /// Elapsed real time, clamped to 0 through 0.35 seconds before applying the speed multiplier.
+    /// </param>
     public Snapshot Advance(double realSeconds)
     {
         if (autonomous) return Society.Advance(realSeconds);
@@ -528,8 +540,11 @@ public sealed partial class TownSimulation
             neighbors.Select(n => new ResidentPose(n.Id, n.Name, n.Role, n.Female, n.Position.X, n.Position.Z, n.Yaw, n.State, n.Phase, n.Id < activePeople, n.Walking, n.VisitStage == "inside", n.ActionProgress)).ToArray());
     }
 
-    // Leave the short pedestrian window available to anyone actually waiting.
-    // A stale crossing target or a walker facing a red light cannot use it.
+    /// <summary>
+    /// Checks whether pedestrians have priority over the vehicle's path.
+    /// In autonomous mode a waiting pedestrian must still be headed for this
+    /// crossing and have permission to enter it during the pedestrian phase.
+    /// </summary>
     internal bool CrossingInUse(Car car, Stop stop, int activePeople, bool pedestrianTurn)
     {
         var node = stop.Node;
@@ -550,6 +565,11 @@ public sealed partial class TownSimulation
         return false;
     }
 
+    /// <summary>
+    /// Advances a vehicle along its route subject to signals, junction priority,
+    /// and pedestrian crossings. In autonomous mode the proposed movement must
+    /// also clear nearby vehicles and reserved maneuvers.
+    /// </summary>
     internal void MoveCar(Car car, double dt, int activePeople)
     {
         if (!autonomous && car.Distance >= car.Route.Length) { car.Distance -= car.Route.Length; car.Passed.Clear(); }
@@ -817,6 +837,11 @@ public sealed partial class TownSimulation
         FollowWalkingPath(n, dt, false);
     }
 
+    /// <summary>
+    /// Follows the next walking segment, checking signals, junction reservations,
+    /// and conflicting traffic before entering a crossing. A resident retreating
+    /// to the curb must reach it before resuming the route.
+    /// </summary>
     internal void FollowWalkingPath(Resident n, double dt, bool purposeful)
     {
         if (n.Path.Count == 0) return;
@@ -996,10 +1021,12 @@ public sealed partial class TownSimulation
     internal static Stop? UpcomingStop(Car car) =>
         car.Route.Stops.FirstOrDefault(s => s.Distance > car.Distance - 2 && s.Distance < car.Distance + 16);
 
+    /// <summary>
+    /// Checks whether another vehicle should take the next turn. Responding fire
+    /// engines get priority in the queue but still need a clear path and exit.
+    /// </summary>
     internal bool OlderLaneWaiter(Car car, Stop stop)
     {
-        // Give responding engines the next free turn, while retaining the
-        // same pedestrian, exit and swept-path checks as all road traffic.
         bool Responding(Car vehicle) => vehicle.Kind == "fire" && Events.Incidents.Fire.Current is { ClearAt: < 0 };
         if (Responding(car)) return false;
         // A tow needs more space than a single motor. If short cars keep
@@ -1027,6 +1054,11 @@ public sealed partial class TownSimulation
                 Maneuvers.CorridorsOverlap(car, car.Distance, Maneuvers.JunctionEnd(car, stop), other, other.Distance, Maneuvers.JunctionEnd(other, otherStop)) &&
                 !CrossingInUse(other, otherStop, population, false) && !Maneuvers.ManeuverBlocksJunction(other, otherStop)));
     }
+    /// <summary>
+    /// Checks for space beyond the junction before allowing entry. A tow needs
+    /// room for both vehicles. For a final turn into a bay or a short ladder
+    /// truck approach, the clearance check ends at the vehicle's stopping point.
+    /// </summary>
     internal bool HasExitRoom(Car car, Stop stop)
     {
         // A coupled pair needs a full extra vehicle length beyond the

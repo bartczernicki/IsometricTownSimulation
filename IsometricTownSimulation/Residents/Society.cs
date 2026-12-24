@@ -265,13 +265,15 @@ internal sealed class Society(TownSimulation town)
         if (double.IsFinite(x) && double.IsFinite(z)) intelligence?.SetFocus(x, z);
     }
 
+    /// <summary>
+    /// Accumulates time for complete simulation steps, carrying any fraction
+    /// into the next call. A pending crowd calculation must finish before
+    /// another call can change the clock or the observations.
+    /// </summary>
     private IntelligenceWorld PrepareSocietyAdvance(double realSeconds)
     {
-        // The worker queues commands. Reject re-entry from a C# callback before
-        // it can change the clock or overwrite the step awaiting helper results.
         if (awaitingCrowding) throw new InvalidOperationException("A crowding calculation is still in progress.");
         var brain = intelligence ?? throw new InvalidOperationException("The society has not been initialized.");
-        // Keep fractional time between calls so physical and cognitive updates always use complete fixed steps.
         motionRemainder += town.Paused ? 0 : Math.Clamp(realSeconds, 0, .35) * town.Speed;
         town.PrepareActiveAgents(town.Population);
         // Place households, commuters and the first supplier before the first
@@ -351,14 +353,17 @@ internal sealed class Society(TownSimulation town)
         return SocietySnapshot(brain);
     }
 
+    /// <summary>
+    /// Advances the clock by one fixed step and captures resident and vehicle
+    /// positions before residents move. Everyone decides from the same observations
+    /// regardless of update order.
+    /// </summary>
     private void BeginSocietyStep()
     {
         motionRemainder -= FixedStep;
         town.AdvanceFixedClock();
         town.Visitors.StepThroughTraffic();
         town.PrepareActiveAgents(town.Population);
-        // Everyone decides from the same pre-movement positions. Moving even one
-        // resident here would make later decisions depend on update order.
         RebuildSpatialIndex();
         // Fill every slot, including inactive residents, so cognition sees changes
         // in density and can age needs without allocating a record for each actor.
@@ -376,6 +381,11 @@ internal sealed class Society(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Applies decisions, scheduled duties, and incident overrides before moving
+    /// residents. Rebuilds the spatial index so drivers check the pedestrians'
+    /// updated positions.
+    /// </summary>
     private void FinishSocietyStep(IntelligenceWorld brain, int[]? crowdCounts)
     {
         town.Fuel.Update(brain);
@@ -389,7 +399,6 @@ internal sealed class Society(TownSimulation town)
         town.Events.Incidents.Update();
         foreach (var n in town.Residents.Take(town.Population)) MoveResident(n, FixedStep);
         town.Pepper.Step();
-        // Vehicles must check clearance against resident positions after their movement.
         RebuildSpatialIndex();
         town.Events.Breakdowns.Update();
         foreach (var c in town.Cars.Take(town.Traffic).Where(c => !c.Pending))
@@ -453,6 +462,11 @@ internal sealed class Society(TownSimulation town)
         n.Phase += n.Walking ? start.Distance(n.Position) / .875 : dt;
     }
 
+    /// <summary>
+    /// Gives collision recovery and evacuation first control of movement.
+    /// During ordinary travel, a resident already crossing the road follows
+    /// the crossing path before acting on a new destination.
+    /// </summary>
     private void StepResident(Resident n, double dt)
     {
         var intent = intelligence!.GetCurrentIntent(n.Id);
@@ -666,6 +680,11 @@ internal sealed class Society(TownSimulation town)
         else if (delta.Length <= tolerance || !town.WalkDetours.WalkDetour(n, destination, dt)) n.State = intent.Gesture.Length > 0 ? intent.Gesture : intent.Narrative;
     }
 
+    /// <summary>
+    /// Coordinates departure, travel, and parking for a resident's vehicle.
+    /// The vehicle keeps its original bay reserved until it clears the departure
+    /// maneuver so another vehicle cannot park there too early.
+    /// </summary>
     private void MoveOwnedVehicle(Car car, double dt)
     {
         if (town.Events.Breakdowns.HandleVehicle(car, dt)) return;

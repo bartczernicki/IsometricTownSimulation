@@ -43,8 +43,14 @@ internal sealed class Incidents
             SceneEvent("fire", title, scene.Door, scene.Started, done));
     }
 
-    // Two independent renewal clocks count town hours at the selected frequency.
-    // A due incident waits for a real crossing or an occupied building.
+    /// <summary>
+    /// Advances the active fire response even when random incidents are disabled.
+    /// Separate countdowns in town hours schedule new fires and pedestrian accidents.
+    /// </summary>
+    /// <remarks>
+    /// A due alarm retries every five simulation seconds until an eligible tenant is home.
+    /// A due accident waits for a driver and pedestrian on conflicting paths.
+    /// </remarks>
     internal void Update()
     {
         if (Collision != null && Collision.Person.Id >= town.Population) FinishImpact();
@@ -64,6 +70,10 @@ internal sealed class Incidents
             lateCar.Id >= town.Traffic || lateWalker.Id >= town.Population || !lateCar.Trip)) lateCar = null;
     }
 
+    /// <summary>
+    /// Clears active incidents, the bulletin, and any pending brake delay.
+    /// The countdowns to the next random incidents retain their values.
+    /// </summary>
     internal void Reset()
     {
         if (Collision != null) FinishImpact();
@@ -75,6 +85,10 @@ internal sealed class Incidents
 
     internal static string SceneId(string kind, double start) => $"event-{kind}-{start:R}";
 
+    /// <summary>
+    /// Replaces the bulletin entry for this kind of incident. Reusing the original
+    /// start time keeps the incident ID stable through resolution.
+    /// </summary>
     private void SceneEvent(string kind, string title, Point position, double start, bool done = false)
     {
         localIncidents[kind] = new(SceneId(kind, start), kind, null, done, done ? title : "",
@@ -83,8 +97,11 @@ internal sealed class Incidents
 
     internal bool DelayedBrake(Car c, Resident n) => c == lateCar && n == lateWalker;
 
-    // Only one actual conflicting pair can miss the normal yield. The last
-    // hull test still requires physical contact, and checks every other body.
+    /// <summary>
+    /// Delays braking for at most one driver and pedestrian whose paths intersect.
+    /// The final movement check still tests other obstacles and requires physical
+    /// contact before recording an impact.
+    /// </summary>
     internal void CheckApproach(Car c, Stop stop)
     {
         if (untilAccident > 0 || town.EventFrequency <= 0 || Collision != null || lateCar != null) return;
@@ -116,6 +133,10 @@ internal sealed class Incidents
         }
     }
 
+    /// <summary>
+    /// Stops the driver, assigns the pedestrian a recovery duty, and schedules
+    /// the next accident from the time of impact.
+    /// </summary>
     internal void StartImpact(Car c, Resident n)
     {
         var direction = new Point(Math.Sin(c.Yaw), Math.Cos(c.Yaw));
@@ -133,9 +154,12 @@ internal sealed class Incidents
             new("Pedestrian accident", "Recover after being struck in the crosswalk.", EventId: SceneId("accident", Collision.Start)));
     }
 
-    // An impulse along the bonnet, ballistic flight and a short decelerating slide.
     private static double FlightTime(Impact hit) => .38 + hit.Speed * .055;
 
+    /// <summary>
+    /// Moves the pedestrian through a brief flight and a decelerating slide.
+    /// The recovery duty continues until the pedestrian has stood up.
+    /// </summary>
     internal void MoveImpact(Impact hit)
     {
         var n = hit.Person;
@@ -162,6 +186,11 @@ internal sealed class Incidents
             down / Fight.KnockoutDuration : Math.Clamp((down - Fight.KnockoutDuration) / Fight.RecoveryDuration, 0, 1));
     }
 
+    /// <summary>
+    /// Closes the incident and releases the recovery duty, preserving the pedestrian's
+    /// path so they can finish crossing before choosing another destination.
+    /// </summary>
+    /// <param name="completed">True for a full recovery, false for an interrupted response.</param>
     private void FinishImpact(bool completed = false)
     {
         var hit = Collision!;
@@ -169,7 +198,6 @@ internal sealed class Incidents
         town.Brain.ReleaseDuty(n.Id, hit, completed ? DecisionOutcome.Completed : DecisionOutcome.Interrupted,
             completed ? "Recovered and stood up after the collision." : "The accident scene was reset.");
         SceneEvent("accident", $"{n.Name} is back on their feet", n.Position, hit.Start, true);
-        // Keep the original path so the walker finishes crossing before replanning.
         Collision = null;
     }
 }

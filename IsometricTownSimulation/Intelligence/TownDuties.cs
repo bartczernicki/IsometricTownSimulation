@@ -12,8 +12,10 @@ public sealed partial class IntelligenceWorld
     private bool CanYield(Mind m, bool deadline = false) => CommitmentPolicy.CanYield(m.Decisions.Priority,
         m.Goal is null || now >= m.CommitmentUntil, deadline);
 
-    // The same eligibility check runs before a controller books a resident or
-    // reserves a place. A mandatory shift can take priority over leisure.
+    /// <summary>
+    /// Checks whether a controller can book the resident before reserving a place.
+    /// A mandatory shift can take priority over a leisure commitment.
+    /// </summary>
     internal bool CanAttend(int id, bool scheduled = false, bool mandatory = false)
     {
         var m = minds[id];
@@ -22,30 +24,38 @@ public sealed partial class IntelligenceWorld
             m.Stage != "Acquire" && m.Identity.Role is not ("postal" or "mechanic" or "officer");
     }
 
+    /// <summary>
+    /// Checks whether the resident can leave for home. If a clock change skipped
+    /// the journey, an eligible resident also ends any shared chat or game.
+    /// </summary>
     internal bool CanGoHome(int id, bool missedJourney, bool deadline = true)
     {
         var m = minds[id];
         if (m.OnDuty || m.Goal?.Activity == "assist" || m.Stage == "Acquire" || !CanYield(m, deadline || missedJourney)) return false;
         if (!missedJourney) return m.Playmate is null && m.Partner is null;
-        // A chat or game in the afternoon cannot stay booked through a
-        // jump to midnight. End both sides before the next reservation.
         if (m.Playmate != null || m.Partner != null)
             NotifyInterrupted(id, "Said goodnight and went home.");
         return true;
     }
 
+    /// <summary>
+    /// Rechecks availability after a clock or weather edit and releases reservations
+    /// for activities that have closed, without advancing needs or movement.
+    /// </summary>
     internal void SetClockWhilePaused(double h, string sky)
     {
         hour = h;
         SetWeather(sky);
         UpdateAvailability();
-        // A weather or clock edit can close a patio or a game before the next
-        // step. Release those reservations without advancing needs or motion.
         foreach (var m in minds)
             if (m.Goal is { Available: false } goal && !m.OnDuty)
                 LeaveUnavailableGoal(m, goal.Id, ObservationOf(m.Identity.Id));
     }
 
+    /// <summary>
+    /// Records the resident's current outdoor position so their next decision
+    /// starts where the duty ended. They can reconsider on the next update.
+    /// </summary>
     internal void ResumeFromPavement(int id, double x, double z, string narrative)
     {
         var m = minds[id];
@@ -59,6 +69,11 @@ public sealed partial class IntelligenceWorld
     internal bool Assigned(int id) => minds[id].OnDuty;
     internal SemanticAffordance Site(string key) => byAffordance[key];
 
+    /// <summary>
+    /// Interrupts the resident's routine when a controller takes charge.
+    /// Repeated updates from the same owner refresh the intent without opening
+    /// a new decision record.
+    /// </summary>
     internal void Assign(int id, AgentIntent intent, object owner, DecisionType type, DecisionTrigger trigger)
     {
         var m = minds[id];
@@ -67,7 +82,6 @@ public sealed partial class IntelligenceWorld
             Interrupt(m, intent.Narrative, false);
             m.OnDuty = true;
         }
-        // The same physical appointment can send a fresh intent every frame.
         if (!ReferenceEquals(m.Decisions.DutyOwner, owner))
         {
             var destination = intent.AffordanceId is { } key ? byAffordance.GetValueOrDefault(key)?.Name : null;
@@ -102,7 +116,10 @@ public sealed partial class IntelligenceWorld
         if (ReferenceEquals(minds[id].Decisions.DutyOwner, owner)) ReleaseDuty(id, outcome, reason);
     }
 
-    // Only a town-wide reset or another unconditional intervention can release any owner.
+    /// <summary>
+    /// Interrupts the current duty regardless of its owner. Reserved for town-wide
+    /// resets and other unconditional interventions.
+    /// </summary>
     internal void ReleaseDuty(int id) => ReleaseDuty(id, DecisionOutcome.Interrupted, "The town released this assignment.");
 
     private void ReleaseDuty(int id, DecisionOutcome outcome, string reason)

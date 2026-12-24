@@ -11,6 +11,11 @@ internal static class CommitmentPolicy
 
     internal static bool ProvidesFood(string activity, string? site) => activity == "eat" || site == "cafe";
 
+    /// <summary>
+    /// Sets priority when the resident accepts a decision. Emergency overrides
+    /// are critical. Hunger and fatigue can make an otherwise flexible meal
+    /// or rest important enough to protect from routine interruptions.
+    /// </summary>
     internal static DecisionPriority Classify(DecisionType type, string activity, string? site, in NeedState needs)
     {
         if (type == DecisionType.EmergencyOverride) return DecisionPriority.Critical;
@@ -22,11 +27,18 @@ internal static class CommitmentPolicy
         return DecisionPriority.Flexible;
     }
 
-    // Deadlines can replace an ordinary commitment. Safety interventions such as
-    // evacuation are handled directly by their physical controllers.
+    /// <summary>
+    /// Allows an ordinary offer to replace a flexible commitment once its minimum
+    /// time has elapsed. A deadline can displace any noncritical commitment.
+    /// Evacuation and other safety interventions are handled directly by their controllers.
+    /// </summary>
     internal static bool CanYield(DecisionPriority priority, bool minimumElapsed, bool deadline = false) =>
         deadline ? priority != DecisionPriority.Critical : priority == DecisionPriority.Flexible && minimumElapsed;
 
+    /// <summary>
+    /// Always protects a critical goal from routine replanning. Important goals
+    /// and reserved activities retain this protection while the trip progresses.
+    /// </summary>
     internal static bool ProtectsProgress(DecisionPriority priority, bool reserved, bool progressing) =>
         priority == DecisionPriority.Critical || (priority == DecisionPriority.Important || reserved) && progressing;
 

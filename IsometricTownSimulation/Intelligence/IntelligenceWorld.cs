@@ -258,6 +258,11 @@ public sealed partial class IntelligenceWorld
     // value sample would incorrectly put that resident at the town origin.
     private AgentSample? ObservationOf(int id) => observations.TryGetValue(id, out var sample) ? sample : null;
 
+    /// <summary>
+    /// Updates needs even for inactive residents. Active residents follow their
+    /// current plans each step, while perception and planning can run less often
+    /// for residents farther from the camera.
+    /// </summary>
     private void UpdateMinds(double dt, double previousElapsed, IReadOnlyList<int>? crowdCounts)
     {
         spatial.Rebuild(observations.Values);
@@ -266,7 +271,6 @@ public sealed partial class IntelligenceWorld
         UpdateAvailability();
         var raining = EffectiveRain;
         var emotionBlend = EmotionDynamics.Blend(dt);
-        // Execute current intentions every step; perception and new decisions can run less often at a distance.
         foreach (var mind in minds)
         {
             // Needs age even off-screen or outside the population limit. Read
@@ -952,16 +956,21 @@ public sealed partial class IntelligenceWorld
         (a.EventId is null || m.Memory.Information.ContainsKey(a.EventId)) &&
         (a.Slots.Count < a.Capacity || a.Slots.Exists(m.OwnsSlot));
 
+    /// <summary>
+    /// Keeps a commitment or a trip nearing completion from being displaced by
+    /// routine alternatives. Urgent needs and emergencies are checked first.
+    /// </summary>
+    /// <remarks>
+    /// A flexible trip gets protection in its last ten town minutes only while
+    /// the resident is making progress. A stalled approach can still be reconsidered.
+    /// </remarks>
     private BehaviorStatus ProtectGoal(CognitionContext context)
     {
         var m = context.Mind;
-        // Only skip the utility review. Urgent needs and emergencies run earlier in the tree.
         if (now < m.CommitmentUntil || expanded && m.Goal?.Activity == "assist" ||
             m.Stage is "Ready" or "Perform")
             return BehaviorStatus.Running;
 
-        // Give a moving resident the last ten town minutes to arrive. Stalled
-        // approaches remain open to review, even with a reservation or short ETA.
         var priority = m.Decisions.Priority;
         var progressing = MakingProgress(m, context.Observation);
         if (CommitmentPolicy.ProtectsProgress(priority, m.Slot is not null, progressing) ||
@@ -977,6 +986,11 @@ public sealed partial class IntelligenceWorld
         return BehaviorStatus.Failure;
     }
 
+    /// <summary>
+    /// Scores eligible activities the resident has discovered and converts their
+    /// utility scores to probabilities. Stable discovery order keeps seeded
+    /// choices reproducible across saves.
+    /// </summary>
     private List<ChoiceEstimate> Evaluate(Mind m, AgentSample o, out double temperature)
     {
         var scores = activitySelection.ScoreBuffer(m.Memory.Discovered.Count);
@@ -984,7 +998,6 @@ public sealed partial class IntelligenceWorld
         var evaluation = new ActivityEvaluation(m.Identity.Personality, m.Needs, m.Schedule, m.Memory,
             hour, sociability, raining: EffectiveRain, expanded: expanded, elapsed: now,
             carrying: m.CarryUntil > now);
-        // Preserve the mapping between seeded draws and eligible sites across save and reload.
         foreach (var id in m.Memory.Discovered.Ordered)
         {
             if (!byAffordance.TryGetValue(id, out var a) || !Eligible(m, a)) continue;
@@ -997,6 +1010,10 @@ public sealed partial class IntelligenceWorld
         return activitySelection.AssignProbabilities(scores[..count], temperature);
     }
 
+    /// <summary>
+    /// Samples an activity using the resident's random stream and distinguishes
+    /// a free choice from replanning after an earlier goal.
+    /// </summary>
     private BehaviorStatus Choose(CognitionContext context)
     {
         var m = context.Mind;
@@ -1012,6 +1029,10 @@ public sealed partial class IntelligenceWorld
         return m.Goal is not null ? BehaviorStatus.Running : BehaviorStatus.Failure;
     }
 
+    /// <summary>
+    /// Records the sampled choice and its alternatives before starting the goal
+    /// so a failed start remains visible as an abandoned decision.
+    /// </summary>
     private void StartDecision(Mind m, SampledChoice sample, double temperature, DecisionSource source)
     {
         var choice = sample.Choice;
@@ -1023,6 +1044,10 @@ public sealed partial class IntelligenceWorld
             m.Decisions.End(now, DecisionOutcome.Abandoned, "The selected activity could not be started.");
     }
 
+    /// <summary>
+    /// Checks eligibility and the availability of every planned stop before
+    /// reserving the destination and starting navigation.
+    /// </summary>
     private bool StartGoal(Mind m, SemanticAffordance a, string reason, DecisionType type, DecisionTrigger? trigger)
     {
         if (!Eligible(m, a)) return false;
@@ -1050,6 +1075,10 @@ public sealed partial class IntelligenceWorld
 
     private const double GoalTimeLimit = 240;
 
+    /// <summary>
+    /// Records a closed or timed-out goal as abandoned before attempting
+    /// an eligible indoor alternative as a separate decision.
+    /// </summary>
     private void LeaveUnavailableGoal(Mind m, string site, AgentSample? o)
     {
         var shelter = site switch
@@ -1071,6 +1100,11 @@ public sealed partial class IntelligenceWorld
         }
     }
 
+    /// <summary>
+    /// Advances a conversation or plan using the resident's observed position.
+    /// A normal activity requires arrival and time spent performing it before
+    /// the resident receives its benefits.
+    /// </summary>
     private void Execute(Mind m, AgentSample o)
     {
         if (m.Partner is int partner)
@@ -1252,6 +1286,10 @@ public sealed partial class IntelligenceWorld
         return false;
     }
 
+    /// <summary>
+    /// Marks the goal complete, reinforces the activity preference, and releases
+    /// the reservation before the resident can choose another goal.
+    /// </summary>
     private void Finish(Mind m)
     {
         if (m.Goal is null) return;
@@ -1337,6 +1375,12 @@ public sealed partial class IntelligenceWorld
         return false;
     }
 
+    /// <summary>
+    /// Considers known calls for help while protecting critical commitments and
+    /// ongoing assistance. A friend's eligible call takes priority, and roadside
+    /// volunteers must already be nearby, on foot, and carrying tools.
+    /// </summary>
+    /// <returns>True when the resident starts a response plan.</returns>
     private bool TryEmergency(Mind m, AgentSample o)
     {
         if (m.Decisions.Priority == DecisionPriority.Critical || m.Goal?.Activity == "assist") return false;
@@ -1425,6 +1469,11 @@ public sealed partial class IntelligenceWorld
     private void UpdateRelationship(Mind a, Mind b, double amount, bool conversation = true) =>
         RelationshipDynamics.Update(a.Relationships, a.Identity.Id, b.Identity.Id, amount, now, conversation);
 
+    /// <summary>
+    /// Releases the plan and reservations and ends both sides of a conversation.
+    /// When <paramref name="keepDuty"/> is set, the controlling duty and its
+    /// decision remain active.
+    /// </summary>
     private void Interrupt(Mind m, string reason, bool memory, DecisionOutcome outcome = DecisionOutcome.Interrupted,
         bool keepDuty = false)
     {

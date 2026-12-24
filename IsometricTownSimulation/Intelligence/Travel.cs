@@ -10,6 +10,11 @@ public sealed partial class IntelligenceWorld
     internal Func<int, double, (string Name, double InSeconds)?>? NextObligation { get; init; }
     internal bool ClockAdvances => Travel?.ClockAdvances == true;
 
+    /// <summary>
+    /// Estimates the remaining journey in simulation seconds, falling back to
+    /// straight-line walking time when no route estimator is available.
+    /// </summary>
+    /// <returns>The estimated time, or <see langword="null"/> when no journey can be estimated.</returns>
     private double? RemainingTravel(Mind m)
     {
         if (!m.Intent.Travelling || m.Partner != null || m.Stage == "Perform" && !m.OnDuty) return null;
@@ -18,7 +23,11 @@ public sealed partial class IntelligenceWorld
             ? Distance(o.X, o.Z, m.Intent.DestinationX, m.Intent.DestinationZ) / .85 : null;
     }
 
-    // Observe only during simulation steps. Reading commitment status must never extend it.
+    /// <summary>
+    /// Records movement, a change of stage, or a recognized wait such as a traffic
+    /// stop. Only simulation updates may refresh progress so inspecting a resident
+    /// cannot extend their commitment.
+    /// </summary>
     private void ObserveProgress(Mind m, AgentSample o)
     {
         if (m.Goal == null) return;
@@ -33,24 +42,38 @@ public sealed partial class IntelligenceWorld
         }
     }
 
+    /// <summary>
+    /// Gives an active resident 20 simulation seconds from the start of the goal
+    /// or the most recent sign of progress before treating the journey as stalled.
+    /// </summary>
     private bool MakingProgress(Mind m, AgentSample o) =>
         o.Active && now - Math.Max(m.GoalStarted, m.LastProgress) < 20;
 
     private bool Feasible(Mind m, SemanticAffordance a, double distance) => Feasible(m, a, distance, hour);
 
-    // Holding the town clock keeps the normal distance cost but removes the cost of
-    // losing time in the day. The elapsed-time safety limit still applies below.
+    /// <summary>
+    /// Estimates how much of the resident's day the journey consumes. Holding
+    /// the clock removes this time cost while preserving distance costs and
+    /// the elapsed-time limit on the goal.
+    /// </summary>
     private double CalendarTravel(Mind m, double distance) =>
         ClockAdvances ? Travel!.Estimate(m.Identity.Id, distance, m.Identity.VehicleId) : 0;
 
-    // New autonomous responses and forecasts share this check. Caller eligibility already
-    // requires an open hardware store at the relevant hour if the volunteer needs tools.
+    /// <summary>
+    /// Applies the same fallen-cargo response rules to live decisions and forecasts.
+    /// Residents carrying tools get the first four simulation seconds to respond.
+    /// Only an equipped backup can join a volunteer who is still collecting tools.
+    /// </summary>
+    /// <remarks>
+    /// Callers check whether the hardware store is open. This check accounts for
+    /// travel to the store, pickup before closing, and time to finish the repair
+    /// before the call expires.
+    /// </remarks>
     private bool CanJoinResponse(SemanticAffordance site, in AgentSample origin, double elapsed, double atHour, bool hasTools)
     {
         if (site.EventId is not { } id || FindIncident(id) is not { IsFallenCargo: true } call) return true;
 
-        // Existing goals survive a reload before residents reclaim their slots. Only an
-        // equipped backup may join a volunteer who is still collecting tools.
+        // Existing goals survive a reload before residents reclaim their slots.
         var responders = 0;
         foreach (var other in minds)
         {
@@ -72,7 +95,11 @@ public sealed partial class IntelligenceWorld
         return finish + TravelTimeEstimator.ArrivalBuffer <= call.Expires - elapsed;
     }
 
-    // Emergency dispatch and mandatory duties have separate admission rules.
+    /// <summary>
+    /// Checks whether travel and the activity fit within the goal's time limit.
+    /// When the town clock advances, also checks closing time and, for optional
+    /// visits, allows time to reach the next obligation.
+    /// </summary>
     private bool Feasible(Mind m, SemanticAffordance a, double distance, double atHour)
     {
         if (Travel is null || a.Activity == "assist") return true;
