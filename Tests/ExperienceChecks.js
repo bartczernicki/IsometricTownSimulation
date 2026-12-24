@@ -55,6 +55,16 @@ export async function runExperienceChecks() {
         ui('.places-control select').getAttribute('aria-label') === 'More Places', 'Missing More Places label');
     orbit.click();
     await until(() => state().controls.autoRotate && orbit.getAttribute('aria-pressed') === 'true', 'Orbit did not start');
+    const canvas = state().renderer.domElement;
+    const orbitZoom = state().camera.zoom;
+    const wheel = deltaY => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true }));
+    wheel(-120);
+    check(state().camera.zoom > orbitZoom && state().controls.autoRotate, 'Zooming in interrupted orbit');
+    wheel(120);
+    const angle = state().controls.getAzimuthalAngle();
+    await until(() => state().controls.getAzimuthalAngle() !== angle, 'Camera stopped rotating after zoom');
+    check(Math.abs(state().camera.zoom - orbitZoom) < .001 && state().cinematic &&
+        state().controls.autoRotate && orbit.getAttribute('aria-pressed') === 'true', 'Zooming out interrupted orbit');
     orbit.click();
     await until(() => !state().controls.autoRotate && orbit.getAttribute('aria-pressed') === 'false', 'Orbit did not stop');
     await openSettings();
@@ -129,8 +139,11 @@ export async function runExperienceChecks() {
     await until(() => !state().viewTween && !state().eventPoint && state().camera.zoom > 2 && state().snapshot.paused, 'Rain visit did not pause at street level');
     ui('.resume-moment').click();
     await until(() => !state().snapshot.paused && !ui('.moment-card'), 'Resume did not release the moment');
+    orbit.click();
+    await until(() => state().controls.autoRotate, 'Orbit did not restart before resident selection');
     maplewood.select('person-0');
     await until(() => ui('.story-now'), 'No live resident summary');
+    check(!state().controls.autoRotate && orbit.getAttribute('aria-pressed') === 'false', 'Selecting a person left orbit active');
     fit('.story-card');
     check(ui('.story-card h2').innerText === maplewood.agents().neighbors[0].name, 'Incorrect story name');
     const inspector = ui('.intelligence-inspector');

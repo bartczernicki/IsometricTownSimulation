@@ -386,11 +386,23 @@ export async function initialize(containerId, dotnet, owner, quality = 'auto', l
         () => state.dotnet.invokeMethodAsync('Shortcut', 'Escape').catch(reportError));
     let pointerDown;
     const activePointers = new Set();
+    const stopTracking = () => {
+        state.follow = '';
+        setCinematic(state, false);
+        dotnet.invokeMethodAsync('CameraChanged').catch(reportError);
+    };
+    town.onControlsStart = () => {
+        state.visits.hide();
+        wake(state);
+        state.visitFrame = state.viewTween = null;
+        // OrbitControls also starts on wheel and pinch zoom. Only a drag or a picked story ends orbit.
+        if (state.follow) stopTracking();
+    };
     town.onPointerDown = event => {
         if (state.visits.apartment) return;
         hideLensTip(state);
         activePointers.add(event.pointerId);
-        pointerDown = activePointers.size === 1 && event.isPrimary && event.button === 0
+        pointerDown = activePointers.size === 1 && event.isPrimary && (event.button === 0 || event.button === 2)
             ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
     };
     renderer.domElement.addEventListener('pointerleave', event => {
@@ -405,6 +417,7 @@ export async function initialize(containerId, dotnet, owner, quality = 'auto', l
         if (pointerDown?.id === event.pointerId && Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) > 6) {
             pointerDown = null;
             state.visits.hide();
+            if (state.cinematic) stopTracking();
         }
     };
     town.onPointerCancel = event => { activePointers.delete(event.pointerId); pointerDown = null; };
@@ -424,7 +437,6 @@ export async function initialize(containerId, dotnet, owner, quality = 'auto', l
         } else if (id) showStory(id);
         else inspectLens(state, event);
     };
-    town.onControlsStart = () => { state.visits.hide(); wake(town); town.visitFrame = null; town.follow = ''; town.cinematic = false; controls.autoRotate = false; town.viewTween = null; dotnet.invokeMethodAsync('CameraChanged').catch(reportError); };
     renderer.domElement.addEventListener('pointerdown', town.onPointerDown); renderer.domElement.addEventListener('pointermove', town.onPointerMove);
     renderer.domElement.addEventListener('pointercancel', town.onPointerCancel); renderer.domElement.addEventListener('pointerup', town.onPointerUp); controls.addEventListener('start', town.onControlsStart);
     renderer.domElement.addEventListener('webglcontextlost', event => {
@@ -502,6 +514,12 @@ function census(state) {
         time: snapshot.time, elapsed: snapshot.elapsed, weather: snapshot.weather, clockRevision: state.appliedClock };
 }
 
+function setCinematic(state, enabled) {
+    state.cinematic = state.controls.autoRotate = enabled;
+    // Automatic rotation must not build up momentum that outlasts a selection.
+    state.controls.enableDamping = !enabled;
+}
+
 function showStory(id) {
     const record = town.world.storiesById.get(id);
     if (!record) throw new Error(`No town story exists for ${id}.`);
@@ -513,7 +531,7 @@ function showStory(id) {
     if (town.visitFrame) { town.visitFrame = null; town.resize(); }
     town.eventPoint = null;
     town.viewTween = null;
-    town.cinematic = town.controls.autoRotate = false;
+    setCinematic(town, false);
     if (town.narrow) {
         (subject(town, id) ?? record).object.getWorldPosition(town.tracking);
         transition(town.tracking.clone(), Math.max(1.8, town.camera.zoom));
@@ -1055,7 +1073,7 @@ export async function resetSimulation(owner, localSnapshot, seed = 1946) {
 }
 
 function transition(target, zoom, offset = new THREE.Vector3(65, 74, 80), area = null) {
-    const state = town; state.follow = ''; state.cinematic = false; state.controls.autoRotate = false;
+    const state = town; state.follow = ''; setCinematic(state, false);
     state.viewTween = { start: performance.now(), fromTarget: state.controls.target.clone(), toTarget: target, fromPosition: state.camera.position.clone(), toPosition: target.clone().add(offset), fromZoom: state.camera.zoom, toZoom: zoom };
     const previous = state.visitFrame;
     state.visitFrame = null;
@@ -1220,9 +1238,9 @@ export function configure(key, value) {
     switch (key) {
         case 'quality':
             changeQuality(town, value); break;
-        case 'cinematic': town.viewTween = null; town.cinematic = value; town.follow = ''; town.controls.autoRotate = value; break;
+        case 'cinematic': town.viewTween = null; town.follow = ''; setCinematic(town, value); break;
         case 'follow':
-            town.viewTween = null; town.follow = value; town.controls.autoRotate = false; town.cinematic = false;
+            town.viewTween = null; town.follow = value; setCinematic(town, false);
             if (value) { town.camera.zoom = Math.max(2.7, town.camera.zoom); town.camera.updateProjectionMatrix(); }
             break;
         case 'clearSelection':
@@ -1311,7 +1329,7 @@ export function configure(key, value) {
         case 'view':
             town.destination = value === 'overview' ? '' : value;
             town.eventPoint = null;
-            town.follow = ''; town.cinematic = false; town.controls.autoRotate = false;
+            town.follow = ''; setCinematic(town, false);
             if (value === 'overview') transition(new THREE.Vector3(0, 1.5, town.world.layout.centerZ), overviewZoom(town), new THREE.Vector3(116, 140, 142));
             else if (value === 'square') transition(new THREE.Vector3(0, 2, 0), 2.65);
             else if (value.startsWith('home-')) focusFire(town.world.layout.sites.find(s => s.id === value));

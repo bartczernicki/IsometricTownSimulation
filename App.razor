@@ -292,7 +292,7 @@
         <nav inert="@(!ready || switchingSeed)" class="view-dock" aria-label="Camera and simulation">
             <button @onclick="TogglePause" data-tip="Pause or resume simulation" aria-label="Pause or resume simulation" aria-pressed="@Aria(paused)"><DockIcon Name="@(paused ? "play" : "pause")" /></button>
             <button class="cinema-button" @onclick="ToggleCinematic" data-tip="Cinematic orbit" aria-label="Cinematic orbit"
-                    aria-description="Circle the town slowly. Move the camera to stop." aria-pressed="@Aria(cinematic)">
+                    aria-description="Circle the town slowly. Zoom freely. Drag or select a building or person to stop." aria-pressed="@Aria(cinematic)">
                 <DockIcon Name="cinematic" /><span>Cinematic orbit</span>
             </button>
             <span></span>

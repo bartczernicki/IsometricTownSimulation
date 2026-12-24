@@ -29,6 +29,9 @@ export async function runInteractionChecks() {
         !state.life.puddles.visible, 'Rain did not clear');
     maplewood.camera('district');
     await wait(2200);
+    const orbit = document.querySelector('.cinema-button');
+    orbit.click();
+    await until(() => state.controls.autoRotate, 'Orbit did not start before building selection');
     const point = maplewood.project('school'), rect = state.renderer.domElement.getBoundingClientRect();
     if (!point) throw new Error('School projection is missing');
     const options = { bubbles: true, pointerId: 1, isPrimary: true, button: 0,
@@ -38,6 +41,8 @@ export async function runInteractionChecks() {
     await until(() => !!maplewood.diagnostics().selected && !!document.querySelector('.story-card'),
         'A tap on the town did not open a story');
     const picked = maplewood.diagnostics().selected;
+    if (picked !== 'school' || state.controls.autoRotate || orbit.getAttribute('aria-pressed') !== 'false')
+        throw new Error('Selecting the school did not stop orbit: ' + picked);
 
     maplewood.select('car-0');
     await until(() => document.querySelector('.story-bottom button')?.textContent.includes('Follow along'),
