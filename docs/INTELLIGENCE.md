@@ -314,12 +314,20 @@ second advances the moving town clock by one minute.
 ### Reading a decision trace
 
 Select a resident. **Decision journey** appears automatically, even with just
-one plan. **Expand** and **Why this choice?** open the full timeline. Both
-sizes follow the newest decision. Choosing a step, paging through history or
-comparing alternatives pins the evidence while the town runs. **Back to live**
-resumes tracking. **Refresh** retries a failed update or reloads the selection.
+one plan. **Expand** and **Why this choice?** open at the current decision and
+its forecast. Scroll up for older decisions. On wide screens the first row
+reads left to right, the second right to left and so on. Narrow screens show
+one column. **Decision 1** is the oldest retained decision. The number after
+**#** is the permanent decision ID.
 
-Solid connections show recorded plans in order. Each sampled step preserves
+Select a card or use **Recorded decision** to see the evidence below its row.
+The selection stays pinned while the town runs. If a new decision arrives
+while you are reading away from the live end, the graph holds your place.
+Use **Live ↓** to jump to the latest decision or **Back to live** to resume
+tracking a pinned history. **Refresh** retries a failed update or reloads
+the selection.
+
+Solid connections show recorded plans in order. Each sampled decision preserves
 the winner’s original chance, its strongest rival and the combined chance of
 the remaining alternatives. A replacement draw can show how the previous
 destination’s chance changed. Its new chance is unknown if the candidate was

@@ -824,7 +824,6 @@ summary { cursor: pointer; }
     outline-offset: 3px;
 }
 .choice-tools button:hover { border-color: var(--path); }
-.choice-tools button[aria-disabled=true] { opacity: .45; cursor: default; }
 .choice-switch { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; }
 .choice-switch > b, .forecast-title {
     font-size: 11px;
@@ -899,10 +898,10 @@ summary { cursor: pointer; }
     position: sticky;
     top: calc(-1 * var(--inset));
     z-index: 3;
-    padding-block: 10px;
-    margin: -10px -3px 0;
-    padding-inline: 3px;
+    padding: 10px var(--inset);
+    margin: -10px calc(-1 * var(--inset)) 0;
     background: var(--sheet);
+    box-shadow: 0 1px var(--rule);
 }
 .journey-context, .journey-guide, .journey-meta, .journey-winner {
     display: flex;
@@ -917,6 +916,7 @@ summary { cursor: pointer; }
     text-transform: uppercase;
     letter-spacing: 1px;
 }
+.journey-context { padding-top: 8px; }
 .journey-context > span { margin-right: auto; }
 .journey-message:not(:empty) { padding: 8px; color: #683b21; background: #fff0d2; border-radius: 5px; }
 .choice-snapshot h2 { text-wrap: pretty; font-size: 24px; margin: 8px 0 12px; }
@@ -932,6 +932,8 @@ summary { cursor: pointer; }
     margin: 0 0 0 var(--rail);
 }
 .journey-path > li { position: relative; min-width: 0; }
+.journey-turn { display: none; }
+.journey-insight { padding-block: 14px 20px; }
 .journey-meta { color: var(--quiet); font-size: 12px; margin-bottom: 5px; }
 .journey-meta strong { color: var(--ink); font: bold 17px/1.2 Georgia, serif; }
 .choice-tools .journey-step {
@@ -1016,7 +1018,13 @@ summary { cursor: pointer; }
 }
 .journey-end strong { display: block; font: bold 18px/1.2 Georgia, serif; }
 .journey-end b { color: var(--path); }
-.journey-detail { margin-top: 14px; font-size: 13px; }
+.journey-detail {
+    padding: 0 12px 2px;
+    border: 1px solid #c8d8c9;
+    border-radius: 12px;
+    background: #f6f8f1;
+    font-size: 13px;
+}
 .journey-detail h3 {
     margin: 12px 0 4px;
     color: var(--ink);
@@ -1050,7 +1058,7 @@ summary { cursor: pointer; }
     border-radius: 50%;
     border: 3px solid var(--path);
 }
-.journey-path > li::before {
+.journey-path > :is(.journey-node, .journey-insight)::before {
     content: "";
     position: absolute;
     top: 0;
@@ -1059,8 +1067,8 @@ summary { cursor: pointer; }
     width: 3px;
     background: var(--path);
 }
-.journey-path > li:first-child::before { top: 31px; border-radius: 4px 4px 0 0; }
-.journey-path > li:last-child::before { bottom: 0; border-radius: 0 0 4px 4px; }
+.journey-path > .journey-node:first-child::before { top: 31px; border-radius: 4px 4px 0 0; }
+.journey-path > .journey-insight:last-child::before { display: none; }
 .journey-forecast {
     --future: #386779;
     --dash: #7198a5;
@@ -1134,7 +1142,7 @@ summary { cursor: pointer; }
         box-shadow: 0 0 0 120vmax #122e235c, 0 16px 64px #0b251c33;
     }
     .choice-tools:has(.is-wide) { --inset: 24px; }
-    .choice-tools:has(.is-wide) .choice-switch { gap: 10px; }
+    .choice-tools:has(.is-wide) .choice-switch { gap: 10px; margin-inline: -30px; padding-inline: 30px; }
     .choice-tools:has(.is-wide) .choice-switch button:not(.journey-close) { padding-inline: 18px; }
     .is-wide { display: grid; grid-template-columns: 1fr minmax(270px, 33%); column-gap: 20px; align-items: end; }
     .is-wide > :not(.history-picker, h2) { grid-column: 1 / -1; }
@@ -1142,21 +1150,23 @@ summary { cursor: pointer; }
     .is-wide .journey-guide { gap: 16px; margin: 12px 0 16px; }
     .is-wide .journey-guide small { flex: 1; font-size: 14px; }
     .is-wide .journey-path {
-        --rail: 25px;
+        --rail: 22px;
+        --bend: 37px;
         --gap: clamp(48px, 5vw, 72px);
         display: grid;
-        grid-template-columns: repeat(var(--legs), minmax(0, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         column-gap: var(--gap);
-        margin-right: 10px;
+        margin: -16px 18px 0;
     }
-    .is-wide .journey-path > li {
+    .is-wide .journey-node {
         display: grid;
-        grid-row: span 5;
+        grid-column: var(--column);
+        grid-row: var(--track) / span 5;
         grid-template-rows: subgrid;
     }
-    .is-wide .journey-path[style="--legs:1"] { max-width: 460px; margin-inline: auto; }
-    .is-wide .journey-path[style="--legs:2"] { max-width: 820px; margin-inline: auto; }
-    .is-wide .journey-meta { grid-row: 1; margin-bottom: 9px; font-size: 14px; }
+    .is-wide .journey-path[data-columns="1"] { grid-template-columns: minmax(0, 1fr); max-width: 620px; margin-inline: auto; }
+    .is-wide .journey-path[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 820px; margin-inline: auto; }
+    .is-wide .journey-meta { grid-row: 1; margin-block: 26px 9px; font-size: 14px; }
     .is-wide .journey-meta strong { font-size: 22px; }
     .is-wide .journey-step { grid-row: 2; }
     .is-wide .journey-illustration { height: clamp(69px, 6.2vw, 94px); }
@@ -1172,7 +1182,13 @@ summary { cursor: pointer; }
     .is-wide .journey-end { padding: 15px 20px; margin-top: 20px; }
     .is-wide .journey-end > span { width: 40px; height: 40px; font-size: 24px; }
     .is-wide .journey-end strong { font-size: 23px; }
-    .is-wide .journey-detail { width: min(100%, 720px); margin-inline: auto; }
+    .is-wide .journey-insight {
+        grid-column: 1 / -1;
+        grid-row: calc(var(--track) + 5);
+        padding-block: 18px 0;
+    }
+    .is-wide .journey-detail { padding: 6px 24px; font-size: 14px; }
+    .is-wide .journey-detail > * { max-width: 800px; margin-inline: auto; }
     .is-wide .journey-path > li::before { display: none; }
     .is-wide .journey-step::before, .is-wide .journey-arrow {
         position: absolute;
@@ -1185,14 +1201,15 @@ summary { cursor: pointer; }
     .is-wide .journey-arrow {
         left: 100%;
         width: calc(var(--gap) - var(--rail) + 3px);
+        pointer-events: none;
     }
-    .is-wide .journey-arrow::after {
-        content: "";
+    .is-wide .journey-head {
         position: absolute;
-        top: -8px;
-        right: -20px;
+        top: calc(50% - 4px);
+        left: -11px;
         border-left: 9px solid var(--path);
         border-block: 6px solid transparent;
+        pointer-events: none;
     }
     .is-wide .journey-step:has(~ .journey-branch)::before {
         height: 50%;
@@ -1216,11 +1233,66 @@ summary { cursor: pointer; }
     .is-wide .journey-branch:has(+ .journey-others)::after {
         width: var(--rail); height: 2px; left: calc(-1 * var(--rail) - 1px); border-radius: 0;
     }
+    /* Only the connections change direction. Text, controls and reading order stay intact. */
+    .is-wide [data-reversed] .journey-arrow { left: auto; right: 100%; }
+    .is-wide [data-reversed] .journey-head { left: auto; right: -11px; transform: scaleX(-1); }
+    .is-wide [data-reversed] :is(.journey-step, .journey-branch)::before,
+    .is-wide [data-reversed] .journey-branch:has(+ .journey-others)::after {
+        left: auto;
+        right: calc(-1 * var(--rail) - 1px);
+        transform: scaleX(-1);
+    }
+    .is-wide [data-reversed] .journey-step::after {
+        left: auto;
+        right: calc(-1 * var(--rail) - 1px);
+        transform: translate(43%, -37%);
+    }
+    .is-wide [data-reversed] .journey-branch::after { left: auto; right: -4px; }
+
+    /* The two half-height corners follow the card centers. The middle rail spans
+       the alternatives, the expanded explanation and the following headings. */
+    .is-wide .journey-turn {
+        --stroke: 4px solid var(--path);
+        display: grid;
+        grid-template-rows: subgrid;
+        grid-column: var(--column);
+        grid-row: calc(var(--track) + 1) / span 7;
+        justify-self: end;
+        width: var(--bend);
+        margin-right: calc(-1 * var(--bend));
+        pointer-events: none;
+    }
+    .is-wide .journey-turn[data-reversed] {
+        justify-self: start;
+        margin-right: 0;
+        margin-left: calc(-1 * var(--bend));
+        transform: scaleX(-1);
+    }
+    .is-wide .journey-turn > i { grid-row: 2 / -2; border-right: var(--stroke); }
+    .is-wide .journey-path > .journey-turn::before, .is-wide .journey-turn::after {
+        content: "";
+        display: block;
+        grid-row: 1;
+        align-self: end;
+        height: 50%;
+        border-right: var(--stroke);
+        border-top: var(--stroke);
+        border-top-right-radius: 15px;
+        box-sizing: border-box;
+    }
+    .is-wide .journey-turn::after {
+        grid-row: -2;
+        align-self: start;
+        height: calc(50% + 4px);
+        border-top: none;
+        border-bottom: var(--stroke);
+        border-radius: 0 0 15px 0;
+    }
+    .is-wide .journey-turn.future-arrow { --stroke: 2px dashed #7198a5; }
     .is-wide .journey-arrow.future-arrow {
         border-top: 2px dashed #7198a5;
         width: calc(var(--gap) - var(--rail) + 2px);
     }
-    .is-wide .journey-arrow.future-arrow::after { display: none; }
     .journey-future .journey-forecast {
         display: grid;
         grid-row: 1 / -1;
@@ -1232,7 +1304,7 @@ summary { cursor: pointer; }
         align-self: center;
         font-size: 14px;
         padding: 0;
-        margin-bottom: 9px;
+        margin-block: 26px 9px;
     }
     .journey-future .forecast-options {
         grid-row: 2;
@@ -1250,6 +1322,16 @@ summary { cursor: pointer; }
         border-left: 2px dashed var(--dash);
     }
     .journey-future .forecast-options > li:last-child::before { height: 0; }
+    .journey-future[data-reversed] .journey-forecast {
+        padding-left: 0;
+        padding-right: var(--fork);
+        margin-inline: 0 calc(-1 * var(--rail));
+    }
+    .journey-future[data-reversed] .forecast-options > li::before {
+        left: auto;
+        right: calc(-1 * var(--fork));
+        transform: scaleX(-1);
+    }
     .journey-future .forecast-options:has(> :nth-child(2):last-child) > li::before { height: 100%; }
     .journey-future .forecast-options:has(> :nth-child(2):last-child) > li:last-child::before { height: 0; }
     .journey-future .journey-forecast:not(:has(.forecast-options)) .forecast-note {
@@ -1259,5 +1341,8 @@ summary { cursor: pointer; }
         padding: 14px;
         border: 1px dashed var(--dash);
         border-radius: 10px;
+    }
+    .journey-future[data-reversed] .journey-forecast:not(:has(.forecast-options)) .forecast-note {
+        margin-inline: 0 calc(-1 * var(--fork));
     }
 }

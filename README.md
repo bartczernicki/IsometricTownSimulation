@@ -180,11 +180,13 @@ Breakdowns, smoke emergencies, congestion, gatherings, rain you choose and real 
 
 ### Follow a resident’s decisions
 
-Select a resident to see their live **Decision journey**, starting with their first plan. The compact graph shows the current plan, its priority, the previous step when available and progress or travel time when known.
+Select a resident to see their live **Decision journey**, starting with their first plan. The compact graph shows the current plan, its priority, the previous decision when available and progress or travel time when known.
 
 **What might happen next?** shows up to three likely destinations. If Mary is going to the diner, the estimates account for where she’ll be and how hungry she’ll feel after eating. Expand the other choices to see the rest. These chances assume she finishes and is free to choose. A scheduled obligation or an emergency can take precedence.
 
-Choose **Expand** or **Why this choice?** to explore up to 16 recorded plans. Solid lines follow what happened, including completed visits and changes of mind. Dashed branches show estimates. As a new plan begins, the graph adds the actual decision and updates the forecast. Selecting a step or comparing alternatives holds the view steady while the town runs. **Back to live** resumes tracking.
+Choose **Expand** or **Why this choice?** to see up to 16 recorded decisions. The graph opens at the current plan. Scroll up for earlier decisions. Follow the solid arrows across each row and down to the next, or read straight down on a narrow screen. Dashed branches show estimates.
+
+Select a decision to see its explanation below the row. The graph holds your place while the town runs. Choose **Back to live** to follow the newest decision and its forecast again.
 
 A stroll is **Flexible**. Walking to school is **Important**. Residents protect important trips while making progress and allow time for upcoming deadlines. **Critical** plans include evacuation and emergency assistance. See the [intelligence guide](docs/INTELLIGENCE.md#reading-a-decision-trace) for how to read the original probabilities, draws and reasons for changing plans.
 

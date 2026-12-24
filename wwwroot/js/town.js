@@ -1177,6 +1177,32 @@ function focusFire({ x, z }) {
     transition(new THREE.Vector3(x, 6, z), town.narrow ? 2.9 : 4.8, new THREE.Vector3(-Math.sign(x) * 110, 100, 32));
 }
 
+// Move only the story sheet and keep keyboard focus on the original control.
+export function revealDecision(history) {
+    const sheet = history?.closest('.story-card');
+    const selected = history?.querySelector('.journey-step[aria-pressed=true]');
+    if (!sheet || !selected) return;
+    const heading = selected.closest('.journey-node').querySelector('.journey-meta');
+    const top = sheet.querySelector('.choice-switch').getBoundingClientRect().bottom + 8;
+    const offset = sheet.scrollTop + heading.getBoundingClientRect().top - top;
+    // Keep the title and picker visible for short histories when the forecast also fits.
+    const target = history.querySelector('.forecast-options, .forecast-note') ?? selected;
+    const fits = target.getBoundingClientRect().bottom + sheet.scrollTop <= sheet.getBoundingClientRect().bottom;
+    const firstRow = heading.getBoundingClientRect().top === history.querySelector('.journey-meta').getBoundingClientRect().top;
+    sheet.scrollTop = firstRow && fits ? 0 : offset;
+}
+
+export function viewingCurrentDecision(history) {
+    const sheet = history?.closest('.story-card');
+    if (!sheet) return false;
+    const top = sheet.querySelector('.choice-switch').getBoundingClientRect().bottom;
+    const bottom = sheet.getBoundingClientRect().bottom;
+    return [...history.querySelectorAll('.journey-step[aria-pressed=true], .journey-future')].some(item => {
+        const box = item.getBoundingClientRect();
+        return Math.min(box.bottom, bottom) - Math.max(box.top, top) >= Math.min(60, box.height);
+    });
+}
+
 export function configure(key, value) {
     if (!town) throw new Error('The town renderer is not initialized.');
     wake(town);

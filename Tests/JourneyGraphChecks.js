@@ -28,7 +28,60 @@ export async function runJourneyGraphChecks() {
     };
     const selected = id => text('.journey-detail h3').includes('#' + id + ' ');
     const graph = () => text('.journey-graph');
-    const steps = () => all('.journey-step').map(b => +b.dataset.step);
+    const decisions = () => all('.journey-step').map(b => +b.dataset.step);
+    const wide = innerWidth >= 900;
+    const rect = selector => el(selector).getBoundingClientRect();
+    const visible = id => {
+        const box = rect(`[data-step="${id}"]`);
+        const toolbar = rect('.choice-switch');
+        const panel = rect('.story-card');
+        return toolbar.top >= panel.top - 1 && box.bottom > toolbar.bottom && box.top < panel.bottom;
+    };
+    function checkPath(ids, forecast) {
+        check(decisions().join() === ids.join(), 'Expected chronological decisions ' + ids);
+        check(!el('.journey-earlier, .journey-later, .journey-next'), 'Paging controls are still present');
+        const labels = all('.journey-meta strong');
+        check(labels.length === ids.length && labels.every((label, i) => label.textContent.trim() === 'Decision ' + (i + 1)),
+            'Only recorded decisions should be numbered');
+        const cells = all('.journey-step, .journey-future').map(e => e.getBoundingClientRect());
+        check(cells.length === ids.length + Number(forecast) && !!el('.journey-future') === forecast,
+            'Unexpected forecast in history of length ' + ids.length);
+        const turns = all('.journey-turn').filter(e => e.checkVisibility());
+        check(turns.length === (wide ? Math.floor((cells.length - 1) / 3) : 0), 'Missing or extra row turns');
+        for (let i = 1; i < cells.length; i++) {
+            const a = cells[i - 1], b = cells[i];
+            if (!wide || i % 3 === 0) {
+                check(b.top >= a.bottom && b.left < a.right && b.right > a.left, 'Path should turn down at item ' + i);
+                if (wide) {
+                    const turn = turns[i / 3 - 1], bounds = turn.getBoundingClientRect();
+                    check((i % 6 === 3 ? bounds.left >= a.right - 1 : bounds.right <= a.left + 1) &&
+                        bounds.top <= a.bottom && bounds.bottom >= b.top, 'Turn crossed the cards or missed the next row');
+                    check(getComputedStyle(turn, '::before').borderTopStyle === (i === ids.length ? 'dashed' : 'solid'),
+                        'Only a turn to the forecast should be dashed');
+                }
+            } else {
+                const reversed = Math.floor(i / 3) % 2;
+                check(b.top < a.bottom && b.bottom > a.top && (reversed ? b.right < a.left : a.right < b.left),
+                    'Wrong direction at item ' + (i + 1));
+            }
+        }
+        const panel = el('.story-card');
+        check(panel.scrollWidth <= panel.clientWidth + 1, 'Journey overflows the story');
+    }
+    function checkDetail(index) {
+        const cards = all('.journey-step');
+        const columns = wide ? 3 : 1;
+        const first = index - index % columns, next = first + columns;
+        const detail = rect('.journey-detail');
+        check(text('.journey-guide').includes(`Decision ${index + 1} of ${cards.length}`), 'Wrong decision counter');
+        check(all('.journey-detail').length === 1 && cards[index].getAttribute('aria-pressed') === 'true',
+            'Selected decision should have one explanation');
+        check(cards.slice(first, next).every(c => c.getBoundingClientRect().bottom <= detail.top + 1) &&
+            (!cards[next] || detail.bottom <= all('.journey-meta')[next].getBoundingClientRect().top + 1),
+            'Explanation should sit directly below the selected row');
+        if (wide) check(detail.width > 1.5 * cards[index].getBoundingClientRect().width,
+            'Explanation was confined to a single decision column');
+    }
     const close = async () => {
         await activate('.journey-close');
         await until(() => !el('.choice-snapshot'), 'Panel stayed open');
@@ -68,6 +121,7 @@ export async function runJourneyGraphChecks() {
     check(card.scrollWidth <= card.clientWidth + 1, 'Compact journey overflows the story');
     await activate('.journey-expand');
     await until(() => el('.journey-detail') && el('.journey-forecast'), 'No live expanded graph');
+    checkPath(decisions(), true);
     const time = state().snapshot.elapsed, first = calls;
     await until(() => state().snapshot.elapsed >= time + 3 && (!owner || calls > first), 'Expanded graph stopped refreshing');
     await close();
@@ -86,7 +140,8 @@ export async function runJourneyGraphChecks() {
         fixture = {...mary, history:[active], forecast};
         await activate('.journey-expand');
         await until(() => selected(1294) && el('.journey-forecast'), 'Single-plan graph unavailable');
-        check(steps().join() === '1294' && all('.forecast-options li').length === 3 &&
+        checkPath([1294], true);
+        check(all('.forecast-options li').length === 3 &&
             text('.forecast-more summary').includes('15.00%') && text('.forecast-options').includes('40.00%'),
             'Forecast must preserve probabilities and group the remainder');
         await activate('.forecast-more summary');
@@ -95,21 +150,20 @@ export async function runJourneyGraphChecks() {
         fixture = {...mary, history:[next, {...mary.history[0], interruptedDecisionId:null}],
             forecast:{...forecast, decisionId:2000, candidates:forecast.candidates.slice(1).map(c=>({...c, probability:c.probability/.6}))}};
         await until(() => selected(2000) && el('[data-after="2000"]'), 'New decision did not advance the live graph');
-        check(steps().join() === '1294,2000' && el('[data-link="later"]') && !el('[data-link="replacement"]') &&
-            !el('[data-option="test-0"]'), 'Ordinary next step was mistaken for a replacement or retained a stale forecast');
+        checkPath([1294, 2000], true);
+        check(el('[data-link="later"]') && !el('[data-link="replacement"]') &&
+            !el('[data-option="test-0"]'), 'Ordinary next decision was mistaken for a replacement or retained a stale forecast');
         await activate('[data-step="1294"]');
         await until(() => selected(1294) && el('.journey-resume') && !el('.journey-forecast'), 'Older plan must be pinned without a future estimate');
         fixture = mary;
         const pinnedTime = state().snapshot.elapsed;
         await until(() => state().snapshot.elapsed > pinnedTime + 5, 'Town stopped while reading history');
-        check(steps().join() === '1294,2000' && selected(1294), 'Reading a historical decision lost the selection');
+        checkPath([1294, 2000], false);
+        check(selected(1294), 'Reading a historical decision lost the selection');
         await activate('.journey-resume');
         await until(() => selected(1294) && el('[data-link="replacement"]'), 'Failed to return to live');
-        await until(() => steps().join() === '1149,1214,1294', 'Wrong links');
+        checkPath([1149, 1214, 1294], false);
         const panel = el('.story-card');
-        check(panel.scrollWidth <= panel.clientWidth + 1, 'Journey overflows the story');
-        const boxes = all('.journey-step').map(e => e.getBoundingClientRect());
-        check(innerWidth >= 900 ? boxes[1].left > boxes[0].right : boxes[1].top > boxes[0].bottom, 'Wrong layout');
         const evidence = ['29.75%', '57.13%', '1.49%', '43.34%', '52.33%', '4.29%', '91.46%', '65.8', '13.12%', '4.33%', '4.25%'];
         check(evidence.every(v => graph().includes(v)), 'Missing evidence in Mary’s path');
         if (!window.__journeyTap) {
@@ -121,7 +175,7 @@ export async function runJourneyGraphChecks() {
             const selector = '[data-step="' + id + '"]';
             await activate(selector);
             await until(() => selected(id), 'Selection did not change');
-            check(steps().length === 3 && el(selector).getAttribute('aria-pressed') === 'true', 'Selection lost');
+            checkDetail(decisions().indexOf(id));
             if (!window.__journeyTap) check(el(selector) === document.activeElement, 'Focus lost');
         }
         check(['0.28%','30.03%','8.51%'].every(v => text('.journey-detail').includes(v)), 'Wrong recorded interval');
@@ -148,33 +202,61 @@ export async function runJourneyGraphChecks() {
         pick(2000);
         await until(() => selected(2000) && el('.journey-graph'), 'Standalone jumped to another plan');
         check(el('[data-link="later"]'), 'Missing ordinary transition');
-        await activate('.journey-resume');
+        await close();
 
-        // Exercise the full window with adjacent rule changes at known times.
+        // Add decisions through both kinds of turn, then reopen with all 16 retained.
         const rule = arthur.history[0];
-        const history = Array.from({length:16}, (_, i) => ({
-            ...rule, residentId:17, decisionId:100+i, interruptedDecisionId:i ? 99+i : null,
-            simulationTime:i, outcomeTime:i+1, outcome:i === 15 ? 1 : 2
-        })).reverse();
-        fixture = {...mary, history};
-        await activate('.journey-refresh');
-        await until(() => selected(115), 'Long chain missing');
+        const chain = count => ({
+            ...mary, forecast:{...forecast, decisionId:99+count},
+            history:Array.from({length:count}, (_, i) => ({
+                ...rule, residentId:17, decisionId:100+i, interruptedDecisionId:i ? 99+i : null,
+                simulationTime:i, outcomeTime:i === count-1 ? null : i+1, outcome:i === count-1 ? 0 : 2,
+                outcomeReason:i === count-1 ? null : 'Interrupted by a new plan.'
+            })).reverse()
+        });
+        for (const count of [3, 4, 6, 7, 16]) {
+            fixture = chain(count);
+            if (count === 3 || count === 16) await activate('.journey-expand');
+            const latest = 99 + count;
+            await until(() => selected(latest) && el(`[data-after="${latest}"]`), 'Missing forecast after decision ' + count);
+            checkPath(fixture.history.map(d => d.decisionId).reverse(), true);
+            check(all('[data-link="replacement"]').length === count - 1, 'Missing replacement across a turn');
+            if (count === 7) {
+                await until(() => visible(latest), 'Live view did not follow the newest decision across a turn');
+                panel.scrollTop = 0;
+                await new Promise(requestAnimationFrame);
+                const before = state().snapshot.elapsed;
+                fixture = chain(8);
+                await until(() => state().snapshot.elapsed > before + 5, 'Town stopped while scrolling');
+                check(panel.scrollTop <= 1, 'Live update pulled the reader away from older decisions');
+                await until(() => el('.journey-resume') && selected(latest), 'Reading position was not pinned');
+                await activate('.journey-resume');
+                await until(() => selected(107) && visible(107), 'Resuming missed a new decision');
+                await close();
+            }
+        }
+        await until(() => panel.scrollTop > 0 && visible(115), 'Did not open at the latest decision with the toolbar visible');
+        panel.scrollTop = 0;
+        await activate('button.journey-live');
+        await until(() => visible(115), 'Live shortcut did not reveal the latest decision');
         pick(115);
         await until(() => el('.journey-resume'), 'Latest decision did not pin');
         const requests = calls;
-        const visited = new Set(steps());
-        for (const direction of ['earlier', 'later']) {
-            const button = '.journey-' + direction;
-            for (let page = 0; el(button).getAttribute('aria-disabled') !== 'true'; page++) {
-                check(page < 8, 'Paging loop');
-                const before = steps().join();
-                await activate(button);
-                await until(() => steps().join() !== before, 'Page unchanged');
-                check(steps().length <= 3, 'Too many steps per page');
-                steps().forEach(id => visited.add(id));
+        if (!window.__journeyTap) {
+            el('.journey-history').focus();
+            for (let id = 100; id <= 106; id++) {
+                await window.__journeyKey('Tab');
+                check(document.activeElement === el(`[data-step="${id}"]`), 'Tab skipped decision ' + id);
             }
         }
-        check(visited.size === 16 && calls === requests, 'Long chain lost steps or requested more history');
+        panel.scrollTop = 0;
+        pick(104);
+        await until(() => selected(104) && visible(104), 'Picker did not reveal the selected decision');
+        checkDetail(4);
+        checkPath(fixture.history.map(d => d.decisionId).reverse(), false);
+        check(calls === requests, 'Scrolling or selecting a retained decision requested more history');
+        await activate('.journey-resume');
+        await until(() => selected(115) && visible(115) && el('[data-after="115"]'), 'Back to live did not reveal the latest decision');
         await close();
 
         let release;
@@ -198,7 +280,7 @@ export async function runJourneyGraphChecks() {
         await until(() => selected(521), 'Arthur missing');
         release();
         await delay(250);
-        check(steps().join() === '326,454,521' && selected(521), 'Late reply replaced Arthur');
+        check(decisions().join() === '326,454,521' && selected(521), 'Late reply replaced Arthur');
         const ruleCard = el('[data-step="521"]');
         check(ruleCard.textContent.includes('68.35%') && ruleCard.textContent.includes('68%') &&
             !ruleCard.querySelector('.journey-bar') && !el('.journey-detail .decision-draw'), 'Food rule shown as a draw');

@@ -199,7 +199,7 @@
                 @if (inspector is not null && simulation is not null)
                 {
                     <ChoiceSnapshot @key="(simulationGeneration, selected.Id)" @ref="snapshot"
-                                    Host="simulation" Report="inspector" Name="@selected.Name" Seed="seed"
+                                    Host="simulation" Module="module!" Report="inspector" Name="@selected.Name" Seed="seed"
                                     OnClose="RefreshStory" />
                 }
                 <AddressBook Value="@selected.Directory" OnWindow="FindWindow" OnStory="RelatedStory" OnApartment="VisitApartment" />

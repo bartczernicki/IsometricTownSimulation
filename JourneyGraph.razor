@@ -6,37 +6,27 @@
 @{
     var steps = Timeline.Steps;
     var active = steps.TakeWhile(d => d.DecisionId != SelectedId).Count();
-    // Leave a column beside the current plan for its forecast, even when viewing a pinned step.
     var pending = steps[^1].Outcome == DecisionOutcome.Pending;
-    var lastPage = Math.Max(0, steps.Count - (pending ? 2 : 3));
-    var end = active >= lastPage ? steps.Count : lastPage - (lastPage - 1 - active) / 3 * 3;
-    var first = active >= lastPage ? lastPage : Math.Max(0, end - 3);
-    var showForecast = pending && end == steps.Count && Forecast?.DecisionId == steps[^1].DecisionId;
+    var showForecast = pending && Forecast?.DecisionId == steps[^1].DecisionId;
+    var cells = steps.Count + (showForecast ? 1 : 0);
 }
 <div class="journey-graph">
     <div class="journey-guide">
-        <span>Step @(active + 1) of @steps.Count</span>
-        @if (lastPage > 0)
-        {
-            <button class="journey-earlier" aria-disabled="@(first == 0 ? "true" : "false")"
-                    @onclick="() => Page(first - 1)">← Earlier</button>
-            <button class="journey-later" aria-disabled="@(end == steps.Count ? "true" : "false")"
-                    @onclick="() => Page(end)">Later →</button>
-        }
-        <small>Select a plan to see why. Solid lines show recorded decisions. @if (showForecast)
+        <span>Decision @(active + 1) of @steps.Count</span>
+        <small>Select a decision to see why. Solid lines show recorded decisions. @if (showForecast)
             { <text>Dashed lines show estimates.</text> }</small>
     </div>
-    <ol class="journey-path" start="@(first + 1)" style="--legs:@(end - first + (showForecast ? 1 : 0))" aria-label="Plans in order">
-        @for (var i = first; i < end; i++)
+    <ol class="journey-path" data-columns="@Math.Min(Columns, cells)" aria-label="Decisions in order">
+        @for (var i = 0; i < steps.Count; i++)
         {
             var step = steps[i];
             var selected = step.DecisionId == SelectedId;
             var trace = step.ProbabilisticTrace;
             var branches = trace is null ? null : DecisionJourney.Branches(trace);
             var next = i < Timeline.Replacements.Count ? Timeline.Replacements[i] : null;
-            <li @key="step.DecisionId">
+            <li @key="step.DecisionId" class="journey-node" style="@Position(i)" data-reversed="@Reverse(i)">
                 <div class="journey-meta">
-                    <strong>Step @(i + 1)</strong>
+                    <strong id="decision-label-@step.DecisionId">Decision @(i + 1)</strong>
                     @if (trace is not null)
                     {
                         <span>@trace.CandidateCount @(trace.CandidateCount == 1 ? "option" : "options")</span>
@@ -44,7 +34,7 @@
                     else { <span>@DecisionExplanation.Label(step.DecisionType)</span> }
                 </div>
                 <button class="journey-step" data-step="@step.DecisionId" aria-pressed="@(selected ? "true" : "false")"
-                        aria-controls="journey-evidence" data-outcome="@step.Outcome"
+                        aria-describedby="decision-label-@step.DecisionId" aria-controls="journey-evidence" data-outcome="@step.Outcome"
                         @onclick="() => OnSelect.InvokeAsync(step.DecisionId)">
                     <JourneyIllustration Step="step" />
                     @if (step.Destination is not null)
@@ -85,8 +75,11 @@
                             @if (commitment.TravelSeconds is > 0) { <text> · @Arrival(commitment.TravelSeconds.Value)</text> }
                             · @commitment.Reason</span>
                     }
-                    @if (i < end - 1) { <span aria-hidden="true" class="journey-arrow"></span> }
-                    else if (showForecast) { <span aria-hidden="true" class="journey-arrow future-arrow"></span> }
+                    @if (i > 0) { <span aria-hidden="true" class="journey-head"></span> }
+                    @if (i + 1 < cells && (i + 1) % Columns != 0)
+                    {
+                        <span aria-hidden="true" class="journey-arrow @(i + 1 == steps.Count ? "future-arrow" : null)"></span>
+                    }
                 </button>
                 @if (branches?.Rival is { } rival)
                 {
@@ -131,13 +124,25 @@
                     </div>
                 }
             </li>
+            @if (i + 1 < cells && (i + 1) % Columns == 0)
+            {
+                <li class="journey-turn @(i + 1 == steps.Count ? "future-arrow" : null)" aria-hidden="true"
+                    style="@Position(i)" data-reversed="@Reverse(i)"><i></i></li>
+            }
+            @if (selected && !showForecast)
+            {
+                @Detail(i)
+            }
         }
         @if (showForecast)
         {
-            <li class="journey-future"><JourneyForecast @key="steps[^1].DecisionId" Forecast="@(Forecast!)" /></li>
+            <li class="journey-node journey-future" role="presentation" style="@Position(steps.Count)" data-reversed="@Reverse(steps.Count)">
+                <JourneyForecast @key="steps[^1].DecisionId" Forecast="@(Forecast!)" />
+            </li>
+            @Detail(steps.Count)
         }
     </ol>
-    @if (end == steps.Count && !pending)
+    @if (!pending)
     {
         var last = steps[^1];
         <div class="journey-end" data-outcome="@last.Outcome">
@@ -153,10 +158,6 @@
             </div>
         </div>
     }
-    else if (end < steps.Count)
-    {
-        <button class="journey-next" @onclick="() => Page(end)">Continue to step @(end + 1) →</button>
-    }
 </div>
 
 @code {
@@ -167,8 +168,21 @@
     [Parameter] public EventCallback<string?> OnCompare { get; set; }
     [Parameter] public string Name { get; set; } = "";
 
-    private Task Page(int index) => index >= 0 && index < Timeline.Steps.Count
-        ? OnSelect.InvokeAsync(Timeline.Steps[index].DecisionId) : Task.CompletedTask;
+    [Parameter, EditorRequired] public RenderFragment ChildContent { get; set; } = default!;
+
+    // Keep DOM and keyboard order chronological. The wide grid uses five aligned tracks per
+    // row (heading, card, rival, others, transition) and a sixth for the shared explanation.
+    private const int Columns = 3;
+    private static bool Reverse(int index) => index / Columns % 2 == 1;
+    private static string Position(int index)
+    {
+        var column = index % Columns;
+        return $"--column:{(Reverse(index) ? Columns - column : column + 1)};--track:{index / Columns * 6 + 1}";
+    }
+
+    private RenderFragment Detail(int index) => @<li class="journey-insight" role="presentation" style="@Position(index)">
+        @ChildContent
+    </li>;
 
     private static RenderFragment Bar(double probability) => @<span class="journey-bar" aria-hidden="true">
         <i style="width:@((100 * Math.Clamp(probability, 0, 1)).ToString("0.####", CultureInfo.InvariantCulture))%"></i>

@@ -62,10 +62,14 @@
     else
     {
         <div class="choice-switch">
-            <b>Decision journey</b>
+            <b>Decision journey · @Name</b>
             @if (pinned)
             {
                 <button class="journey-resume" @onclick="Resume">Back to live</button>
+            }
+            else if (timeline?.Steps.Count > 1)
+            {
+                <button class="journey-live" aria-label="Jump to the current decision" @onclick="() => reveal = true">Live ↓</button>
             }
             else if (message is null)
             {
@@ -74,7 +78,7 @@
             <button class="journey-refresh" disabled="@loading" @onclick="() => Refresh()">Refresh</button>
             <button class="journey-close" @ref="closeButton" aria-label="Collapse decision history" @onclick="Collapse">×</button>
         </div>
-        <section class="choice-snapshot is-wide" aria-label="Decision history">
+        <section class="choice-snapshot is-wide" aria-label="Decision history" @ref="panel">
             <div class="journey-context"><span>Seed @Seed · Resident @Report.Id["person-".Length..]</span></div>
             <div class="journey-message" role="status">@(loading && choice is null ? "Loading decisions…" : message)</div>
             @if (choice is not null && timeline is not null)
@@ -93,12 +97,13 @@
                     <p>Earlier decision unavailable.</p>
                 }
                 <JourneyGraph Timeline="timeline" SelectedId="choice.DecisionId" OnSelect="Select" OnCompare="Compare"
-                              Forecast="@(pinned ? null : forecast)" Name="@Name" />
-                <section id="journey-evidence" class="journey-detail decision-entry" aria-label="Decision evidence">
-                    <h3 aria-live="polite" aria-atomic="true">#@choice.DecisionId · @JourneyGraph.Plan(choice) · @JourneyGraph.Status(choice)</h3>
-                    <DecisionExplanation @key="choice.DecisionId" Record="choice" History="history" Embedded="true"
-                                         ComparisonId="@comparison" OnCompare="Compare" />
-                </section>
+                              Forecast="@(pinned ? null : forecast)" Name="@Name">
+                    <section id="journey-evidence" class="journey-detail decision-entry" aria-label="Decision evidence">
+                        <h3 aria-live="polite" aria-atomic="true">#@choice.DecisionId · @JourneyGraph.Plan(choice) · @JourneyGraph.Status(choice)</h3>
+                        <DecisionExplanation @key="choice.DecisionId" Record="choice" History="history" Embedded="true"
+                                             ComparisonId="@comparison" OnCompare="Compare" />
+                    </section>
+                </JourneyGraph>
             }
         </section>
     }
@@ -106,6 +111,7 @@
 
 @code {
     [Parameter, EditorRequired] public LifeHost Host { get; set; } = default!;
+    [Parameter, EditorRequired] public IJSObjectReference Module { get; set; } = default!;
     [Parameter, EditorRequired] public InspectorReport Report { get; set; } = default!;
     [Parameter, EditorRequired] public string Name { get; set; } = "";
     [Parameter] public int Seed { get; set; }
@@ -113,8 +119,8 @@
 
     public bool IsOpen { get; private set; }
     private string FirstName => Name.Split(' ')[0];
-    private bool pinned, loading, focusToggle;
-    private ElementReference expandButton, closeButton;
+    private bool pinned, loading, focusToggle, reveal;
+    private ElementReference expandButton, closeButton, panel;
     private int revision;
     private IReadOnlyList<DecisionRecord> history = [];
     private DecisionRecord? choice;
@@ -124,9 +130,17 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!focusToggle) return;
-        focusToggle = false;
-        await (IsOpen ? closeButton : expandButton).FocusAsync();
+        if (focusToggle)
+        {
+            focusToggle = false;
+            await (IsOpen ? closeButton : expandButton).FocusAsync();
+        }
+        if (IsOpen && reveal && choice is not null)
+        {
+            reveal = false;
+            try { await Module.InvokeVoidAsync("revealDecision", panel); }
+            catch (JSException error) { Console.WriteLine(error.Message); }
+        }
     }
 
     private async Task Open(long? id = null)
@@ -136,15 +150,16 @@
     }
 
     // UpdateStats drives both layouts. A pinned history stays readable as the town advances.
-    public Task RefreshLive() => IsOpen && !pinned && !loading ? Refresh() : Task.CompletedTask;
+    public Task RefreshLive() => IsOpen && !pinned && !loading ? Refresh(automatic: true) : Task.CompletedTask;
 
     private Task Resume()
     {
         pinned = false;
+        reveal = true;
         return Refresh();
     }
 
-    private async Task Refresh(long? requested = null)
+    private async Task Refresh(long? requested = null, bool automatic = false)
     {
         var request = ++revision;
         loading = true;
@@ -156,6 +171,14 @@
             if (request != revision) return;
             if (report is null || report.Id != resident)
                 throw new InvalidOperationException("Resident unavailable.");
+            // Before the 16-record window shifts, keep the current snapshot if the reader
+            // scrolled away. Ordinary updates to the same commitment never move the panel.
+            if (automatic && choice is not null && report.DecisionHistory?.FirstOrDefault()?.DecisionId != choice.DecisionId)
+            {
+                var following = await Module.InvokeAsync<bool>("viewingCurrentDecision", panel);
+                if (request != revision) return;
+                if (!following) { Pin(); return; }
+            }
         }
         catch (Exception error)
         {
@@ -171,7 +194,11 @@
         timeline = DecisionTimeline.Build(history);
         forecast = report.Forecast;
         var next = history.FirstOrDefault(d => d.DecisionId == wanted) ?? history.FirstOrDefault();
-        if (choice?.DecisionId != next?.DecisionId) comparison = null;
+        if (choice?.DecisionId != next?.DecisionId)
+        {
+            comparison = null;
+            reveal = true;
+        }
         choice = next;
         var expired = wanted.HasValue && wanted != next?.DecisionId;
         pinned = !expired && (pinned || requested.HasValue && next != history.FirstOrDefault());
@@ -198,6 +225,7 @@
         Pin();
         choice = selected;
         comparison = null;
+        reveal = true;
     }
 
     private void Compare(string? id)
@@ -216,7 +244,7 @@
     public void Close()
     {
         revision++;
-        IsOpen = pinned = loading = false;
+        IsOpen = pinned = loading = reveal = false;
         choice = null;
         history = [];
         timeline = null;
