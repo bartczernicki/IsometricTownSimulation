@@ -52,6 +52,8 @@ else if (Value?.Entries is { Length: > 0 } entries)
         public string Room { get; set; } = "";
         public string Status { get; set; } = "";
         public bool Lit { get; set; }
+        public string? OwnerName { get; set; }
+        public Entry[]? OnBoard { get; set; }
         public Entry[] Entries { get; set; } = [];
     }
 

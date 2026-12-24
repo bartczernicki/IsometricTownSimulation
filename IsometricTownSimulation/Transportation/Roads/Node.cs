@@ -12,5 +12,6 @@ internal sealed class Node(int id, Point position, bool entrance = false)
     public bool Entrance { get; } = entrance;
     public bool Mailbox { get; init; }
     public Point Outward { get; init; }
+    public double MailYaw => Math.Atan2(-Outward.X, -Outward.Z);
     public List<int> Edges { get; } = [];
 }

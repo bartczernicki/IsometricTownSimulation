@@ -528,7 +528,10 @@ public sealed partial class IntelligenceWorld
         return InvitationOutcome.Accepted;
     }
 
-    public TownEvent NotifyEvent(string kind, string title, double x, double z, double duration = 60, int? targetId = null)
+    public TownEvent NotifyEvent(string kind, string title, double x, double z, double duration = 60, int? targetId = null) =>
+        CreateEvent(kind, title, x, z, duration, targetId, isFallenCargo: false);
+
+    private TownEvent CreateEvent(string kind, string title, double x, double z, double duration, int? targetId, bool isFallenCargo)
     {
         if (kind is not ("breakdown" or "congestion" or "gathering" or "rain" or "train" or "emergency" or "fight" or "arrest"))
             throw new ArgumentException("Unknown town event kind.", nameof(kind));
@@ -544,7 +547,8 @@ public sealed partial class IntelligenceWorld
             Id = $"event-{eventSequence++}", Kind = kind, Title = title, X = x, Z = z,
             // A manually selected shower lasts until the next dry choice.
             // Keep one event id so its bubble cannot return every minute.
-            Started = now, Expires = kind == "rain" && targetId == -1 ? double.MaxValue : now + duration, TargetId = targetId
+            Started = now, Expires = kind == "rain" && targetId == -1 ? double.MaxValue : now + duration,
+            TargetId = targetId, IsFallenCargo = isFallenCargo
         };
         RegisterEvent(e);
         return e;
@@ -807,17 +811,17 @@ public sealed partial class IntelligenceWorld
         AddPublic("gas", "Miller’s Service Station", "shop", 33, 33.4, 3, 15, 6, 22, true, "supplies");
         AddPublic("station", "Maplewood Station", "explore", -33, -27.95, 8, 20, 0, 24, true, "station news", new(Stimulation: -.3));
         AddPublic("platform", "Maplewood Station platform", "explore", -33, -47.5, 12, 20, 0, 24, false, "meet the arrived train", new(Stimulation: -.3));
-        AddPublic("home-0", "The Anderson home", "shelter", 28.12, -10, 8, 15, 0, 24, true, "porch shelter", new(Safety: -.5));
-        AddPublic("home-1", "The Bennett home", "shelter", 28.12, 10, 8, 15, 0, 24, true, "porch shelter", new(Safety: -.5));
-        AddPublic("home-2", "The Wilson home", "shelter", 33, -28.12, 8, 15, 0, 24, true, "porch shelter", new(Safety: -.5));
+        foreach (var home in TownLayout.CottageSites)
+            AddPublic(home.Id, $"The {home.Family} home", "shelter", home.Door.X, home.Door.Z,
+                8, 15, 0, 24, true, "porch shelter", new(Safety: -.5));
         AddPublic("fountain", "Founders’ Fountain", "explore", 5, 4, 8, 14, 0, 24, false, "watch the fountain", new(Stimulation: -.3));
         AddPublic("clock", "Maplewood Clock Tower", "explore", -7, -9, 6, 10, 0, 24, false, "watch the clock", new(Stimulation: -.25));
         AddPublic("gazebo", "Saturday Bandstand", "socialize", 12, -9, 8, 22, 0, 24, false, "bandstand company", new(Social: -.4));
         AddPublic("newsstand", "Corner Newsstand", "read", -12, 26.8, 3, 9, 6, 19, false, "daily news", new(Stimulation: -.3));
         (double X, double Z)[] benches = [(-6, 5.75), (7, 6.75), (7, -6.75), (-8, 10.75), (10.75, 2), (-10.75, 2)];
         for (var i = 0; i < benches.Length; i++) AddPublic("bench-" + i, "Park bench " + (i + 1), "rest", benches[i].X, benches[i].Z, 2, 16, 0, 24, false, "park rest", new(Fatigue: -.35));
-        (double X, double Z)[] mailboxes = [(25.7, -8), (25.7, 12), (25.7, -31), (expanded ? -8.2 : -12, -27.1), (12, 37.8), (expanded ? -27.9 : -25.5, 12)];
-        for (var i = 0; i < mailboxes.Length; i++) AddPublic("mailbox-" + i, "Three-cent letter " + (i + 1), "deliver", mailboxes[i].X, mailboxes[i].Z + .95, 1, 5, 6, 20, false, "letter delivered; purpose");
+        var mailboxes = TownLayout.MailRoute(expanded);
+        for (var i = 0; i < mailboxes.Length; i++) AddPublic("mailbox-" + i, "Three-cent letter " + (i + 1), "deliver", mailboxes[i].X, mailboxes[i].Z, 1, 5, 6, 20, false, "letter delivered; purpose");
     }
 
     private void AddPublic(string id, string name, string activity, double x, double z, int capacity, double duration,
@@ -951,11 +955,17 @@ public sealed partial class IntelligenceWorld
     private BehaviorStatus ProtectGoal(CognitionContext context)
     {
         var m = context.Mind;
-        // A reserved seat protects an active trip and the visit itself. A stalled
-        // approach can still be reviewed without holding the seat indefinitely.
+        // Only skip the utility review. Urgent needs and emergencies run earlier in the tree.
         if (now < m.CommitmentUntil || expanded && m.Goal?.Activity == "assist" ||
-            CommitmentPolicy.ProtectsProgress(m.Decisions.Priority, m.Slot is not null,
-                m.Stage is "Ready" or "Perform" || MakingProgress(m, context.Observation)))
+            m.Stage is "Ready" or "Perform")
+            return BehaviorStatus.Running;
+
+        // Give a moving resident the last ten town minutes to arrive. Stalled
+        // approaches remain open to review, even with a reservation or short ETA.
+        var priority = m.Decisions.Priority;
+        var progressing = MakingProgress(m, context.Observation);
+        if (CommitmentPolicy.ProtectsProgress(priority, m.Slot is not null, progressing) ||
+            priority == DecisionPriority.Flexible && progressing && RemainingTravel(m) is <= 10)
             return BehaviorStatus.Running;
         m.Choices = Evaluate(m, context.Observation, out _);
         if (!ActivitySelection.ShouldReplan(m.Choices, m.Goal!.Id))
@@ -979,7 +989,7 @@ public sealed partial class IntelligenceWorld
         {
             if (!byAffordance.TryGetValue(id, out var a) || !Eligible(m, a)) continue;
             var distance = Distance(o.X, o.Z, a.X, a.Z);
-            if (a != m.Goal && !Feasible(m, a, distance)) continue;
+            if (a != m.Goal && (!Feasible(m, a, distance) || !CanJoinResponse(a, o, now, hour, m.HasTools))) continue;
             scores[count++] = evaluation.Estimate(a, distance, m.Preferences.GetValueOrDefault(a.Activity),
                 CalendarTravel(m, distance));
         }
@@ -1347,7 +1357,7 @@ public sealed partial class IntelligenceWorld
                     Distance(o.X, o.Z, site.X, site.Z) > 18) continue;
             }
             else if (Distance(o.X, o.Z, incident.X, incident.Z) >= 22) continue;
-            if (!Eligible(m, site)) continue;
+            if (!Eligible(m, site) || !CanJoinResponse(site, o, now, hour, m.HasTools)) continue;
 
             // These event targets are vehicle IDs. Resolve the observed owner
             // before consulting the volunteer's own relationship history.
@@ -1530,31 +1540,35 @@ public sealed partial class IntelligenceWorld
         UpdateTrafficQueue(dt);
         if (eventFrequency > 0 && dt > 0 && EventSummary.Active < 8 && random.Next() < RandomEventChance(dt, eventFrequency))
         {
-            var a = publicAffordances[randomIndex(publicAffordances.Count)];
-            var hazard = random.Next();
-            // Weather changes only through the controls. Preserve the old
-            // breakdown probability and share the remaining daytime starts
-            // between calls for help and gatherings.
-            if (hazard < .38)
+            var site = publicAffordances[randomIndex(publicAffordances.Count)];
+            StartRandomEvent(site, random.Next());
+        }
+    }
+
+    private void StartRandomEvent(SemanticAffordance site, double hazard)
+    {
+        if (hazard < .38)
+        {
+            var candidates = vehicleObservations.Values.Where(v => HasDriver(v) && !v.Broken &&
+                !HasBreakdown(v.Id, includeResolved: false))
+                .GroupBy(v => FaultPriority?.Invoke(v.Id) ?? 1)
+                .Where(group => group.Key > 0).MaxBy(group => group.Key)?.OrderBy(v => v.Id).ToArray() ?? [];
+            if (candidates.Length > 0)
             {
-                var candidates = vehicleObservations.Values.Where(v => HasDriver(v) && !v.Broken &&
-                    !HasBreakdown(v.Id, includeResolved: false))
-                    .GroupBy(v => FaultPriority?.Invoke(v.Id) ?? 1)
-                    .Where(group => group.Key > 0).MaxBy(group => group.Key)?.OrderBy(v => v.Id).ToArray() ?? [];
-                if (candidates.Length > 0)
-                {
-                    var v = candidates[randomIndex(candidates.Length)];
-                    var e = NotifyEvent("breakdown", "A worn fan belt brings a motor to a halt", v.X, v.Z, FaultPriority == null ? 240 : 3600, v.Id);
-                    if (v.OwnerId >= 0 && v.OwnerId < minds.Length) knowledge.Witness(minds[v.OwnerId].Memory, e, now);
-                    if (random.Next() < .3 && FaultPriority == null && EventSummary.Active < 16)
-                        NotifyEvent("emergency", "Smoke from a stalled engine needs immediate attention", v.X, v.Z, 180, v.Id);
-                }
-                else if (!QuietHours) ProposeGathering("Neighbors stop to catch up", a.X, a.Z);
+                var v = candidates[randomIndex(candidates.Length)];
+                var e = NotifyEvent("breakdown", "A worn fan belt brings a motor to a halt", v.X, v.Z, FaultPriority == null ? 240 : 3600, v.Id);
+                if (v.OwnerId >= 0 && v.OwnerId < minds.Length) knowledge.Witness(minds[v.OwnerId].Memory, e, now);
+                if (random.Next() < .3 && FaultPriority == null && EventSummary.Active < 16)
+                    NotifyEvent("emergency", "Smoke from a stalled engine needs immediate attention", v.X, v.Z, 180, v.Id);
             }
-            else if (QuietHours) return;
-            else if (hazard < .66)
-                NotifyEvent("emergency", "A neighbor calls for help with fallen cargo", a.X, a.Z, 180);
-            else ProposeGathering("Neighbors swap stories", a.X, a.Z);
+            else if (!QuietHours) ProposeGathering("Neighbors stop to catch up", site.X, site.Z);
+        }
+        else if (!QuietHours)
+        {
+            // Leave [.52, .66) quiet. Halving cargo calls must not add gatherings or consume another draw.
+            if (hazard < .52)
+                CreateEvent("emergency", "A neighbor calls for help with fallen cargo", site.X, site.Z, 180, null, isFallenCargo: true);
+            else if (hazard >= .66) ProposeGathering("Neighbors swap stories", site.X, site.Z);
         }
     }
 

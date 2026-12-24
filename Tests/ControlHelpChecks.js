@@ -6,7 +6,7 @@ export async function runControlHelpChecks() {
     const open = society.open, scroll = panel.scrollTop;
     society.open = true;
     const values = () => JSON.stringify([...panel.querySelectorAll('input,select')].map(input => [input.id, input.value])
-        .concat([...panel.querySelectorAll('.cycle-button,.cinema-button')].map(button => button.className)));
+        .concat([...document.querySelectorAll('.cycle-button,.cinema-button')].map(button => button.getAttribute('aria-pressed'))));
     const before = values();
     const helps = [...panel.querySelectorAll('.control-help-button')];
     const workers = panel.querySelector('[data-control-help="help-workers"]');
@@ -15,7 +15,7 @@ export async function runControlHelpChecks() {
     try {
         check([...panel.querySelectorAll('input,select')].every(input => document.getElementById(`help-${input.id}`)),
             'A setting is missing its help');
-        check(['cycle', 'weather', 'speed', 'cinematic'].every(id => document.getElementById(`help-${id}`)),
+        check(['cycle', 'weather', 'speed'].every(id => document.getElementById(`help-${id}`)),
             'A grouped setting is missing its help');
         check(!panel.querySelector('label button, button button, summary button'), 'Help is nested in an interactive label or toggle');
         for (const button of helps) {

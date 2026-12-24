@@ -347,6 +347,11 @@ public static class WorkerChecks
                 pose[6].GetDouble() == sample.ActionProgress, "Worker transport preserves exact doubles");
         }
         Check(stream.MaxUpdateBytes is > 0 and < 85_000, $"Oversized worker packet: {stream.MaxUpdateBytes} bytes");
+        var gesture = town.Advance(0);
+        gesture.Cars[0] = gesture.Cars[0] with { Driving = true, Responding = false, Boarding = false, Frustrated = true };
+        using (var packet = JsonDocument.Parse(stream.Encode(gesture)))
+            Check(packet.RootElement.GetProperty("cars")[0][10].GetInt32() == 9,
+                "The gesture flag must not replace the driving lights or activate boarding");
         town.Configure("debug", "intentions");
         var firstDebug = town.Advance(0);
         stream.Encode(firstDebug);

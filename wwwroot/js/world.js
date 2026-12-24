@@ -566,7 +566,8 @@ export function createWorld(scene, layout) {
 
     const housing = createHousing(world, { box, cylinder, sphere, beam, canvasTexture });
     const entryGlass = material('#365352', { roughness: .32, metalness: .08 });
-    function house(x, z, color, rotation, family, id) {
+    function house({ x, z, facingX, facingZ, family, id, fenceHalfWidth, fenceDepth, sidewalk, yardOffset, yardHalfWidth }, color) {
+        const rotation = Math.atan2(facingX, facingZ);
         const p = new THREE.Group(); p.position.set(x, .45, z); p.rotation.y = rotation; statics.add(p); p.updateWorldMatrix(true, false);
         box(p, '#b9aa8b', 0, .35, 0, 10.5, .7, 8.8);
         shell(p, material(color), 9.5, 5.6, 8, .35);
@@ -577,39 +578,38 @@ export function createWorld(scene, layout) {
         // A louvered attic vent above the four occupied ground-floor rooms.
         cylinder(p, '#577068', 0, 7.12, 4.42, .69, .12).rotation.x = Math.PI / 2;
         for (let i = -2; i <= 2; i++) box(p, '#9eaf94', 0, 7.12 + i * .198, 4.506, 1.03 - i * i * .086, .085, .078);
-        const porch = [box(p, '#d6c9a5', 0, .66, 5.5, 10.4, .4, 3.4)];
-        for (let y = .2, k = 0; k < 3; k++, y += .18) porch.push(box(p, '#dfd4b1', 0, y, 7.7 - k * .35, 2.5, .2, 1 - k * .2));
+        const porch = [box(p, '#d6c9a5', 0, .66, 4.8, 10.4, .4, 2)];
+        for (let y = .2, k = 0; k < 3; k++, y += .18) porch.push(box(p, '#dfd4b1', 0, y, 6.5 - k * .35, 2.5, .2, .8 - k * .15));
         for (const px of [-4.5, -2, 2, 4.5]) {
-            cylinder(p, '#f4e4bd', px, 2.7, 6.5, .1, 3.8);
-            box(p, '#e5d9b5', px, .95, 6.5, .26, .35, .26);
+            cylinder(p, '#f4e4bd', px, 2.7, 5.45, .1, 3.8);
+            box(p, '#e5d9b5', px, .95, 5.45, .26, .35, .26);
         }
-        const porchRoof = box(p, '#688074', 0, 4.8, 5.34, 10.8, .25, 3); porchRoof.rotation.x = .09;
+        const porchRoof = box(p, '#688074', 0, 4.8, 4.93, 10.8, .25, 2.16); porchRoof.rotation.x = .09;
         for (const px of [-3.3, 3.3]) {
-            box(p, '#e9dcbb', px, 1.65, 6.65, 2.5, .13, .15);
-            for (let a = -1; a <= 1; a += .25) box(p, '#eee2bd', px + a, 1.27, 6.65, .055, .73, .06);
+            box(p, '#e9dcbb', px, 1.65, 5.6, 2.5, .13, .15);
+            for (let a = -1; a <= 1; a += .25) box(p, '#eee2bd', px + a, 1.27, 5.6, .055, .73, .06);
         }
         chimney(p, 2.5, 8.3, -2);
         const yardStart = p.children.length;
-        // Pull the gates inside the curb and leave a gap for the mailbox.
-        const gate = rotation ? 6 : 5.5;
+        // The through sidewalk stays beyond the pickets. Only the central
+        // path through the gate connects the sidewalk to the porch steps.
         for (const side of [-1, 1]) {
-            fence(p, side * gate, 2.4, 12.8, Math.PI / 2);
-            fence(p, side * (gate + 2.55) / 2, 8.8, gate - 2.55, 0);
+            fence(p, side * fenceHalfWidth, (fenceDepth - 2.4) / 2, fenceDepth + 2.4, Math.PI / 2);
+            fence(p, side * (fenceHalfWidth + 2.1) / 2, fenceDepth, fenceHalfWidth - 2.1, 0);
         }
-        box(p, '#ccbda0', 0, .09, 8.6, 2, .08, 2.2);
+        box(p, '#ccbda0', 0, .09, (6.5 + sidewalk) / 2, 2, .08, sidewalk - 6.5);
         for (const sx of [-1, 1]) {
-            const bed = new THREE.Group(); bed.position.set(sx * 3.95, -.28, 7.92);
-            bed.scale.set(.78, 1, .7); p.add(bed);
+            const bed = new THREE.Group(); bed.position.set(sx * 3.58, -.28, fenceDepth - .68);
+            bed.scale.set(.6, 1, .55); p.add(bed);
             flowerBed(bed, 0, 0, 4.5, 1.5);
-            tree(p, sx * (rotation ? 6 : 5.1), -3.5, between(3, 4.5));
+            tree(p, sx * fenceHalfWidth, -3.1, between(3, 4.5), .34);
         }
-        // The recessed parking row occupies the old back yards. Use the
-        // side gardens for vegetables and laundry, keeping their shared axes.
+        // Wilson's rear fence used to share the cross street's sidewalk.
+        // All three vegetable patches and laundry lines fit beside the homes.
         const yard = new THREE.Group(); p.add(yard);
-        if (rotation) {
-            yard.rotation.y = -Math.PI / 2;
-            yard.position.set(-Math.sign(z) * 7.95, 0, 1);
-        } else yard.position.z = -5.7;
+        yard.rotation.y = -Math.PI / 2;
+        yard.position.set(yardOffset, 0, 1);
+        yard.scale.z = yardHalfWidth;
         for (let row = 0; row < 3; row++) {
             box(yard, '#7b6441', -3 + row, .17, 0, .7, .12, 2);
             for (let k = -1; k <= 1; k += .55) sphere(yard, '#4b7144', -3 + row, .35, k * .65, .27, .22, .3);
@@ -627,9 +627,8 @@ export function createWorld(scene, layout) {
         world.storiesById.set(id, story);
         world.envelopes.get(p).fixed = new Set([rear, ...porch, ...p.children.slice(yardStart)]);
     }
-    house(33, -10, '#ddd1a8', -Math.PI / 2, 'Anderson', 'home-0');
-    house(33, 10, '#aabfa4', -Math.PI / 2, 'Bennett', 'home-1');
-    house(33, -33, '#d7b094', 0, 'Wilson', 'home-2');
+    const cottageColors = ['#ddd1a8', '#aabfa4', '#d7b094'];
+    layout.cottages.forEach((site, i) => house(site, cottageColors[i]));
 
     const station = building(-33, -33, 16, 5.4, 8.5, 0, '#ae7355', 'Maplewood Station', 'The 3:15 from Chicago brings mail, market crates, and someone coming home. Listen for the whistle at the crossing.', 'RAILWAY');
     pitchedRoof(station, 17.5, 9.5, 5.4, '#55766b', .32);
@@ -766,9 +765,10 @@ export function createWorld(scene, layout) {
         for (const y of [.75, 1.25]) box(g, '#efe4c4', 0, y, 0, length, .12, .08);
         for (let a = -length / 2; a <= length / 2; a += .45) { box(g, '#f3e8ca', a, .95, 0, .18, 1.3, .13); mesh(g, 'cone', '#f3e8ca', a, 1.64, 0, .13, .24, .13, Math.PI / 4); }
     }
-    function tree(p, x, z, height = 5) {
+    function tree(p, x, z, height = 5, baseRadius = .9) {
         cylinder(p, '#7b6a47', x, height * .33, z, height * .064, height * .66);
-        for (let i = 0; i < 3; i++) beam(p, '#7b6a47', [x, height * .48, z], [x + (i - 1) * .7, height * .77, z + .4 * (i % 2)], .09);
+        const spread = Math.min(.7, baseRadius - .09);
+        for (let i = 0; i < 3; i++) beam(p, '#7b6a47', [x, height * .48, z], [x + (i - 1) * spread, height * .77, z + .4 * (i % 2)], .09);
         p.updateWorldMatrix(true, false);
         const crown = new THREE.Group(); crown.position.copy(p.localToWorld(new THREE.Vector3(x, height * .65, z))); dynamic.add(crown);
         for (let i = 0; i < 5; i++) {
@@ -776,7 +776,7 @@ export function createWorld(scene, layout) {
             sphere(crown, choose(['#5e895c', '#74985f', '#8ea969', '#4e7e5a']), Math.sin(a) * height * .17, i * height * .025, Math.cos(a) * height * .15, s, s * 1.15, s);
         }
         world.trees.push({ object: crown, phase: between(0, 6) });
-        cylinder(p, '#9aaf7b', x, .35, z, .9, .15);
+        cylinder(p, '#9aaf7b', x, .35, z, baseRadius, .15);
     }
     function crate(p, x, y, z) {
         box(p, '#b9935e', x, y + .4, z, .9, .8, .8);
@@ -861,9 +861,11 @@ export function createWorld(scene, layout) {
         backOfSign(cover, -.97);
     }
     world.register(newsstand, { name: 'The Corner Newsstand', kind: 'BUILDING', description: 'EXTRA! The town’s youngest entrepreneur sells the Daily News, LIFE magazine, and a few highly embellished stories.', status: 'Daily News · 5¢', followable: false }, [4.3, 3, 2.5]);
-    const expanded = layout.roadZ.length > 4;
-    for (const [x, z] of [[25.7, -8], [25.7, 12], [25.7, -31], [expanded ? -8.2 : -12, -27.1], [12, 37.8], [expanded ? -27.9 : -25.5, 12]]) {
-        const mailbox = new THREE.Group(); mailbox.position.set(x, .43, z); statics.add(mailbox);
+    for (const { x, z, facingX, facingZ } of layout.mailStops) {
+        const mailbox = new THREE.Group();
+        mailbox.position.set(x - .95 * facingX, .43, z - .95 * facingZ);
+        mailbox.rotation.y = Math.atan2(facingX, facingZ);
+        statics.add(mailbox);
         cylinder(mailbox, '#9a835d', 0, .55, 0, .055, 1.1);
         rounded(mailbox, '#526d58', 0, 1.15, 0, .63, .35, .65);
         const dome = cylinder(mailbox, '#6b8070', 0, 1.31, 0, .31, .65); dome.rotation.x = Math.PI / 2;

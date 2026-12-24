@@ -46,9 +46,18 @@ export async function runExperienceChecks() {
             check(width >= 44 && height >= 44, 'Small touch target');
         }
     }
+    const orbit = ui('.view-dock .cinema-button');
+    check(orbit && !ui('.control-panel .cinema-button') && orbit.dataset.tip === 'Cinematic orbit',
+        'Cinematic orbit belongs in the camera dock');
+    fit('.cinema-button');
+    fit('.places-control');
+    check(ui('.places-control span').textContent.includes('More Places') &&
+        ui('.places-control select').getAttribute('aria-label') === 'More Places', 'Missing More Places label');
+    orbit.click();
+    await until(() => state().controls.autoRotate && orbit.getAttribute('aria-pressed') === 'true', 'Orbit did not start');
+    orbit.click();
+    await until(() => !state().controls.autoRotate && orbit.getAttribute('aria-pressed') === 'false', 'Orbit did not stop');
     await openSettings();
-    check(ui('.panel-body > :first-child .cinema-button') && ui('.panel-body > :first-child #help-cinematic'),
-        'Cinematic orbit and its help belong directly below the panel heading');
     key(' ');
     await until(() => maplewood.agents().paused, 'Keyboard did not pause');
     await wait(600);

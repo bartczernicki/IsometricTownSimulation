@@ -12,6 +12,7 @@ if (Array.IndexOf(args, "--decision-days") is var dayIndex && dayIndex >= 0)
 if (args.Contains("--decision-journey")) { DecisionJourneyChecks.Run(); return; }
 if (args.Contains("--forecast")) { IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckForecast(); return; }
 if (args.Contains("--commitments")) { IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckCommitments(); return; }
+if (args.Contains("--cargo")) { IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckCargo(); return; }
 if (args.Contains("--decision-lifecycle")) { IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckDecisionLifecycle(); return; }
 if (args.Contains("--decision-capacity")) { DecisionCapacityChecks.Run(); return; }
 if (args.Contains("--station"))
@@ -36,6 +37,8 @@ if (args.Contains("--emergencies"))
     try
     {
         TownSimulation.CheckIndependentFires();
+        TownSimulation.CheckEngineOrder();
+        TownSimulation.CreateGame(6012).CheckEvacuationSpots();
         for (int building = 3; building <= 8; building++)
         {
             TownSimulation.CreateGame(1946).CheckFire(building);
@@ -377,5 +380,6 @@ Console.WriteLine($"PASS · density restoration avoids occupied footprints · ca
 IntelligenceChecks.Run();
 IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckForecast();
 IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckCommitments();
+IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckCargo();
 DecisionJourneyChecks.Run();
 SocietyChecks.Run();

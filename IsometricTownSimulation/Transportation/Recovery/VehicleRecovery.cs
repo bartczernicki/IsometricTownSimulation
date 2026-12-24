@@ -217,7 +217,7 @@ internal sealed class VehicleRecovery(TownSimulation town)
 
     // A rescue cannot reuse a cached A* path through the very queue it must
     // clear. Search only on transitions between legs, never every frame.
-    internal int[]? ServicePath(Lane start, Lane goal, bool avoidSecondSignal = false)
+    internal int[]? ServicePath(Lane start, Lane goal, bool avoidSecondSignal = false, int blockedLane = -1)
     {
         var prior = new int[town.Parking.Lanes.Count];
         Array.Fill(prior, -1);
@@ -236,6 +236,7 @@ internal sealed class VehicleRecovery(TownSimulation town)
             }
             foreach (var next in town.Parking.LaneSuccessors[current.Id])
             {
+                if (next.Id == blockedLane) continue;
                 if (avoidSecondSignal && TownLayout.HasSignal(next.To)) continue;
                 if (prior[next.Id] != -1 || repairs.Values.Any(j => j.Stage <= RecoveryStage.Hitching && j.Lane == next)) continue;
                 prior[next.Id] = current.Id;

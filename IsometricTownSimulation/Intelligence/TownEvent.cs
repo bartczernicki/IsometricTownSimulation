@@ -20,6 +20,7 @@ public sealed class TownEvent
     public double Started { get; init; }
     public double Expires { get; init; }
     public int? TargetId { get; init; }
+    internal bool IsFallenCargo { get; init; }
     public bool Resolved { get; internal set; }
     public int KnownBy { get; internal set; }
     public string Resolution { get; internal set; } = "";

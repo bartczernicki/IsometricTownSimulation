@@ -43,6 +43,35 @@ public sealed partial class IntelligenceWorld
     private double CalendarTravel(Mind m, double distance) =>
         ClockAdvances ? Travel!.Estimate(m.Identity.Id, distance, m.Identity.VehicleId) : 0;
 
+    // New autonomous responses and forecasts share this check. Caller eligibility already
+    // requires an open hardware store at the relevant hour if the volunteer needs tools.
+    private bool CanJoinResponse(SemanticAffordance site, in AgentSample origin, double elapsed, double atHour, bool hasTools)
+    {
+        if (site.EventId is not { } id || FindIncident(id) is not { IsFallenCargo: true } call) return true;
+
+        // Existing goals survive a reload before residents reclaim their slots. Only an
+        // equipped backup may join a volunteer who is still collecting tools.
+        var responders = 0;
+        foreach (var other in minds)
+        {
+            if (other.Goal != site) continue;
+            responders++;
+            if (!hasTools || other.HasTools || responders >= site.Capacity) return false;
+        }
+        if (hasTools) return true;
+        if (elapsed - call.Started < 4) return false;
+
+        // Shop closing follows the town clock. Incident expiry uses elapsed time even
+        // when the player holds the hour, so both travel legs still cost time.
+        var shop = byAffordance["hardware"];
+        var resident = residents[origin.Id];
+        double Trip(double distance) => Travel?.Estimate(resident.Id, distance, resident.VehicleId) ?? distance / .85;
+        var pickup = Trip(Distance(origin.X, origin.Z, shop.X, shop.Z)) + 4;
+        if (ClockAdvances && pickup > (shop.Closes - atHour + 24) % 24 / TownSimulation.TownHoursPerSecond) return false;
+        var finish = pickup + Trip(Distance(shop.X, shop.Z, site.X, site.Z)) + site.Duration;
+        return finish + TravelTimeEstimator.ArrivalBuffer <= call.Expires - elapsed;
+    }
+
     // Emergency dispatch and mandatory duties have separate admission rules.
     private bool Feasible(Mind m, SemanticAffordance a, double distance, double atHour)
     {

@@ -15,7 +15,8 @@ public sealed partial class TownSimulation
         var brain = Intelligence!;
         brain.Configure("eventFrequency", 0);
         var lane = Parking.Lanes.Single(l => l.To == 9 && l.From == 10);
-        var queue = cars.Where(c => c.Id < traffic && !c.Pending && c.Kind != "bicycle").Take(3).ToArray();
+        var queue = cars.Where(c => c.Id < traffic && !c.Pending && c.Kind == "sedan").Take(2)
+            .Append(cars.First(c => c.Kind == "bicycle" && !c.Pending)).ToArray();
         Check(queue.Length == 3 && queue.All(c => Events.Breakdowns.FaultPriority(c.Id) == 0), "Parked motors cannot develop a spontaneous breakdown");
         for (var i = 0; i < queue.Length; i++)
         {
@@ -52,6 +53,7 @@ public sealed partial class TownSimulation
         {
             var delta = time - elapsed;
             elapsed = time;
+            Society.RebuildSpatialIndex();
             brain.Step(delta, time, 12, "clear", population,
                 queue.Select(c => new AgentObservation(c.OwnerId, c.Position.X, c.Position.Z, true, false, false, c.Id, "driving")).ToArray(),
                 queue.Select(c => new VehicleObservation(c.Id, c.OwnerId, c.Position.X, c.Position.Z, c.Velocity, true, false, c.Broken, c.Status, c.Yaw)).ToArray());
@@ -61,12 +63,20 @@ public sealed partial class TownSimulation
         Step(30);
         Step(63.95);
         Check(!Congestion(), "The queue must get a complete green interval before any congestion report");
+        Check(!Advance(0).Cars.Any(c => c.Frustrated), "Ordinary traffic lights should not trigger a gesture");
         Step(64);
+        var held = Advance(0).Cars;
+        Check(!held[queue[0].Id].Frustrated && held[middle.Id].Frustrated && held[queue[2].Id].Frustrated,
+            "Only the blocked driver and cyclist should react after a missed green");
+        middle.Boarding = 1;
+        Check(!Advance(0).Cars[middle.Id].Frustrated, "Boarding must cancel an old wait immediately");
+        middle.Boarding = 0;
         var moment = Moments.Capture().Single(m => m.Kind == "congestion");
         Check(moment.Car == middle.Id && moment.X == middle.Position.X && moment.Z == middle.Position.Z,
             "The queue camera follows the actual middle of the line");
         middle.Velocity = .6;
         Step(64.05);
+        Check(!Advance(0).Cars[middle.Id].Frustrated, "Driving again ends the gesture");
         Check(!Congestion() && PauseForMoment(moment.Id) == null, "Vehicle motion retires both the queue and its live shortcut");
         // Move the same vehicles to an unsignalled approach.
         foreach (var car in queue) car.Position = car.Position + new Point(0, 23);
@@ -79,6 +89,7 @@ public sealed partial class TownSimulation
         Check(!Congestion(), "All three vehicles must be stationary for eight seconds");
         Step(83);
         Check(Congestion(), "Real unsignalled queue has no extra signal delay");
+        Check(Advance(0).Cars[middle.Id].Frustrated, "The eight-second unsignalled wait also applies to the driver");
         brain.NotifyEvent("breakdown", "Motor stalled", middle.Position.X, middle.Position.Z, 240, middle.Id);
         brain.NotifyEvent("emergency", "Engine steaming", middle.Position.X, middle.Position.Z, 180, middle.Id);
         Configure("traffic", 0);

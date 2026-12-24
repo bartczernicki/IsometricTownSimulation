@@ -159,6 +159,7 @@ public sealed partial class TownSimulation
     internal int EntranceNode(Point point) => walks.Single(w => w.Entrance && w.Position == point).Id;
     internal double RoadRow(int index) => RoadZ[index];
     internal Point Mailbox(int house) => walks[mailboxNodes[house]].Position;
+    internal double MailboxYaw(int house) => walks[mailboxNodes[house]].MailYaw;
 
     internal (Point Position, Point Outward) NearestEntrance(Point entry)
     {
@@ -329,12 +330,18 @@ public sealed partial class TownSimulation
         var platform = new Point(-33, -47.5);
         var platformApproach = walks.Take(StreetCornerCount).MinBy(n => n.Position.Distance(platform))!;
         walks.Add(new(walks.Count, platform)); Connect(walks, platformApproach.Id, walks.Count - 1);
-        foreach (var mailbox in new[] { new Point(25.7, -8), new Point(25.7, 12), new Point(25.7, -31), new Point(autonomous ? -8.2 : -12, -27.1), new Point(12, 37.8), new Point(autonomous ? -27.9 : -25.5, 12) })
+        foreach (var mailbox in Layout.MailStops)
         {
-            var position = mailbox + new Point(0, .95);
-            var pavement = walks.Take(StreetCornerCount).MinBy(n => n.Position.Distance(position))!;
-            walks.Add(new(walks.Count, position) { Mailbox = true }); Connect(walks, pavement.Id, walks.Count - 1);
-            mailboxNodes.Add(walks.Count - 1);
+            var stop = new Node(walks.Count, new(mailbox.X, mailbox.Z))
+                { Mailbox = true, Outward = new(mailbox.FacingX, mailbox.FacingZ) };
+            if (autonomous && mailboxNodes.Count < TownLayout.CottageSites.Length) AddCottageStop(stop);
+            else
+            {
+                var pavement = walks.Take(StreetCornerCount).MinBy(n => n.Position.Distance(stop.Position))!;
+                walks.Add(stop);
+                Connect(walks, pavement.Id, stop.Id);
+            }
+            mailboxNodes.Add(stop.Id);
         }
         for (var i = 0; i < (autonomous ? Visitors.ResidentFleetSize : 24); i++)
         {
@@ -377,8 +384,34 @@ public sealed partial class TownSimulation
                 walks.Add(new(walks.Count, new(side == 3 ? -12 : 12, 4)));
                 Connect(walks, node, walks.Count - 1); Connect(walks, walks.Count - 1, parkStart + 4);
             }
+            foreach (var cottage in TownLayout.CottageSites)
+            {
+                var gate = new Node(walks.Count, cottage.Gate) { Outward = cottage.Outward };
+                AddCottageStop(gate);
+                walks.Add(new(walks.Count, cottage.Door, true) { Outward = cottage.Outward });
+                Connect(walks, gate.Id, walks.Count - 1);
+            }
+            foreach (var point in TownLayout.CottageRefuges)
+                AddCottageStop(new(walks.Count, point) { Outward = new(-1, 0) });
             Society.Initialize(seed);
         }
+    }
+
+    // Keep the continuous corner-to-corner pavement and link each gate and
+    // letter stop along it. A diagonal from the corner would cut the garden.
+    private void AddCottageStop(Node stop)
+    {
+        var vertical = stop.Outward.X != 0;
+        double Along(Node n) => vertical ? n.Position.Z : n.Position.X;
+        double Across(Node n) => vertical ? n.Position.X : n.Position.Z;
+        var sidewalk = walks.Where(n => !n.Entrance && Math.Abs(Across(n) - Across(stop)) < .01);
+        var before = sidewalk.Where(n => Along(n) < Along(stop)).MaxBy(Along);
+        var after = sidewalk.Where(n => Along(n) > Along(stop)).MinBy(Along);
+        if (before is null || after is null || !before.Edges.Contains(after.Id) || IsCrosswalk(before.Id, after.Id))
+            throw new InvalidOperationException("A cottage stop must join its own sidewalk block.");
+        walks.Add(stop);
+        Connect(walks, before.Id, stop.Id);
+        Connect(walks, after.Id, stop.Id);
     }
 
     /// <summary>
@@ -585,7 +618,11 @@ public sealed partial class TownSimulation
             var offset = other.Position - car.Position;
             var ahead = offset.X * forward.X + offset.Z * forward.Z;
             var lateral = Math.Abs(offset.X * forward.Z - offset.Z * forward.X);
-            if (ahead > 0 && ahead < 6 && lateral < 1.5 && Math.Cos(other.Yaw - car.Yaw) > .5) { desired = Math.Min(desired, Math.Max(0, (ahead - 4.5) * 1.8)); car.Status = "Following traffic"; }
+            if (ahead > 0 && ahead < 6 && lateral < 1.5 && Math.Cos(other.Yaw - car.Yaw) > .5)
+            {
+                desired = Math.Min(desired, Math.Max(0, (ahead - Society.FollowingDistance(car, other)) * 1.8));
+                car.Status = "Following traffic";
+            }
         }
         if (autonomous && car.ManeuverUntil <= car.Distance && car.CurrentBay < 0 && !car.Passed.Any(id => car.Position.Distance(streets[id].Position) < 9))
             foreach (var merging in Society.NearbyCars(car.Position, 16).Where(c => c != car && c.Trip && c.CurrentBay >= 0 && c.ManeuverUntil > c.Distance))
@@ -763,7 +800,7 @@ public sealed partial class TownSimulation
             n.Wait -= dt;
             if (n.Role == "postal" && walks[n.Node].Mailbox)
             {
-                n.State = "Delivering a letter"; n.Yaw = Math.PI;
+                n.State = "Delivering a letter"; n.Yaw = walks[n.Node].MailYaw;
                 n.ActionProgress = Math.Clamp(1 - n.Wait / n.ActionDuration, 0, 1);
             }
             else { n.State = n.Role == "postal" ? "Sorting the next letter" : "Taking in the afternoon"; n.ActionProgress = 0; }
@@ -907,7 +944,7 @@ public sealed partial class TownSimulation
             {
                 if (purposeful) { n.Walking = false; return; }
                 if (walks[targetId].Entrance) { n.VisitStage = "entering"; n.Wait = n.ActionDuration = 1.2; n.State = "Entering the shop"; }
-                else if (walks[targetId].Mailbox && n.Role == "postal") { n.Wait = n.ActionDuration = 3.5; n.State = "Delivering a letter"; n.Yaw = Math.PI; }
+                else if (walks[targetId].Mailbox && n.Role == "postal") { n.Wait = n.ActionDuration = 3.5; n.State = "Delivering a letter"; n.Yaw = walks[targetId].MailYaw; }
                 else { n.Wait = 1 + random.NextDouble() * 6; n.State = "Taking in the afternoon"; }
             }
         }
@@ -1001,7 +1038,11 @@ public sealed partial class TownSimulation
             return !Visitors.ActiveRoadUsers().Any(other => other != car && other != Recovery.Dispatch.Motor &&
                 Maneuvers.CorridorHits(car, car.Distance, end, other.Position, other.Yaw, other.Kind));
         }
-        if (autonomous && (car.TargetBay >= 0 || Recovery.SpecialArrival(car, stop)) && ReferenceEquals(car.Route.Stops[^1], stop))
+        // The ladder truck stops short of the usual junction exit. Check the
+        // remaining turn through its final pose without wrapping to the firehouse.
+        var shortFireStop = car.Kind == "fire" && stop.ExitDistance >= car.Route.Length;
+        if (autonomous && (car.TargetBay >= 0 || Recovery.SpecialArrival(car, stop) || shortFireStop) &&
+            ReferenceEquals(car.Route.Stops[^1], stop))
             return Visitors.ActiveRoadUsers().Where(c => c != car).All(other =>
                 !Maneuvers.CorridorHits(car, car.Distance, car.Route.Length, other.Position, other.Yaw, other.Kind));
         var exit = car.Route.At((stop.ExitDistance ?? stop.Distance + 9) % car.Route.Length);

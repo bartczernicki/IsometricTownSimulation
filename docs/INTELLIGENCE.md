@@ -297,6 +297,12 @@ trip can face a utility review once its minimum has elapsed. The usual review
 requires an alternative to beat the goal by more than 1.4 utility points.
 Reserved activity slots and active assistance have additional protection.
 
+Residents skip the optional utility review while a flexible trip is making
+progress with at most ten simulated seconds left, and once they arrive or
+begin the activity. If the travel estimate is unavailable, the usual review
+still applies. Urgent needs, emergency responses, shift changes, closures
+and the 240-second time limit keep their existing priority.
+
 An eligible volunteer prioritizes a known friend in a nearby vehicle incident.
 The simulation looks up the observed vehicle’s owner and checks for at least
 two conversations, trust of 0.25 and affinity of 0.20. Awareness, distance,
@@ -783,10 +789,22 @@ between sources and recipients.
 The random trigger probability per step is
 `1 - exp(-dt * eventFrequency / 30)` while fewer than eight incidents are active.
 At 1× this yields a mean interval of about 30 simulated seconds under that
-condition. Random triggers generate breakdowns, emergencies or
-gatherings. The standalone planner can also escalate a breakdown to a smoke emergency. Frequency zero stops
+condition. A daytime draw below 0.38 tries a vehicle fault, with a gathering
+as fallback. A draw from 0.38 up to 0.52 creates a fallen-cargo call. From
+0.52 up to 0.66 nothing starts. At 0.66 and above the town proposes a gathering.
+The standalone planner can also escalate a breakdown to a smoke emergency. Frequency zero stops
 random triggers and optional cascades. It still allows scheduled train arrivals,
 observed congestion, configured rain and newly observed vehicle faults.
+
+Only automatic responses to generated fallen-cargo calls use the following
+rules. They apply to emergency interruptions, sampled choices and forecasts.
+An equipped volunteer can respond immediately. After four elapsed seconds
+without a volunteer, someone can take the job via Harris Hardware if the shop
+is open and the trip there plus four seconds for pickup fits before closing.
+Both travel legs, pickup, 16 seconds of work and a five-second arrival buffer
+must fit before expiry. Holding the clock freezes store hours while the call
+continues to age. A second volunteer must already have tools and can join only
+while the first still needs them. Finishing the work releases both claims.
 
 In the physical town, `Events/Random/Gatherings.cs` invites three or four neighbors
 to walk to distinct positions. Only an assembled group creates an incident. Its 60
@@ -873,6 +891,10 @@ does not need reflection, dynamic types, unsafe casts, dependencies or services.
 It persists the seed/capacities/clock/configuration, resident/world RNG states,
 seven needs, emotion, preferences, episodes, relationships, information,
 discovery, cooldowns and recent events. Saved goal metadata is also available.
+
+Generated cargo events include `isFallenCargo: true`. Older version 2 saves
+load with unmarked emergencies retaining their original behavior. Builds
+that predate this field reject saves containing it.
 
 Import validates the entire payload in an isolated same-seed registry before
 mutating the live world. Wrong version/seed/capacity, malformed JSON, duplicate or
@@ -1088,6 +1110,7 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 dotnet run --project Tests/TownChecks.csproj -c Release -- --decision-lifecycle
 dotnet run --project Tests/TownChecks.csproj -c Release -- --decision-journey
 dotnet run --project Tests/TownChecks.csproj -c Release -- --commitments
+dotnet run --project Tests/TownChecks.csproj -c Release -- --cargo
 dotnet run --project Tests/TownChecks.csproj -c Release -- --forecast
 dotnet run --project Tests/TownChecks.csproj -c Release -- --decision-days
 dotnet run --project Tests/TownChecks.csproj -c Release -- --decision-capacity
@@ -1106,7 +1129,8 @@ an inactive resident can return without a duplicate reservation.
 `--decision-lifecycle` checks decision types, read-only previews, continuing
 duties, linked conversations, emergency interruptions, history limits and reloads.
 
-`--commitments` exercises priority and interruption rules. `--forecast`
+`--commitments` exercises priority and interruption rules. `--cargo` checks
+event probabilities, volunteer admission, completion and reloads. `--forecast`
 checks projected needs, venue hours, train timing, compact and detailed reports,
 worker serialization and the next real draw. `--decision-journey` checks the
 recorded examples, replacement links, probability totals and deterministic replay.

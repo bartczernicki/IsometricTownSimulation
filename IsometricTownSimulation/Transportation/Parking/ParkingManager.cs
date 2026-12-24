@@ -160,6 +160,26 @@ internal sealed class ParkingManager(TownSimulation town)
         var inbound = lanes.FirstOrDefault(l => l.To == stop.Node && l.Direction.Distance(heading) < .01);
         if (inbound is null) return;
 
+        // A driver between the two engines can be waiting for the lead to
+        // leave, while the lead cannot leave until the ladder arrives. Take
+        // another legal turn from the stop line and keep the original bay.
+        var fire = town.Events.Incidents.Fire;
+        if (fire.Current is { WaterAt: < 0 } && fire.Engines[0] is { Status: "On scene" } lead &&
+            fire.Engines[1] is { Trip: true } ladder && !town.HasExitRoom(car, stop) &&
+            Maneuvers.CorridorHits(car, car.Distance, Maneuvers.JunctionEnd(car, stop), lead.Position, lead.Yaw, lead.Kind) &&
+            Maneuvers.CorridorHits(ladder, ladder.Distance, ladder.Route.Length, car.Position, car.Yaw, car.Kind))
+        {
+            var index = car.Route.Stops.IndexOf(stop);
+            var blocked = index + 1 < car.Route.Stops.Count ? car.Route.Stops[index + 1].Node : lanes[target.LaneId].To;
+            var detour = laneSuccessors[inbound.Id].Where(l => l.To != blocked)
+                .Select(l => FindLanePath(l.Id, target.LaneId)).MinBy(path => path.Count);
+            if (detour != null)
+            {
+                town.Society.FollowLanes(car, [inbound.Id, .. detour], target, null);
+                return;
+            }
+        }
+
         // A queue for an intermediate block can seal the wrecker into its
         // stand. Reuse the garage's legal detour while keeping the same bay.
         if (!ReferenceEquals(stop, car.Route.Stops[^1]))
@@ -215,14 +235,25 @@ internal sealed class ParkingManager(TownSimulation town)
             }
             return false;
         }
-        if (!town.Events.Breakdowns.HasBreakdowns || !town.Visitors.ActiveRoadUsers().Any(BlockedByRecovery)) return;
+        var breakdown = town.Events.Breakdowns.HasBreakdowns && town.Visitors.ActiveRoadUsers().Any(BlockedByRecovery);
+        // A queue can also reach the rack from the next block, e.g. while
+        // an engine is on scene. A long red or a busy crosswalk alone is
+        // never a reason to change racks. Require a blocked final turn.
+        if (!breakdown && (!target.IsBicycle || car.StopTime < 30 || town.HasExitRoom(car, stop))) return;
         // Keep the original destination within a single block of the new space.
         var destination = new Point(car.TripX, car.TripZ);
-        foreach (var bay in parkingBays.Where(b => b.CarId < 0 && CanUseBay(car, b) && b.Position.Distance(destination) <= 40)
-            .OrderBy(b => b.Position.Distance(destination)))
+        var goal = target.IsBicycle ? town.WalkDetours.NearestWalkNode(destination) : -1;
+        var maxWalk = breakdown ? double.PositiveInfinity : town.Bicycles.WalkDistance(target, destination, goal);
+        var candidates = parkingBays.Where(b => b.CarId < 0 && CanUseBay(car, b) && b.Position.Distance(destination) <= 40)
+            .Select(b => (Bay: b, Walk: b.IsBicycle ? town.Bicycles.WalkDistance(b, destination, goal) : b.Position.Distance(destination)))
+            .Where(option => option.Walk < maxWalk).OrderBy(option => option.Walk);
+        foreach (var (bay, _) in candidates)
         {
-            var path = FindLanePath(inbound.Id, bay.LaneId);
-            if (path.Count < 2 || path.Contains(target.LaneId)) continue;
+            // Several racks can share a shortest route through the very same
+            // stalled motor. Search legal turns with that lane closed instead.
+            var path = bay.IsBicycle ? town.Recovery.ServicePath(inbound, lanes[bay.LaneId], blockedLane: target.LaneId) :
+                FindLanePath(inbound.Id, bay.LaneId);
+            if (path is not { Count: >= 2 } || path.Contains(target.LaneId)) continue;
             if (town.Cars.Take(town.Traffic).Any(c => c != car && !c.Pending &&
                 Society.VehicleFootprintsOverlap(bay.Position, bay.Yaw, c.Position, c.Yaw, car.Kind, c.Kind))) continue;
             target.CarId = -1;
@@ -277,10 +308,10 @@ internal sealed class ParkingManager(TownSimulation town)
 
     internal static void AddParkingCurve(Route path, Point from, Point to, Point direction, bool arriving, bool bicycle = false)
     {
-        // A bicycle runs parallel to the rail before stopping so its front
-        // wheel clears the steelwork and the next locked bicycle.
+        // Run parallel to the rail at the lock, but turn out soon enough
+        // to clear a second bicycle parked up to .05 m short of its mark.
         var laneTangent = bicycle ? .35 : 3.35;
-        var bayTangent = bicycle ? 1.8 : 1.0;
+        var bayTangent = bicycle ? 1.7 : 1.0;
         var lead = arriving ? laneTangent : bayTangent;
         var tail = arriving ? bayTangent : laneTangent;
         Society.AddCurve(path, from, from + direction * lead, to - direction * tail, to);

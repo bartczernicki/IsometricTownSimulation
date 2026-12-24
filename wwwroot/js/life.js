@@ -64,6 +64,25 @@ function wheel(parent, x, y, z, radius = .36) {
     return pivot;
 }
 
+// The driver normally sits behind opaque bodywork. Only the left sleeve,
+// elbow and hand need to come through the window during a traffic delay.
+function createDriverArm(group, coupe, sleeve, skin) {
+    const arm = new THREE.Group(), elbow = new THREE.Group();
+    arm.position.set(0, coupe ? 1.38 : 1.43, coupe ? -.38 : -.19);
+    arm.visible = false;
+    group.add(arm);
+    rounded(arm, sleeve, -.21, 0, 0, .47, .16, .17);
+    elbow.position.x = -.42;
+    arm.add(elbow);
+    rounded(elbow, sleeve, -.15, 0, 0, .36, .14, .15);
+    rounded(elbow, '#f0e0b7', -.32, 0, 0, .06, .15, .16);
+    rounded(elbow, skin, -.41, 0, 0, .18, .18, .17);
+    sphere(elbow, skin, -.39, .07, .05, .066);
+    bindRigidParts(arm);
+    bindRigidParts(elbow);
+    return { arm, elbow };
+}
+
 export function createVehicle(world, kind, id, scenery = false, owner = null, visit = null) {
     const group = new THREE.Group(); world.dynamic.add(group);
     const wheels = [], color = kind === 'taxi' ? '#dfb844' : kind === 'police' ? '#2d414b' : kind === 'fire' ? '#b74838' : kind === 'delivery' ? '#758b68' : carColors[id % carColors.length];
@@ -169,6 +188,8 @@ export function createVehicle(world, kind, id, scenery = false, owner = null, vi
         for (const side of [-1, 1]) for (let k = 0; k < 9; k++) box(group, k % 2 ? '#eee0b6' : '#30493f', side * .91, 1.05, -1.3 + k * .2, .02, .14, .2);
     }
     const wagon = patrol ? fitPatrolWagon(group, body, chrome, driverParts, skinColors) : null;
+    const driverArm = scenery || visit ? null : createDriverArm(group, coupe,
+        painted(patrol ? '#354d61' : coats[(owner?.id ?? id) % coats.length]), driverParts[0].material);
     if (flatbed) {
         box(group, body, 0, .85, -1.61, 1.87, .59, 2.02);
         box(group, '#9b734a', 0, 1.18, -1.65, 1.88, .12, 2.01);
@@ -213,7 +234,7 @@ export function createVehicle(world, kind, id, scenery = false, owner = null, vi
         name: 'Miller’s tow truck', description: 'A steel boom, a hand winch and a pair of chains bring stranded motorists’ cars back to the two repair bays at Miller’s.'
     });
     if (scenery) driverParts.forEach(part => { part.visible = false; });
-    return { group, wheels, kind, radius: .36, hood, motor, driverParts, bulbs, lenses, wagon };
+    return { group, wheels, kind, radius: .36, hood, motor, driverParts, driverArm, bulbs, lenses, wagon };
 }
 
 // Bake the rigid parts of a face once in head space. Each resident still
@@ -488,6 +509,24 @@ function pedalBicycle(bike) {
     }
 }
 
+// One 1.5-second gesture per sustained stop. Use simulation time so pausing
+// holds the arm in place and the shake follows the selected clock speed.
+function shakeFist(car, age) {
+    const reach = THREE.MathUtils.smoothstep(Math.min(age, 1.5 - age), 0, .33);
+    const shake = Math.sin((age - .33) * Math.PI * 7) * reach;
+    if (car.rider) {
+        // The right hand stays on the handlebars and the pedals stay coupled to travel.
+        car.rider.arms[0].rotation.z = -1.18 * reach;
+        car.rider.elbows[0].rotation.x = -1.56 * reach + .4 * shake;
+    } else {
+        const { arm, elbow } = car.driverArm;
+        arm.visible = reach > 0;
+        arm.position.x = -.72 * reach;
+        elbow.rotation.z = -1.14 * reach + .34 * shake;
+        elbow.rotation.y = .35 * shake;
+    }
+}
+
 function interpolateMovement(actor, blend) {
     actor.group.position.lerpVectors(actor.from, actor.target, blend);
     const yaw = actor.fromYaw + actor.turn * blend;
@@ -694,6 +733,14 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         value.cars.forEach((pose, i) => {
             const car = cars[i];
             const reset = !duration || !car.initialized || !car.active || car.revision !== pose.revision;
+            // Keep the latch across pause/resume and changing signal phases.
+            // Only movement or a change of trip can start another gesture.
+            const stopped = pose.active && pose.driving && !pose.broken && pose.occupants?.length && Math.abs(pose.velocity) < .2;
+            if (!stopped || car.revision !== pose.revision || interval < 0) {
+                if (car.shakeAt != null) shakeFist(car, 0);
+                car.shakeAt = null;
+            }
+            if (stopped && pose.frustrated) car.shakeAt ??= value.elapsed;
             movementTarget(car, pose, reset);
             car.velocity = pose.velocity; car.active = pose.active;
             car.driving = pose.driving && !pose.broken;
@@ -758,7 +805,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         wet.visible(rain.visible);
     };
     life.applySnapshot(snapshot);
-    life.animate = (dt, wallTime, night, reduced = false) => {
+    life.animate = (dt, wallTime, night, reduced = false, reduceMotion = false) => {
         const data = life.snapshot;
         if (data.paused && !snapshotChanged) return;
         const previousBlend = life.interpolation;
@@ -781,6 +828,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         cars.forEach((car, i) => {
             if (!car.active) return;
             interpolateMovement(car, blend);
+            if (car.shakeAt != null) shakeFist(car, reduceMotion ? 0 : t - car.shakeAt);
             if (motionDelta && car.velocity) {
                 const roll = car.velocity * motionDelta / car.radius;
                 for (const wheel of car.wheels) wheel.rotation.x += roll;

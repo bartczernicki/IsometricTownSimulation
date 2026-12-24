@@ -47,7 +47,58 @@ public sealed partial class IntelligenceWorld
         CheckFriendResponse();
         CheckUrgentMeal();
         CheckTravelDeadlines();
+        CheckFinalApproach();
         Console.WriteLine("PASS · priorities, travel progress, deadlines, friend eligibility and persistence");
+    }
+
+    private static void CheckFinalApproach()
+    {
+        // The standalone walk estimate is distance / .85. Add a stronger alternative
+        // after the first draw and let the minimum commitment expire en route.
+        static IntelligenceWorld Approach(double distance = 8.5)
+        {
+            var world = TraceWorld("fountain");
+            world.ObserveTrace(1);
+            var m = world.minds[0];
+            m.Memory.Discovered.Add("diner");
+            m.Needs = m.Needs with { Hunger = .6, Stimulation = 0 };
+            m.Schedule.Add(new(13, 15, "eat", 1));
+            m.Preferences["eat"] = 1;
+            m.Preferences["explore"] = -1;
+            world.ObserveTrace(31, 5, 4 + distance);
+            return world;
+        }
+
+        var near = Approach();
+        RequireDecision(near.GetCurrentDecision(0) is { DecisionId: 1, Priority: DecisionPriority.Flexible,
+                Commitment.TravelSeconds: 10 } && near.CanAttend(0, mandatory: true) &&
+            ActivitySelection.ShouldReplan(near.EvaluateChoices(0).ToList(), "fountain"),
+            "A stronger option cannot restart a moving ten-minute trip, but a deadline can still intervene");
+        near.ObserveTrace(32, 5, 4);
+        RequireDecision(near.GetCurrentDecision(0) is { DecisionId: 1, Commitment.Phase: "Arrived" },
+            "Arrival protects the original choice before performance starts");
+        near.ObserveTrace(33, 5, 4);
+        near.ObserveTrace(near.minds[0].PerformUntil, 5, 4);
+        RequireDecision(near.GetDecisionTraces(0) is [{ DecisionId: 1, Outcome: DecisionOutcome.Completed }],
+            "The original visit earns completion only after its duration elapses");
+
+        static bool Replanned(IntelligenceWorld world) => world.GetDecisionTraces(0) is
+            [{ DecisionSource: DecisionSource.Replanning }, { DecisionId: 1, Outcome: DecisionOutcome.Abandoned }];
+        RequireDecision(!Replanned(Approach(9.9 * .85)) && Replanned(Approach(10.1 * .85)),
+            "A trip is protected at 9.9 minutes and open to review at 10.1");
+        var stalled = Approach();
+        stalled.ObserveTrace(51, 5, 12.5);
+        RequireDecision(Replanned(stalled), "Twenty minutes without progress releases near-arrival protection");
+
+        var closed = Approach();
+        closed.Site("fountain").Enabled = false;
+        closed.ObserveTrace(32, 5, 12.5);
+        RequireDecision(closed.GetDecisionTraces(0).Single(d => d.DecisionId == 1).Outcome == DecisionOutcome.Abandoned &&
+            closed.Site("fountain").Reservations.Count == 0, "A closure still cancels an almost-finished trip");
+        var urgent = Approach();
+        RequireDecision(urgent.RequestActivity(0, "diner", urgent: true) &&
+            urgent.GetDecisionTraces(0) is [{ DecisionId: 1, Outcome: DecisionOutcome.Interrupted }],
+            "Urgent requests still interrupt a protected approach");
     }
 
     private static void CheckUrgentMeal()

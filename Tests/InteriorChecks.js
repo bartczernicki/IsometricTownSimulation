@@ -202,7 +202,7 @@ export async function runInteriorChecks() {
         check(!ui('.dollhouse') && controls.enabled, 'Apartment controls leaked into town');
     }
     for (const id of ['place-6', 'place-8', 'school']) {
-        const picker = ui('select[aria-label="Visit a place"]');
+        const picker = ui('select[aria-label="More Places"]');
         picker.value = id;
         picker.dispatchEvent(new Event('change', { bubbles:true }));
         await until(() => visits.pinned === id && !state.viewTween &&

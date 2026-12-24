@@ -102,8 +102,31 @@ internal sealed class Bicycles(TownSimulation town)
         return true;
     }
 
+    // A rider already on the first sidewalk segment need not walk back to
+    // the nearest corner and retrace it. Never skip a crossing or cut a lot.
+    internal bool OnFirstSidewalk(Point stand, ReadOnlySpan<int> path)
+    {
+        if (path.Length < 2 || !bikeApproaches.TryGetValue(stand, out var corner) || path[0] != corner) return false;
+        var from = town.WalkPosition(corner);
+        var next = town.WalkPosition(path[1]);
+        return from.Distance(stand) + stand.Distance(next) <= from.Distance(next) + 1e-8 &&
+            !town.WalkDetours.CrossesRoad(from, next) && !WalkDetours.CutsThroughLot(stand, next);
+    }
+
     // Rank the remaining walk, including crossings. A rack across a wide
     // street can be much farther on foot than the next one on the same side.
+    internal double WalkDistance(ParkingBay bay, Point destination, int goal)
+    {
+        var stand = BikeStand(bay);
+        var start = town.WalkDetours.NearestWalkNode(stand);
+        var path = town.FindWalkPath(start, goal);
+        var first = OnFirstSidewalk(stand, path) ? 1 : 0;
+        var distance = stand.Distance(town.WalkPosition(path[first])) + destination.Distance(town.WalkPosition(goal));
+        for (var i = first + 1; i < path.Length; i++)
+            distance += town.Walks[path[i - 1]].Position.Distance(town.Walks[path[i]].Position);
+        return distance;
+    }
+
     internal ParkingBay? NearestBikeSpace(Car car, Point destination)
     {
         // A rider who left a suitable space near home this morning tries it
@@ -120,12 +143,7 @@ internal sealed class Bicycles(TownSimulation town)
             {
                 var bay = town.Parking.Bays[space.Id];
                 if (!town.Parking.CanUseBay(car, bay) || bay.CarId >= 0 || bay.Position.Distance(destination) > 40) continue;
-                var stand = BikeStand(bay);
-                var start = town.WalkDetours.NearestWalkNode(stand);
-                var path = town.FindWalkPath(start, goal);
-                var distance = stand.Distance(town.Walks[start].Position) + destination.Distance(town.Walks[goal].Position);
-                for (var i = 1; i < path.Length; i++)
-                    distance += town.Walks[path[i - 1]].Position.Distance(town.Walks[path[i]].Position);
+                var distance = WalkDistance(bay, destination, goal);
                 if (bay.Id != preferred && distance >= best || town.Cars.Take(town.Traffic).Any(c => c != car && !c.Pending &&
                     Society.VehicleFootprintsOverlap(bay.Position, bay.Yaw, c.Position, c.Yaw, car.Kind, c.Kind))) continue;
                 if (bay.Id == preferred) return bay;

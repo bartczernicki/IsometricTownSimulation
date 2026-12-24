@@ -66,11 +66,7 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
         var count = scene.Evacuees.Count;
         var call = count < scene.Calls ? count : -1;
         var site = scene.Site;
-        // Keep all three rows on the building side of the parking bays.
-        // A turning car's rear corner sweeps beyond its parked footprint.
-        var index = count % 16;
-        var z = Math.Clamp(site.Z, scene.Building <= 4 ? 77.8 : 54.5, 100);
-        var spot = new Point(-site.FacingX * (26.65 + .58 * (count / 16)), z + (index - 7.5) * (scene.Building >= 7 ? .71 : .82));
+        var spot = scene.AssemblyPoint(count);
         var unit = town.Brain.Residents[id].HomeUnit;
         // Windows are interleaved by column, floor and facade in housing.js.
         var floor = scene.Building > 4 ? unit / 3 % 4 : unit < 32 ? unit / 4 % 4 :
@@ -127,9 +123,7 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
         else
         {
             e.Outside = true;
-            var destination = e.Spot;
-            if ((n.Position.X - s.X) * s.FacingX < .15)
-                destination = new(s.X + s.FacingX * .6, n.Position.Z);
+            var destination = f.AssemblyWaypoint(n.Position, e.Spot);
             var delta = destination - n.Position;
             var next = n.Position + delta.Normalized * Math.Min(delta.Length, FixedStep * 1.65);
             if (!town.Society.VehicleBlocksStep(n.Position, next)) n.Position = next;
@@ -224,7 +218,12 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
             var c = engines[i];
             bool home = f.ClearAt >= 0;
             if (!home && c.Status == "Ready" && town.Elapsed - f.Started >= 3 + i * 3.6)
+            {
+                // The first engine parks beyond the ladder truck. If its bay exit
+                // is blocked, keep the ladder in its bay until the lead has merged.
+                if (i > 0 && engines[0].Distance < engines[0].DepartureEnd) continue;
                 EngineRoute(i, false);
+            }
             if (home && c.Status == "On scene" && town.Elapsed - f.ClearAt >= 3 + i * 4)
                 EngineRoute(i, true);
             if (!c.Trip) continue;

@@ -112,18 +112,37 @@ const roles = {
     swingdance: 'Dancing', printing: 'Running the press', typing: 'Typing', bundling: 'Stacking papers'
 };
 
+// The registered owner can be elsewhere, and the police wagon changes drivers.
+// Use the live boarding records for the buttons, independently of the home link.
+function onBoard(car, neighbors) {
+    const riders = [];
+    if (!car.active) return riders;
+    for (const id of car.occupants ?? []) {
+        const person = neighbors[id];
+        if (!person?.active || person.vehicleId !== car.id) continue;
+        const driving = car.kind === 'police' ? person.role === 'officer' : id === car.ownerId;
+        if (driving) riders.unshift({ id, name: person.name, status: car.kind === 'bicycle' ? 'Rider' : 'Driver' });
+        else riders.push({ id, name: person.name, status: 'Passenger' });
+    }
+    return riders;
+}
+
 // Only send a directory to Blazor for the one story currently being read.
 export function directory(state, id) {
     if (!id) return null;
     const { neighbors, apartments, cars } = state.snapshot;
     const { byResident, byBuilding } = state.world.address;
-    const n = id.startsWith('person-') ? Number(id.slice(7)) :
-        id.startsWith('car-') ? cars[Number(id.slice(4))]?.ownerId : null;
+    const car = id.startsWith('car-') ? cars[Number(id.slice(4))] : null;
+    const roster = car ? { onBoard: onBoard(car, neighbors) } : null;
+    if (car?.kind === 'police') return roster;
+    const n = id.startsWith('person-') ? Number(id.slice(7)) : car?.ownerId;
+    if (car) roster.ownerName = neighbors[n]?.name;
     if (n != null && byResident[n] && neighbors[n].active) {
         const { home, unit } = byResident[n];
         return { home: home.id, resident: n, bedrooms: byResident[n].bedrooms, name: home.name, room: (home.kind === 'HOME' ? 'Room ' : 'Apt. ') + (unit + 1),
-            status: atHome(neighbors[n], apartments[n]), lit: apartments[n].lit };
+            status: atHome(neighbors[n], apartments[n]), lit: apartments[n].lit, ...roster };
     }
+    if (car) return roster;
     const doors = byBuilding.get(id);
     if (doors) {
         const entries = [];

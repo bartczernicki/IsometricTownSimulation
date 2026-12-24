@@ -25,6 +25,7 @@ public static class TrafficChecks
         new TownSimulation(1946, true).CheckBlockedFuelDeparture();
         town.CheckSharedPaths();
         town.CheckDetourAtCrossing();
+        new TownSimulation(1946, true).CheckCottagePaths();
         new TownSimulation(1946, true).CheckBicycleRacks();
         new TownSimulation(1946, true).CheckTrafficIncidents();
         foreach (var (seconds, phase) in new[] { (0, "east-west"), (18, "east-amber"), (21, "clear"),
@@ -579,6 +580,64 @@ namespace IsometricTownSimulation
                 for (var i = 0; i < 45 * 20; i++) Step(i == 0);
             }
             Console.WriteLine($"Full day and clock jumps passed with longest waits of {longestDrive:F1}s driving, {longestRoadblock:F1}s in a breakdown queue and {longestFoot:F1}s walking.");
+        }
+
+        internal void CheckCottagePaths()
+        {
+            foreach (var c in Layout.Cottages)
+            {
+                var door = walks[EntranceNode(c.Door)];
+                var gate = walks[door.Edges.Single()];
+                var sides = gate.Edges.Where(id => id != door.Id).Select(id => walks[id]).ToArray();
+                if (gate.Position != c.Gate || door.Outward != c.Outward || sides.Length < 2 ||
+                    sides.Any(n => WalkDetours.CutsThroughLot(n.Position, gate.Position) ||
+                        WalkDetours.CrossesRoad(n.Position, gate.Position)))
+                    throw new InvalidOperationException($"Missing sidewalk approach at {c.Family}");
+                var corner = walks.Take(StreetCornerCount).MinBy(w => w.Position.Distance(c.Door))!;
+                if (!WalkDetours.CutsThroughLot(corner.Position, c.Door))
+                    throw new InvalidOperationException($"Unprotected garden shortcut at {c.Family}");
+                var patch = c.Gate + new Point(c.FacingZ, -c.FacingX) * c.YardOffset;
+                if (!WalkDetours.CutsThroughLot(patch, patch - c.Outward * c.Sidewalk))
+                    throw new InvalidOperationException($"Unprotected vegetable garden at {c.Family}");
+            }
+            for (var i = 0; i < 3; i++)
+            {
+                var mark = Brain.Site("mailbox-" + i);
+                if (Mailbox(i) != new Point(mark.X, mark.Z) || MailboxYaw(i) != Math.PI / 2)
+                    throw new InvalidOperationException("The carrier must stand at the box facing the slot");
+            }
+
+            // Walk every edge past a cottage in both directions, including
+            // when the longest parked vehicle fills each of the two bays.
+            foreach (var car in cars) car.Pending = true;
+            foreach (var parked in new[] { false, true })
+            {
+                var bays = Parking.Bays.Where(b => b.Position.X == 24.4 && b.Position.Z < 15).ToArray();
+                if (bays.Length != 2) throw new InvalidOperationException("Missing cottage curb bays");
+                for (int i = 0; i < bays.Length; i++)
+                {
+                    var car = cars[i];
+                    car.Pending = !parked;
+                    car.Kind = "delivery"; car.Parking = true; car.CurrentBay = bays[i].Id;
+                    car.Position = bays[i].Position; car.Yaw = bays[i].Yaw;
+                }
+                Society.RebuildSpatialIndex();
+                foreach (var a in walks.Where(n => n.Position.X is > 25 and < 42 && n.Position.Z is > -38 and < 15))
+                foreach (var b in a.Edges.Select(id => walks[id]))
+                {
+                    if (IsCrosswalk(a.Id, b.Id) || WalkDetours.CrossesRoad(a.Position, b.Position)) continue;
+                    var n = new Resident { Node = a.Id, Position = a.Position, Pace = 1, Path = new([b.Id]) };
+                    for (int step = 0; n.Path.Count > 0 && step < 800; step++)
+                    {
+                        var prior = n.Position;
+                        FollowWalkingPath(n, FixedStep, true);
+                        if (WalkDetours.CutsThroughLot(prior, n.Position))
+                            throw new InvalidOperationException($"Walk {a.Id} to {b.Id} crosses a garden near {prior.X:F2}, {prior.Z:F2}");
+                    }
+                    if (n.Position != b.Position)
+                        throw new InvalidOperationException($"Walk {a.Id} to {b.Id} stopped at {n.Position.X:F2}, {n.Position.Z:F2}");
+                }
+            }
         }
 
         internal void CheckDetourAtCrossing()

@@ -104,7 +104,8 @@ public sealed partial class IntelligenceWorld
 
         var evaluation = new ActivityEvaluation(m.Identity.Personality, needs, m.Schedule, m.Memory,
             atHour, sociability, rain, expanded, elapsed, receivedItem || !ateCarriedFood && m.CarryUntil > elapsed);
-        var canGetTools = m.HasTools || expanded && m.Goal?.Id == "hardware" || Available(byAffordance["hardware"]);
+        var hasTools = m.HasTools || expanded && m.Goal?.Id == "hardware";
+        var canGetTools = hasTools || Available(byAffordance["hardware"]);
         var scores = activitySelection.ScoreBuffer(m.Memory.Discovered.Count);
         var count = 0;
         foreach (var key in m.Memory.Discovered.Ordered)
@@ -113,7 +114,7 @@ public sealed partial class IntelligenceWorld
                 !Compatible(m, site, canGetTools) || site.EventId is not null && site.EventId == m.Goal?.EventId)
                 continue;
             var distance = Distance(position.X, position.Z, site.X, site.Z);
-            if (!Feasible(m, site, distance, atHour)) continue;
+            if (!Feasible(m, site, distance, atHour) || !CanJoinResponse(site, position, elapsed, atHour, hasTools)) continue;
             scores[count++] = evaluation.Estimate(site, distance, m.Preferences.GetValueOrDefault(site.Activity),
                 CalendarTravel(m, distance));
         }

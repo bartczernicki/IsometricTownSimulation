@@ -26,6 +26,8 @@ internal sealed class WalkDetours(TownSimulation town)
             var obstacles = town.Society.NearbyCars(n.Position, 12)
                 .Where(c => c.Parking || c.Broken || c.CurrentBay >= 0 && c.Velocity < .05).ToArray();
             var points = new List<Point> { n.Position, target };
+            foreach (var curb in TownLayout.CottageRefuges)
+                if (curb.Distance(n.Position) < 12) points.Add(curb);
             foreach (var c in obstacles)
             {
                 var hull = Society.VehicleHull(c.Position, c.Yaw, c.Kind);
@@ -92,10 +94,29 @@ internal sealed class WalkDetours(TownSimulation town)
     private static readonly VehicleObstacle[] residentialLots = TownLayout.Obstacles
         .Where(lot => lot.Id.StartsWith("home-", StringComparison.Ordinal) || lot.Id == "court-garden").ToArray();
 
-    internal static bool CutsThroughLot(Point from, Point to)
+    // Leave room for shoulders outside each picket fence. A narrow opening
+    // down the middle is the walkable path from the gate to the door.
+    private static readonly VehicleObstacle[] cottageLots = [
+        .. TownLayout.CottageSites.SelectMany(c => new[] {
+            c.Bounds(-c.FenceHalfWidth - .48, -.8, -4.75, c.FenceDepth + .65),
+            c.Bounds(.8, c.FenceHalfWidth + .48, -4.75, c.FenceDepth + .65),
+            c.Bounds(-.8, .8, -4.75, 3.5),
+            c.Bounds(c.YardOffset - c.YardHalfWidth - .35, c.YardOffset + c.YardHalfWidth + .35, -2.7, 5.45)
+        }),
+        .. TownLayout.CottageSites.Select(c => c.MailStand).Select(m =>
+            new VehicleObstacle("mailbox", m.X + .25, m.Z - .72, m.X + 1.65, m.Z + .72))
+    ];
+
+    internal static bool CutsThroughLot(Point from, Point to) =>
+        CutsThroughCottage(from, to) || CutsThrough(from, to, residentialLots);
+
+    private static bool CutsThroughCottage(Point from, Point to) =>
+        Math.Max(from.X, to.X) > 25 && Math.Min(from.Z, to.Z) < 15 && CutsThrough(from, to, cottageLots);
+
+    private static bool CutsThrough(Point from, Point to, VehicleObstacle[] lots)
     {
         if (from == to) return false;
-        foreach (var lot in residentialLots)
+        foreach (var lot in lots)
         {
             if (Math.Max(from.Z, to.Z) <= lot.MinZ || Math.Min(from.Z, to.Z) >= lot.MaxZ ||
                 Math.Max(from.X, to.X) <= lot.MinX || Math.Min(from.X, to.X) >= lot.MaxX) continue;
@@ -108,7 +129,7 @@ internal sealed class WalkDetours(TownSimulation town)
     }
 
     private bool WalkingSegmentClear(Point a, Point b, IReadOnlyList<Car> cars) =>
-        !CrossesRoad(a, b) && WalkingBodyClear(a, b, cars);
+        !CrossesRoad(a, b) && !CutsThroughCottage(a, b) && WalkingBodyClear(a, b, cars);
 
     private static readonly Point[] OuterStreets = [new(-TownLayout.OuterAvenue, 54.5), new(TownLayout.OuterAvenue, 54.5)];
     internal bool CrossesRoad(Point a, Point b)

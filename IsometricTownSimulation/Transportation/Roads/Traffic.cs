@@ -47,6 +47,26 @@ internal sealed class Traffic(TownSimulation town)
         return null;
     }
 
+    // Check the current physical cause after movement. A crossing or a long
+    // red light alone should never make a driver shake a fist.
+    internal bool BlockedInTraffic(Car car)
+    {
+        if (car.Velocity >= .2 || !Driving(car)) return false;
+        var forward = new Point(Math.Sin(car.Yaw), Math.Cos(car.Yaw));
+        foreach (var other in town.Society.NearbyCars(car.Position, 6))
+        {
+            if (other == car || other.Parking || other.Velocity >= .2) continue;
+            var offset = other.Position - car.Position;
+            var ahead = offset.X * forward.X + offset.Z * forward.Z;
+            var lateral = Math.Abs(offset.X * forward.Z - offset.Z * forward.X);
+            if (ahead is > 0 and < 6 && lateral < 1.6 && Math.Cos(other.Yaw - car.Yaw) > .5) return true;
+        }
+        return TownSimulation.UpcomingStop(car) is { } stop && !car.Passed.Contains(stop.Node) &&
+            stop.Distance - car.Distance < TownSimulation.StopGap + .3 &&
+            (!town.HasExitRoom(car, stop) || town.Maneuvers.JunctionBlocked(car, stop) ||
+             town.Maneuvers.ManeuverBlocksJunction(car, stop));
+    }
+
     private static double GreenOpportunity(double elapsed, int node, bool eastWest)
     {
         var site = TownLayout.SignalAt(node);

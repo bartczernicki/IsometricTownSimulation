@@ -72,18 +72,10 @@ internal sealed class Society(TownSimulation town)
         observedPeople = new AgentSample[town.Residents.Count];
         observedVehicles = new VehicleSample[town.Cars.Count];
         // Curb exclusions must see every doorway before any bay is allocated.
-        foreach (var (position, outward) in new[]
-        {
-            (new Point(28.12, -10), new Point(-1, 0)),
-            (new Point(28.12, 10), new Point(-1, 0)),
-            (new Point(33, -28.12), new Point(0, 1)),
-            (new Point(-33, -27.95), new Point(0, 1))
-        })
-        {
-            var corner = town.Walks.Take(town.StreetCornerCount).MinBy(n => n.Position.Distance(position))!;
-            town.AddWalkNode(new(town.Walks.Count, position, true) { Outward = outward });
-            town.ConnectWalks(corner.Id, town.Walks.Count - 1);
-        }
+        var station = new Point(-33, -27.95);
+        var corner = town.Walks.Take(town.StreetCornerCount).MinBy(n => n.Position.Distance(station))!;
+        town.AddWalkNode(new(town.Walks.Count, station, true) { Outward = new(0, 1) });
+        town.ConnectWalks(corner.Id, town.Walks.Count - 1);
         town.Neighborhood.ConnectNeighborhoodEntrances();
         town.Interiors.IndexIndoorDoors(intelligence);
         town.ActivityLocations.ConnectActivityPaths();
@@ -435,7 +427,8 @@ internal sealed class Society(TownSimulation town)
                 c.Id < town.Traffic && !c.Pending, c.Turn, c.OwnerId, c.Occupants.ToArray(), c.Broken, c.Revision,
                 town.Events.Breakdowns.FindInspection(c.OwnerId)?.Hood ?? 0,
                 c.Trip && !c.Broken && !c.Pending && c.Occupants.Count > 0 && !town.Fuel.AtPump(c), c.Id == PoliceDispatch.Wagon && town.Police.PoliceResponding,
-                c.Id == PoliceDispatch.Wagon && town.Police.Run is { Stage: PoliceStage.Boarding, People.Length: > 0 })).ToArray(),
+                c.Id == PoliceDispatch.Wagon && town.Police.Run is { Stage: PoliceStage.Boarding, People.Length: > 0 },
+                brain.HasLongTrafficWait(c.Id) && town.RoadTraffic.BlockedInTraffic(c))).ToArray(),
             town.Residents.Select(n => new ResidentPose(n.Id, n.Name, n.Role, n.Female, n.Position.X, n.Position.Z, n.Yaw,
                 n.State, n.Phase, n.Id < town.Population, n.Walking, n.VisitStage == "inside" || n.VehicleId.HasValue,
                 n.ActionProgress, n.VehicleId, n.Activity, "", n.Revision,
@@ -633,7 +626,7 @@ internal sealed class Society(TownSimulation town)
             if (intent.Gesture == "delivering")
             {
                 n.State = "Delivering a letter";
-                if (intent.Activity != "daypost") n.Yaw = Math.PI;
+                if (intent.MailboxIndex is { } stop) n.Yaw = town.MailboxYaw(stop);
             }
             return;
         }
@@ -652,10 +645,11 @@ internal sealed class Society(TownSimulation town)
         {
             n.GoalNode = goal;
             if (n.Path.Count == 0) n.Node = town.WalkDetours.NearestWalkNode(n.Position);
-            // A walker between nodes must return to the start of the path.
-            // Skip that first node only when already standing on it.
+            // Start at the first node unless already there or dismounting
+            // partway along the same sidewalk.
             var path = new ArraySegment<int>(town.FindWalkPath(n.Node, goal));
-            n.Path = n.Position.Distance(town.Walks[n.Node].Position) > .12 ? path : path.Slice(1);
+            n.Path = n.Position.Distance(town.Walks[n.Node].Position) <= .12 ||
+                town.Bicycles.OnFirstSidewalk(n.Position, path.AsSpan()) ? path.Slice(1) : path;
         }
         if (n.Path.Count > 0) { town.FollowWalkingPath(n, dt, true); return; }
         if (n.Detour.Count > 0 && town.WalkDetours.WalkDetour(n, destination, dt)) return;
@@ -912,11 +906,14 @@ internal sealed class Society(TownSimulation town)
         return car.Position + outward * (car.CurrentBay >= 0 && town.Parking.Bays[car.CurrentBay].Offset < 5.1 ? 1.7 : -1.7);
     }
 
+    private static double HalfLength(string kind) =>
+        kind == "delivery" ? 2.54 : kind == "fire" ? 2.44 : kind == "bicycle" ? 1.45 : 2.25;
+
     internal static BodyHull VehicleHull(Point position, double yaw, string kind)
     {
         var forward = new Point(Math.Sin(yaw), Math.Cos(yaw)); var side = new Point(forward.Z, -forward.X);
         var shift = kind == "delivery" ? -.33 : kind == "fire" ? -.22 : 0;
-        return new(position + forward * shift, forward, side, kind == "delivery" ? 2.54 : kind == "fire" ? 2.44 : kind == "bicycle" ? 1.45 : 2.25, kind == "bicycle" ? .6 : 1.21);
+        return new(position + forward * shift, forward, side, HalfLength(kind), kind == "bicycle" ? .6 : 1.21);
     }
 
     internal static bool InsideVehicle(Point point, Car car) => PointInsideVehicle(point, car.Position, car.Yaw, car.Kind);
@@ -964,6 +961,13 @@ internal sealed class Society(TownSimulation town)
     // Bicycles, the patrol wagon and the wrecker retain their own pace.
     internal static double DriverPace(Car car) => car.Kind == "bicycle" || car.Id is PoliceDispatch.Wagon or VehicleRecovery.Wrecker ? 1 : 1.1;
 
+    // A rider queues behind the actual length of a bicycle or passenger car.
+    // Keep the full motor gap for trucks with an overhanging rear and for
+    // drivers. The predicted-pose check still protects every turning hull.
+    internal static double FollowingDistance(Car car, Car leader) =>
+        car.Kind == "bicycle" && leader.Kind is not ("delivery" or "fire")
+            ? HalfLength(car.Kind) + HalfLength(leader.Kind) : 4.5;
+
     /// <summary>IDM: desired speed, personality headway, relative velocity and net bumper gap.</summary>
     internal double DriverVelocity(Car car, Point forward, double desired, double dt)
     {
@@ -993,7 +997,8 @@ internal sealed class Society(TownSimulation town)
             // each next pose are checked against both bicycles' actual hulls.
             if (car.Kind == "bicycle" && car.ManeuverUntil > car.Distance &&
                 other.Kind == "bicycle" && other.CurrentBay >= 0 && other.Velocity == 0) continue;
-            var gap = Math.Max(.05, ahead - 4.1);
+            // The padded hulls include .4 m beyond the nominal body lengths.
+            var gap = Math.Max(.05, ahead - (FollowingDistance(car, other) - .4));
             var wanted = .6 + Math.Max(0, speedHeadway + car.Velocity * (car.Velocity - other.Velocity) / brakingDivisor);
             term = Math.Max(term, Math.Pow(wanted / gap, 2));
         }

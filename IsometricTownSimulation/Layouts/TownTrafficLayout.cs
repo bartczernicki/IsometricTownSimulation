@@ -2,6 +2,31 @@ namespace IsometricTownSimulation.Layouts;
 
 public sealed partial record TownLayout
 {
+    // Leave a sidewalk along both the front and the side of each corner lot.
+    internal static readonly CottageSite[] CottageSites =
+    [
+        new("home-0", "Anderson", 33, -8.9, -1, 0),
+        new("home-1", "Bennett", 33, 8.9, -1, 0),
+        new("home-2", "Wilson", 33, -33, 0, 1)
+    ];
+    public IReadOnlyList<CottageSite> Cottages => CottageSites;
+
+    // All three boxes face the east avenue. At Wilson's corner the mailbox
+    // is beside the house, between the parking space and the crossing.
+    public sealed record MailStop(double X, double Z, int FacingX = 0, int FacingZ = 1);
+    // The original four-row demo has a separate postal circuit, with all
+    // six stops facing north and a single approach to each from a corner.
+    internal static MailStop[] MailRoute(bool expanded) => expanded ?
+    [
+        .. CottageSites.Select(c => new MailStop(c.MailStand.X, c.MailStand.Z, -1, 0)),
+        new(-8.2, -26.15), new(12, 38.75), new(-27.9, 12.95)
+    ] : [new(25.7, -7.05), new(25.7, 12.95), new(25.7, -30.05), new(-12, -26.15), new(12, 38.75), new(-25.5, 12.95)];
+    public MailStop[] MailStops => MailRoute(RoadZ.Length > 4);
+
+    // Walkers rounding the bumpers of the two curb bays need a clear
+    // return to the sidewalk before reaching the next fence or mailbox.
+    internal static readonly Geometry.Point[] CottageRefuges = CottageSites.Select(c => c.CurbReturn).ToArray();
+
     // Court doors face the inner avenues. Reserve the planters, foundation
     // trim and fenced drying green at the back when fitting the parking bays.
     private static VehicleObstacle CourtBounds(int id)
@@ -35,9 +60,7 @@ public sealed partial record TownLayout
         new("pump-west", 29.2, 33.5, 30.9, 34.6),
         new("pump-east", 35.6, 33.5, 37.3, 34.6),
         new("station", -41, -37.25, -25, -28.75),
-        new("anderson", 25.8, -15.25, 37.4, -4.75),
-        new("bennett", 25.8, 4.75, 37.4, 15.25),
-        new("wilson", 27.75, -37.4, 38.25, -25.8),
+        .. CottageSites.Select(c => c.Bounds(-c.FenceHalfWidth, c.FenceHalfWidth, -4.4, c.FenceDepth + .2)),
         new("firehouse", -71, 49.9, -53, 60.9),
         new("studio", -69, 71.1, -55, 79.6),
         new("school", 1, 51.05, 14, 60.9),

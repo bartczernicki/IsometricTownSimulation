@@ -45,10 +45,6 @@
         @if (panelOpen)
         {
             <div class="panel-body">
-                <div class="control-row orbit-row">
-                    <button aria-pressed="@Aria(cinematic)" class="cinema-button @(cinematic ? "active" : "")" @onclick="ToggleCinematic"><span>◎</span> Cinematic orbit <span class="toggle"><i></i></span></button>
-                    <ControlHelp Id="cinematic" Title="Cinematic orbit" Text="Let the camera circle the town slowly. Switch this off, or move the camera yourself, to explore at your own pace." />
-                </div>
                 <div class="control-row">
                     <div class="time-heading"><span>@Period</span><strong>@TimeLabel</strong></div>
                     <ControlHelp Id="time" Title="Time of day" Text="Drag the slider or choose a scheduled activity to change the hour without changing Let the day unfold. Choose a clock preset to hold its time." />
@@ -167,9 +163,22 @@
             <button class="story-close" @onclick="ClearSelection" aria-label="Close town story">×</button>
             <span class="eyebrow">@selected.Kind · MAPLEWOOD STORIES</span>
             <h2>@selected.Name</h2>
+            @if (selected.Directory?.OnBoard is { } riders)
+            {
+                <section class="directory on-board" aria-label="On board">
+                    <h3>@(riders.Length == 0 ? "No one on board" : "On board")</h3>
+                    @foreach (var rider in riders)
+                    {
+                        <button @key="rider.Id" @onclick='() => RelatedStory("person-" + rider.Id)'>
+                            <strong>@rider.Name <small>@rider.Status</small></strong>
+                            <span>View decisions →</span>
+                        </button>
+                    }
+                </section>
+            }
             @if (inspector is not null)
             {
-                <div class="occupation">@(selected.Kind == "VEHICLE" ? inspector.Name + " · " : "")@inspector.Occupation</div>
+                <div class="occupation">@(selected.Directory?.OwnerName is { } owner ? $"Owned by {owner} · " : "")@inspector.Occupation</div>
             }
             <p>@(inspector?.HomeRoutine ?? selected.Description)</p>
             @if (selected.Hours.Length > 0)
@@ -282,6 +291,10 @@
         <div class="scene-meta"><span class="live-dot"></span><strong>@TimeLabel · @(paused ? "Paused" : $"{stats.People} neighbors")</strong><span class="meta-divider">/</span><span>@stats.Outside outside · @stats.Home home · @stats.Sleeping asleep</span></div>
         <nav inert="@(!ready || switchingSeed)" class="view-dock" aria-label="Camera and simulation">
             <button @onclick="TogglePause" data-tip="Pause or resume simulation" aria-label="Pause or resume simulation" aria-pressed="@Aria(paused)"><DockIcon Name="@(paused ? "play" : "pause")" /></button>
+            <button class="cinema-button" @onclick="ToggleCinematic" data-tip="Cinematic orbit" aria-label="Cinematic orbit"
+                    aria-description="Circle the town slowly. Move the camera to stop." aria-pressed="@Aria(cinematic)">
+                <DockIcon Name="cinematic" /><span>Cinematic orbit</span>
+            </button>
             <span></span>
             <button @onclick='() => Camera("overview")' data-tip="Town overview" aria-label="Town overview"><DockIcon Name="overview" /></button>
             @if (!narrow)
@@ -293,9 +306,9 @@
             }
             <button class="names-button" @onclick='() => View("placeNames", placeNames = !placeNames)' data-tip="Show or hide place names" aria-label="Show place names" aria-pressed="@Aria(placeNames)">Aa</button>
             <label class="places-control" data-tip="Visit a place">
-                <span aria-hidden="true">Places ▾</span>
-                <select @key="placeRevision" @onchange="ChoosePlace" aria-label="Visit a place">
-                    <option value="" disabled selected>Visit a place</option>
+                <span aria-hidden="true">More Places ▾</span>
+                <select @key="placeRevision" @onchange="ChoosePlace" aria-label="More Places">
+                    <option value="" disabled selected>More Places</option>
                     <optgroup label="The North End">
                         <option value="northend">The whole block</option>
                         <option value="tavern">Ott’s Bar</option>
@@ -329,7 +342,7 @@
             <span>Drag to orbit · Pinch to zoom<br />Tap for a story</span>
         </div>
     </footer>
-    <div class="corner-caption">HANDCRAFTED IN CODE <span>·</span> .NET 11 + THREE.JS</div>
+    <div class="corner-caption">Engineered in VSCode with AI <span>·</span> .NET 11 + THREE.JS</div>
 </main>
 
 @code {
@@ -810,7 +823,17 @@
     [JSInvokable] public async Task SetSimulationFocus(double x, double z) { if (simulation is not null) await simulation.SetFocus(x, z); }
     [JSInvokable] public async Task UpdateStats(TownStats value)
     {
-        if (value.Generation != simulationGeneration || switchingSeed || simulation is null || refreshing) return;
+        if (value.Generation != simulationGeneration || switchingSeed || simulation is null) return;
+        // An occupant can leave while an earlier inspection is still in flight.
+        // Keep the latest buttons even if the town pauses on this frame.
+        var story = selected?.Id == value.SelectedId ? selected : null;
+        if (story is not null)
+        {
+            story.Status = value.SelectedStatus;
+            story.Visitors = value.Visitors;
+            story.Directory = value.Directory;
+        }
+        if (refreshing) return;
         refreshing = true;
         var host = simulation;
         try
@@ -819,11 +842,8 @@
             // Worker replies can arrive after a newer edit has already moved
             // the thumb. Only accept a frame that includes our latest edit.
             if (dayCycle && !draggingClock && value.ClockRevision == clockRevision) time = value.Time;
-            if (selected is { } story && story.Id == value.SelectedId)
+            if (story is not null)
             {
-                story.Status = value.SelectedStatus;
-                story.Visitors = value.Visitors;
-                story.Directory = value.Directory;
                 if (snapshot?.IsOpen == true) await snapshot.RefreshLive();
                 else await RefreshStory();
                 if (!ReferenceEquals(host, simulation) || switchingSeed) return;

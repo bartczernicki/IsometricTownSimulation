@@ -29,7 +29,8 @@ internal sealed class TravelTimeEstimator(TownSimulation town)
         if (from.Distance(to) < 1.25) return from.Distance(to) / pace;
         var start = town.WalkDetours.NearestWalkNode(from);
         var goal = town.WalkDetours.NearestWalkNode(to);
-        return RouteTime(from, town.FindWalkPath(start, goal), to, pace);
+        var path = town.FindWalkPath(start, goal);
+        return RouteTime(from, path.AsSpan(town.Bicycles.OnFirstSidewalk(from, path) ? 1 : 0), to, pace);
     }
 
     internal double Homeward(Resident n, int door) =>

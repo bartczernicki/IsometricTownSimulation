@@ -23,6 +23,27 @@ export function runHousingChecks() {
     for (let i = 0; i < 3; i++) {
         const cottage = world.storiesById.get('home-' + i);
         check(cottage?.id === 'place-' + (i + 10) && cottage.kind === 'HOME', 'Missing cottage story');
+        const site = world.layout.cottages[i], home = cottage.object;
+        const occupied = world.envelopes.get(home).fixed;
+        const front = new THREE.Vector3(site.facingX, 0, site.facingZ);
+        const gate = home.position.clone().addScaledVector(front, site.sidewalk);
+        const door = world.doors.find(d => d.building === home).position;
+        check(Math.abs((door.x - gate.x) * front.z - (door.z - gate.z) * front.x) < .01,
+            'Door misses the garden gate at ' + site.family);
+        // Include the raised border of each flower bed, the pickets, and
+        // the side garden. The path itself is a flat strip at foot level.
+        for (const part of occupied) {
+            const bounds = new THREE.Box3().setFromObject(part);
+            if (bounds.isEmpty() || bounds.max.y < .6) continue;
+            const outside = i === 2
+                ? bounds.max.z < gate.z - .35 && bounds.min.z > -37.9 + .35
+                : bounds.min.x > gate.x + .35 && bounds.min.z > -14.9 + .35 && bounds.max.z < 14.9 - .35;
+            check(outside, `Garden or fence on a through sidewalk at ${site.family} (${part.position.toArray()}) ` +
+                `from ${bounds.min.toArray()} to ${bounds.max.toArray()}`);
+        }
+        const stand = world.layout.mailStops[i], slot = world.mailboxes[i];
+        check(Math.hypot(slot.x - stand.x + .61 * stand.facingX, slot.z - stand.z + .61 * stand.facingZ) < .01,
+            'Unreachable mailbox at ' + site.family);
     }
     check(world.balconies.size === 12, 'Two balconies per apartment court');
     for (let i = 3; i < 9; i++) {

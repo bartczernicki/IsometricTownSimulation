@@ -793,6 +793,12 @@ function queueAdvance(state) {
                 const ids = snapshot.moments?.filter(m => m.id.startsWith('event-')).map(m => m.id).join(',');
                 if (state.incidentIds !== ids) { state.incidentIds = ids; state.forceStats = true; }
             }
+            // Replace the selected vehicle's buttons as soon as someone gets in or out.
+            if (state.selected.startsWith('car-')) {
+                const i = Number(state.selected.slice(4));
+                const before = state.snapshot.cars[i].occupants, after = snapshot.cars[i].occupants;
+                if (before.length !== after.length || after.some((id, j) => id !== before[j])) state.forceStats = true;
+            }
             state.life.applySnapshot(snapshot);
             state.snapshot = snapshot;
             state.appliedClock = clockRevision;
@@ -840,7 +846,7 @@ function renderFrame(now) {
     if (animate) {
         updateEnvironment(state, dt);
         state.life.animate(dt, now / 1000, state.night,
-            state.quality === 'efficient' || (state.quality === 'auto' && state.autoTier >= 2));
+            state.quality === 'efficient' || (state.quality === 'auto' && state.autoTier >= 2), state.reducedMotion.matches);
         state.world.fountain.update(state.life.snapshot, state.life.elapsed, state.fountainClock,
             state.appliedClock, state.reducedMotion.matches);
     }

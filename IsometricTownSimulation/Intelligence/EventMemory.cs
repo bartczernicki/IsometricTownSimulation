@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace IsometricTownSimulation.Intelligence;
 
 public sealed class EventMemory
@@ -10,6 +12,8 @@ public sealed class EventMemory
     public double Started { get; set; }
     public double Expires { get; set; }
     public int? TargetId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsFallenCargo { get; set; }
     public bool Resolved { get; set; }
     public string Resolution { get; set; } = "";
 }

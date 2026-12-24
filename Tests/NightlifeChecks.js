@@ -124,7 +124,7 @@ export async function runNightlifeChecks() {
     const carrier = state.snapshot.neighbors.find(n => n.interaction?.kind === 'sorting');
     check(carrier?.name === 'Alice Bennett' && carrier.interaction.id === 'room/place-5' &&
         state.life.people[carrier.id].activityProp?.visible, 'The Post has no sorting shift');
-    for (const hour of [10.2, 12.4, 15.7]) {
+    for (const hour of [10.2, 10.7, 11.2, 12.4, 15.7]) {
         await scrub(hour);
         const n = state.snapshot.neighbors[carrier.id];
         const slot = world.mailboxes.find(p => Math.hypot(p.x - n.x - .61 * Math.sin(n.yaw),

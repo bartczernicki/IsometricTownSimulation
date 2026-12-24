@@ -27,7 +27,8 @@ public sealed partial class IntelligenceWorld
                 .Select(a => new AffordanceMemory { Id = a.Id, Reservations = a.Slots.Where(slot => !minds[slot.ResidentId].OnDuty)
                     .Select(static slot => slot.Snapshot()).ToList() }).Where(a => a.Reservations.Count > 0).ToList(),
             Events = events.Select(e => new EventMemory { Id = e.Id, Kind = e.Kind, Title = e.Title, X = e.X, Z = e.Z,
-                Started = e.Started, Expires = e.Expires, TargetId = e.TargetId, Resolved = e.Resolved, Resolution = e.Resolution }).ToList(),
+                Started = e.Started, Expires = e.Expires, TargetId = e.TargetId, IsFallenCargo = e.IsFallenCargo,
+                Resolved = e.Resolved, Resolution = e.Resolution }).ToList(),
             Residents = minds.Select(m => new ResidentMemory
             {
                 Id = m.Identity.Id, RandomState = m.Random.State, Needs = m.Needs.ToRecord(), Emotion = m.Emotion.ToRecord(),
@@ -102,6 +103,7 @@ public sealed partial class IntelligenceWorld
                 int.TryParse(e.Id.AsSpan(6), out var sequence) && sequence >= 0 && sequence < d.EventSequence,
                 "Invalid event identifier/sequence.");
             Require(e.Kind is "breakdown" or "congestion" or "gathering" or "rain" or "train" or "emergency" or "fight" or "arrest", "Invalid event kind.");
+            Require(!e.IsFallenCargo || e.Kind == "emergency" && e.TargetId is null, "Invalid fallen cargo incident.");
             Require(Text(e.Title) && Text(e.Resolution) && double.IsFinite(e.X) && double.IsFinite(e.Z) &&
                 Math.Abs(e.X) <= 10000 && Math.Abs(e.Z) <= 10000 && Time(e.Started) && e.Started <= d.Elapsed &&
                 Time(e.Expires) && e.Expires > e.Started, "Invalid incident data.");
@@ -195,7 +197,7 @@ public sealed partial class IntelligenceWorld
     private static TownEvent EventFromMemory(EventMemory e) => new()
     {
         Id = e.Id, Kind = e.Kind, Title = CurrentVenueNames(e.Title), X = e.X, Z = e.Z, Started = e.Started, Expires = e.Expires,
-        TargetId = e.TargetId, Resolved = e.Resolved, Resolution = CurrentVenueNames(e.Resolution)
+        TargetId = e.TargetId, IsFallenCargo = e.IsFallenCargo, Resolved = e.Resolved, Resolution = CurrentVenueNames(e.Resolution)
     };
 
     private void RestoreMemory(WorldMemory d)

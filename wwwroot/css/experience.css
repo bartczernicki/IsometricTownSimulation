@@ -162,6 +162,18 @@ summary { cursor: pointer; }
 }
 .view-dock button[aria-pressed=true] { background: var(--ink); color: var(--paper); }
 .view-dock svg { width: 20px; height: 20px; }
+.cinema-button span { display: none; }
+@media (min-width: 1100px) and (min-height: 501px) {
+    .view-dock .cinema-button {
+        display: flex;
+        gap: 7px;
+        width: auto;
+        padding-inline: 10px;
+        font: bold 13px Arial, sans-serif;
+        white-space: nowrap;
+    }
+    .cinema-button span { display: inline; }
+}
 .view-dock [data-tip] { position: relative; }
 .view-dock [data-tip]::after {
     content: attr(data-tip);
@@ -186,7 +198,7 @@ summary { cursor: pointer; }
 }
 .view-dock:not(:has([data-tip]:hover)) :is(button:focus-visible, .places-control:has(select:focus-visible))::after { display: block; }
 @media (max-width: 700px) {
-    .view-dock button:is(:first-child, :nth-child(3))::after { left: 0; transform: none; }
+    .view-dock button:is(:first-child, .cinema-button)::after { left: 0; transform: none; }
     .view-dock button:nth-last-child(-n+2)::after { left: auto; right: 0; transform: none; }
 }
 .places-control {
@@ -247,11 +259,10 @@ summary { cursor: pointer; }
 .control-label span { text-align: right; }
 .divider { margin: 12px 0; }
 .density { margin-top: 10px; }
-.cycle-button, .cinema-button, .segmented button { font-size: 12px; min-height: var(--touch); }
+.cycle-button, .segmented button { font-size: 12px; min-height: var(--touch); }
 .cycle-button small, .range-labels { font-size: 9px; opacity: 1; color: var(--quiet); }
 .cycle-button.active { color: var(--accent); }
 .segmented button:not(.active) { color: #475544; }
-.control-row.orbit-row { margin-bottom: 10px; padding-bottom: 7px; border-bottom: 1px solid #253e361c; }
 .segmented.weather button { display: grid; place-content: center; justify-items: center; min-width: 0; gap: 2px; font-size: 16px; line-height: 1.1; }
 .segmented.weather button span { margin-left: 0; font-size: 11px; }
 .panel-body input[type=range] {
@@ -587,6 +598,13 @@ summary { cursor: pointer; }
     .interaction-hint, .header-date { display: none; }
     .bottom-bar { grid-template-columns: minmax(0, 1fr) auto; }
 }
+@media (min-width: 701px) and (max-width: 820px) and (min-height: 501px) {
+    .bottom-bar { align-items: end; }
+    .scene-meta { padding-inline: 6px; column-gap: 4px; }
+    .view-dock { gap: 0; padding-inline: 4px; }
+    .view-dock > span { margin: 0; }
+    .places-control { padding-inline: 4px; }
+}
 @media (pointer: coarse), (max-width: 700px), (max-height: 500px) {
     .museum { --touch: 44px; }
     .interaction-hint span:first-child { display: none; }
@@ -614,9 +632,16 @@ summary { cursor: pointer; }
     .intro-rule, .intro-caption, .control-panel.collapsed,
     .museum:has(.control-panel:not(.collapsed)) .intro { display: none; }
     .bottom-bar { justify-content: center; flex-wrap: nowrap; }
-    .view-dock { display: grid; grid-template-columns: 44px 44px 44px minmax(68px, 1fr) 44px 44px; width: min(100%, 342px); padding: 4px; gap: 0; }
+    .view-dock {
+        display: grid;
+        grid-template-columns: repeat(4, 44px) minmax(44px, 1fr) repeat(2, 44px);
+        width: min(100%, 382px);
+        min-width: 318px;
+        padding: 4px;
+        gap: 0;
+    }
     .view-dock > span { display: none; }
-    .places-control { padding-inline: 3px; }
+    .places-control { padding-inline: 2px; text-align: center; white-space: normal; text-wrap: balance; }
     .story-card, .story-card:has(.intelligence-inspector), .control-panel {
         top: auto;
         bottom: var(--above-dock);
@@ -625,9 +650,10 @@ summary { cursor: pointer; }
         margin-inline: auto;
         max-width: 520px;
         width: auto;
-        max-height: min(45dvh, calc(100dvh - var(--above-dock) - var(--top) - 106px));
+        max-height: min(var(--sheet-height, 45dvh), calc(100dvh - var(--above-dock) - var(--top) - 106px));
         border-radius: 16px;
     }
+    .story-card:has(.on-board button:nth-of-type(3)) { --sheet-height: max(45dvh, 300px); }
     .panel-body { padding: 0 18px 16px; }
     .control-panel:has(.control-help-button[aria-expanded=true]) { scroll-padding-block: 4px; }
     .control-panel:has(.control-help-button[aria-expanded=true]) .panel-heading { position: static; }
@@ -653,6 +679,10 @@ summary { cursor: pointer; }
 }
 @media (max-width: 389px) {
     .view-dock button { width: 100%; }
+    .places-control { padding: 0; font-size: 12px; }
+}
+@media (max-width: 346px) {
+    .places-control { font-size: 11px; letter-spacing: -.25px; }
 }
 @media (max-height: 500px) {
     .intro { display: none; }
@@ -723,6 +753,10 @@ summary { cursor: pointer; }
 }
 .directory button > strong { flex: 1; min-width: 55px; overflow-wrap: anywhere; }
 .directory button > span:last-child { font-weight: normal; color: var(--quiet); text-align: right; }
+.on-board h3 { margin: 0; padding: 9px 10px; }
+.on-board button { min-height: 44px; }
+.on-board small { display: block; color: var(--quiet); font: normal 12px/1.3 Arial, sans-serif; }
+.on-board button > span:last-child { color: var(--accent); font-weight: bold; white-space: nowrap; }
 .door-number { width: 33px; display: flex; gap: 6px; font-variant-numeric: tabular-nums; }
 :is(.directory, .address-links) button:is(:hover, :focus-visible) { background: #d4dfca; }
 .day-row > span { overflow-wrap: anywhere; }

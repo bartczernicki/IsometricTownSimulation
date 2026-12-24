@@ -65,13 +65,14 @@ The workflow installs the SDK in `global.json` and its `wasm-tools` workload, pu
 
 ## Explore
 
-- Select **Places → The whole block** to see the North End. Choose **Ott’s Bar** for a closer look, then set the clock to **12 AM**. On a phone, tap the clock at the top to open controls. **Town Events → Set the clock for…** also jumps directly to the start of any scheduled activity.
+- Select **More Places → The whole block** to see the North End. Choose **Ott’s Bar** for a closer look, then set the clock to **12 AM**. On a phone, tap the clock at the top to open controls. **Town Events → Set the clock for…** also jumps directly to the start of any scheduled activity.
 - Use **Aa** to toggle place names. The labels avoid open panels and live bubbles. Select a label to read its story and move the camera there.
 - Drag to orbit, scroll or pinch to zoom, and right-drag or use two fingers to pan. Use the camera dock to visit the square, Main Street, station or school district. The house button restores the overview. Camera jumps respect reduced motion.
 - Select a building, vehicle or neighbor for a story. **Follow along** tracks a moving resident or vehicle. The story shows the current activity, destination and recent memories when available. Expand **Agent intelligence inspector** for detailed reasoning, needs, relationships and plans. Vehicle reports include their owner and route.
+- Select a car or bicycle and choose a name under **On board** to see the driver’s, rider’s or passenger’s decisions. Select **Follow along** on their card to stay with them when they continue on foot.
 - **Space** pauses or resumes the town. **+** and **−** zoom. **Escape** closes the open help, bulletin, story or controls. Shortcuts leave input fields alone. You can still explore and change settings while paused.
 - On small screens, open Town Controls from the top-right menu. Controls, stories and events take turns using the available space. Hover over a circled **i** for help, or pin it with a tap, click, Enter or Space. Use **Got it** or tap elsewhere to dismiss it.
-- **Cinematic orbit** sits directly below the Town Controls heading. Turn it on to circle the model slowly. Moving the camera yourself stops the orbit.
+- Select **Cinematic orbit** next to Pause in the bottom dock to circle the town slowly. Moving the camera yourself stops the orbit.
 - Drag the time slider or choose **Town Events → Set the clock for…** to jump to a new hour without changing **Let the day unfold**. If it’s on, the clock keeps running from the new time. If it’s off, the hour stays fixed. Clock presets still hold the chosen hour.
 - The town starts with **Windy** selected. Watch gusts lift small leaves and roll twigs along the dry streets all the way to the tunnel blocks. Switch to **Clear**, **Cloudy** or **Rain** at any time. Rain brings umbrellas, puddles and a bulletin entry. Choosing a dry sky clears the rain immediately, even while paused.
 - Change the pace and population. Under **The artificial society**, adjust the seed, randomness, sociability and event frequency. Randomness starts at 0.5 in fresh towns. **Developer lens** shows navigation, traffic, social links, perception, occupancy, intentions or the spread of news.
@@ -81,7 +82,7 @@ The workflow installs the SDK in `global.json` and its `wasm-tools` workload, pu
 - Rest the pointer on a building for just under a fifth of a second. The roof lifts and a card shows who is inside. On a touch screen, tap the building and choose **Take a closer look**. This keeps the room open on any device, even while paused. Use **Back to town** or **Escape** to return. Visiting a live indoor event also opens the room for that visit. A closed shop stays closed when you inspect it.
 - Look through the windows at Ott’s Bar, Daily News, Bijou and diner to see people at work or at play. The roof stays on during ordinary business hours. Only businesses display **OPEN** and **CLOSED** boards. The school, playground, library, post office and railway station still list their hours on their cards.
 - Try **Kamila Elementary School** before 4 PM. Give the pupils time to arrive, then watch them head down the aisles to their desks. Check **Inside now** to see what each visitor is doing. You can also look into the bakery, cinema, diner, station and all three cottages.
-- Follow the streets past the press and Ott’s Bar to the new garden. Find four seats on the garden path and six apartment courts. Follow the through road west to the fire station, newsstand and dance studio, or east to the tree-lined paths. Both tunnels are a block farther out. Hover over the fire station or dance studio to lift the roof, or select either building from **Places** to keep the interior in view.
+- Follow the streets past the press and Ott’s Bar to the new garden. Find four seats on the garden path and six apartment courts. Follow the through road west to the fire station, newsstand and dance studio, or east to the tree-lined paths. Both tunnels are a block farther out. Hover over the fire station or dance studio to lift the roof, or select either building from **More Places** to keep the interior in view.
 - At **8 PM** on a dry evening, visit **Maple Court** or **Elm Court**. Neighbors take turns on the balconies. Open **Residents** to see apartment numbers, bedrooms, lamps and current activity. Select a name or tap a window at close range to open a 3D dollhouse. Drag to orbit and pinch or scroll to zoom. A resident's own card also offers **Find window** and **Look inside**. All 300 addresses stay the same.
 - From **10 PM** look for animals near the wash tubs at Elm Court. All four gather between midnight and 4 AM. Watch for a cat swatting at a dog or a chase out of the wash yard. In the rain they shelter under the laundry roof. A night clerk still works the Chicago mail train when it stops at the station.
 - At **Ott’s Bar**, open 5 PM to 2 AM, use **Inside now** to meet the pianist, dancers, bartender and diners. Let the clock run from 1 AM for last call, or choose **Town Events → Set the clock for… → 2 AM · Ott’s Bar lets out** to stage the closing crowd without playing the evening. **Visit** pauses at the entrance. Resume to watch the crowd leave. With **Let the day unfold** on, the clock continues past 2 AM.
@@ -96,6 +97,7 @@ The workflow installs the SDK in `global.json` and its `wasm-tools` workload, pu
 - Watch the four signals near the square and the shops. The white WALK and orange DONT WALK panels follow the traffic phases. Anyone still in the crosswalk when the light changes runs 35% faster to clear it. Sidewalks wrap around road ends. The outer streets near the station and gardens have fewer crossings, and all the school crossings remain marked.
 - Miller’s serves fuel from 6 AM to 10 PM. An occupied vehicle pulls up to one of two pumps, the mechanic works the hose, the meter advances and the driver continues the original trip. The town does not track fuel levels. The separate workshop takes tow calls around the clock.
 - Look for the steel bicycle racks by the station, bookshop, Main Street shops, diner, school and playground block, Maple Court, Elm Court and North Elm Court. Each rack holds two bicycles. Owners walk back to the rack where they left their bicycle, ride to a free space near their destination and finish on foot. If the closest rack is full, they try another nearby rack or walk the whole way.
+- If a blocked turn cuts off a reserved rack, a cyclist can switch to another reachable rack nearby. A driver or cyclist held up by traffic can briefly shake a fist after missing a full green light or waiting eight simulation seconds on an unsignaled street. Reduced motion disables the gesture.
 
 ### Developer Lens
 
@@ -149,6 +151,8 @@ Under **Live Bubbles**, choose **Off**, **Town Events** (the default) or **Town 
 Tap a bubble or choose **Visit** on a live bulletin entry to zoom in and pause. A town-wide shower takes you to Main Street. Explore the frozen town, then choose **Resume**, use the dock or press **Space**. Closing the card leaves the town paused. If an event has already ended, the bulletin shows its outcome and the camera stays put.
 
 Breakdowns, emergencies and gatherings can start at random. At **1× event frequency**, the average interval between eligible random triggers is 30 town minutes, or 30 seconds at normal speed. At **0×**, deliveries, passing traffic and trains still run, backed-up traffic can trigger congestion, and choosing rain still creates a weather event. A gathering appears when three or four neighbors have met. They spend a town hour taking turns telling stories and sharing news.
+
+Fallen cargo accounts for 14% of eligible daytime event draws. Neighbors carrying tools get four town minutes to volunteer first. After that, a neighbor can offer to pick up tools if the trip fits before closing and leaves time to finish the job. An equipped neighbor can join while the first volunteer still needs tools.
 
 At **1×**, apartment fires and pedestrian accidents each average about one per town day. Higher frequencies shorten the intervals. At **0×**, neither event starts randomly. A collision needs a car and an adult in its path at a crossing. The driver stops, and the pedestrian recovers after about 30 town minutes.
 
@@ -365,16 +369,17 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 | `--intelligence` | Decisions, conversations, event sharing and retention, stories, inactive residents, persistence, train phases and fountain timing |
 | `--decision-lifecycle` | Decision types, continuing commitments, linked conversations, interruptions and restored history |
 | `--decision-journey` | [Mary and Arthur’s recorded histories](Tests/Fixtures/), replacement links, probability totals and deterministic replay with and without inspection |
-| `--commitments` | Priorities, travel protection and conditions that can interrupt a plan |
+| `--commitments` | Priorities, final approach protection and conditions that can interrupt a plan |
+| `--cargo` | Fallen cargo frequency, tool availability, response timing, backup volunteers, forecasts and saved calls |
 | `--forecast` | Estimates after eating, scheduled hours, train timing, compact and expanded reports, and unchanged random draws |
 | `--decision-days` | One day per seed from 1946 through 1950, reporting outcomes by priority and activity. Append a seed to run just that day. |
 | `--decision-capacity` | Save and reload 9,600 decisions with 57,600 individual utility breakdowns under the existing size limit |
 | `--station` | Platform opportunities, selections and physical attendance across 20 train stops with two seeds |
 | `--activities` | Hours, rain, exclusive seat and equipment use, physical arrivals, meals and save restoration |
-| `--traffic` | Morning commutes, parking at work, return trips, vehicle clearance, signals, bicycle racks and interrupted rides |
+| `--traffic` | Cottage gates and sidewalks, morning commutes, parking at work, return trips, vehicle clearance, signals, prolonged waits, bicycle racks, detours and interrupted rides |
 | `--visitors` | Outside routes in both directions, road safety, traffic controls and resetting the clock |
 | `--deliveries` | All three supply trucks, variable crate counts, owners, departures and held time |
-| `--emergencies` | Fire dispatch and rescue at all six courts, pedestrian impacts, recovery and the closing crowd |
+| `--emergencies` | Engine departure order, blocked approaches, evacuation clearance, rescue at all six courts, pedestrian impacts, recovery and the closing crowd |
 | `--manual-fires` | Six consecutive player-started fires with normal traffic and random events disabled |
 | `--incident-day 1` | One day of collisions, fires and studio classes. Use 0 or 3 to check other frequencies. |
 | `--gatherings` | Group assembly, conversation, news, social connections and dispersal |
@@ -404,6 +409,8 @@ The headless harness uses the .NET Playwright package and installed Chrome by de
 dotnet publish IsometricTownSimulation.csproj -c Release -o bin/town-publish
 dotnet run --file .github/scripts/PreparePages.cs -- "$PWD/bin/town-publish" /
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot ExperienceChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot OccupantChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --compact --local OccupantChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot JourneyGraphChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --compact JourneyGraphChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --local JourneyGraphChecks

@@ -127,6 +127,51 @@ function checkBicycles(life, initial) {
     near(bike.crank.rotation.x, riding, 'A waiting rider stops pedaling');
 }
 
+function checkTrafficGestures(life, initial) {
+    const bicycle = initial.cars.find(c => c.kind === 'bicycle' && c.active);
+    const sedan = initial.cars.find(c => c.kind === 'sedan');
+    const { rider, crank } = life.cars[bicycle.id], { arm, elbow } = life.cars[sedan.id].driverArm;
+    const apply = (elapsed, frustrated = true, velocity = 0, paused = false, reduceMotion = false) => {
+        const frame = structuredClone(initial);
+        Object.assign(frame, { elapsed, paused, speed: 1 });
+        for (const { id, ownerId } of [bicycle, sedan])
+            Object.assign(frame.cars[id], { active: true, occupants: [ownerId], driving: true, velocity, frustrated });
+        life.applySnapshot(frame);
+        life.animate(.25, 0, .25, false, reduceMotion);
+    };
+    const resting = () => !arm.visible && rider.arms[0].rotation.z === 0 && rider.elbows[0].rotation.x === 0;
+    apply(1, false);
+    check(resting(), 'No gestures at a routine light');
+    apply(2);
+    const pedals = crank.rotation.x;
+    apply(2.4);
+    check(arm.visible && arm.position.x + elbow.position.x < -.9 && elbow.rotation.z < -.6,
+        'Driver extends an arm beyond the left window and raises a fist');
+    check(rider.arms[0].rotation.z < -1 && rider.elbows[0].rotation.x < -1 && rider.arms[1].rotation.z === 0,
+        'Cyclist raises just the left arm');
+    const driverPose = elbow.rotation.z, bikePose = rider.elbows[0].rotation.x;
+    apply(2.4, true, 0, true);
+    life.animate(1, 10, .25);
+    near(elbow.rotation.z, driverPose, 'Pause holds the driver pose');
+    near(rider.elbows[0].rotation.x, bikePose, 'Pause holds the rider pose');
+    apply(2.54);
+    check(Math.abs(elbow.rotation.z - driverPose) > .4 && Math.abs(rider.elbows[0].rotation.x - bikePose) > .4,
+        'Both fists shake at the elbow');
+    near(crank.rotation.x, pedals, 'A frustrated cyclist stays stopped');
+    apply(3.5);
+    check(resting(), 'Both return to rest after 1.5 seconds');
+    apply(6);
+    check(resting(), 'A continued wait cannot loop the animation');
+    apply(7, false, 2);
+    apply(16);
+    apply(16.4, true, 0, false, true);
+    check(resting(), 'Reduced motion suppresses gestures');
+    apply(16.6);
+    check(!resting(), 'A later stop can trigger another gesture');
+    apply(16.7, false, 1);
+    check(resting(), 'Resuming travel immediately restores both poses');
+}
+
 function checkTowing(world, life, snapshot) {
     const frame = structuredClone(snapshot);
     const motor = frame.cars[0], truck = frame.cars[3], rendered = life.cars[0];
@@ -233,11 +278,12 @@ export async function runLifeAnimationChecks() {
     near(rain[1], 28, 'Rain resets at ground level');
     near(rain[7], 1.75, 'Rain advances');
     checkBicycles(life, snapshot);
+    checkTrafficGestures(life, snapshot);
     checkTowing(world, life, snapshot);
     checkSleepers(world, life, snapshot);
     checkMotors(life, snapshot);
     life.dispose();
-    return { frames, fps: [30, 60, 120], speeds: [1, 4], localPose: true, particles: true, rain: true, towing: true };
+    return { frames, fps: [30, 60, 120], speeds: [1, 4], localPose: true, particles: true, rain: true, towing: true, trafficGestures: true };
 }
 
 // C# tests the walls. Include individual rendered details here, down to lamp
@@ -298,7 +344,7 @@ function checkStreetClearance(world) {
         for (const dir of [-1, 1]) {
             const at = (along, across) => new THREE.Vector2(x + dx * dir * along + dz * across, z + dz * dir * along - dx * across);
             const path = bike
-                ? new THREE.CubicBezierCurve(at(0, 0), at(1.8, 0), at(2.6, offset), at(2.95, offset))
+                ? new THREE.CubicBezierCurve(at(0, 0), at(1.7, 0), at(2.6, offset), at(2.95, offset))
                 : new THREE.CubicBezierCurve(at(0, 0), at(1, 0), at(.5, offset), at(3.85, offset));
             for (let step = 0; step <= 16; step++) {
                 const point = path.getPoint(step / 16), facing = path.getTangent(step / 16).multiplyScalar(dir);

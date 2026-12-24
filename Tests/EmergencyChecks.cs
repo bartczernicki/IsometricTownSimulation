@@ -1,11 +1,64 @@
 using IsometricTownSimulation.Intelligence.DecisionMaking;
+using IsometricTownSimulation.Events.Random;
+using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Residents;
+using IsometricTownSimulation.Transportation.Parking;
+using IsometricTownSimulation.Transportation.Roads;
 
 namespace IsometricTownSimulation;
 
 public sealed partial class TownSimulation
 {
+    internal void CheckEvacuationSpots()
+    {
+        // Seed 6012 left a sedan 43 cm from bay 61, yielding indefinitely to a
+        // stationary evacuee. Check the full parking curves even in a vacant town.
+        var spots = new List<Point>();
+        foreach (var id in TownLayout.CourtNames.Keys)
+        {
+            var site = Layout.Sites.Single(s => s.Id == id);
+            var scene = new ApartmentFire(site, int.Parse(id.AsSpan(5)), 0, 0);
+            var capacity = Brain.Residents.Count(r => r.HomePlaceId == id);
+            for (var i = 0; i < capacity; i++)
+            {
+                var spot = scene.AssemblyPoint(i);
+                if (spots.Any(p => p.Distance(spot) < .4) || WalkDetours.CrossesRoad(spot, spot) ||
+                    TownLayout.Obstacles.Any(w => spot.X > w.MinX && spot.X < w.MaxX && spot.Z > w.MinZ && spot.Z < w.MaxZ))
+                    throw new Exception($"No clear pavement for evacuee {i} at {id}.");
+                spots.Add(spot);
+            }
+        }
+        if (spots.Count != 288) throw new Exception("Expected 48 evacuation spots at each of six courts.");
+
+        bool reproduced = false;
+        foreach (var bay in Parking.Bays)
+        {
+            var route = new Route();
+            route.Add(bay.Approach);
+            ParkingManager.AddParkingCurve(route, bay.Approach, bay.Position, bay.Direction, true, bay.IsBicycle);
+            ParkingManager.AddParkingCurve(route, bay.Position, bay.Exit, bay.Direction, false, bay.IsBicycle);
+            string[] kinds = bay.IsBicycle ? ["bicycle"] : ["sedan", "delivery"];
+            foreach (var kind in kinds)
+            foreach (var run in route.SweptRuns(0, route.Length))
+            {
+                // Move the pedestrian in the opposite direction in the car's
+                // frame, testing every point of the run with the driving margin.
+                var hull = Society.VehicleHull(run.A, run.Yaw, kind);
+                Point Local(Point d) => new(d.X * hull.Forward.X + d.Z * hull.Forward.Z,
+                    d.X * hull.Side.X + d.Z * hull.Side.Z);
+                bool Blocks(Point p) => WalkDetours.SegmentRectangle(Local(p - hull.Center),
+                    Local(p - hull.Center - (run.B - run.A)), hull.Length + .15, hull.Width + .15);
+                if (kind == "sedan" && Blocks(new(26.65, 50.81))) reproduced = true;
+                foreach (var p in spots)
+                    if (Math.Abs(p.X - run.A.X) < 4 && Math.Abs(p.Z - run.A.Z) < 4 && Blocks(p))
+                        throw new Exception($"Evacuee at {p.X:F2},{p.Z:F2} blocks {kind} at bay {bay.Id}.");
+            }
+        }
+        if (!reproduced) throw new Exception("The original parking conflict was not exercised.");
+        Console.WriteLine("PASS · all court evacuation spots clear parking arrivals and departures");
+    }
+
     internal static void CheckIndependentFires()
     {
         var first = CreateGame(1946);

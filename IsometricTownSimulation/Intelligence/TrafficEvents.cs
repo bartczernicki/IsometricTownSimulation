@@ -7,6 +7,14 @@ public sealed partial class IntelligenceWorld
     internal Func<int, Approach?>? QueueApproach { get; init; }
     private readonly List<(int Id, Approach Road)> queuedCars = [];
 
+    // Individual waits qualify before there are enough vehicles for a bulletin.
+    internal bool HasLongTrafficWait(int id)
+    {
+        foreach (var queued in queuedCars)
+            if (queued.Id == id) return true;
+        return false;
+    }
+
     // The physical host also checks the actual trip, lane and driver at the
     // wheel. Explicitly reported faults remain repairable even when parked.
     private bool HasDriver(VehicleSample car) => car.Active && !car.Parked &&

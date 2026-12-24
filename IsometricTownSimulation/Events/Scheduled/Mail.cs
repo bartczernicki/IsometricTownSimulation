@@ -33,7 +33,7 @@ internal sealed class Mail(TownSimulation town)
         if (house < 3)
         {
             duty.Target = town.Mailbox(house);
-            duty.Yaw = Math.PI;
+            duty.Yaw = town.MailboxYaw(house);
         }
         else
         {

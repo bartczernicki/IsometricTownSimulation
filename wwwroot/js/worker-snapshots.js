@@ -26,7 +26,7 @@ export class WorkerSnapshots {
             const { id, kind, ownerId } = initial.cars[i];
             const [x, z, yaw, velocity, status, active, turn, occupants, broken, revision, lights, hood = 0] = row;
             return { id, kind, x, z, yaw, velocity, status, active, turn, ownerId, occupants, broken, revision, hood,
-                driving: !!(lights & 1), responding: !!(lights & 2), boarding: !!(lights & 4) };
+                driving: !!(lights & 1), responding: !!(lights & 2), boarding: !!(lights & 4), frustrated: !!(lights & 8) };
         });
         const neighbors = packet.neighbors.map((row, i) => {
             const { id, name, role, female, appearance } = initial.neighbors[i];

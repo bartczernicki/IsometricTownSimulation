@@ -1,6 +1,13 @@
 export async function runWorkerSnapshotChecks() {
     const { createLifeWorker, configureLifeWorkers } = await import('/js/town.js');
     const check = (value, message) => { if (!value) throw new Error(message); };
+    const { WorkerSnapshots } = await import('/js/worker-snapshots.js');
+    const stream = new WorkerSnapshots();
+    stream.decode(JSON.stringify({ layout: {}, cars: [{ id: 0, kind: 'bicycle', ownerId: 85 }], neighbors: [] }));
+    const blocked = stream.decode(JSON.stringify({ sequence: 1, neighbors: [],
+        cars: [[0, 0, 0, 0, 'Following traffic', true, 0, [85], false, 1, 9]] })).cars[0];
+    check(blocked.frustrated && blocked.driving && !blocked.boarding && !blocked.responding && blocked.occupants[0] === 85,
+        'A traffic gesture must preserve rider and light state');
     const previous = maplewood.diagnostics().poseWorkers + 1;
     const owner = await createLifeWorker();
     try {
