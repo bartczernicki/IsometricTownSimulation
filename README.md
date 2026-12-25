@@ -285,6 +285,10 @@ In the browser console, use `maplewood.diagnostics()` for FPS and elapsed simula
 
 Drivers reserve intersections and parking corridors until the vehicle clears them. Pedestrians can finish a crossing, detour around parked cars or step back inside a blocked doorway. If a density change leaves a car or resident without room to reappear, the simulation finds a safe location or waits. The navigation lens shows the underlying lanes and sidewalks. See the [physical host notes](docs/INTELLIGENCE.md#physical-host-rendering-boundary-and-model-limits) for the collision and journey checks.
 
+At dusk the four clock faces, fountain, station platform, bandstand and Victory Rose Garden light up. Follow a car through a turn and switch to **Rain** to see longer headlight reflections and red taillight streaks. Emergency beacons cast a red glow beside the vehicle. The locomotive lights the track ahead.
+
+[`updateLighting`](wwwroot/js/town.js) calculates the night level once for the town. [`updateLandmarkLighting`](wwwroot/js/world.js) applies it to the landmark materials. After [`life.animate`](wwwroot/js/life.js) positions the vehicles, [`vehicle-reflections.js`](wwwroot/js/vehicle-reflections.js) projects their lit lamps onto the road and rail boundaries recorded when the town was built. The reflections share a single draw call.
+
 On supported GPUs the renderer prepares night lighting shaders in the background. Lettering uses high-resolution canvas textures, with multisampling where the device and quality budget allow. Place names and story text use browser text. The **Aa** labels are useful at distances where individual storefront signs occupy only a few pixels.
 
 ### North End checks

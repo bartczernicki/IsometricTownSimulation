@@ -79,7 +79,13 @@ function checkMotors(life, initial) {
     const next = structuredClone(initial);
     next.paused = false;
     next.speed = 1;
+    // Isolate a cab, a patrol wagon and the locomotive.
+    next.visitors = [];
+    next.fire = null;
+    next.weather = 'clear';
+    next.cars.slice(2).forEach(car => car.active = false);
     const [cab, patrol] = life.cars;
+    const beams = life.reflections.mesh;
     const apply = night => {
         next.elapsed += .25;
         life.applySnapshot(structuredClone(next));
@@ -91,16 +97,39 @@ function checkMotors(life, initial) {
     check(cab.lenses.visible && !cab.bulbs.visible && life.parked.every(c => !c.bulbs.visible), 'Parked lights');
     check(patrol.bulbs.visible && !patrol.lenses.visible && patrol.wagon.beacon.material.emissiveIntensity > 0,
         'Responding wagon at a red light');
+    check(beams.visible && beams.count === 5, 'Stopped wagon headlights, two beacon pools and train');
+    near(life.train.lamp.material.emissiveIntensity, life.headlight.emissiveIntensity, 'Clipped locomotive headlamp');
+    const pose = new THREE.Matrix4();
+    beams.getMatrixAt(4, pose);
+    check(pose.elements[8] > 0 && Math.abs(pose.elements[10]) < 1e-5, 'Locomotive beam must follow the rails');
     check(patrol.wagon.seats.every(s => s.passenger.visible), 'Both wagon passengers visible');
-    Object.assign(next.cars[0], { driving:true, velocity:2 });
+    next.train.visible = false;
+    Object.assign(next.cars[0], { driving:true, velocity:2, yaw:0 });
     Object.assign(next.cars[1], { driving:false, responding:false, boarding:true, occupants:[] });
     apply(1);
     check(cab.bulbs.visible && !patrol.bulbs.visible && !patrol.wagon.beacon.material.emissiveIntensity,
         'Per-vehicle driving lights');
     check(patrol.wagon.seats.every(s => !s.passenger.visible) && patrol.wagon.doors[0].position.z > -1.26,
         'Wagon doors and passenger visibility');
+    check(beams.count === 2, 'Only the cab should cast light');
+    beams.getMatrixAt(0, pose);
+    const dryLength = pose.elements[10], dryBrightness = beams.instanceColor.getX(0);
+    next.weather = 'rain';
+    next.cars[0].yaw = Math.PI / 2;
+    apply(1);
+    beams.getMatrixAt(0, pose);
+    check(beams.count === 4 && pose.elements[8] > dryLength && beams.instanceColor.getX(0) > dryBrightness,
+        'Wet headlights should turn, brighten and reach farther');
+    beams.getMatrixAt(1, pose);
+    check(pose.elements[8] < 0 && beams.instanceColor.getX(1) > beams.instanceColor.getY(1) * 4,
+        'Red taillight reflection must face backwards');
+    next.cars[0].broken = true;
+    apply(1);
+    check(!beams.visible && !beams.count, 'Broken car still casting light');
+    next.cars[0].broken = false;
+    next.train.visible = true;
     apply(0);
-    check(!cab.bulbs.visible, 'Daytime headlights');
+    check(!cab.bulbs.visible && !beams.visible && !beams.count, 'Daytime headlights');
 }
 
 function checkBicycles(life, initial) {

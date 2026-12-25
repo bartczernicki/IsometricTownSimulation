@@ -129,6 +129,48 @@ function brick(color) {
     const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: .94 }); brickMaterials.set(color, mat); return mat;
 }
 
+// These materials belong to one town. Keeping them out of plainPaint also
+// lets the static batches retain their changing emissive intensity.
+function litPaint(color, emissive, options = {}) {
+    return new THREE.MeshStandardMaterial({ color, roughness: .78, emissive, emissiveIntensity: 0, ...options });
+}
+
+function towerBrick() {
+    const wall = brick('#b37c59').clone();
+    const { image, repeat } = wall.map;
+    // Repeat the masonry from the bottom edge just as the wall UVs do.
+    // Baking the uplight into a second map keeps the mortar visible at night.
+    wall.emissiveMap = canvasTexture(Math.round(image.width * repeat.x), Math.round(image.height * repeat.y), (ctx, w, h) => {
+        ctx.translate(0, h);
+        ctx.fillStyle = ctx.createPattern(image, 'repeat');
+        ctx.fillRect(0, -h, w, h);
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.scale(w, h);
+        const wash = ctx.createRadialGradient(.5, -.1, 0, .5, -.1, 1);
+        wash.addColorStop(0, '#ffffff');
+        wash.addColorStop(.55, '#bcbcbc');
+        wash.addColorStop(1, '#444444');
+        ctx.fillStyle = wash;
+        ctx.fillRect(0, -1, 1, 1);
+    });
+    wall.emissive.set('#ffcf91');
+    wall.emissiveIntensity = 0;
+    return wall;
+}
+
+// Street lamps and station pendants share a soft pool of light.
+function lampPool() {
+    const map = canvasTexture(64, 64, ctx => {
+        const gradient = ctx.createRadialGradient(32, 32, 1, 32, 32, 31);
+        gradient.addColorStop(0, '#ffca7a90');
+        gradient.addColorStop(.4, '#ffca7a35');
+        gradient.addColorStop(1, '#ffca7a00');
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, 64, 64);
+    });
+    return new THREE.MeshBasicMaterial({ map, transparent: true, opacity: 0, depthWrite: false });
+}
+
 // Use the original mesh intersections for the final result. Most articulated
 // models can be rejected as a whole before raycasting every button and spoke.
 export function pickStory(world, raycaster) {
@@ -198,7 +240,10 @@ export function createWorld(scene, layout) {
 
     const extensions = layout.extensions ?? [];
     const outerX = extensions.at(-1)?.x;
+    // Keep the actual paved rectangles for clipping light reflected by the road.
+    world.roadBounds = [];
     function road(x, z, w, d) {
+        world.roadBounds.push(new THREE.Vector4(x, z, w / 2, d / 2));
         box(statics, world.roadMaterial, x, .22, z, w, .32, d);
         const intervals = (length, junctions) => {
             const segments = []; let start = -length / 2;
@@ -642,6 +687,8 @@ export function createWorld(scene, layout) {
         [[-5.64, 2.95], [-2.44, 2.61], [2.44, 2.61], [5.64, 2.95]]);
     text(station, 'M A P L E W O O D', 0, 4.7, 4.56, 13, .8, '#eee0b5', '#436557', { serif: true, size: 46 });
     const platformStart = station.children.length;
+    const lights = world.landmarkLights = {};
+    lights.platform = lampPool();
     box(station, '#cbb997', 0, .2, -14.5, 22, .4, 2.2);
     for (const { x, z } of layout.platformPosts)
         cylinder(station, '#7b8d77', x - station.position.x, 2.7, z - station.position.z, .1, 5);
@@ -655,11 +702,14 @@ export function createWorld(scene, layout) {
     for (const x of [-7.8, -2.6, 2.6, 7.8]) {
         cylinder(station, '#2f443e', x, 4.925, -13.81, .032, .6);
         cylinder(station, '#244135', x, 4.64, -13.81, .294, .091);
-        sphere(station, glassFor(station), x, 4.51, -13.81, .181, .17, .181);
+        // Platform lamps stay on after closing. Confine their light to the deck.
+        sphere(station, lampGlass, x, 4.51, -13.81, .181, .17, .181);
+        mesh(station, 'plane', lights.platform, x, .414, -14.5, 5.2, 2.2).rotation.x = -Math.PI / 2;
     }
     for (let x = -10.5; x < 11; x += .65) box(station, '#eddbb6', x, .43, -15.55, .4, .035, .13);
     world.envelopes.get(station).fixed = new Set(station.children.slice(platformStart));
-    box(statics, '#8d937b', 0, .17, -50, 110, .17, 4.3);
+    const track = box(statics, '#8d937b', 0, .17, -50, 110, .17, 4.3);
+    world.trackBounds = new THREE.Vector4(track.position.x, track.position.z, track.scale.x / 2, track.scale.z / 2);
     for (let x = -54; x <= 54; x += 1.05) box(statics, '#6b6651', x, .32, -50, .34, .23, 3.7);
     for (const z of [-51.25, -48.75]) box(statics, material('#a6ada3', { metalness: .8, roughness: .28 }), 0, .56, z, 110, .17, .14);
     for (const x of [-20, 20, 47]) {
@@ -683,24 +733,40 @@ export function createWorld(scene, layout) {
     const fountain = new THREE.Group(); fountain.position.set(basin.x, .45, basin.z); statics.add(fountain);
     cylinder(fountain, '#c2bda2', 0, .24, 0, basin.halfWidth, .4);
     cylinder(fountain, '#e6d3ab', 0, .53, 0, 3.2, .45);
-    const waterMat = material('#67b4b1', { metalness: .45, roughness: .18, transparent: true, opacity: .85 });
-    cylinder(fountain, waterMat, 0, .77, 0, 2.95, .06);
+    lights.water = litPaint('#67b4b1', '#57cbd0', { metalness: .45, roughness: .18, transparent: true, opacity: .85 });
+    lights.jets = litPaint('#d5eee0', '#bdeeea', { transparent: true, opacity: .52, roughness: .1 });
+    cylinder(fountain, lights.water, 0, .77, 0, 2.95, .06);
     cylinder(fountain, '#d1c29e', 0, 1.15, 0, .4, 1.3);
-    cylinder(fountain, '#e5d3ae', 0, 1.8, 0, 1.55, .22); cylinder(fountain, waterMat, 0, 1.95, 0, 1.4, .04);
+    cylinder(fountain, '#e5d3ae', 0, 1.8, 0, 1.55, .22); cylinder(fountain, lights.water, 0, 1.95, 0, 1.4, .04);
     cylinder(fountain, '#d1c29e', 0, 2.2, 0, .2, .6); cylinder(fountain, '#e6d4ae', 0, 2.58, 0, .7, .2);
     sphere(fountain, '#e4d1a5', 0, 2.9, 0, .27);
+    // Batch all sixteen jets as rotated copies of one tube. Each glint
+    // still follows its own path in the fountain's coordinates.
+    function jetPath(angle) {
+        const x = Math.cos(angle), z = Math.sin(angle);
+        return new THREE.QuadraticBezierCurve3(
+            new THREE.Vector3(x * .3, 2.6, z * .3),
+            new THREE.Vector3(x * 2, 3.7, z * 2),
+            new THREE.Vector3(x * 2.6, .8, z * 2.6));
+    }
+    const jetGeometry = new THREE.TubeGeometry(jetPath(0), 16, .025, 4, false);
     for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
-        const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(Math.cos(a) * .3, 2.6, Math.sin(a) * .3), new THREE.Vector3(Math.cos(a) * 2, 3.7, Math.sin(a) * 2), new THREE.Vector3(Math.cos(a) * 2.6, .8, Math.sin(a) * 2.6));
-        const jet = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, .025, 4, false), material('#d5eee0', { transparent: true, opacity: .52, roughness: .1 })); fountain.add(jet);
-        world.water.push({ curve, phase: random() });
+        const jet = new THREE.Mesh(jetGeometry, lights.jets);
+        jet.rotation.y = -a;
+        fountain.add(jet);
+        world.water.push({ curve: jetPath(a), phase: random() });
     }
     for (const r of [.8, 1.5, 2.2]) { const ring = mesh(fountain, 'torus', material('#c8e6d8', { transparent: true, opacity: .4 }), 0, .815, 0, r, r, .14); ring.rotation.x = Math.PI / 2; world.animated.push({ type: 'ripple', object: ring, phase: r }); }
     const fountainStory = world.register(fountain, { name: 'The Founders’ Fountain', kind: 'TOWN SQUARE', description: 'Built in 1906 by public subscription. On the hour a ring of jets rises around the bowl and a crown of water dances above the square.', status: 'Water flowing · Wishes welcome', followable: false }, [7, 4, 7]);
     world.fountain = createFountainDisplay(dynamic, fountain.position, fountainStory);
     const clock = new THREE.Group(); clock.position.set(tower.x, .45, tower.z); statics.add(clock);
+    lights.brick = towerBrick();
+    lights.cornice = litPaint('#e8d4aa', '#ffcf8c');
+    lights.roof = litPaint('#58735f', '#a3c9a8');
+    lights.finial = litPaint('#c7b279', '#ffcf79');
     rounded(clock, '#c6b28b', 0, .3, 0, tower.halfWidth * 2, .6, tower.halfDepth * 2);
-    box(clock, brick('#b37c59'), 0, 5.1, 0, 3.6, 9.8, 3.6);
-    for (const y of [1, 6.3, 9.9, 12.5]) box(clock, '#e8d4aa', 0, y, 0, 4.2, .28, 4.2);
+    box(clock, lights.brick, 0, 5.1, 0, 3.6, 9.8, 3.6);
+    for (const y of [1, 6.3, 9.9, 12.5]) box(clock, lights.cornice, 0, y, 0, 4.2, .28, 4.2);
     box(clock, '#e8d1a2', 0, 11.3, 0, 4, 2.5, 4);
     const faceTexture = canvasTexture(384, 384, ctx => {
         ctx.scale(1.5, 1.5);
@@ -714,7 +780,8 @@ export function createWorld(scene, layout) {
         }
     });
     faceTexture.anisotropy = 8;
-    const dial = new THREE.MeshStandardMaterial({ map: faceTexture, roughness: .7, emissive: '#d6ac64', emissiveIntensity: .05 });
+    // Backlight the painted faces through the ink. The moving hands stay dark.
+    const dial = lights.dial = litPaint('#ffffff', '#fff1d2', { map: faceTexture, emissiveMap: faceTexture, roughness: .7 });
     dial.onBeforeCompile = filterLettering;
     for (let side = 0; side < 4; side++) {
         const face = new THREE.Group(); face.rotation.y = side * Math.PI / 2; clock.add(face);
@@ -726,9 +793,9 @@ export function createWorld(scene, layout) {
     }
     // A short cornice lifts the overhang clear of the top of each dial.
     box(clock, '#916a4c', 0, 12.83, 0, 3.85, .42, 3.85);
-    box(clock, '#e8d4aa', 0, 13.09, 0, 4.2, .18, 4.2);
-    mesh(clock, 'cone', '#58735f', 0, 14.65, 0, 3.04, 3, 3.04, Math.PI / 4);
-    cylinder(clock, '#c7b279', 0, 16.45, 0, .075, 1.2);
+    box(clock, lights.cornice, 0, 13.09, 0, 4.2, .18, 4.2);
+    mesh(clock, 'cone', lights.roof, 0, 14.65, 0, 3.04, 3, 3.04, Math.PI / 4);
+    cylinder(clock, lights.finial, 0, 16.45, 0, .075, 1.2);
     world.register(clock, { name: 'Maplewood Clock Tower', kind: 'LANDMARK', description: 'The brass bell marks the hours. After the war, the town planted four young maples here in memory of those who did not return.', status: 'Keeping town time since 1872', followable: false }, [5, 17, 5]);
     for (const { id, x, z, yaw } of layout.squareBenches)
         bench(statics, x, z, yaw, 2 * Math.max(square[id].halfWidth, square[id].halfDepth));
@@ -737,11 +804,13 @@ export function createWorld(scene, layout) {
         flowerBed(statics, bed.x, bed.z, bed.halfWidth * 2 - .25, bed.halfDepth * 2 - .25);
     for (const site of layout.squareTrees) streetTree(site);
     const gazebo = new THREE.Group(); gazebo.position.set(layout.bandstand.x, .45, layout.bandstand.z); statics.add(gazebo);
-    cylinder(gazebo, '#d6c9a4', 0, .2, 0, layout.bandstandRadius, .4);
+    lights.stage = litPaint('#d6c9a4', '#ffce80');
+    cylinder(gazebo, lights.stage, 0, .2, 0, layout.bandstandRadius, .4);
     for (const post of layout.squareFixtures.filter(item => item.id.startsWith('gazebo-post-')))
         cylinder(gazebo, '#f0e2ba', post.x - gazebo.position.x, 2.1, post.z - gazebo.position.z, post.halfWidth, 3.5);
     // Summer concert bunting along the six faces of the bandstand.
     const swags = ['#ae4d41', '#ffedce', '#38506b'];
+    lights.bulbs = litPaint('#dfbf78', '#ffc660');
     for (let face = 0; face < 6; face++) {
         const a = face * Math.PI / 3, b = a + Math.PI / 3;
         const edge = (u, stripe) => [
@@ -751,7 +820,10 @@ export function createWorld(scene, layout) {
         ];
         for (let stripe = 0; stripe < swags.length; stripe++)
             for (let i = 0; i < 8; i++) beam(gazebo, swags[stripe], edge(i / 8, stripe), edge((i + 1) / 8, stripe), .044);
-        sphere(gazebo, '#dfbf78', ...edge(0, 1), .128);
+        // Hang each bulb just under the eave, clear of the solid roof.
+        const x = 2.56 * Math.cos(a), z = 2.56 * Math.sin(a);
+        cylinder(gazebo, '#8a723d', x, 3.52, z, .055, .2);
+        sphere(gazebo, lights.bulbs, x, 3.35, z, .135);
     }
     mesh(gazebo, 'cone', '#698c79', 0, 4.6, 0, 2.7, 2, 2.7);
     sphere(gazebo, '#d2b87e', 0, 5.7, 0, .16);
@@ -1111,9 +1183,19 @@ export function createWorld(scene, layout) {
             sphere(garden, '#547746', x, .26, z, .135, .17, .135);
             sphere(garden, choose(['#b65252', '#cd675e', '#e9a2a4']), x, between(.38, .46), z, between(.07, .1));
         }
-        rounded(garden, '#c8b28b', 0, .7, 0, 1.6, 1.4, .56);
+        lights.stone = litPaint('#c8b28b', '#ffcd8c');
+        rounded(garden, lights.stone, 0, .7, 0, 1.6, 1.4, .56);
         const plaque = text(garden, '1941 – 1945', 0, .85, -.29, 1.4, .52, '#6f6853', '#d4c29c', { serif: true });
         plaque.rotation.y = Math.PI;
+        // Recess the uplights in the base so the path stays clear.
+        lights.plaque = plaque.material;
+        lights.plaque.emissive.set('#ffdc99');
+        lights.plaque.emissiveMap = lights.plaque.map;
+        lights.uplights = litPaint('#f2d899', '#ffd080');
+        for (const x of [-.39, .39]) {
+            box(garden, '#4e604f', x, .15, -.305, .26, .06, .07);
+            box(garden, lights.uplights, x, .19, -.305, .18, .035, .06);
+        }
         recordBounds('memorial', garden);
         world.register(garden, { id: 'memorial', name: 'Victory Rose Garden', kind: 'GARDEN', description: 'A pocket garden by the school honors neighbors who did not return.', status: 'A place for reflection' }, [width, 1.4, depth]);
         for (const side of [-1, 1]) {
@@ -1167,6 +1249,26 @@ export function createWorld(scene, layout) {
         }
         housing.garden(layout.garden, { tree, flowerBed, bench, rounded });
     }
+    // Fade with the same daylight curve as the street lamps. Only material
+    // values change, so moving the clock never rebuilds a mesh or light.
+    world.updateLandmarkLighting = night => {
+        lights.platform.opacity = .7 * night;
+        lights.platform.visible = night > 0;
+        lights.water.emissiveIntensity = .42 * night;
+        lights.jets.emissiveIntensity = .56 * night;
+        lights.dial.emissiveIntensity = 1.3 * night;
+        lights.brick.emissiveIntensity = .95 * night;
+        lights.cornice.emissiveIntensity = .34 * night;
+        lights.roof.emissiveIntensity = .12 * night;
+        lights.finial.emissiveIntensity = .66 * night;
+        lights.stage.emissiveIntensity = .17 * night;
+        lights.bulbs.emissiveIntensity = 2.2 * night;
+        if (lights.plaque) {
+            lights.stone.emissiveIntensity = .17 * night;
+            lights.plaque.emissiveIntensity = .73 * night;
+            lights.uplights.emissiveIntensity = 1.45 * night;
+        }
+    };
     world.finishStatics = () => {
         for (const envelope of world.envelopes.values()) {
             if (envelope.cutaway || envelope.glass) continue;
@@ -1230,6 +1332,7 @@ export function createWorld(scene, layout) {
             merged.add(instance);
         }
         scene.remove(statics); scene.add(merged); world.staticBatches = merged; world.drawBatches = batches.size;
+        world.landmarkOverlays = merged.children.filter(batch => batch.material === lights.platform);
     };
     world.helpers = { window, bench, crate, tree, flowerBed };
     return world;

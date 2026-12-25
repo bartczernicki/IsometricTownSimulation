@@ -2,6 +2,7 @@ import { updateRoster, interiorPose } from './indoor-life.js';
 import { fireDepartment } from './fire-department.js';
 import * as THREE from 'three';
 import { box, rounded, sphere, cylinder, mesh, beam, material, contactShade, text, between, choose, palette } from './world.js';
+import { createVehicleReflections } from './vehicle-reflections.js';
 import { createRainEffects } from './rain-effects.js';
 import { gust } from './wind.js';
 import { createGpuRain, advanceRain } from './gpu-rain.js';
@@ -434,7 +435,7 @@ function createTrain(world) {
         }
         box(group, '#b7aa7a', .2, .85, side * 1.3, 5, .12, .12);
     }
-    cylinder(group, headlight, 4.48, 2.1, 0, .22, .12, Math.PI / 2);
+    const lamp = cylinder(group, headlight, 4.48, 2.1, 0, .22, .12, Math.PI / 2);
     for (let k = 0; k < 7; k++) beam(group, '#b69a61', [4.9, .55, -.9 + k * .3], [5.8, .35, -.9 + k * .3], .065);
     for (let car = 0; car < 3; car++) {
         const x = -10 - car * 8.4;
@@ -466,7 +467,7 @@ function createTrain(world) {
     const windows = clipped.get(glass);
     windows.emissive.set('#ffc772');
     windows.emissiveIntensity = 0;
-    return { group, wheels, steam: new THREE.Vector3(), bounds, windows, progress: 0 };
+    return { group, wheels, steam: new THREE.Vector3(), bounds, windows, lamp, progress: 0 };
 }
 
 const lerp = THREE.MathUtils.lerp;
@@ -621,6 +622,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
     ball.visible = false;
     const counts = Object.fromEntries(Object.keys(props).map(kind => [kind, 0]));
     const train = createTrain(world);
+    const reflections = createVehicleReflections(world, [...cars, ...visitors.fleet, ...(brigade?.trucks ?? [])], train);
     const parked = [];
     for (const { id, x, z, yaw } of snapshot.layout.sceneryCars ?? []) {
         const car = createVehicle(world, 'sedan', id, true); car.group.position.set(x, .43, z); car.group.rotation.y = yaw;
@@ -655,7 +657,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
     emitters.push({ position: train.steam, phase: 0, kind: 'train' });
     for (const particles of [smoke, exhaust, sparkles, droplets]) particles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     rainGeo.attributes.position.setUsage(THREE.DynamicDrawUsage);
-    const life = { cars, visitors, brigade, people, parked, train, dog, birds, rain, puddles, spray, ripples, droplets, exhaust, sparkles, smoke, groundMarks, headlight, tailLight, snapshot, interpolation: 1, elapsed: snapshot.elapsed,
+    const life = { cars, visitors, brigade, people, parked, train, reflections, dog, birds, rain, puddles, spray, ripples, droplets, exhaust, sparkles, smoke, groundMarks, headlight, tailLight, snapshot, interpolation: 1, elapsed: snapshot.elapsed,
         gpu: { status: 'idle', dispatches: 0 } };
     // Keep stars and sleeping signs legible when circling a paused scene.
     const headSigns = [...props.knockout, ...props.passedout];
@@ -823,7 +825,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
         snapshotChanged = false;
         life.elapsed = t;
         strays.animate(t, blend, interpolateMovement);
-        brigade?.animate(t, motionDelta, blend, interpolateMovement, reduced);
+        brigade?.animate(t, motionDelta, blend, interpolateMovement, reduced || reduceMotion);
         const smoothing = data.paused ? 1 : 1 - Math.exp(-dt * 16);
         let exhaustCount = 0;
         cars.forEach((car, i) => {
@@ -840,7 +842,7 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
             }
             car.bulbs.visible = car.driving && night > .1;
             car.lenses.visible = !car.bulbs.visible;
-            car.wagon?.animate(t, motionDelta, reduced);
+            car.wagon?.animate(t, motionDelta, reduced || reduceMotion);
             car.hoodPosition = lerp(car.fromHood, car.hoodTarget, blend);
             car.hood.rotation.x = -1.15 * car.hoodPosition;
             car.motor.visible = car.hoodPosition > .085;
@@ -1021,7 +1023,11 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
             if (life.gpu.status === 'idle') void selectRainBackend();
             if (gpuRain) gpuRain.step(delta); else cpuRain(delta);
         }
-        headlight.emissiveIntensity = .1 + night * 2.4; tailLight.emissiveIntensity = .15 + night * .7;
+        headlight.emissiveIntensity = .1 + night * 2.4;
+        tailLight.emissiveIntensity = .15 + night * .7;
+        // The locomotive has its own clipped copy of the headlight material.
+        train.lamp.material.emissiveIntensity = headlight.emissiveIntensity;
+        reflections.update(night, rain.visible);
     };
     return life;
 }

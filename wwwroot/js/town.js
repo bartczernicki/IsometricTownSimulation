@@ -282,13 +282,8 @@ export async function initialize(containerId, dotnet, owner, quality = 'auto', l
         const light = new THREE.PointLight(color, 0, 16, 2); light.position.set(x, y, z); scene.add(light); lampLights.push(light);
         if (x === -33 && z === 39 && world.marquee) world.marquee.light = light;
     }
-    // The warm pool under each lamp gives the model a gentle, hand-painted night glow.
-    const glowTexture = (() => {
-        const c = document.createElement('canvas'); c.width = c.height = 64; const ctx = c.getContext('2d');
-        const gradient = ctx.createRadialGradient(32, 32, 1, 32, 32, 31); gradient.addColorStop(0, '#ffca7a90'); gradient.addColorStop(.4, '#ffca7a35'); gradient.addColorStop(1, '#ffca7a00'); ctx.fillStyle = gradient; ctx.fillRect(0, 0, 64, 64);
-        return new THREE.CanvasTexture(c);
-    })();
-    const glowMat = new THREE.MeshBasicMaterial({ map: glowTexture, transparent: true, opacity: 0, depthWrite: false });
+    // The platform and street lamps share a soft pool of warm light.
+    const glowMat = world.landmarkLights.platform;
     const glow = new THREE.InstancedMesh(new THREE.PlaneGeometry(10, 10), glowMat, world.lamps.length); const dummy = new THREE.Object3D();
     world.lamps.forEach((lamp, i) => { dummy.position.set(lamp.x, .445, lamp.z); dummy.rotation.x = -Math.PI / 2; dummy.updateMatrix(); glow.setMatrixAt(i, dummy.matrix); }); scene.add(glow);
     // Ink under gold stays legible on both pale sidewalks and dark streets.
@@ -303,7 +298,7 @@ export async function initialize(containerId, dotnet, owner, quality = 'auto', l
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
     const ao = new TownOcclusionPass(scene, camera, container.clientWidth, container.clientHeight,
-        [world.cloudLayer, life.smoke, life.exhaust, glow]);
+        [world.cloudLayer, life.smoke, life.exhaust, glow, ...world.landmarkOverlays, life.reflections.mesh]);
     ao.normalMaterial.clippingPlanes = life.train.bounds;
     ao.enabled = !mobile; composer.addPass(ao);
     const bloom = new UnrealBloomPass(new THREE.Vector2(container.clientWidth, container.clientHeight), .17, .35, 1.5);
@@ -663,7 +658,7 @@ function updateLighting(state, hour, weather) {
     if (state.litHour === hour && state.litWeather === weather) return;
     state.litHour = hour;
     state.litWeather = weather;
-    const { world, scene, sun, moon, hemi, lampLights, glowMat, bloom, renderer } = state;
+    const { world, scene, sun, moon, hemi, lampLights, bloom, renderer } = state;
     const rain = weather === 'rain', cloudy = rain || weather === 'cloudy';
     const daylight = smooth(5, 8, hour) * (1 - smooth(18, 21.5, hour));
     const golden = Math.max(0, 1 - Math.abs(hour - 18) / 2);
@@ -685,7 +680,8 @@ function updateLighting(state, hour, weather) {
         if (state.frames > 1) prepareLampLighting(state);
     }
     lampLights.forEach(light => { light.intensity = night * 16; light.visible = night > 0 && !state.lampsCompiling; });
-    glowMat.opacity = night * .7;
+    world.updateLandmarkLighting(night);
+    state.life.sparkles.material.emissiveIntensity = .45 + .8 * night;
     world.roadMaterial.roughness = rain ? .18 : .85; world.roadMaterial.metalness = rain ? .35 : 0; world.roadMaterial.color.set(rain ? '#5c7370' : palette.asphalt);
     world.cloudLayer.material.color.set(rain ? '#82969a' : cloudy ? '#d4d9cb' : '#f9f2da');
     for (const cloud of world.clouds) cloud.object.scale.setScalar(rain ? 1.5 : cloudy ? 1.2 : 1);
