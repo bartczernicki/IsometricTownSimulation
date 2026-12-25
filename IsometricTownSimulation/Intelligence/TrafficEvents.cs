@@ -20,9 +20,12 @@ public sealed partial class IntelligenceWorld
     private bool HasDriver(VehicleSample car) => car.Active && !car.Parked &&
         observations.TryGetValue(car.OwnerId, out var driver) && driver.Active && driver.VehicleId == car.Id;
 
-    // Standalone intelligence tests and hosts without a street graph still
-    // supply headings. Project onto the nearest cardinal direction and keep
-    // opposing traffic, perpendicular approaches and parallel lanes separate.
+    /// <summary>
+    /// Projects a vehicle’s heading onto the nearest cardinal direction when the host has no street graph.
+    /// This keeps opposing traffic and parallel lanes separate during queue detection.
+    /// </summary>
+    /// <param name="car">Observed vehicle pose used to estimate the directed lane.</param>
+    /// <returns>The approach direction, longitudinal and lateral coordinates, and required wait in seconds.</returns>
     private static Approach ObservedApproach(VehicleSample car)
     {
         var dx = Math.Sin(car.Yaw);
@@ -32,8 +35,12 @@ public sealed partial class IntelligenceWorld
             : new(dz > 0 ? 2 : 3, dz > 0 ? car.Z : -car.Z, car.X, 8);
     }
 
-    // A real queue has a middle car with a close follower and a leader on
-    // the same directed lane. Nearby parked cars cannot complete the chain.
+    /// <summary>
+    /// Checks whether a stopped vehicle has a nearby leader and follower waiting on the same
+    /// directed lane. Parked vehicles cannot complete the chain.
+    /// </summary>
+    /// <param name="id">Vehicle ID to test as a congestion anchor.</param>
+    /// <returns>True if the vehicle is the middle of a qualifying queue.</returns>
     private bool QueueCenter(int id)
     {
         foreach (var center in queuedCars)
@@ -52,6 +59,11 @@ public sealed partial class IntelligenceWorld
         return false;
     }
 
+    /// <summary>
+    /// Accumulates stopped time for driven vehicles and announces a qualifying queue when no existing
+    /// congestion report remains valid.
+    /// </summary>
+    /// <param name="dt">Simulation seconds to add to each uninterrupted wait.</param>
     private void UpdateTrafficQueue(double dt)
     {
         queuedCars.Clear();
@@ -78,6 +90,10 @@ public sealed partial class IntelligenceWorld
             }
     }
 
+    /// <summary>
+    /// Resolves congestion reports whose anchor vehicle no longer has waiting traffic on both sides.
+    /// </summary>
+    /// <returns>True if at least one reported queue still exists.</returns>
     private bool RefreshQueue()
     {
         var active = false;
@@ -90,8 +106,12 @@ public sealed partial class IntelligenceWorld
         return active;
     }
 
-    // A population change or load can retire a trip even while the clock is
-    // paused. Remove stale anchors before publishing the next zero-time frame.
+    /// <summary>
+    /// Removes obsolete waits and resolves incidents for vehicles that left the road during a
+    /// population change or load, even when the simulation is paused.
+    /// </summary>
+    /// <param name="onTrip">Predicate reporting whether the vehicle with a given ID still has an active trip.</param>
+    /// <param name="reset">Whether to clear all wait timers and queue anchors, including those of ongoing trips.</param>
     internal void RetireTraffic(Func<int, bool> onTrip, bool reset)
     {
         if (reset) stopped.Clear();

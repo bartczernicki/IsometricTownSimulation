@@ -68,6 +68,11 @@ public sealed partial class IntelligenceWorld
     internal double Hour => hour;
     public string? WeatherOverride => EventSummary.RainUntil.HasValue ? "rain" : null;
     public TrainSchedule Train => new(15.25, AtPlatform, trainUntil, ScheduledTrain.NextArrival(now));
+
+    /// <summary>Sets the camera position used to space out decisions for distant residents.</summary>
+    /// <param name="x">Finite world X coordinate of the camera focus.</param>
+    /// <param name="z">Finite world Z coordinate of the camera focus.</param>
+    /// <exception cref="ArgumentOutOfRangeException">Either coordinate is nonfinite.</exception>
     public void SetFocus(double x, double z)
     {
         if (!double.IsFinite(x) || !double.IsFinite(z)) throw new ArgumentOutOfRangeException(nameof(x));
@@ -78,6 +83,12 @@ public sealed partial class IntelligenceWorld
         affordances.Sum(a => a.Slots.Count), minds.Sum(m => m.Memory.Entries.Count), minds.Sum(m => m.Relationships.Count),
         minds.Sum(m => m.Memory.Information.Count), EventSummary.Active);
 
+    /// <summary>Creates the town's destinations, residents, daily routines and decision tree.</summary>
+    /// <param name="seed">Seed for the town and each resident's independent random stream.</param>
+    /// <param name="capacity">Number of resident identities to create, from 1 to 2,000.</param>
+    /// <param name="vehicleCapacity">Number of vehicle IDs to track, from 0 to 2,000, capped at the resident count.</param>
+    /// <param name="expanded">Whether to include neighborhood venues, town staff and the extended activity rules.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A capacity falls outside its allowed range.</exception>
     public IntelligenceWorld(int seed = 1946, int capacity = 300, int vehicleCapacity = 80, bool expanded = false)
     {
         if (capacity is < 1 or > 2000) throw new ArgumentOutOfRangeException(nameof(capacity));
@@ -190,6 +201,11 @@ public sealed partial class IntelligenceWorld
             new BehaviorLeaf<CognitionContext>("Idle fallback", c => { c.Mind.Intent = Idle(c.Mind, c.Observation); return BehaviorStatus.Success; }));
     }
 
+    /// <summary>Adjusts how residents choose activities, approach neighbors or encounter events.</summary>
+    /// <param name="key">The setting name, one of <c>randomness</c>, <c>sociability</c> or <c>eventFrequency</c>.</param>
+    /// <param name="value">Finite setting value, clamped to the range 0 through 3.</param>
+    /// <exception cref="ArgumentException">The setting name is unknown.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The value is nonfinite.</exception>
     public void Configure(string key, double value)
     {
         if (!double.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
@@ -202,7 +218,18 @@ public sealed partial class IntelligenceWorld
         }
     }
 
-    /// <summary>Observe the physical world, then update needs and choose intentions in resident order.</summary>
+    /// <summary>Observes the world, updates needs and chooses intentions in resident order.</summary>
+    /// <param name="dt">Simulation seconds to advance, from 0 to 60.</param>
+    /// <param name="elapsed">Nondecreasing elapsed simulation time in seconds.</param>
+    /// <param name="hour">Town clock in fractional hours, wrapped into a 24-hour day.</param>
+    /// <param name="weather">Host weather before any active rain event is applied.</param>
+    /// <param name="population">Number of resident IDs eligible to be active, starting at zero.</param>
+    /// <param name="agents">Resident observations for this tick. Missing residents are treated as inactive.</param>
+    /// <param name="vehicles">Vehicle observations for this tick, including parking and fault states.</param>
+    /// <param name="crowdCounts">Neighbor counts from 0 to 9 for every resident ID, or <see langword="null"/> to compute them locally.</param>
+    /// <exception cref="ArgumentNullException">Either observation collection is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A time is nonfinite, elapsed time goes backward or the step is outside its range.</exception>
+    /// <exception cref="ArgumentException">The crowd counts have the wrong length or contain an invalid count.</exception>
     public void Step(double dt, double elapsed, double hour, string weather, int population,
         IReadOnlyList<AgentObservation> agents, IReadOnlyList<VehicleObservation> vehicles, IReadOnlyList<int>? crowdCounts = null)
     {
@@ -214,8 +241,18 @@ public sealed partial class IntelligenceWorld
         UpdateMinds(dt, previousElapsed, crowdCounts);
     }
 
-    // The town already captured value samples. Use the same validation and
-    // decisions as Step without building public observation objects for every tick.
+    /// <summary>
+    /// Applies the validation and decision order of <see cref="Step"/> directly to the town's
+    /// value samples, avoiding allocation of public observation objects on every tick.
+    /// </summary>
+    /// <param name="dt">Simulation seconds to advance, from 0 to 60.</param>
+    /// <param name="elapsed">Nondecreasing elapsed simulation time in seconds.</param>
+    /// <param name="hour">Town clock in fractional hours, wrapped into a 24-hour day.</param>
+    /// <param name="weather">Host weather before any active rain event is applied.</param>
+    /// <param name="population">Number of resident IDs eligible to be active, starting at zero.</param>
+    /// <param name="agents">Resident observations for this tick. Missing residents are treated as inactive.</param>
+    /// <param name="vehicles">Vehicle observations for this tick, including parking and fault states.</param>
+    /// <param name="crowdCounts">Neighbor counts from 0 to 9 for every resident ID, or <see langword="null"/> to compute them locally.</param>
     internal void StepSamples(double dt, double elapsed, double hour, string weather, int population,
         AgentSample[] agents, VehicleSample[] vehicles, IReadOnlyList<int>? crowdCounts)
     {
@@ -225,6 +262,16 @@ public sealed partial class IntelligenceWorld
         UpdateMinds(dt, previousElapsed, crowdCounts);
     }
 
+    /// <summary>
+    /// Validates the tick, sets the clock and population limit, and clears the previous observation indexes.
+    /// </summary>
+    /// <param name="dt">Simulation seconds to advance, from 0 to 60.</param>
+    /// <param name="elapsed">Nondecreasing simulation time in seconds.</param>
+    /// <param name="hour">Town time in hours, wrapped into a 24-hour day.</param>
+    /// <param name="weather">Host weather before any active rain event is applied.</param>
+    /// <param name="population">Number of resident IDs eligible to be active, starting at zero.</param>
+    /// <param name="crowdCounts">Optional count per resident ID, including inactive IDs. Each count must be from 0 to 9.</param>
+    /// <returns>The previous elapsed time in seconds for detecting changes across the tick.</returns>
     private double BeginStep(double dt, double elapsed, double hour, string weather, int population, IReadOnlyList<int>? crowdCounts)
     {
         if (!double.IsFinite(dt) || dt < 0 || dt > 60 || !double.IsFinite(elapsed) || elapsed < now ||
@@ -241,12 +288,21 @@ public sealed partial class IntelligenceWorld
         return previousElapsed;
     }
 
+    /// <summary>
+    /// Records a valid physical sample and marks residents beyond the population limit inactive.
+    /// </summary>
+    /// <param name="a">Resident observation with a world position and zero-based ID.</param>
     private void Observe(AgentSample a)
     {
         if (a.Id < 0 || a.Id >= minds.Length || !double.IsFinite(a.X) || !double.IsFinite(a.Z)) return;
         observations.Set(a.Id, a.Active && a.Id >= population ? a with { Active = false } : a);
     }
 
+    /// <summary>
+    /// Indexes a vehicle observation only when its ID is in range and its position, speed and heading are
+    /// finite.
+    /// </summary>
+    /// <param name="v">Vehicle state supplied by the host for this tick.</param>
     private void Observe(VehicleSample v)
     {
         if (v.Id >= 0 && v.Id < vehicleCapacity && double.IsFinite(v.X) && double.IsFinite(v.Z) &&
@@ -263,6 +319,9 @@ public sealed partial class IntelligenceWorld
     /// current plans each step, while perception and planning can run less often
     /// for residents farther from the camera.
     /// </summary>
+    /// <param name="dt">Simulation seconds since the previous tick.</param>
+    /// <param name="previousElapsed">Elapsed simulation seconds before this tick, used to detect train arrivals.</param>
+    /// <param name="crowdCounts">Neighbor counts indexed by resident ID, or <see langword="null"/> to compute them locally.</param>
     private void UpdateMinds(double dt, double previousElapsed, IReadOnlyList<int>? crowdCounts)
     {
         spatial.Rebuild(observations.Values);
@@ -341,6 +400,11 @@ public sealed partial class IntelligenceWorld
         }
     }
 
+    /// <summary>
+    /// Ends any remaining plans and holds the resident idle while the physical actor is absent or inactive.
+    /// </summary>
+    /// <param name="mind">Resident whose current commitments must be released.</param>
+    /// <param name="observation">Last supplied position and vehicle, or <see langword="null"/> to use the home position.</param>
     private void SetInactive(Mind mind, AgentSample? observation)
     {
         const string reason = "Inactive physical actor; reservations released.";
@@ -368,11 +432,23 @@ public sealed partial class IntelligenceWorld
         mind.InactiveAt = now;
     }
 
+    /// <summary>Reads the resident's current instructions for the physical simulation.</summary>
+    /// <param name="id">Zero-based resident ID.</param>
+    /// <returns>The intent with the current commitment deadline and carried item.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="id"/> is outside the resident registry.</exception>
     public AgentIntent GetIntent(int id)
     {
         var mind = GetMind(id);
         return mind.Intent with { CommitmentUntil = mind.IntentUntil, CarriedItem = Carrying(mind) };
     }
+
+    /// <summary>
+    /// Reads the movement intent with its current commitment deadline, reusing the existing record
+    /// when the deadline has not changed.
+    /// </summary>
+    /// <param name="id">Resident ID whose intent is needed for this step.</param>
+    /// <returns>The intent used by physical controllers, without refreshing the carried item.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The ID is outside the resident registry.</exception>
     internal AgentIntent GetCurrentIntent(int id)
     {
         var mind = GetMind(id);
@@ -380,12 +456,30 @@ public sealed partial class IntelligenceWorld
             ? mind.Intent : mind.Intent with { CommitmentUntil = mind.IntentUntil };
     }
     internal string GetCarriedItem(int id) => Carrying(GetMind(id));
+
+    /// <summary>Exposes a resident's daily routine for scheduling and inspection.</summary>
+    /// <param name="id">Zero-based ID of the resident.</param>
+    /// <returns>A read-only view of the scheduled activities and their importance.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="id"/> is outside the resident registry.</exception>
     public IReadOnlyList<ScheduleEntry> GetSchedule(int id) => GetMind(id).Schedule.AsReadOnly();
+
+    /// <summary>Checks the resident's latest observation for visibility to nearby pedestrians.</summary>
+    /// <param name="id">Zero-based resident ID.</param>
+    /// <returns>Eight world units for an active pedestrian outdoors, otherwise zero.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="id"/> is outside the resident registry.</exception>
     public double GetPerceptionRange(int id)
     {
         GetMind(id);
         return observations.TryGetValue(id, out var o) && o.Active && !o.Inside && o.VehicleId is null ? 8 : 0;
     }
+
+    /// <summary>
+    /// Scores known destinations from the observed position, falling back to home when the resident is
+    /// absent. No choice is sampled.
+    /// </summary>
+    /// <param name="residentId">ID of the resident whose needs, memories and schedule affect the scores.</param>
+    /// <returns>Eligible choices and their probabilities in discovery order.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="residentId"/> is outside the resident registry.</exception>
     public IReadOnlyList<ChoiceEstimate> EvaluateChoices(int residentId)
     {
         var m = GetMind(residentId);
@@ -397,10 +491,17 @@ public sealed partial class IntelligenceWorld
     /// Returns the resident's retained softmax draws, newest first. Reading history never
     /// evaluates current choices. Legacy episodes with no recorded draw remain in the inspector.
     /// </summary>
+    /// <param name="residentId">ID of the resident whose decision evidence to read.</param>
+    /// <returns>Recorded selections and their original probabilities, draws and outcomes.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="residentId"/> is outside the resident registry.</exception>
     public IReadOnlyList<DecisionTrace> GetDecisionTraces(int residentId) =>
         GetMind(residentId).Memory.SampledDecisions()
             .Select(e => Trace(residentId, e)).ToList().AsReadOnly();
 
+    /// <summary>Resolves current display names while preserving the evidence from a recorded choice.</summary>
+    /// <param name="residentId">ID of the resident who made the choice.</param>
+    /// <param name="entry">Retained episode containing a sampled decision and its evidence.</param>
+    /// <returns>A trace of the original candidates, winning interval and outcome.</returns>
     private DecisionTrace Trace(int residentId, MemoryEntry entry)
     {
         var decision = entry.Decision!;
@@ -415,6 +516,14 @@ public sealed partial class IntelligenceWorld
             decision.SelectedAffordanceId, data.OtherProbability, data.Outcome, data.OutcomeTime, data.OutcomeReason);
     }
 
+    /// <summary>
+    /// Builds an inspector row for a sampled decision, falling back to the saved candidate list
+    /// when an older memory lacks draw evidence.
+    /// </summary>
+    /// <param name="residentId">Resident whose decision trace can be reconstructed.</param>
+    /// <param name="entry">Memory entry containing the sampled choice.</param>
+    /// <param name="history">Captured decisions to check for an existing trace.</param>
+    /// <returns>A row containing the selected probability and a trace when evidence is available.</returns>
     private InspectorRow DecisionRow(int residentId, MemoryEntry entry, IReadOnlyList<DecisionRecord> history)
     {
         var decision = entry.Decision!;
@@ -429,12 +538,27 @@ public sealed partial class IntelligenceWorld
             $"{trace.Outcome} · {decision.Probability:0.00%} · draw {trace.RandomDraw:0.00%}", decision.Probability) { Trace = trace };
     }
 
-    // A host may communicate a player-requested errand, but cannot bypass eligibility, commitments or navigation.
+    /// <summary>Requests an errand subject to destination eligibility and normal travel requirements.</summary>
+    /// <param name="residentId">ID of the resident receiving the request.</param>
+    /// <param name="affordanceId">Destination key in the town's activity catalog.</param>
+    /// <param name="urgent">Whether to interrupt a conversation or protected goal. Physical duties still take priority.</param>
+    /// <returns>True if the resident started a plan for the destination.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="residentId"/> is outside the resident registry.</exception>
     public bool RequestActivity(int residentId, string affordanceId, bool urgent = false) =>
         RequestActivity(residentId, affordanceId, urgent, DecisionType.AssignedActivity,
             new("Requested errand", urgent ? "An urgent request took priority." : "The resident accepted a requested errand.",
                 Eligibility: "The destination was available and the resident was eligible."));
 
+    /// <summary>
+    /// Checks eligibility and commitment rules before recording a requested activity and planning its
+    /// journey.
+    /// </summary>
+    /// <param name="residentId">ID of the prospective participant.</param>
+    /// <param name="affordanceId">Key of the requested destination.</param>
+    /// <param name="urgent">Whether to bypass the normal checks for yielding a commitment.</param>
+    /// <param name="type">Source of the request, used to recognize scheduled obligations.</param>
+    /// <param name="trigger">Evidence explaining why the assignment was offered.</param>
+    /// <returns>True if the resident accepted the request and a plan was started.</returns>
     internal bool RequestActivity(int residentId, string affordanceId, bool urgent, DecisionType type, DecisionTrigger trigger)
     {
         var m = GetMind(residentId);
@@ -448,6 +572,11 @@ public sealed partial class IntelligenceWorld
         return StartGoal(m, a, "Accepted requested errand; physical prerequisites still apply.", type, trigger);
     }
 
+    /// <summary>Stops the activity, releases any paired playmate and schedules a new decision.</summary>
+    /// <param name="residentId">ID of the resident whose activity the host stopped.</param>
+    /// <param name="reason">Nonblank explanation recorded with the interruption.</param>
+    /// <exception cref="ArgumentException">The reason is null, empty or whitespace.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="residentId"/> is outside the resident registry.</exception>
     public void NotifyInterrupted(int residentId, string reason)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
@@ -466,10 +595,21 @@ public sealed partial class IntelligenceWorld
         }
     }
 
-    /// <summary>Returns true only when both residents have agreed to begin a greeting.</summary>
+    /// <summary>Offers a greeting and commits both residents to a conversation if they agree.</summary>
+    /// <param name="initiatorId">ID of the resident considering a greeting.</param>
+    /// <param name="recipientId">ID of the neighbor who may respond.</param>
+    /// <returns>True if a reciprocal greeting began.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Either participant ID is outside the resident registry.</exception>
     public bool OfferConversation(int initiatorId, int recipientId) =>
         Invite(initiatorId, recipientId) == InvitationOutcome.Accepted;
 
+    /// <summary>
+    /// Checks both residents' availability, samples their willingness and records matching commitments when
+    /// both accept.
+    /// </summary>
+    /// <param name="initiatorId">ID of the resident who may offer a greeting.</param>
+    /// <param name="recipientId">ID of the neighbor whose response is sampled only after an invitation.</param>
+    /// <returns>The outcome, distinguishing ineligibility, hesitation, refusal and acceptance.</returns>
     private InvitationOutcome Invite(int initiatorId, int recipientId)
     {
         var a = GetMind(initiatorId);
@@ -532,9 +672,37 @@ public sealed partial class IntelligenceWorld
         return InvitationOutcome.Accepted;
     }
 
+    /// <summary>Registers an incident and the activity residents can discover in response.</summary>
+    /// <param name="kind">
+    /// One of <c>breakdown</c>, <c>congestion</c>, <c>gathering</c>, <c>rain</c>, <c>train</c>,
+    /// <c>emergency</c>, <c>fight</c> or <c>arrest</c>.
+    /// </param>
+    /// <param name="title">Description shown to residents and in the event list.</param>
+    /// <param name="x">World X coordinate of the event.</param>
+    /// <param name="z">World Z coordinate of the event.</param>
+    /// <param name="duration">
+    /// Lifetime in simulation seconds, greater than 0 and at most 3,600.
+    /// A value of 60 becomes 240 for breakdowns and 180 for emergencies.
+    /// </param>
+    /// <param name="targetId">Optional affected ID. For rain, -1 keeps the shower active until the host clears it.</param>
+    /// <returns>The registered event with its assigned ID and expiry.</returns>
+    /// <exception cref="ArgumentException">The event category is unknown.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A coordinate or duration is nonfinite, or the duration is out of range.</exception>
+    /// <exception cref="InvalidOperationException">The town already has 16 active events.</exception>
     public TownEvent NotifyEvent(string kind, string title, double x, double z, double duration = 60, int? targetId = null) =>
         CreateEvent(kind, title, x, z, duration, targetId, isFallenCargo: false);
 
+    /// <summary>
+    /// Applies event lifetimes and capacity limits, retiring old resolved incidents to make room.
+    /// </summary>
+    /// <param name="kind">Event category used to select the response activity.</param>
+    /// <param name="title">Description shown to residents and in the event list.</param>
+    /// <param name="x">World X coordinate of the event.</param>
+    /// <param name="z">World Z coordinate of the event.</param>
+    /// <param name="duration">Requested lifetime in simulation seconds, before category-specific adjustments.</param>
+    /// <param name="targetId">Optional affected ID. For rain, -1 keeps the shower active until the host clears it.</param>
+    /// <param name="isFallenCargo">Whether the emergency came from the random fallen cargo event.</param>
+    /// <returns>The newly registered event.</returns>
     private TownEvent CreateEvent(string kind, string title, double x, double z, double duration, int? targetId, bool isFallenCargo)
     {
         if (kind is not ("breakdown" or "congestion" or "gathering" or "rain" or "train" or "emergency" or "fight" or "arrest"))
@@ -558,12 +726,19 @@ public sealed partial class IntelligenceWorld
         return e;
     }
 
+    /// <summary>Resolves each outstanding breakdown for the vehicle after the host confirms repair.</summary>
+    /// <param name="vehicleId">ID of the repaired vehicle.</param>
     public void NotifyVehicleRepaired(int vehicleId)
     {
         foreach (var e in events.Where(e => e.Kind == "breakdown" && e.TargetId == vehicleId && !e.Resolved))
             Resolve(e, "Host confirmed physical vehicle repair.");
     }
 
+    /// <summary>Builds a resident's story from current intent and remembered experiences.</summary>
+    /// <param name="residentId">ID of the resident to inspect.</param>
+    /// <param name="detailed">Whether to include diagnostic sections, decision evidence and the next-choice forecast.</param>
+    /// <returns>A story report with the requested level of detail.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="residentId"/> is outside the resident registry.</exception>
     public InspectorReport Inspect(int residentId, bool detailed = true)
     {
         var m = GetMind(residentId);
@@ -618,6 +793,12 @@ public sealed partial class IntelligenceWorld
         ] };
     }
 
+    /// <summary>
+    /// Selects a short explanation for the current action, prioritizing assigned duties,
+    /// active encounters, and travel interruptions over general motivations.
+    /// </summary>
+    /// <param name="m">Resident state containing the current goal, schedule, and needs.</param>
+    /// <returns>A description of why the resident is acting or waiting.</returns>
     private string StoryReason(Mind m)
     {
         if (m.OnDuty) return m.Intent.Narrative;
@@ -646,7 +827,11 @@ public sealed partial class IntelligenceWorld
         };
     }
 
-    // The story card only needs a few human-readable moments. Keep raw reasoning in the inspector.
+    /// <summary>
+    /// Selects recent experiences for the story card, resolving known places, events, and companions.
+    /// </summary>
+    /// <param name="m">Resident whose memory entries are scanned from newest to oldest.</param>
+    /// <returns>Up to three descriptions in reverse chronological order.</returns>
     private string[] RecentMemories(Mind m)
     {
         var recent = new List<string>(3);
@@ -674,6 +859,11 @@ public sealed partial class IntelligenceWorld
         return recent.ToArray();
     }
 
+    /// <summary>Combines the vehicle's observed state with its owner's current plans.</summary>
+    /// <param name="vehicleId">ID of a vehicle assigned to a resident.</param>
+    /// <param name="detailed">Whether to include the owner's decision details, transport stages and relevant incidents.</param>
+    /// <returns>The owner's story with the vehicle's identity and observed behavior.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">No resident owns the vehicle.</exception>
     public InspectorReport InspectVehicle(int vehicleId, bool detailed = true)
     {
         var owner = residents.FirstOrDefault(r => r.VehicleId == vehicleId) ?? throw new ArgumentOutOfRangeException(nameof(vehicleId));
@@ -698,6 +888,10 @@ public sealed partial class IntelligenceWorld
         ] };
     }
 
+    /// <summary>Collects world positions and links for a single diagnostic overlay.</summary>
+    /// <param name="mode">One of <c>social</c>, <c>perception</c>, <c>occupancy</c>, <c>intent</c>, <c>events</c> or <c>propagation</c>.</param>
+    /// <returns>A snapshot of the requested overlay.</returns>
+    /// <exception cref="ArgumentException">The overlay mode is unknown.</exception>
     public IntelligenceDebug Debug(string mode)
     {
         var points = new List<DebugPoint>();
@@ -737,6 +931,13 @@ public sealed partial class IntelligenceWorld
         return new(mode, points, links, ["Coordinates are safe actor stands; navigation and traffic overlays belong to the physical host."]);
     }
 
+    /// <summary>
+    /// Adds daily activities around the resident's shift, honoring fixed staff hours and varying ordinary
+    /// routines with the resident's random stream.
+    /// </summary>
+    /// <param name="mind">Resident whose schedule receives the new entries.</param>
+    /// <param name="workplace">Assigned workplace providing opening hours and shift patterns.</param>
+    /// <returns>The work entry used to set the resident's personal shift hours.</returns>
     private ScheduleEntry BuildRoutine(Mind mind, SemanticAffordance workplace)
     {
         var identity = mind.Identity;
@@ -799,6 +1000,10 @@ public sealed partial class IntelligenceWorld
         return work;
     }
 
+    /// <summary>
+    /// Registers the base town's public destinations with their approach points, schedules, capacities and
+    /// activity effects.
+    /// </summary>
     private void CreatePlaces()
     {
         AddPublic("barber", "Frank’s Barber", "groom", -28.05, -13, 2, 18, 8, 18, true, "haircut", new(Stimulation: -.2));
@@ -828,6 +1033,21 @@ public sealed partial class IntelligenceWorld
         for (var i = 0; i < mailboxes.Length; i++) AddPublic("mailbox-" + i, "Three-cent letter " + (i + 1), "deliver", mailboxes[i].X, mailboxes[i].Z, 1, 5, 6, 20, false, "letter delivered; purpose");
     }
 
+    /// <summary>
+    /// Maps a public activity to its physical venue and makes it discoverable by residents passing nearby.
+    /// </summary>
+    /// <param name="id">Unique key used by plans, discovery and reservations.</param>
+    /// <param name="name">Display name shown in the inspector and narratives.</param>
+    /// <param name="activity">Activity key used for scoring and default effects.</param>
+    /// <param name="x">World X coordinate of the approach point.</param>
+    /// <param name="z">World Z coordinate of the approach point.</param>
+    /// <param name="capacity">Maximum number of simultaneous reservations.</param>
+    /// <param name="duration">Baseline activity duration in simulation seconds.</param>
+    /// <param name="opens">Opening time in fractional town hours.</param>
+    /// <param name="closes">Closing time in fractional town hours.</param>
+    /// <param name="indoor">Whether the host must confirm entry before the resident can perform the activity.</param>
+    /// <param name="effects">Description of the benefits shown in the inspector.</param>
+    /// <param name="needDeltas">Optional changes to needs, overriding the activity defaults.</param>
     private void AddPublic(string id, string name, string activity, double x, double z, int capacity, double duration,
         double opens, double closes, bool indoor, string effects, NeedDelta? needDeltas = null)
     {
@@ -847,6 +1067,27 @@ public sealed partial class IntelligenceWorld
         if (id == "platform") publicAffordances[^1].Available = AtPlatform;
     }
 
+    /// <summary>
+    /// Registers a destination in the ordered catalog and its ID index, filling in default effects where
+    /// needed.
+    /// </summary>
+    /// <param name="id">Unique key used by plans, discovery and reservations.</param>
+    /// <param name="name">Display name shown in the inspector and narratives.</param>
+    /// <param name="place">Physical venue key shared by activities at the same location.</param>
+    /// <param name="activity">Activity key used for scoring and default effects.</param>
+    /// <param name="x">World X coordinate of the approach point.</param>
+    /// <param name="z">World Z coordinate of the approach point.</param>
+    /// <param name="capacity">Maximum number of simultaneous reservations.</param>
+    /// <param name="duration">Baseline activity duration in simulation seconds.</param>
+    /// <param name="opens">Opening time in fractional town hours.</param>
+    /// <param name="closes">Closing time in fractional town hours.</param>
+    /// <param name="indoor">Whether the host must confirm entry before the resident can perform the activity.</param>
+    /// <param name="owner">Resident ID for a private destination, or <see langword="null"/> for shared use.</param>
+    /// <param name="preconditions">Description of the requirements shown in the inspector.</param>
+    /// <param name="effects">Description of the benefits shown in the inspector.</param>
+    /// <param name="eventId">ID of the incident that enables this activity, if applicable.</param>
+    /// <param name="needDeltas">Optional changes to needs, overriding the activity defaults.</param>
+    /// <returns>The registered destination, including the need changes applied on completion.</returns>
     private SemanticAffordance Add(string id, string name, string place, string activity, double x, double z, int capacity,
         double duration, double opens, double closes, bool indoor, int? owner, string preconditions, string effects, string? eventId = null,
         NeedDelta? needDeltas = null)
@@ -861,8 +1102,11 @@ public sealed partial class IntelligenceWorld
         return a;
     }
 
-    // Perception still walks the original event list in order. Direct lookups
-    // during availability checks and memory decay use the same objects by ID.
+    /// <summary>
+    /// Registers the incident in perception order and by ID. Adds a response destination,
+    /// disabling autonomous visits when a physical controller owns the response.
+    /// </summary>
+    /// <param name="e">Event to expose to perception and memory lookups.</param>
     private void RegisterEvent(TownEvent e)
     {
         events.Add(e);
@@ -892,6 +1136,10 @@ public sealed partial class IntelligenceWorld
     // edits. Track the latest expiry so overlapping showers remain independent.
     private (int Active, double? RainUntil) EventSummary => eventSummary ??= SummarizeEvents();
 
+    /// <summary>
+    /// Counts unresolved events and determines when the last overlapping rain event will end.
+    /// </summary>
+    /// <returns>Active event count and the latest rain expiry in simulation seconds, or no expiry when dry.</returns>
     private (int, double?) SummarizeEvents()
     {
         var active = 0;
@@ -905,6 +1153,10 @@ public sealed partial class IntelligenceWorld
         return (active, rainUntil);
     }
 
+    /// <summary>
+    /// Refreshes response locations, removes expired or inactive reservations and checks operating conditions
+    /// before residents choose.
+    /// </summary>
     private void UpdateAvailability()
     {
         // Free expired or vacated spots before anyone chooses a destination.
@@ -924,8 +1176,13 @@ public sealed partial class IntelligenceWorld
         }
     }
 
-    // The school planner owns all 24 desks. Ordinary work goals share the
-    // two teaching stations, including time in the aisle on the way out.
+    /// <summary>
+    /// Counts staff heading to work or still in the school, including those on their way out.
+    /// The school planner handles pupil desks separately.
+    /// </summary>
+    /// <param name="teacher">Resident seeking a teaching station.</param>
+    /// <param name="job">Candidate school assignment.</param>
+    /// <returns>True if an adult can claim or retain one of the two teaching stations.</returns>
     private bool TeachingStationFree(Mind teacher, SemanticAffordance job)
     {
         if (job.Activity != "work" || teacher.Identity.Appearance?.Category == "child") return false;
@@ -942,10 +1199,23 @@ public sealed partial class IntelligenceWorld
         return true;
     }
 
+    /// <summary>
+    /// Checks opening hours, train presence, capacity and resident-specific requirements for a destination.
+    /// </summary>
+    /// <param name="m">Resident considering or renewing the goal.</param>
+    /// <param name="a">Destination to check against current conditions.</param>
+    /// <returns>True if the activity is available and compatible with this resident.</returns>
     private bool Eligible(Mind m, SemanticAffordance a) => a.Available &&
         ScheduleEntry.InHours(hour, a.Opens, a.Closes) && (a.Id != "platform" || AtPlatform) &&
         Compatible(m, a, m.HasTools || byAffordance["hardware"].Available);
 
+    /// <summary>
+    /// Checks ownership, occupation, age, incident knowledge, tools and reservation capacity.
+    /// </summary>
+    /// <param name="m">Resident whose qualifications and reservations to inspect.</param>
+    /// <param name="a">Destination whose entry rules apply.</param>
+    /// <param name="canGetTools">Whether tools are already held or can be collected for assistance.</param>
+    /// <returns>True if the resident meets the requirements and can retain or claim a place.</returns>
     private bool Compatible(Mind m, SemanticAffordance a, bool canGetTools) =>
         !(expanded && a.Activity == "work" && m.Identity.Role == "officer") &&
         (a.ResidentId is null || a.ResidentId == m.Identity.Id) &&
@@ -964,6 +1234,8 @@ public sealed partial class IntelligenceWorld
     /// A flexible trip gets protection in its last ten town minutes only while
     /// the resident is making progress. A stalled approach can still be reconsidered.
     /// </remarks>
+    /// <param name="context">Resident and observation used to assess progress and score alternatives.</param>
+    /// <returns>Running to keep the goal, or failure to let the tree choose again.</returns>
     private BehaviorStatus ProtectGoal(CognitionContext context)
     {
         var m = context.Mind;
@@ -991,6 +1263,10 @@ public sealed partial class IntelligenceWorld
     /// utility scores to probabilities. Stable discovery order keeps seeded
     /// choices reproducible across saves.
     /// </summary>
+    /// <param name="m">Resident whose needs, preferences and memories supply the scoring context.</param>
+    /// <param name="o">Physical origin used for distance and journey estimates.</param>
+    /// <param name="temperature">Receives the softmax temperature derived from the town's randomness setting.</param>
+    /// <returns>Eligible destinations in stable order with utility scores and selection probabilities.</returns>
     private List<ChoiceEstimate> Evaluate(Mind m, AgentSample o, out double temperature)
     {
         var scores = activitySelection.ScoreBuffer(m.Memory.Discovered.Count);
@@ -1014,6 +1290,8 @@ public sealed partial class IntelligenceWorld
     /// Samples an activity using the resident's random stream and distinguishes
     /// a free choice from replanning after an earlier goal.
     /// </summary>
+    /// <param name="context">Resident, current observation and whether a goal existed before this decision cycle.</param>
+    /// <returns>Running if a goal started, or failure to allow the idle fallback.</returns>
     private BehaviorStatus Choose(CognitionContext context)
     {
         var m = context.Mind;
@@ -1033,6 +1311,10 @@ public sealed partial class IntelligenceWorld
     /// Records the sampled choice and its alternatives before starting the goal
     /// so a failed start remains visible as an abandoned decision.
     /// </summary>
+    /// <param name="m">Resident whose most recent evaluation supplied the candidates.</param>
+    /// <param name="sample">Chosen destination, random draw and winning probability interval.</param>
+    /// <param name="temperature">Softmax temperature used to compute the recorded probabilities.</param>
+    /// <param name="source">Whether the draw was a free choice or a reconsideration.</param>
     private void StartDecision(Mind m, SampledChoice sample, double temperature, DecisionSource source)
     {
         var choice = sample.Choice;
@@ -1048,6 +1330,12 @@ public sealed partial class IntelligenceWorld
     /// Checks eligibility and the availability of every planned stop before
     /// reserving the destination and starting navigation.
     /// </summary>
+    /// <param name="m">Resident who will own the plan and its reservation.</param>
+    /// <param name="a">Final destination, which can require a preliminary stop for tools.</param>
+    /// <param name="reason">Explanation to display while the resident pursues the goal.</param>
+    /// <param name="type">Decision mechanism that initiated the plan.</param>
+    /// <param name="trigger">Rule evidence, or <see langword="null"/> for an already recorded sampled choice.</param>
+    /// <returns>True if eligibility and prerequisite checks allowed the plan to start.</returns>
     private bool StartGoal(Mind m, SemanticAffordance a, string reason, DecisionType type, DecisionTrigger? trigger)
     {
         if (!Eligible(m, a)) return false;
@@ -1079,6 +1367,9 @@ public sealed partial class IntelligenceWorld
     /// Records a closed or timed-out goal as abandoned before attempting
     /// an eligible indoor alternative as a separate decision.
     /// </summary>
+    /// <param name="m">Resident abandoning the current goal.</param>
+    /// <param name="site">Key of the original destination, used to select an indoor alternative.</param>
+    /// <param name="o">Physical state for the idle intent, or <see langword="null"/> when absent.</param>
     private void LeaveUnavailableGoal(Mind m, string site, AgentSample? o)
     {
         var shelter = site switch
@@ -1105,6 +1396,8 @@ public sealed partial class IntelligenceWorld
     /// A normal activity requires arrival and time spent performing it before
     /// the resident receives its benefits.
     /// </summary>
+    /// <param name="m">Resident whose social commitment or current plan should advance.</param>
+    /// <param name="o">Current physical state used to verify proximity, travel and entry.</param>
     private void Execute(Mind m, AgentSample o)
     {
         if (m.Partner is int partner)
@@ -1229,6 +1522,15 @@ public sealed partial class IntelligenceWorld
 
     internal Func<int, double, double, bool>? BicycleUnhelpful { get; set; }
 
+    /// <summary>
+    /// Updates the host's travel instructions for walking, boarding, driving or leaving a vehicle. Arrival
+    /// requires a matching physical observation.
+    /// </summary>
+    /// <param name="m">Resident whose travel stage and intent are updated.</param>
+    /// <param name="o">Observed position, motion and vehicle occupancy.</param>
+    /// <param name="target">Current stop in the plan, which may be the supply shop.</param>
+    /// <param name="reportArrival">Whether to publish an arrival intent before the next action begins.</param>
+    /// <returns>True when the resident is out of the vehicle and within the stop's arrival tolerance.</returns>
     private bool Navigate(Mind m, AgentSample o, SemanticAffordance target, bool reportArrival = true)
     {
         // A slide rider moves with the action. Validate the previous physical pose before
@@ -1290,6 +1592,7 @@ public sealed partial class IntelligenceWorld
     /// Marks the goal complete, reinforces the activity preference, and releases
     /// the reservation before the resident can choose another goal.
     /// </summary>
+    /// <param name="m">Resident who finished the final action. A newspaper purchase may start a reading trip.</param>
     private void Finish(Mind m)
     {
         if (m.Goal is null) return;
@@ -1308,12 +1611,18 @@ public sealed partial class IntelligenceWorld
         if (purchasedPaper) FindReadingSeat(m);
     }
 
+    /// <summary>Applies the activity's need changes and accompanying improvement in mood and stress.</summary>
+    /// <param name="m">Resident who completed the activity.</param>
+    /// <param name="d">Signed changes to the resident's unmet needs.</param>
     private static void Satisfy(Mind m, NeedDelta d)
     {
         m.Needs = NeedDynamics.Apply(in m.Needs, d);
         m.Emotion = EmotionDynamics.AfterSatisfaction(in m.Emotion);
     }
 
+    /// <summary>Applies the completed activity's need changes, item exchanges and incident outcomes.</summary>
+    /// <param name="m">Resident who performed the activity.</param>
+    /// <param name="a">Destination supplying the effects and any associated incident.</param>
     private void ApplyEffects(Mind m, SemanticAffordance a)
     {
         Satisfy(m, CompletionEffects(a, m.SlotGesture, m.Intent.Gesture));
@@ -1336,6 +1645,15 @@ public sealed partial class IntelligenceWorld
         }
     }
 
+    /// <summary>
+    /// Advances need levels using the previous intent and then adjusts emotions to the new levels.
+    /// </summary>
+    /// <param name="m">Resident whose needs and mood are updated.</param>
+    /// <param name="observed">Latest physical state, or the default sample for an absent resident.</param>
+    /// <param name="dt">Simulation seconds to advance.</param>
+    /// <param name="crowdCount">Nearby resident count for the crowding response.</param>
+    /// <param name="raining">Whether rain is in effect after local weather overrides.</param>
+    /// <param name="blend">Fraction of the emotional response to apply this tick.</param>
     private void UpdateNeeds(Mind m, in AgentSample observed, double dt, int crowdCount, bool raining, double blend)
     {
         var workingHours = false;
@@ -1348,6 +1666,12 @@ public sealed partial class IntelligenceWorld
         m.Emotion = EmotionDynamics.Advance(in m.Emotion, in m.Needs, traits, blend);
     }
 
+    /// <summary>
+    /// Discovers nearby destinations, witnesses local incidents and town-wide announcements, and learns news
+    /// from a conversation partner.
+    /// </summary>
+    /// <param name="m">Resident whose discoveries and event knowledge may change.</param>
+    /// <param name="o">Resident position used for range checks.</param>
     private void Perceive(Mind m, AgentSample o)
     {
         foreach (var a in publicAffordances)
@@ -1363,6 +1687,13 @@ public sealed partial class IntelligenceWorld
         }
     }
 
+    /// <summary>
+    /// Approaches nearby neighbors in resident ID order until a greeting starts or the initiator stops
+    /// trying.
+    /// </summary>
+    /// <param name="m">Prospective initiator with a social need and invitation cooldown.</param>
+    /// <param name="o">Physical state used to check eligibility and find neighbors.</param>
+    /// <returns>True if both residents accepted a conversation.</returns>
     private bool TrySocial(Mind m, AgentSample o)
     {
         if (now < m.NextInvitationAt || !ConversationPolicy.ShouldInitiate(in o, m.Needs.Social, sociability)) return false;
@@ -1380,6 +1711,8 @@ public sealed partial class IntelligenceWorld
     /// ongoing assistance. A friend's eligible call takes priority, and roadside
     /// volunteers must already be nearby, on foot, and carrying tools.
     /// </summary>
+    /// <param name="m">Resident whose commitments, knowledge and friendships influence the response.</param>
+    /// <param name="o">Observed location and travel mode used to check whether the resident can help.</param>
     /// <returns>True when the resident starts a response plan.</returns>
     private bool TryEmergency(Mind m, AgentSample o)
     {
@@ -1438,6 +1771,12 @@ public sealed partial class IntelligenceWorld
     private void Share(Mind source, Mind recipient) =>
         knowledge.Share(source.Identity, source.Memory, recipient.Memory, now);
 
+    /// <summary>
+    /// Exchanges news, strengthens both relationships and releases both commitments. A nearby crowd can
+    /// prompt a gathering.
+    /// </summary>
+    /// <param name="a">Participant whose location is used to check for a potential gathering.</param>
+    /// <param name="b">Conversation partner who shares the completion and cooldown.</param>
     private void CompleteConversation(Mind a, Mind b)
     {
         Share(a, b);
@@ -1474,6 +1813,11 @@ public sealed partial class IntelligenceWorld
     /// When <paramref name="keepDuty"/> is set, the controlling duty and its
     /// decision remain active.
     /// </summary>
+    /// <param name="m">Resident whose current plan is being cleared.</param>
+    /// <param name="reason">Explanation for the resident and any affected partner.</param>
+    /// <param name="memory">Whether to remember the interruption of an active goal or activity.</param>
+    /// <param name="outcome">Outcome recorded for the displaced decision.</param>
+    /// <param name="keepDuty">Whether to preserve the controller's duty and the associated decision.</param>
     private void Interrupt(Mind m, string reason, bool memory, DecisionOutcome outcome = DecisionOutcome.Interrupted,
         bool keepDuty = false)
     {
@@ -1510,6 +1854,10 @@ public sealed partial class IntelligenceWorld
         m.Reason = reason;
     }
 
+    /// <summary>
+    /// Clears activity and play assignments and removes the resident's claims at the goal and tool shop.
+    /// </summary>
+    /// <param name="m">Resident whose reservations should be released.</param>
     private void Release(Mind m)
     {
         m.Lunch = false;
@@ -1523,6 +1871,10 @@ public sealed partial class IntelligenceWorld
         byAffordance["hardware"].Slots.RemoveAll(m.OwnsSlot);
     }
 
+    /// <summary>
+    /// Ages memories and relationships since the last review and removes expired news and social cooldowns.
+    /// </summary>
+    /// <param name="m">Resident whose previous decay time determines the interval.</param>
     private void Decay(Mind m)
     {
         var delta = Math.Max(0, now - m.LastDecay);
@@ -1547,6 +1899,12 @@ public sealed partial class IntelligenceWorld
         return false;
     }
 
+    /// <summary>
+    /// Expires incidents, detects weather, train and vehicle changes, updates congestion and samples
+    /// spontaneous events.
+    /// </summary>
+    /// <param name="dt">Simulation seconds used for queue timers and random event probability.</param>
+    /// <param name="previousElapsed">Elapsed simulation seconds before the tick, used to detect a platform arrival.</param>
     private void UpdateEvents(double dt, double previousElapsed)
     {
         foreach (var e in events.Where(e => !e.Resolved && now >= e.Expires))
@@ -1594,6 +1952,12 @@ public sealed partial class IntelligenceWorld
         }
     }
 
+    /// <summary>
+    /// Attempts a vehicle fault, fallen cargo incident or gathering subject to fleet availability and quiet
+    /// hours.
+    /// </summary>
+    /// <param name="site">Public destination for a gathering or cargo incident.</param>
+    /// <param name="hazard">Uniform draw in [0, 1) selecting the event category or a quiet outcome.</param>
     private void StartRandomEvent(SemanticAffordance site, double hazard)
     {
         if (hazard < .38)
@@ -1621,10 +1985,19 @@ public sealed partial class IntelligenceWorld
         }
     }
 
-    // An average half hour of town time at 1×, independent of the step size.
+    /// <summary>Converts the town's event rate to a probability for a single simulation step.</summary>
+    /// <param name="dt">Length of the step in simulation seconds.</param>
+    /// <param name="frequency">Rate multiplier relative to one event per half hour of town time.</param>
+    /// <returns>Probability of triggering a random event attempt during the step.</returns>
     internal static double RandomEventChance(double dt, double frequency) =>
         1 - Math.Exp(-dt * frequency * TownSimulation.TownHoursPerSecond / .5);
 
+    /// <summary>
+    /// Moves response points away from road centers, taking the target vehicle's position and heading into
+    /// account when available.
+    /// </summary>
+    /// <param name="incident">Incident that residents may approach on foot.</param>
+    /// <returns>World X and Z coordinates for the response destination.</returns>
     private (double X, double Z) ResponseStand(TownEvent incident)
     {
         ReadOnlySpan<double> roadX = expanded && incident.Z is >= 39 and <= 70
@@ -1680,6 +2053,12 @@ public sealed partial class IntelligenceWorld
     }
 
     private int randomIndex(int count) => Math.Min(count - 1, (int)(random.Next() * count));
+
+    /// <summary>
+    /// Removes the incident and its response destination, clears residents' knowledge and abandons
+    /// outstanding response plans.
+    /// </summary>
+    /// <param name="e">Resolved incident leaving the event registry.</param>
     private void RetireEvent(TownEvent e)
     {
         events.Remove(e);
@@ -1693,6 +2072,12 @@ public sealed partial class IntelligenceWorld
             if (m.Goal?.EventId == e.Id) Interrupt(m, "Resolved incident retired from the bounded event registry.", false, DecisionOutcome.Abandoned);
         }
     }
+
+    /// <summary>
+    /// Records the outcome, closes the response destination and releases all of its reservations.
+    /// </summary>
+    /// <param name="e">Incident that has ended.</param>
+    /// <param name="resolution">Explanation retained until the incident is retired.</param>
     private void Resolve(TownEvent e, string resolution)
     {
         e.Resolved = true;
@@ -1701,6 +2086,18 @@ public sealed partial class IntelligenceWorld
         if (byAffordance.TryGetValue("respond-" + e.Id, out var a)) { a.Available = false; a.Slots.Clear(); }
     }
 
+    /// <summary>
+    /// Builds the physical instructions for the current stop, including action progress, pose and any
+    /// delivery mailbox.
+    /// </summary>
+    /// <param name="m">Resident whose plan and commitment supply the instructions.</param>
+    /// <param name="target">Current destination or prerequisite stop.</param>
+    /// <param name="travelling">Whether to move toward the destination.</param>
+    /// <param name="inside">Whether the actor should enter or stay indoors.</param>
+    /// <param name="vehicle">Whether the actor needs a vehicle for this leg.</param>
+    /// <param name="vehicleId">Vehicle to use or exit, if applicable.</param>
+    /// <param name="gesture">Requested action pose, adjusted for sleeping or sorting mail.</param>
+    /// <returns>The current intent, reusing the previous instance when all fields match.</returns>
     private AgentIntent Intent(Mind m, SemanticAffordance target, bool travelling, bool inside, bool vehicle, int? vehicleId, string gesture)
     {
         var progress = m.Stage == "Perform" ? Math.Clamp((now - m.PerformStarted) / Math.Max(.001, m.PerformUntil - m.PerformStarted), 0, 1) : 0;
@@ -1713,6 +2110,27 @@ public sealed partial class IntelligenceWorld
             m.CommitmentUntil, m.PlanView, progress, mailbox);
     }
 
+    /// <summary>
+    /// Reuses the previous intent only when its fields match, including the exact floating-point values and
+    /// the plan reference.
+    /// </summary>
+    /// <param name="m">Resident holding the cached intent.</param>
+    /// <param name="activity">Activity requested by the resident.</param>
+    /// <param name="narrative">Reason for the current instructions.</param>
+    /// <param name="x">World X coordinate of the requested destination.</param>
+    /// <param name="z">World Z coordinate of the requested destination.</param>
+    /// <param name="travelling">Whether the resident should travel.</param>
+    /// <param name="inside">Whether the resident should be indoors.</param>
+    /// <param name="vehicle">Whether the resident wants to use a vehicle.</param>
+    /// <param name="vehicleId">Vehicle to use or exit, if applicable.</param>
+    /// <param name="partnerId">Conversation partner's resident ID, if any.</param>
+    /// <param name="affordanceId">Destination key for the current stop, if any.</param>
+    /// <param name="gesture">Physical action to display.</param>
+    /// <param name="until">Commitment deadline in elapsed simulation seconds.</param>
+    /// <param name="plan">Read-only view of the resident's planned actions.</param>
+    /// <param name="progress">Fraction of the current action completed.</param>
+    /// <param name="mailbox">Index of the mailbox receiving a delivery, if applicable.</param>
+    /// <returns>The matching cached intent or a new instance stored for the next tick.</returns>
     private static AgentIntent ReuseIntent(Mind m, string activity, string narrative, double x, double z,
         bool travelling, bool inside, bool vehicle, int? vehicleId, int? partnerId, string? affordanceId,
         string gesture, double until, IReadOnlyList<PlannedAction> plan, double progress = 0, int? mailbox = null)
@@ -1737,6 +2155,11 @@ public sealed partial class IntelligenceWorld
     private AgentIntent Idle(Mind m, AgentSample? o) =>
         new("idle", m.Reason, o?.X ?? m.Identity.Home.X, o?.Z ?? m.Identity.Home.Z, false, false, false,
             o?.VehicleId, null, null, "idle", now, m.PlanView);
+
+    /// <summary>Maps the chosen activity and the resident’s work role to a default gesture.</summary>
+    /// <param name="m">Resident whose role distinguishes work actions.</param>
+    /// <param name="activity">Activity key from the current plan.</param>
+    /// <returns>The gesture identifier, falling back to <c>looking</c> for an unknown activity.</returns>
     private static string Gesture(Mind m, string activity) => activity switch
     {
         "assist" => "repairing", "deliver" => "delivering", "rest" => "seated", "socialize" => "talking", "eat" => "eating",

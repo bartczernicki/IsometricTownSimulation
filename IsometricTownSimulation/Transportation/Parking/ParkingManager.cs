@@ -35,12 +35,22 @@ internal sealed class ParkingManager(TownSimulation town)
     internal void AddBicycleBay(ParkingBay bay) => parkingBays.Add(bay);
     internal void ClearLanePaths() => lanePaths.Clear();
 
-    // Spawn, reactivation, trips and diversions must agree on who can claim a
-    // space. Fuel stops and the wrecker's return have their own reservations.
+    /// <summary>
+    /// Checks vehicle and bay compatibility before testing occupancy or clearance.
+    /// The fuel pump and the wrecker’s return space have separate reservation rules.
+    /// </summary>
+    /// <param name="car">The vehicle seeking a regular parking space.</param>
+    /// <param name="bay">The bay to check for service, fleet and bicycle restrictions.</param>
+    /// <returns><see langword="true"/> if the vehicle is allowed to claim this bay for normal parking.</returns>
     internal bool CanUseBay(Car car, ParkingBay bay) => !bay.IsService &&
         (car.Id == PoliceDispatch.Wagon) == (bay.Id == town.Police.BaseBay) &&
         (car.Id == VehicleRecovery.Wrecker) == (bay.Id == TowBase) && bay.IsBicycle == (car.Kind == "bicycle");
 
+    /// <summary>
+    /// Builds directed lanes and legal turns from the street network, fits parking bays
+    /// around obstacles and walking routes, then adds the bicycle racks.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The number of non-service bays does not exceed the size of the vehicle fleet.</exception>
     internal void BuildParkingAndLanes()
     {
         foreach (var node in town.Streets) foreach (var next in node.Edges)
@@ -120,6 +130,11 @@ internal sealed class ParkingManager(TownSimulation town)
         town.Bicycles.BuildBikeRacks();
     }
 
+    /// <summary>
+    /// Stops a blocked vehicle and times its wait to pull out. If the driver can
+    /// continue on foot after a prolonged wait, releases the unused destination bay.
+    /// </summary>
+    /// <param name="car">The vehicle waiting for clearance to maneuver.</param>
     internal void WaitForManeuver(Car car)
     {
         car.Velocity = 0;
@@ -145,9 +160,11 @@ internal sealed class ParkingManager(TownSimulation town)
         car.Status = "Leaving the car parked to continue on foot";
     }
 
-    // An incident on the final block can prevent admission for the entire
-    // repair. A driver still at the stop line can choose a nearby block and
-    // walk the last leg. Never change a reserved pump or interrupt a turn.
+    /// <summary>
+    /// Reroutes a driver waiting at a stop line, keeping the reserved bay when possible or finding
+    /// another block for the final walk. Leaves fuel reservations and turns in progress intact.
+    /// </summary>
+    /// <param name="car">The stopped vehicle whose route and bay reservation may change.</param>
     internal void TryAlternateParking(Car car)
     {
         if (car.CurrentBay >= 0 || car.TargetBay < 0 || car.Passed.Count != 0 ||
@@ -264,6 +281,10 @@ internal sealed class ParkingManager(TownSimulation town)
         }
     }
 
+    /// <summary>Selects a free pump clear of nearby vehicles and tries to route the driver to it.</summary>
+    /// <param name="car">The vehicle requesting fuel. Bicycles are ineligible.</param>
+    /// <param name="destination">The original trip destination to retain for the onward journey.</param>
+    /// <returns><see langword="true"/> if the vehicle started a trip to a fuel bay.</returns>
     internal bool TryPlanFuelStop(Car car, Point destination)
     {
         if (car.Kind == "bicycle") return false;
@@ -276,8 +297,13 @@ internal sealed class ParkingManager(TownSimulation town)
         return car.Trip;
     }
 
-    // At corners, two recessed parking spaces can fit while their
-    // curved pullouts still sweep over the other vehicle's bumper.
+    /// <summary>
+    /// Checks whether entering or leaving one bay would clip a vehicle in another, even when both
+    /// parked vehicles fit. Tests both sedan and truck footprints.
+    /// </summary>
+    /// <param name="bay">The bay the moving vehicle enters and leaves.</param>
+    /// <param name="parked">The bay occupied by the stationary vehicle.</param>
+    /// <returns><see langword="true"/> if any tested pairing conflicts during entry or exit.</returns>
     private static bool BayConflict(ParkingBay bay, ParkingBay parked)
     {
         var path = new Route();
@@ -293,6 +319,9 @@ internal sealed class ParkingManager(TownSimulation town)
         return false;
     }
 
+    /// <summary>Tests both approach and departure curves for clearance from ground-level obstacles.</summary>
+    /// <param name="bay">The proposed space and its access points.</param>
+    /// <returns><see langword="true"/> if both a delivery truck and a sedan can enter and leave safely.</returns>
     private static bool BayClear(ParkingBay bay)
     {
         var path = new Route();
@@ -306,6 +335,13 @@ internal sealed class ParkingManager(TownSimulation town)
         return true;
     }
 
+    /// <summary>Appends a cubic curve between a through lane and a parking space.</summary>
+    /// <param name="path">The route to extend.</param>
+    /// <param name="from">The start of the maneuver.</param>
+    /// <param name="to">The end of the maneuver.</param>
+    /// <param name="direction">The lane's forward unit vector, used for both endpoint tangents.</param>
+    /// <param name="arriving"><see langword="true"/> to enter a space or <see langword="false"/> to merge back into traffic.</param>
+    /// <param name="bicycle"><see langword="true"/> to use the shorter lane approach and longer rack alignment for a bicycle.</param>
     internal static void AddParkingCurve(Route path, Point from, Point to, Point direction, bool arriving, bool bicycle = false)
     {
         // Run parallel to the rail at the lock, but turn out soon enough
@@ -317,8 +353,15 @@ internal sealed class ParkingManager(TownSimulation town)
         Society.AddCurve(path, from, from + direction * lead, to - direction * tail, to);
     }
 
-    // Separating axes of a translated oriented body and a ground-level rectangle.
-    // The segment normal is needed for a reverse or diagonal movement.
+    /// <summary>
+    /// Sweeps a vehicle at a fixed heading past ground-level obstacles, using the segment normal
+    /// to account for reverse and diagonal movement.
+    /// </summary>
+    /// <param name="start">The vehicle's initial position.</param>
+    /// <param name="end">Its proposed position after the move.</param>
+    /// <param name="yaw">The vehicle heading in radians, independent of the direction of travel.</param>
+    /// <param name="kind">The vehicle type used to size the footprint.</param>
+    /// <returns><see langword="true"/> if the swept footprint clears every obstacle with the required margin.</returns>
     internal static bool ClearOfBuildings(Point start, Point end, double yaw, string kind)
     {
         var hull = Society.VehicleHull(start, yaw, kind);
@@ -344,6 +387,10 @@ internal sealed class ParkingManager(TownSimulation town)
         return true;
     }
 
+    /// <summary>Projects a point onto the street centerline, clamping the projection to the lane's endpoints.</summary>
+    /// <param name="lane">The directed lane whose congestion is being evaluated.</param>
+    /// <param name="point">The observed vehicle position.</param>
+    /// <returns>Distance in meters to the closest point on the street segment.</returns>
     private double LaneDistance(Lane lane, Point point)
     {
         var offset = point - town.Streets[lane.From].Position;
@@ -352,6 +399,10 @@ internal sealed class ParkingManager(TownSimulation town)
     }
 
     /// <summary>A* over directed lanes; connections encode legal junction turns and no reversing.</summary>
+    /// <param name="start">ID of the vehicle's current lane.</param>
+    /// <param name="goal">ID of the destination lane. Using the starting lane requests a circuit.</param>
+    /// <returns>Lane IDs from start through goal, selected using distance, turn costs and congestion.</returns>
+    /// <exception cref="InvalidOperationException">No legal route connects the two lanes.</exception>
     internal IReadOnlyList<int> FindLanePath(int start, int goal)
     {
         var epoch = (int)(town.Elapsed / 30);

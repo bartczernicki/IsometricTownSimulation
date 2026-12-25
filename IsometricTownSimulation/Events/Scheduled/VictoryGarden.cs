@@ -14,6 +14,11 @@ internal sealed class VictoryGarden(TownSimulation town)
     internal static readonly Point CabbageRow = new(-33.46, 80.45), TomatoRow = new(-33.04, 82.7);
     internal static Point Center => (TomatoRow + CabbageRow) * .5;
 
+    /// <summary>
+    /// Invites a nearby resident for each vegetable row when the dry-weather gardening window opens.
+    /// </summary>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="wet">Whether rain prevents garden work.</param>
     internal void Plan(double h, bool wet)
     {
         if (town.Program.Enter("garden", !wet && h >= 9.5 - town.Schedule.TravelLead(32) && h < 11 &&
@@ -28,6 +33,16 @@ internal sealed class VictoryGarden(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Guides a gardener to the assigned row and times the watering or harvesting gesture.
+    /// </summary>
+    /// <param name="d">The row assignment and current animation state.</param>
+    /// <param name="n">The gardener following the assignment.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="wet">Whether rain ends the visit.</param>
+    /// <param name="at">Whether the resident has reached the current target.</param>
+    /// <param name="age">Simulation seconds since reaching the current target, or zero before arrival.</param>
+    /// <returns><see langword="true"/> while the gardening appointment can continue.</returns>
     internal bool Direct(Appointment d, Resident n, double h, bool wet, bool at, double age)
     {
         if (wet || h < 9.5 - town.Schedule.TravelLead(32) || h >= 11) return false;

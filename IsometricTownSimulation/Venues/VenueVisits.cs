@@ -29,6 +29,9 @@ internal sealed class VenueVisits(TownSimulation town, int seed)
     internal bool ClosingCrowdAtDoor => lastCall.CrowdAtDoor;
     internal static bool ClosingWindow(double h) => LastCall.InWindow(h);
 
+    /// <summary>
+    /// Clears temporary nightlife and closing state and resolves each venue’s entrance on the walking network.
+    /// </summary>
     internal void SetUpVenues()
     {
         nightlife.Reset();
@@ -39,6 +42,14 @@ internal sealed class VenueVisits(TownSimulation town, int seed)
             place.Door = town.EntranceNode(place.Doorstep);
     }
 
+    /// <summary>
+    /// Ranks available adult visitors by distance and venue preferences, excluding conflicting duties,
+    /// recent patrons, and residents in the middle of a crossing or vehicle trip.
+    /// </summary>
+    /// <param name="brain">Source of identities, personality traits, and attendance eligibility.</param>
+    /// <param name="place">Venue seeking a participant.</param>
+    /// <param name="staging">Whether to require a guest who can be placed immediately without interrupting travel.</param>
+    /// <returns>The best eligible resident, or <see langword="null"/> if none qualify.</returns>
     private Resident? ChooseVisitor(IntelligenceWorld brain, Venue place, bool staging = false)
     {
         // Keep children, on-duty responders and occupied cars out of the selection.
@@ -72,6 +83,13 @@ internal sealed class VenueVisits(TownSimulation town, int seed)
         return best;
     }
 
+    /// <summary>
+    /// Ends interrupted walks and releases bookings that no longer fit the selected time,
+    /// retaining bar guests needed for a requested closing scene.
+    /// </summary>
+    /// <param name="brain">Decision model used to release duties and resume daytime activity.</param>
+    /// <param name="hour">New time of day in decimal town hours.</param>
+    /// <param name="stageClosing">Whether to keep the closing crowd available for a staged departure.</param>
     internal void CloseMissedVisits(IntelligenceWorld brain, double hour, bool stageClosing)
     {
         // Scrubbing time never completes a round or spends part of a walk.
@@ -102,6 +120,11 @@ internal sealed class VenueVisits(TownSimulation town, int seed)
         }
     }
 
+    /// <summary>Finds an eligible guest, ends any home stay, and books a visit at the requested station.</summary>
+    /// <param name="place">Venue with an available station.</param>
+    /// <param name="slot">Zero-based station index in the venue.</param>
+    /// <param name="staging">Whether to seat the guest immediately for a reconstructed scene.</param>
+    /// <returns>True if a guest was assigned, false when no eligible visitor was available.</returns>
     internal bool TryBookVisitor(Venue place, int slot, bool staging = false)
     {
         if (ChooseVisitor(town.Brain, place, staging) is not { } guest) return false;
@@ -114,6 +137,10 @@ internal sealed class VenueVisits(TownSimulation town, int seed)
         return true;
     }
 
+    /// <summary>Reconstructs a completed arrival by placing the guest at the end of the indoor route.</summary>
+    /// <param name="duty">Appointment whose arrival timestamp is set.</param>
+    /// <param name="guest">Participant to position and orient at the station.</param>
+    /// <param name="visit">Visit whose route is marked complete.</param>
     private void SeatVisitor(Appointment duty, Resident guest, Visit visit)
     {
         town.Homes.ArriveDuringClockJump(guest, visit.Building.Door);
@@ -123,6 +150,14 @@ internal sealed class VenueVisits(TownSimulation town, int seed)
         duty.Arrived = town.Elapsed;
     }
 
+    /// <summary>
+    /// Fills available venue stations, reserves the bar owner’s place, and reconstructs arrivals
+    /// when the time or active population changes.
+    /// </summary>
+    /// <param name="hour">Current time of day in decimal town hours.</param>
+    /// <param name="skipped">Whether an explicit time change skipped normal travel.</param>
+    /// <param name="firstNewResident">First newly active resident ID, or the population count if nobody joined.</param>
+    /// <param name="stageClosing">Whether to arrange the special last-call departure sequence.</param>
     internal void Plan(double hour, bool skipped, int firstNewResident, bool stageClosing)
     {
         lastCall.Plan(hour, skipped, stageClosing);
@@ -156,6 +191,14 @@ internal sealed class VenueVisits(TownSimulation town, int seed)
         }
     }
 
+    /// <summary>
+    /// Updates the visit’s intent and pose and starts the reverse aisle walk when the shift,
+    /// seat allocation, or guest’s stay ends.
+    /// </summary>
+    /// <param name="d">Appointment linked to the visit.</param>
+    /// <param name="n">Staff member or guest assigned to the station.</param>
+    /// <param name="h">Current time of day in decimal town hours.</param>
+    /// <returns>True while the appointment still controls the visit, including its walk back to the door.</returns>
     internal bool DirectVisit(Appointment d, Resident n, double h)
     {
         var v = d.Visit!;
@@ -204,6 +247,13 @@ internal sealed class VenueVisits(TownSimulation town, int seed)
         return true;
     }
 
+    /// <summary>
+    /// Moves a participant along the indoor route in either direction and handles the bartender’s
+    /// movements along the counter once at the station.
+    /// </summary>
+    /// <param name="n">Resident whose current indoor visit supplies the route.</param>
+    /// <param name="dt">Time available for movement in simulation seconds.</param>
+    /// <returns>True when the venue handled this step, including time spent at the station.</returns>
     internal bool MoveInsideVenue(Resident n, double dt)
     {
         if (!town.Schedule.Duties.TryGetValue(n.Id, out var d) || d.Visit is not { } v ||
@@ -240,6 +290,13 @@ internal sealed class VenueVisits(TownSimulation town, int seed)
         return true;
     }
 
+    /// <summary>
+    /// Selects the indoor gesture and animation timing for a visitor, synchronizing toasts and pours.
+    /// </summary>
+    /// <param name="n">Resident whose world position and heading anchor the animation.</param>
+    /// <param name="d">Appointment supplying the station identifier and pose.</param>
+    /// <param name="v">Visit with the venue, station task, and serving state.</param>
+    /// <returns>The indoor pose, or <see langword="null"/> when the visit is outside its visible area or hours.</returns>
     internal ActivityPose? VenuePose(Resident n, Appointment d, Visit v)
     {
         if (n.Node != v.Building.Door || n.VisitStage != "inside" ||

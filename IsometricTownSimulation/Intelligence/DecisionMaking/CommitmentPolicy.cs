@@ -16,6 +16,11 @@ internal static class CommitmentPolicy
     /// are critical. Hunger and fatigue can make an otherwise flexible meal
     /// or rest important enough to protect from routine interruptions.
     /// </summary>
+    /// <param name="type">Mechanism that started the decision.</param>
+    /// <param name="activity">Activity being accepted.</param>
+    /// <param name="site">Optional site key identifying amenities such as food at the cafe.</param>
+    /// <param name="needs">Hunger and fatigue at the time of acceptance.</param>
+    /// <returns>Priority retained for the lifetime of this commitment.</returns>
     internal static DecisionPriority Classify(DecisionType type, string activity, string? site, in NeedState needs)
     {
         if (type == DecisionType.EmergencyOverride) return DecisionPriority.Critical;
@@ -32,6 +37,10 @@ internal static class CommitmentPolicy
     /// time has elapsed. A deadline can displace any noncritical commitment.
     /// Evacuation and other safety interventions are handled directly by their controllers.
     /// </summary>
+    /// <param name="priority">Priority assigned to the current plan.</param>
+    /// <param name="minimumElapsed">Whether the minimum commitment time has passed.</param>
+    /// <param name="deadline">Whether the competing offer has a deadline.</param>
+    /// <returns>True if the offer can displace the current plan.</returns>
     internal static bool CanYield(DecisionPriority priority, bool minimumElapsed, bool deadline = false) =>
         deadline ? priority != DecisionPriority.Critical : priority == DecisionPriority.Flexible && minimumElapsed;
 
@@ -39,6 +48,10 @@ internal static class CommitmentPolicy
     /// Always protects a critical goal from routine replanning. Important goals
     /// and reserved activities retain this protection while the trip progresses.
     /// </summary>
+    /// <param name="priority">Priority of the active goal.</param>
+    /// <param name="reserved">Whether the resident holds a physical activity slot.</param>
+    /// <param name="progressing">Whether recent observations show continued progress.</param>
+    /// <returns>True if the active goal should skip routine utility comparison.</returns>
     internal static bool ProtectsProgress(DecisionPriority priority, bool reserved, bool progressing) =>
         priority == DecisionPriority.Critical || (priority == DecisionPriority.Important || reserved) && progressing;
 

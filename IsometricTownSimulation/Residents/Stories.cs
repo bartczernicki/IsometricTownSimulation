@@ -10,8 +10,12 @@ namespace IsometricTownSimulation.Residents;
 /// </summary>
 internal sealed class Stories(TownSimulation town)
 {
-    // A booking alone is not an experience. Only remember time spent at
-    // a station or inside the theatre, once per actual visit.
+    /// <summary>
+    /// Records a performed activity and any companion, applies its effect on needs,
+    /// and marks the appointment so the scheduler can avoid recording it twice.
+    /// </summary>
+    /// <param name="brain">Decision model that stores the memory and adjusts the resident’s needs.</param>
+    /// <param name="d">Attended appointment with a recognizable pose or a film being watched inside the theater.</param>
     internal void RememberOuting(IntelligenceWorld brain, Appointment d)
     {
         var watching = d.Kind == "moviegoer" && d.Inside && town.Residents[d.Actor].VisitStage == "inside";
@@ -65,6 +69,11 @@ internal sealed class Stories(TownSimulation town)
         d.Remembered = true;
     }
 
+    /// <summary>
+    /// Describes the resident’s usual home routine, rounding scheduled times to the nearest quarter hour.
+    /// </summary>
+    /// <param name="id">Resident ID used to select the household and any special shift.</param>
+    /// <returns>A description of the usual routine, which may differ from the current day’s activities.</returns>
     internal string HomeRoutine(int id)
     {
         // These are the resident's usual hours. A late shift, an errand or an
@@ -94,6 +103,10 @@ internal sealed class Stories(TownSimulation town)
         return $"{first} usually {evening} before bed around {About(home.Bed)}. The lamp comes back on around {About(home.Rise)}.";
     }
 
+    /// <summary>Adds the resident’s current commute, assignment, or visit to an inspection report.</summary>
+    /// <param name="id">Resident whose active intent determines the story.</param>
+    /// <param name="report">Base report from the decision model.</param>
+    /// <returns>A report with updated activity details, or the original report if no story applies.</returns>
     internal InspectorReport PersonalStory(int id, InspectorReport report)
     {
         var person = town.Residents[id];

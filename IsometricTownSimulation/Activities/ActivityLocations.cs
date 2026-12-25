@@ -15,6 +15,10 @@ internal sealed class ActivityLocations(TownSimulation town)
 
     internal IReadOnlyDictionary<string, int> Approaches => activityApproaches;
 
+    /// <summary>
+    /// Connects the gardens, playground, seating, and station to the walking graph.
+    /// Indexes the final approach node for each reservable activity slot.
+    /// </summary>
     internal void ConnectActivityPaths()
     {
         int Existing(double x, double z) => town.Walks.Single(w => w.Position.Distance(new(x, z)) < .01).Id;
@@ -94,6 +98,12 @@ internal sealed class ActivityLocations(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Resolves competing poses in priority order, starting with emergency responses and ending
+    /// with ordinary appointments or occupied activity slots.
+    /// </summary>
+    /// <param name="id">Resident ID used to look up the participant, duty, and active reservation.</param>
+    /// <returns>The current pose, or <see langword="null"/> if no special animation applies or the resident is inactive.</returns>
     internal ActivityPose? GetActivity(int id)
     {
         if (town.Intelligence is null || id < 0 || id >= town.Population) return null;

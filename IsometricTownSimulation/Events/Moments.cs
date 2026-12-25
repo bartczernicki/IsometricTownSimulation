@@ -10,6 +10,11 @@ namespace IsometricTownSimulation.Events;
 /// </summary>
 internal sealed class Moments(TownSimulation town)
 {
+    /// <summary>
+    /// Collects live incidents, scheduled scenes and resident activities for the bulletin.
+    /// Paired conversations and games contribute one entry per pair.
+    /// </summary>
+    /// <returns>Current scenes with the identifiers needed to locate them again.</returns>
     internal LiveMoment[] Capture()
     {
         var items = new List<LiveMoment>();
@@ -69,7 +74,11 @@ internal sealed class Moments(TownSimulation town)
 
     private bool AtService() => town.Fuel.VehicleId >= 0 && town.Fuel.StationOpen && town.Fuel.FillingSince >= 0 && town.Fuel.AtPump(town.Cars[town.Fuel.VehicleId]);
 
-    // Runs on the same serialized command queue as Advance. Never pause on stale input.
+    /// <summary>
+    /// Rechecks a moment on the same command queue as the simulation step and pauses only if the scene is still live.
+    /// </summary>
+    /// <param name="id">The moment ID from a previous bulletin capture.</param>
+    /// <returns>The current camera target and scene details, or <see langword="null"/> if the scene is unavailable.</returns>
     internal MomentVisit? PauseForMoment(string id)
     {
         if (town.Intelligence is null || Capture().FirstOrDefault(m => m.Id == id) is not { } item) return null;

@@ -15,6 +15,12 @@ public sealed partial class IntelligenceWorld
     private bool AwaitingDispute(int id) =>
         dispute is { } pair && pair.Until >= now && (pair.A == id || pair.B == id);
 
+    /// <summary>
+    /// Tests whether a declined invitation damages both relationships and can lead to a dispute for the host
+    /// to verify.
+    /// </summary>
+    /// <param name="a">Resident who offered the greeting and supplies the random draws.</param>
+    /// <param name="b">Resident who declined the invitation.</param>
     private void ConsiderGrievance(Mind a, Mind b)
     {
         int first = a.Identity.Id, second = b.Identity.Id;
@@ -45,6 +51,12 @@ public sealed partial class IntelligenceWorld
         }
     }
 
+    /// <summary>
+    /// Consumes a pending dispute and rechecks both participants' availability and proximity.
+    /// </summary>
+    /// <param name="a">Receives the initiator's resident ID, or -1 on failure.</param>
+    /// <param name="b">Receives the other resident's ID, or -1 on failure.</param>
+    /// <returns>True if the host can start the fight.</returns>
     internal bool TryTakeFight(out int a, out int b)
     {
         a = b = -1;
@@ -60,6 +72,11 @@ public sealed partial class IntelligenceWorld
             o.Active && !o.Inside && o.VehicleId == null && CanAttend(id) && !Custody.ContainsKey(id);
     }
 
+    /// <summary>
+    /// Records the fight for both residents and applies relationship penalties and cooldowns.
+    /// </summary>
+    /// <param name="a">First participant's resident ID.</param>
+    /// <param name="b">Second participant's resident ID.</param>
     internal void CommitFight(int a, int b)
     {
         Record(minds[a], minds[b]);

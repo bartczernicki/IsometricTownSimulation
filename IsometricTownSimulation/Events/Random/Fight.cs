@@ -20,8 +20,14 @@ internal sealed class Fight(TownSimulation town)
     internal const double KnockoutDuration = .5 / TownHoursPerSecond;
     internal const double RecoveryDuration = 1.8;
 
-    // Form a face-to-face scuffle on the pavement. If either resident
-    // has a crossing, reservation, or a vehicle in the way, leave both alone.
+    /// <summary>
+    /// Checks that both residents can stop safely, finds clear pavement for the fight and police response,
+    /// then commits the pair and publishes the incident.
+    /// </summary>
+    /// <param name="a">The first prospective fighter's resident ID.</param>
+    /// <param name="b">The second prospective fighter's resident ID.</param>
+    /// <param name="officer">The officer ID assigned to the response.</param>
+    /// <returns>The new police call, or <see langword="null"/> if either resident or the scene is unavailable.</returns>
     internal PoliceRun? TryStart(int a, int b, int officer)
     {
         var brain = town.Brain;
@@ -45,6 +51,14 @@ internal sealed class Fight(TownSimulation town)
         };
     }
 
+    /// <summary>
+    /// Starts the fight when both residents arrive, records police intervention when possible
+    /// and updates the spectators for the resulting phase.
+    /// </summary>
+    /// <param name="run">The police call tracking this fight.</param>
+    /// <param name="together">Whether both fighters have reached their assigned positions.</param>
+    /// <param name="officerAtMark">Whether the responding officer has reached the intervention point.</param>
+    /// <returns>The phase after accounting for arrival, elapsed time and police intervention.</returns>
     internal FightPhase Advance(PoliceRun run, bool together, bool officerAtMark)
     {
         if (run.FightStart < 0 && together) run.FightStart = town.Elapsed;
@@ -56,6 +70,11 @@ internal sealed class Fight(TownSimulation town)
         return phase;
     }
 
+    /// <summary>
+    /// Determines the phase from elapsed simulation time, ending it early if police secured the scene.
+    /// </summary>
+    /// <param name="run">The call whose fight and intervention times are sampled.</param>
+    /// <returns>The current phase, including the wait before the fighters meet.</returns>
     internal FightPhase ScenePhase(PoliceRun run)
     {
         if (run.SecuredAt >= 0) return FightPhase.Finished;
@@ -66,8 +85,14 @@ internal sealed class Fight(TownSimulation town)
         return age < ExchangeDuration + KnockoutDuration + RecoveryDuration ? FightPhase.Recovery : FightPhase.Finished;
     }
 
-    // The midpoint of two valid positions can be just inside a doorway or
-    // kiosk. Let the pair take a step along the pavement to find clear space.
+    /// <summary>
+    /// Tries positions along the pavement when the midpoint falls inside an obstacle.
+    /// Both paths must be clear, with room for one fighter to fall clear of the officer.
+    /// </summary>
+    /// <param name="p">The first fighter's position.</param>
+    /// <param name="q">The second fighter's position.</param>
+    /// <param name="preferred">The fighter to test for a fall first, zero for the first or one for the second.</param>
+    /// <returns>The center, positions and index of the fighter who falls, or <see langword="null"/> if no layout fits.</returns>
     private (Point Center, Point Left, Point Right, Point Officer, int Down)? FightSpace(Point p, Point q, int preferred)
     {
         var mid = (p + q) * .5;
@@ -94,6 +119,12 @@ internal sealed class Fight(TownSimulation town)
         return null;
     }
 
+    /// <summary>
+    /// Releases spectator assignments and records whether each resident stayed until the end.
+    /// </summary>
+    /// <param name="run">The call that owns the spectator positions.</param>
+    /// <param name="inactiveOnly"><see langword="true"/> to release only residents outside the active population.</param>
+    /// <param name="cancelled"><see langword="true"/> to mark released assignments as interrupted.</param>
     internal void ReleaseSpectators(PoliceRun run, bool inactiveOnly = false, bool cancelled = false)
     {
         foreach (var id in run.Spectators.Keys)
@@ -105,6 +136,12 @@ internal sealed class Fight(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Places up to eight nearby onlookers around the fight, keeps the officer's path clear
+    /// and disperses the crowd when recovery begins.
+    /// </summary>
+    /// <param name="run">The call that owns the audience and scene positions.</param>
+    /// <param name="phase">The current fight phase, which controls recruitment and dismissal.</param>
     private void GatherSpectators(PoliceRun run, FightPhase phase)
     {
         if (phase is FightPhase.Recovery or FightPhase.Finished)
@@ -155,12 +192,28 @@ internal sealed class Fight(TownSimulation town)
         }
     }
 
-    // Guide through traffic around the two actors without changing the
-    // sidewalk graph. Already admitted crossings always have priority.
+    /// <summary>
+    /// Guides a passerby around an active or queued fight without changing the walking graph.
+    /// A pedestrian already crossing the road keeps priority.
+    /// </summary>
+    /// <param name="n">The passing pedestrian.</param>
+    /// <param name="target">The intended walking destination.</param>
+    /// <param name="dt">The duration of this step in simulation seconds.</param>
+    /// <param name="active">The current response, if any.</param>
+    /// <param name="queued">The waiting call, which may already have an ongoing fight.</param>
+    /// <returns><see langword="true"/> if a fight caused the pedestrian to detour or wait.</returns>
     internal bool AvoidFight(Resident n, Point target, double dt, PoliceRun? active, PoliceRun? queued) =>
         active is { FightStart: >= 0 } && AvoidFight(n, target, dt, active) ||
         queued is { FightStart: >= 0 } && AvoidFight(n, target, dt, queued);
 
+    /// <summary>
+    /// Tries both sides of a fight for a clear detour and holds the pedestrian in place if neither is safe.
+    /// </summary>
+    /// <param name="n">The pedestrian whose position and walking state may change.</param>
+    /// <param name="target">The intended walking destination.</param>
+    /// <param name="dt">The duration of this step in simulation seconds.</param>
+    /// <param name="run">The police call whose scene may obstruct the route.</param>
+    /// <returns><see langword="true"/> if the scene handled this step, even if the pedestrian had to wait.</returns>
     private bool AvoidFight(Resident n, Point target, double dt, PoliceRun run)
     {
         if (run.Stage > PoliceStage.Approach || run.Incident?.Kind != "fight" ||

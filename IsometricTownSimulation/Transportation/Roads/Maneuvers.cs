@@ -12,11 +12,20 @@ namespace IsometricTownSimulation.Transportation.Roads;
 /// </summary>
 internal sealed class Maneuvers(TownSimulation town)
 {
+    /// <summary>Limits a crossing check to the recorded exit or a short distance beyond the junction.</summary>
+    /// <param name="car">The vehicle whose route bounds the check.</param>
+    /// <param name="stop">The junction stop being traversed.</param>
+    /// <returns>The route distance at the end of the checked interval, capped at the route length.</returns>
     internal static double JunctionEnd(Car car, Stop stop) =>
         Math.Min(car.Route.Length, stop.ExitDistance ?? stop.Distance + 9);
 
-    // The slot records the latest grant and the pedestrian interval. Several
-    // cars can now hold disjoint paths, so check every live grant in Passed.
+    /// <summary>
+    /// Checks the latest intersection reservation and all live grants for conflicting movements.
+    /// In autonomous mode, independent turns may share a junction if their swept paths are clear.
+    /// </summary>
+    /// <param name="car">The vehicle requesting entry.</param>
+    /// <param name="stop">The stop that identifies the requested turn.</param>
+    /// <returns><see langword="true"/> if another vehicle's occupancy or granted movement conflicts with entry.</returns>
     internal bool JunctionBlocked(Car car, Stop stop)
     {
         var node = stop.Node;
@@ -38,10 +47,20 @@ internal sealed class Maneuvers(TownSimulation town)
         return false;
     }
 
+    /// <summary>Locates the relevant pass through a junction that may appear several times along a route.</summary>
+    /// <param name="car">The vehicle whose route progress identifies the current pass.</param>
+    /// <param name="node">The street node ID of the junction.</param>
+    /// <returns>The first nearby stop whose exit has not been passed, or <see langword="null"/> if none matches.</returns>
     internal static Stop? LocalTurn(Car car, int node) =>
         car.Route.Stops.FirstOrDefault(s => s.Node == node &&
             s.Distance < car.Distance + 16 && JunctionEnd(car, s) >= car.Distance);
 
+    /// <summary>Compares a walker's swept footprint with every remaining segment of the vehicle's turn.</summary>
+    /// <param name="car">The vehicle approaching or crossing the junction.</param>
+    /// <param name="stop">The junction stop that bounds the turn.</param>
+    /// <param name="from">The pedestrian's current position.</param>
+    /// <param name="to">The proposed endpoint of the walk.</param>
+    /// <returns><see langword="true"/> if the walker and vehicle would use overlapping space during their movements.</returns>
     internal static bool PedestrianSweep(Car car, Stop stop, Point from, Point to)
     {
         var pedestrian = new BodyHull(from, new(1, 0), new(0, 1), .35, .35);
@@ -51,6 +70,14 @@ internal sealed class Maneuvers(TownSimulation town)
         return false;
     }
 
+    /// <summary>
+    /// Checks a turn against the pedestrian's next crossing or retreat to the curb.
+    /// A tow in progress requires exclusive use of the junction.
+    /// </summary>
+    /// <param name="car">The vehicle requesting the turn.</param>
+    /// <param name="stop">The junction stop on the vehicle's route.</param>
+    /// <param name="n">The resident whose crossing path may conflict with the turn.</param>
+    /// <returns><see langword="true"/> if the pedestrian must be kept clear of the turn.</returns>
     internal bool PedestrianConflict(Car car, Stop stop, Resident n)
     {
         if (car.Id == VehicleRecovery.Wrecker && town.Recovery.Dispatch is { Stage: RecoveryStage.Towing }) return true;
@@ -62,6 +89,12 @@ internal sealed class Maneuvers(TownSimulation town)
         return PedestrianSweep(car, stop, n.Position, target);
     }
 
+    /// <summary>
+    /// Checks and reserves the path for a vehicle leaving or approaching a parking space.
+    /// A pullout that extends into the first junction must also qualify for a turn there.
+    /// </summary>
+    /// <param name="car">The vehicle whose maneuver limits, wait and intersection grants may change.</param>
+    /// <returns><see langword="true"/> if movement may proceed, including when the maneuver is already granted or unnecessary.</returns>
     internal bool AdmitManeuver(Car car)
     {
         if (car.ManeuverUntil > car.Distance) return true;
@@ -116,6 +149,14 @@ internal sealed class Maneuvers(TownSimulation town)
         return true;
     }
 
+    /// <summary>Tests a section of a vehicle's route against a stationary vehicle footprint.</summary>
+    /// <param name="car">The vehicle moving along its route.</param>
+    /// <param name="start">The first distance to check along the route, in meters.</param>
+    /// <param name="end">The last distance to check along the route, in meters.</param>
+    /// <param name="position">The stationary vehicle's position.</param>
+    /// <param name="yaw">The stationary vehicle's heading in radians.</param>
+    /// <param name="kind">The vehicle type that determines the stationary footprint.</param>
+    /// <returns><see langword="true"/> if the moving vehicle would encroach on the stationary footprint.</returns>
     internal static bool CorridorHits(Car car, double start, double end, Point position, double yaw, string kind)
     {
         foreach (var run in car.Route.SweptRuns(start, end))
@@ -123,6 +164,14 @@ internal sealed class Maneuvers(TownSimulation town)
         return false;
     }
 
+    /// <summary>Checks two planned movements for shared space without assuming synchronized speeds.</summary>
+    /// <param name="a">The first vehicle.</param>
+    /// <param name="startA">The starting distance along the first route.</param>
+    /// <param name="endA">The ending distance along the first route.</param>
+    /// <param name="b">The second vehicle.</param>
+    /// <param name="startB">The starting distance along the second route.</param>
+    /// <param name="endB">The ending distance along the second route.</param>
+    /// <returns><see langword="true"/> if any pair of swept segments conflicts.</returns>
     internal static bool CorridorsOverlap(Car a, double startA, double endA, Car b, double startB, double endB)
     {
         var otherRuns = b.Route.SweptRuns(startB, endB);
@@ -132,6 +181,12 @@ internal sealed class Maneuvers(TownSimulation town)
         return false;
     }
 
+    /// <summary>Rejects widely separated segments before comparing the swept vehicle footprints.</summary>
+    /// <param name="a">The first segment's endpoints and fixed heading in radians.</param>
+    /// <param name="kindA">The vehicle type on the first segment.</param>
+    /// <param name="b">The second segment's endpoints and fixed heading in radians.</param>
+    /// <param name="kindB">The vehicle type on the second segment.</param>
+    /// <returns><see langword="true"/> if the two sweeps overlap or come within the clearance margin.</returns>
     internal static bool SweptBodiesOverlap((Point A, Point B, double Yaw) a, string kindA, (Point A, Point B, double Yaw) b, string kindB)
     {
         var travelA = a.B - a.A; var travelB = b.B - b.A;
@@ -139,6 +194,12 @@ internal sealed class Maneuvers(TownSimulation town)
         return SweepsOverlap(Society.VehicleHull(a.A, a.Yaw, kindA), travelA, Society.VehicleHull(b.A, b.Yaw, kindB), travelB);
     }
 
+    /// <summary>Uses separating axes to compare two oriented rectangles swept over straight displacements.</summary>
+    /// <param name="hullA">The first footprint at the start of its motion.</param>
+    /// <param name="travelA">The first displacement vector, or zero for a stationary body.</param>
+    /// <param name="hullB">The second footprint at the start of its motion.</param>
+    /// <param name="travelB">The second displacement vector, or zero for a stationary body.</param>
+    /// <returns><see langword="true"/> if no tested axis separates the sweeps by the required margin.</returns>
     private static bool SweepsOverlap(BodyHull hullA, Point travelA, BodyHull hullB, Point travelB)
     {
         var separation = hullB.Center + travelB * .5 - hullA.Center - travelA * .5;
@@ -159,6 +220,13 @@ internal sealed class Maneuvers(TownSimulation town)
         return true;
     }
 
+    /// <summary>
+    /// Checks the proposed turn against active parking maneuvers, including the final
+    /// approach when the route ends at a bay or a recovery stop.
+    /// </summary>
+    /// <param name="car">The vehicle approaching the junction.</param>
+    /// <param name="stop">The stop that defines the crossing interval.</param>
+    /// <returns><see langword="true"/> if another active maneuver occupies part of the proposed path.</returns>
     internal bool ManeuverBlocksJunction(Car car, Stop stop)
     {
         var end = (car.TargetBay >= 0 || town.Recovery.SpecialArrival(car, stop)) && ReferenceEquals(car.Route.Stops[^1], stop)

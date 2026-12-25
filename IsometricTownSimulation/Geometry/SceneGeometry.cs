@@ -16,6 +16,9 @@ internal sealed class SceneGeometry(TownSimulation town)
 
     private static readonly Point[] ParkedCars = TownLayout.ParkedScenery.Select(c => new Point(c.X, c.Z)).ToArray();
 
+    /// <summary>Measures separation from the fixed cars that form part of the town scenery.</summary>
+    /// <param name="position">The proposed location of a parking space.</param>
+    /// <returns>Distance to the nearest scenery car, or positive infinity if none are present.</returns>
     internal static double DistanceToParkedScenery(Point position)
     {
         var distance = double.PositiveInfinity;
@@ -23,6 +26,10 @@ internal sealed class SceneGeometry(TownSimulation town)
         return distance;
     }
 
+    /// <summary>Checks a short walking path against roads, nearby vehicles and ground-level obstacles.</summary>
+    /// <param name="start">The resident's initial position, used to find nearby vehicles.</param>
+    /// <param name="end">The proposed endpoint of the walk.</param>
+    /// <returns><see langword="true"/> if the resident can walk the segment without encountering those obstructions.</returns>
     internal bool ClearScenePath(Point start, Point end)
     {
         if (town.WalkDetours.CrossesRoad(start, end) || !WalkDetours.WalkingBodyClear(start, end, town.Society.NearbyCars(start, 13))) return false;
@@ -35,7 +42,12 @@ internal sealed class SceneGeometry(TownSimulation town)
         return true;
     }
 
-    // The square's furniture is outside the vehicle collision map.
+    /// <summary>
+    /// Checks a standing position against the square’s fixtures, beds, and benches,
+    /// which are outside the vehicle collision map.
+    /// </summary>
+    /// <param name="mark">The proposed standing position.</param>
+    /// <returns><see langword="true"/> if the position is clear of the fixtures or lies outside the square.</returns>
     internal static bool StandingRoom(Point mark)
     {
         if (Math.Abs(mark.X) > 15 || Math.Abs(mark.Z) > 15) return true;
@@ -48,6 +60,9 @@ internal sealed class SceneGeometry(TownSimulation town)
         return true;
     }
 
+    /// <summary>Tests whether a standing position would obstruct a doorway or its approach.</summary>
+    /// <param name="mark">The proposed standing position.</param>
+    /// <returns><see langword="true"/> if the position lies within 1.3 meters of any entrance's outward approach segment.</returns>
     internal bool NearEntrance(Point mark)
     {
         foreach (var door in town.Walks)
@@ -56,6 +71,11 @@ internal sealed class SceneGeometry(TownSimulation town)
         return false;
     }
 
+    /// <summary>Projects a point onto a finite path to measure the nearest approach.</summary>
+    /// <param name="from">The start of the path.</param>
+    /// <param name="to">The end of the path.</param>
+    /// <param name="center">The point to measure from.</param>
+    /// <returns>Distance in meters from the point to its projection, clamped to the path endpoints.</returns>
     internal static double SceneClearance(Point from, Point to, Point center)
     {
         var d = to - from;

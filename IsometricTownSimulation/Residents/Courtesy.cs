@@ -12,9 +12,12 @@ namespace IsometricTownSimulation.Residents;
 internal sealed class Courtesy(TownSimulation town)
 {
     /// <summary>
-    /// A short safety interruption breaks sidewalk/parking mutual yielding. Retreat along
-    /// safe pavement, then give the merging driver time; never abandon an admitted crossing.
+    /// Breaks a standoff between a pedestrian and a yielding driver by finding a safe refuge,
+    /// walking there, and briefly allowing the vehicle to pass.
     /// </summary>
+    /// <param name="n">Pedestrian whose route may be interrupted to clear the vehicle’s path.</param>
+    /// <param name="dt">Simulation seconds available for a retreat step.</param>
+    /// <returns>True when the retreat or wait consumes the pedestrian’s movement for this step.</returns>
     internal bool GiveDriverRoom(Resident n, double dt)
     {
         if (n.CourtesyPoint is { } point)
@@ -121,8 +124,13 @@ internal sealed class Courtesy(TownSimulation town)
         return false;
     }
 
-    // A departing van can pivot toward a walker even as its center moves away.
-    // Include the turning bumper that can stop the driver before the usual look-ahead.
+    /// <summary>
+    /// Checks both the current bumper and the next part of the route because a turning van’s
+    /// bumper can approach a pedestrian as its center moves away.
+    /// </summary>
+    /// <param name="position">Pedestrian’s world position.</param>
+    /// <param name="vehicle">Yielding vehicle whose departure or turn may be obstructed.</param>
+    /// <returns>True if the pedestrian is within the clearance margin or near the upcoming maneuver.</returns>
     private static bool NeedsRoom(Point position, Car vehicle)
     {
         // Keep a step of clearance beyond the .15 walking margin. A walker waiting
@@ -132,9 +140,14 @@ internal sealed class Courtesy(TownSimulation town)
             position.Distance(vehicle.Route.At(Math.Min(vehicle.Route.Length, vehicle.Distance + .4)).Position) < 3.5;
     }
 
-    // At an outside verge a second parked car can cut the available curb
-    // short. At a crossing only the strip between the corner and the road
-    // may remain. Try those shorter moves after the full retreats fail.
+    /// <summary>
+    /// Tries shorter retreats when parked cars, crossings, or the verge limit available pavement.
+    /// </summary>
+    /// <param name="start">Pedestrian’s current position.</param>
+    /// <param name="along">Unit direction along the curb.</param>
+    /// <param name="driver">Vehicle whose next heading determines the turning footprint.</param>
+    /// <param name="tow">Optional projected tow footprint to use in place of the driver’s next pose.</param>
+    /// <returns>Candidate points outside the turning footprint, still subject to road and obstacle checks.</returns>
     private static IEnumerable<Point> ShortRefuges(Point start, Point along, Car driver, BodyHull? tow)
     {
         // At a sharp turn a bumper can sweep across the corner and be
@@ -159,6 +172,9 @@ internal sealed class Courtesy(TownSimulation town)
         }
     }
 
+    /// <summary>Tests the road strips along the main grid and the outer avenues.</summary>
+    /// <param name="p">World position under consideration for a pedestrian.</param>
+    /// <returns>True when the point lies within a road strip.</returns>
     internal bool OnRoad(Point p) =>
         (p.Z is >= 43 and <= 66 && Math.Abs(Math.Abs(p.X) - TownLayout.OuterAvenue) < 4.3) ||
         (p.Z >= town.RoadRows[0] && p.Z <= town.RoadRows[^1] && RoadColumns.Any(x => Math.Abs(p.X - x) < 4.3)) ||

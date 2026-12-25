@@ -8,6 +8,8 @@ public sealed record DecisionTimeline(IReadOnlyList<DecisionRecord> Steps,
     IReadOnlyList<DecisionTransition?> Replacements, bool EarlierUnavailable)
 {
     /// <summary>Orders one resident's retained records and checks explicit changes of plan.</summary>
+    /// <param name="history">Decision records from one snapshot. The first record identifies the resident.</param>
+    /// <returns>Ordered commitments with a transition only where adjacent steps form a verified replacement.</returns>
     public static DecisionTimeline Build(IReadOnlyList<DecisionRecord> history)
     {
         if (history.Count == 0) return new([], [], false);

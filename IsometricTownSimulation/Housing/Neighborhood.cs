@@ -9,6 +9,10 @@ namespace IsometricTownSimulation.Housing;
 /// </summary>
 internal sealed class Neighborhood(TownSimulation town)
 {
+    /// <summary>
+    /// Connects neighborhood doors to their own sidewalk blocks, keeping approaches clear of shallow parking bays.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A site cannot be connected to its own block.</exception>
     internal void ConnectNeighborhoodEntrances()
     {
         foreach (var site in town.Layout.Sites.Where(site => site.Id != "memorial"))
@@ -44,6 +48,10 @@ internal sealed class Neighborhood(TownSimulation town)
 
     private ApartmentPose[]? apartmentState;
 
+    /// <summary>
+    /// Derives occupancy, sleeping, and lamp state from each resident’s location and current intent.
+    /// </summary>
+    /// <returns>A new array for this snapshot. Unchanged rooms share their immutable poses with earlier frames.</returns>
     internal ApartmentPose[] Apartments()
     {
         var brain = town.Brain;

@@ -22,6 +22,10 @@ internal sealed class Bicycles(TownSimulation town)
     internal BikeRack[] Racks => bikeRacks;
     internal IReadOnlyDictionary<Point, int> Approaches => bikeApproaches;
 
+    /// <summary>Checks a proposed car pullout against racks on the same curb and around nearby corners.</summary>
+    /// <param name="lane">The lane that would serve the parking bay.</param>
+    /// <param name="position">The point on the street centerline before applying the curb offset.</param>
+    /// <returns><see langword="true"/> if building a bay here would take space reserved for a rack.</returns>
     internal bool ReservedForRack(Lane lane, Point position)
     {
         foreach (var plan in TownLayout.RackPlans)
@@ -44,6 +48,10 @@ internal sealed class Bicycles(TownSimulation town)
         return false;
     }
 
+    /// <summary>
+    /// Creates two parking spaces per rack and maps each rider's standing position
+    /// to a sidewalk node on the same side of the road.
+    /// </summary>
     internal void BuildBikeRacks()
     {
         var rackPlans = TownLayout.RackPlans;
@@ -76,11 +84,20 @@ internal sealed class Bicycles(TownSimulation town)
         }
     }
 
+    /// <summary>Projects a bicycle space onto the adjacent sidewalk for locking or collecting the bicycle.</summary>
+    /// <param name="bay">The bicycle bay and its facing direction.</param>
+    /// <returns>The rider's standing position beside the rack.</returns>
     internal static Point BikeStand(ParkingBay bay) => bay.Position +
         new Point(bay.Direction.Z, -bay.Direction.X) * (RackOffset - TownLayout.SidewalkOffset);
 
-    // Owner and bicycle never teleport to one another. Skip the round trip
-    // to unlock a remote bicycle when it would be shorter to walk the errand.
+    /// <summary>Compares a direct walk with the walking needed to retrieve a bicycle and leave it at another rack.</summary>
+    /// <param name="id">The vehicle ID to check.</param>
+    /// <param name="x">The destination's X coordinate.</param>
+    /// <param name="z">The destination's Z coordinate.</param>
+    /// <returns>
+    /// <see langword="true"/> if the bicycle lacks a starting bay or no available destination
+    /// space would reduce walking. Other vehicle types return <see langword="false"/>.
+    /// </returns>
     internal bool BicycleUnhelpful(int id, double x, double z)
     {
         var car = town.Cars[id];
@@ -102,8 +119,13 @@ internal sealed class Bicycles(TownSimulation town)
         return true;
     }
 
-    // A rider already on the first sidewalk segment need not walk back to
-    // the nearest corner and retrace it. Never skip a crossing or cut a lot.
+    /// <summary>
+    /// Checks whether a rider can join the first sidewalk segment partway along it
+    /// without skipping a crossing or cutting through a lot.
+    /// </summary>
+    /// <param name="stand">The rider's position on the sidewalk beside the rack.</param>
+    /// <param name="path">Walking node IDs in traversal order.</param>
+    /// <returns><see langword="true"/> if the next node is reachable directly along the first sidewalk without cutting through a lot.</returns>
     internal bool OnFirstSidewalk(Point stand, ReadOnlySpan<int> path)
     {
         if (path.Length < 2 || !bikeApproaches.TryGetValue(stand, out var corner) || path[0] != corner) return false;
@@ -113,8 +135,14 @@ internal sealed class Bicycles(TownSimulation town)
             !town.WalkDetours.CrossesRoad(from, next) && !WalkDetours.CutsThroughLot(stand, next);
     }
 
-    // Rank the remaining walk, including crossings. A rack across a wide
-    // street can be much farther on foot than the next one on the same side.
+    /// <summary>
+    /// Measures the final walk from a bicycle space along the sidewalk network.
+    /// A rack across the street can require a longer walk than the next rack on the same side.
+    /// </summary>
+    /// <param name="bay">The candidate bicycle space.</param>
+    /// <param name="destination">The final position to reach on foot.</param>
+    /// <param name="goal">The walking node ID serving the destination.</param>
+    /// <returns>Walking distance in meters, including both connections to the sidewalk graph.</returns>
     internal double WalkDistance(ParkingBay bay, Point destination, int goal)
     {
         var stand = BikeStand(bay);
@@ -127,6 +155,13 @@ internal sealed class Bicycles(TownSimulation town)
         return distance;
     }
 
+    /// <summary>
+    /// Chooses a clear space at another rack, preferring the original home bay
+    /// on a return commute and otherwise minimizing the remaining walk.
+    /// </summary>
+    /// <param name="car">The bicycle whose current rack and commute determine eligibility.</param>
+    /// <param name="destination">The rider's final destination.</param>
+    /// <returns>The best eligible space within 40 meters of the destination, or <see langword="null"/> if none is available.</returns>
     internal ParkingBay? NearestBikeSpace(Car car, Point destination)
     {
         // A rider who left a suitable space near home this morning tries it
@@ -161,6 +196,12 @@ internal sealed class Bicycles(TownSimulation town)
         return car.Occupants.Count > 0 ? "Locking the bicycle" : car.Boarding > 0 ? "Unlocking the bicycle" : rack.LockedStatus;
     }
 
+    /// <summary>
+    /// Adds ownership and rack availability to a bicycle inspection, preferring the reserved destination rack.
+    /// </summary>
+    /// <param name="car">Bicycle whose trip and rack assignments are being inspected.</param>
+    /// <param name="report">Owner’s vehicle report to enrich.</param>
+    /// <returns>The bicycle report with the current status and any available rack details.</returns>
     internal InspectorReport BikeReport(Car car, InspectorReport report)
     {
         var target = car.TargetBay >= 0 ? car.TargetBay : car.CurrentBay;

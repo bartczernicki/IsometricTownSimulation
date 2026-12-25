@@ -14,8 +14,13 @@ public sealed partial record TownLayout
     // All three boxes face the east avenue. At Wilson's corner the mailbox
     // is beside the house, between the parking space and the crossing.
     public sealed record MailStop(double X, double Z, int FacingX = 0, int FacingZ = 1);
-    // The original four-row demo has a separate postal circuit, with all
-    // six stops facing north and a single approach to each from a corner.
+
+    /// <summary>
+    /// Selects the postal circuit for the active map. The original layout has six north-facing stops,
+    /// each approached from one corner.
+    /// </summary>
+    /// <param name="expanded">Set to <see langword="true"/> for the extended layout with cottage mailboxes.</param>
+    /// <returns>The delivery locations and carrier facing directions in route order.</returns>
     internal static MailStop[] MailRoute(bool expanded) => expanded ?
     [
         .. CottageSites.Select(c => new MailStop(c.MailStand.X, c.MailStand.Z, -1, 0)),
@@ -27,8 +32,12 @@ public sealed partial record TownLayout
     // return to the sidewalk before reaching the next fence or mailbox.
     internal static readonly Geometry.Point[] CottageRefuges = CottageSites.Select(c => c.CurbReturn).ToArray();
 
-    // Court doors face the inner avenues. Reserve the planters, foundation
-    // trim and fenced drying green at the back when fitting the parking bays.
+    /// <summary>
+    /// Computes the ground area to keep clear of parking bays, including the apartment court,
+    /// planters, foundation trim, and fenced yard.
+    /// </summary>
+    /// <param name="id">The court's numeric home ID, from 3 through 8.</param>
+    /// <returns>An obstacle aligned to the town axes and labeled with the home ID.</returns>
     private static VehicleObstacle CourtBounds(int id)
     {
         var site = Court(id);
@@ -110,6 +119,10 @@ public sealed partial record TownLayout
     public ParkingSite[] ParkingBays { get; init; } = [];
     public ParkingSite[] ServiceBays { get; init; } = [];
 
+    /// <summary>Applies the junction's timing offset to the repeating 46-second traffic signal cycle.</summary>
+    /// <param name="node">The street node ID of a junction equipped with a traffic signal.</param>
+    /// <param name="elapsed">Elapsed simulation time in seconds.</param>
+    /// <returns>The active green or amber phase by direction, or <c>clear</c> while both directions are stopped.</returns>
     public static string SignalPhaseAt(int node, double elapsed)
     {
         var seconds = (elapsed + SignalAt(node).Offset) % 46;

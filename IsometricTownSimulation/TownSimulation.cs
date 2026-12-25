@@ -42,8 +42,13 @@ public sealed partial class TownSimulation
     internal const string StartWeather = "windy";
     internal const bool StartDayCycle = true;
 
-    // Both browser hosts start the same way. A saved hour or a seed switch
-    // can replace this opening before the first snapshot is requested.
+    /// <summary>
+    /// Creates an autonomous town at the start of the morning and schedules the opening household routines.
+    /// </summary>
+    /// <param name="seed">Seed for the town’s residents, vehicles, and events.</param>
+    /// <param name="worker">Whether the renderer may reuse debug overlays between worker frames.</param>
+    /// <returns>A town with the day cycle enabled, ready for its first snapshot.</returns>
+    /// <remarks>A saved hour or a seed switch can replace the opening time before the first snapshot.</remarks>
     internal static TownSimulation CreateGame(int seed, bool worker = false)
     {
         var town = new TownSimulation(seed, true)
@@ -155,12 +160,21 @@ public sealed partial class TownSimulation
     internal Point StreetPosition(int node) => streets[node].Position;
     internal Point WalkPosition(int node) => walks[node].Position;
     internal bool NearJunction(Point position) => streets.Any(s => s.Position.Distance(position) < 7);
+
+    /// <summary>Finds a shortest route along the pedestrian network.</summary>
+    /// <param name="start">Walking node at the start of the trip.</param>
+    /// <param name="goal">Walking node at the destination.</param>
+    /// <returns>Node IDs including both endpoints. The array may be shared by other routes.</returns>
+    /// <exception cref="InvalidOperationException">No walking path connects the two nodes.</exception>
     internal int[] FindWalkPath(int start, int goal) => FindPath(walks, start, goal);
     internal int EntranceNode(Point point) => walks.Single(w => w.Entrance && w.Position == point).Id;
     internal double RoadRow(int index) => RoadZ[index];
     internal Point Mailbox(int house) => walks[mailboxNodes[house]].Position;
     internal double MailboxYaw(int house) => walks[mailboxNodes[house]].MailYaw;
 
+    /// <summary>Locates the doorway closest to a position in the town.</summary>
+    /// <param name="entry">World position to match against the walking network.</param>
+    /// <returns>The door position and the direction facing out of the building.</returns>
     internal (Point Position, Point Outward) NearestEntrance(Point entry)
     {
         var door = walks.Where(w => w.Entrance).MinBy(w => w.Position.Distance(entry))!;
@@ -170,6 +184,10 @@ public sealed partial class TownSimulation
     internal void AddWalkNode(Node node) => walks.Add(node);
     internal void ConnectWalks(int a, int b) => Connect(walks, a, b);
 
+    /// <summary>Reserves a junction for a vehicle, followed by a window for pedestrians to enter.</summary>
+    /// <param name="node">Street node identifying the junction.</param>
+    /// <param name="car">ID of the vehicle claiming the junction.</param>
+    /// <param name="until">Elapsed simulation time in seconds when the vehicle window ends.</param>
     internal void ReserveIntersection(int node, int car, double until) =>
         reservations[node] = (car, until, until, until + PedestrianAdmission);
     internal void ReleaseIntersection(int node) => reservations.Remove(node);
@@ -182,12 +200,19 @@ public sealed partial class TownSimulation
         lastTraffic = traffic;
     }
 
+    /// <summary>
+    /// Adds one fixed step to elapsed time and advances the town hour if the day cycle is enabled.
+    /// </summary>
     internal void AdvanceFixedClock()
     {
         elapsed += FixedStep;
         AdvanceClock(FixedStep);
     }
 
+    /// <summary>Checks whether a walking edge crosses a road at a junction.</summary>
+    /// <param name="from">Walking node at the start of the edge.</param>
+    /// <param name="to">Adjacent walking node at the end of the edge.</param>
+    /// <returns>True for a marked crossing. Sidewalks around the end of a street return false.</returns>
     internal bool IsCrosswalk(int from, int to)
     {
         if (from == to || from >= StreetCornerCount || from / 4 != to / 4) return false;
@@ -199,6 +224,16 @@ public sealed partial class TownSimulation
     private static readonly string[] Roles = ["newsboy", "sweeper", "mechanic", "officer", "gardener", "seated", "seated", "hopscotch", "chase", "chase", "dogowner", "postal"];
     private static readonly Point[] Workplaces = [new(-12, 26.8), new(-25.5, 10.5), new(38, 35), new(-14.6, 15), new(10.5, 10.5), new(-12, 38.5), new(-11, 39.6), new(25.4, 4), new(9, 7), new(11, 7), new(-14.7, -14.7), new(14.8, -27)];
 
+    /// <summary>
+    /// Builds the road and walking networks, creates the fleet and residents,
+    /// and initializes household routines in autonomous mode.
+    /// </summary>
+    /// <param name="seed">Seed used to reproduce the initial population, routes, and event sequences.</param>
+    /// <param name="autonomous">
+    /// True to run resident decisions and scheduled events on the expanded map.
+    /// False to use the original map with scripted routines and looping traffic.
+    /// </param>
+    /// <exception cref="InvalidOperationException">A stop cannot join its sidewalk block or a vehicle cannot be placed on the original map.</exception>
     public TownSimulation(int seed = 1946, bool autonomous = false)
     {
         Events = new(this, seed);
@@ -397,8 +432,12 @@ public sealed partial class TownSimulation
         }
     }
 
-    // Keep the continuous corner-to-corner pavement and link each gate and
-    // letter stop along it. A diagonal from the corner would cut the garden.
+    /// <summary>
+    /// Links a cottage gate, mail stop, or refuge to both ends of a sidewalk segment
+    /// while keeping the through path open.
+    /// </summary>
+    /// <param name="stop">New walking node with its position and outward direction set.</param>
+    /// <exception cref="InvalidOperationException">The stop does not lie between connected nodes on a single sidewalk block.</exception>
     private void AddCottageStop(Node stop)
     {
         var vertical = stop.Outward.X != 0;
@@ -414,28 +453,83 @@ public sealed partial class TownSimulation
         Connect(walks, after.Id, stop.Id);
     }
 
-    /// <summary>
-    /// Starts a fire at the selected apartment building, including a vacant one.
-    /// Returns false for an unknown building, disabled intelligence, or a crew already on a call.
-    /// </summary>
+    /// <summary>Starts a fire at the selected apartment building, including a vacant one.</summary>
+    /// <param name="buildingId">Apartment court identifier from the town layout, such as <c>home-3</c>.</param>
+    /// <returns>
+    /// True if the response starts. An unknown building, disabled intelligence,
+    /// or a crew already on a call prevents dispatch.
+    /// </returns>
     public bool StartApartmentFire(string buildingId) => Events.StartApartmentFire(buildingId);
 
+    /// <summary>Checks that a scene is still live before pausing the town at its current location.</summary>
+    /// <param name="id">Moment identifier from a snapshot or the event bulletin.</param>
+    /// <returns>Camera target and scene details, or <see langword="null"/> if the scene is unavailable.</returns>
     public MomentVisit? PauseForMoment(string id) => Moments.PauseForMoment(id);
+
+    /// <summary>Resolves a resident’s activity pose, giving emergencies priority.</summary>
+    /// <param name="id">Zero-based resident ID.</param>
+    /// <returns>The pose, or <see langword="null"/> for an inactive or unknown resident or ordinary movement.</returns>
     public ActivityPose? GetActivity(int id) => ActivityLocations.GetActivity(id);
+
+    /// <summary>Evaluates venue availability for the current hour, weather, and population.</summary>
+    /// <returns>Place schedules, or an empty array when resident intelligence is disabled.</returns>
     public PlaceHours[] GetPlaceHours() => ActivityLocations.GetPlaceHours();
+
+    /// <summary>Builds an inspection report from current decisions and physical activity.</summary>
+    /// <param name="id">Entity identifier in the form <c>person-12</c> or <c>car-3</c>.</param>
+    /// <param name="detailed">Whether to include the full inspector sections.</param>
+    /// <param name="graph">Whether a compact resident report should include the decision graph.</param>
+    /// <returns>The report, or <see langword="null"/> if the ID is unrecognized or intelligence is disabled.</returns>
     public InspectorReport? Inspect(string id, bool detailed = true, bool graph = false) => Society.Inspect(id, detailed, graph);
+
+    /// <summary>Serializes resident memories, relationships, decisions, and the simulation clock.</summary>
+    /// <returns>A JSON save for this seed and town capacity, or an empty string when intelligence is disabled.</returns>
     public string ExportMemory() => Society.ExportMemory();
+
+    /// <summary>Combines the town’s incident history with scheduled scenes and emergency reports.</summary>
+    /// <returns>Bulletin entries with current locations, or an empty array when intelligence is disabled.</returns>
     public SocietyIncident[] GetIncidents() => Society.GetIncidents();
+
+    /// <summary>
+    /// Restores resident memories and time, then rebuilds temporary routines using the current town settings.
+    /// Has no effect when intelligence is disabled.
+    /// </summary>
+    /// <param name="json">Memory JSON exported from a town with the same seed and resident and vehicle capacities.</param>
+    /// <exception cref="InvalidDataException">The save is malformed, incompatible, or fails validation.</exception>
     public void ImportMemory(string json) => Society.ImportMemory(json);
+
+    /// <summary>
+    /// Sets the camera location used to space out decision updates for distant residents.
+    /// Ignores the update if either coordinate is nonfinite.
+    /// </summary>
+    /// <param name="x">World X coordinate of the camera target.</param>
+    /// <param name="z">World Z coordinate of the camera target.</param>
     public void SetFocus(double x, double z) => Society.SetFocus(x, z);
 
     /// <summary>
-    /// Advances one fixed step at a time. The callback owns each observation array and can
-    /// retain it. Returning null lets the simulation count nearby residents locally.
+    /// Advances the town with a crowd count callback for each autonomous step.
+    /// The original simulation runs synchronously without invoking the callback.
     /// </summary>
+    /// <param name="realSeconds">Real time since the last frame, clamped to 0 through 0.35 seconds before scaling by speed.</param>
+    /// <param name="calculateCrowding">
+    /// Receives an array of observations it may retain. Return one count from 0 through 9 per resident ID,
+    /// including inactive residents, or <see langword="null"/> to calculate counts locally.
+    /// </param>
+    /// <returns>A task whose result is the snapshot after all complete steps.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="calculateCrowding"/> is null.</exception>
+    /// <exception cref="ArgumentException">The callback returned the wrong number of counts or a count outside the allowed range.</exception>
+    /// <exception cref="InvalidOperationException">A previous step is still waiting for its crowd counts.</exception>
     public Task<Snapshot> AdvanceParallel(double realSeconds, Func<AgentObservation[], Task<int[]?>> calculateCrowding) =>
         Society.AdvanceParallel(realSeconds, calculateCrowding);
 
+    /// <summary>Applies a town control and updates any affected schedules, trips, or active residents.</summary>
+    /// <param name="key">
+    /// Control name, such as <c>time</c>, <c>speed</c>, <c>people</c>, or <c>weather</c>. Unknown names are ignored.
+    /// </param>
+    /// <param name="value">
+    /// The control’s new value. Time uses decimal hours, speed is a multiplier,
+    /// and population and traffic are counts limited to the available residents and vehicles.
+    /// </param>
     public void Configure(string key, object value)
     {
         switch (key)
@@ -490,6 +584,8 @@ public sealed partial class TownSimulation
     /// changing the time of day also clears active incidents and outside traffic
     /// unless <paramref name="preserveTrips"/> is set.
     /// </summary>
+    /// <param name="newHour">New time of day in decimal hours.</param>
+    /// <param name="preserveTrips">Whether to retain active incidents and outside traffic during the clock change.</param>
     private void SeekClock(double newHour, bool preserveTrips = false)
     {
         if (autonomous && !preserveTrips && newHour % 24 != ClockHour) { Events.Incidents.Reset(); Visitors.ResetOutsideTraffic(); }
@@ -499,6 +595,11 @@ public sealed partial class TownSimulation
         Schedule.RequestRefresh();
     }
 
+    /// <summary>
+    /// Advances the day cycle at one town minute per simulation second, wrapping at midnight.
+    /// Snaps rounding errors at minute boundaries so scheduled events start on time.
+    /// </summary>
+    /// <param name="seconds">Simulation seconds after applying the speed multiplier.</param>
     private void AdvanceClock(double seconds)
     {
         if (!dayCycle) return;
@@ -517,6 +618,8 @@ public sealed partial class TownSimulation
     /// <param name="realSeconds">
     /// Elapsed real time, clamped to 0 through 0.35 seconds before applying the speed multiplier.
     /// </param>
+    /// <returns>The current clock, weather, and entity poses, with additional scene data in autonomous mode.</returns>
+    /// <exception cref="InvalidOperationException">A parallel step is still waiting for its crowd counts.</exception>
     public Snapshot Advance(double realSeconds)
     {
         if (autonomous) return Society.Advance(realSeconds);
@@ -545,6 +648,11 @@ public sealed partial class TownSimulation
     /// In autonomous mode a waiting pedestrian must still be headed for this
     /// crossing and have permission to enter it during the pedestrian phase.
     /// </summary>
+    /// <param name="car">Vehicle requesting entry.</param>
+    /// <param name="stop">Upcoming junction and approach along the vehicle’s route.</param>
+    /// <param name="activePeople">Number of residents to check when the original map is in use.</param>
+    /// <param name="pedestrianTurn">Whether the current reservation window admits waiting pedestrians.</param>
+    /// <returns>True if the driver must yield to the crossing.</returns>
     internal bool CrossingInUse(Car car, Stop stop, int activePeople, bool pedestrianTurn)
     {
         var node = stop.Node;
@@ -570,6 +678,9 @@ public sealed partial class TownSimulation
     /// and pedestrian crossings. In autonomous mode the proposed movement must
     /// also clear nearby vehicles and reserved maneuvers.
     /// </summary>
+    /// <param name="car">Vehicle whose route progress, pose, speed, and junction reservations may change.</param>
+    /// <param name="dt">Duration of this movement step in simulation seconds.</param>
+    /// <param name="activePeople">Number of pedestrians to consider on the original map.</param>
     internal void MoveCar(Car car, double dt, int activePeople)
     {
         if (!autonomous && car.Distance >= car.Route.Length) { car.Distance -= car.Route.Length; car.Passed.Clear(); }
@@ -741,6 +852,11 @@ public sealed partial class TownSimulation
         }
     }
 
+    /// <summary>
+    /// Builds a looping route through four randomly chosen corners, with lane offsets,
+    /// curved turns, and a stop for each junction.
+    /// </summary>
+    /// <param name="car">Vehicle receiving the route. Its ID determines the direction around the loop.</param>
     private void PlanCar(Car car)
     {
         var left = random.Next(3); var right = random.Next(left + 1, 4);
@@ -772,6 +888,12 @@ public sealed partial class TownSimulation
         car.Route = route; car.Passed.Clear();
     }
 
+    /// <summary>
+    /// Updates a resident’s scripted routine, shop visit, or walk on the original map.
+    /// Delegates movement to the resident’s current intent in autonomous mode.
+    /// </summary>
+    /// <param name="n">Resident whose pose and activity state are updated.</param>
+    /// <param name="dt">Duration of the step in simulation seconds.</param>
     private void MoveNeighbor(Resident n, double dt)
     {
         if (autonomous) { Society.MoveResident(n, dt); return; }
@@ -842,6 +964,12 @@ public sealed partial class TownSimulation
     /// and conflicting traffic before entering a crossing. A resident retreating
     /// to the curb must reach it before resuming the route.
     /// </summary>
+    /// <param name="n">Resident whose next waypoint, crossing state, and pose are updated.</param>
+    /// <param name="dt">Simulation seconds available for this segment.</param>
+    /// <param name="purposeful">
+    /// True to check detours and leave arrival actions to the resident’s current task.
+    /// False to start a scripted visit, delivery, or wait on arrival.
+    /// </param>
     internal void FollowWalkingPath(Resident n, double dt, bool purposeful)
     {
         if (n.Path.Count == 0) return;
@@ -976,6 +1104,15 @@ public sealed partial class TownSimulation
         else n.Position += delta.Normalized * step;
     }
 
+    /// <summary>
+    /// Uses A* with straight-line distance to find a shortest route through the town.
+    /// Autonomous towns cache routes separately for streets and sidewalks.
+    /// </summary>
+    /// <param name="graph">Street or walking network, indexed by node ID.</param>
+    /// <param name="start">Origin node ID in this network.</param>
+    /// <param name="goal">Destination node ID in the same network.</param>
+    /// <returns>Ordered node IDs including both endpoints. Treat the returned array as read-only.</returns>
+    /// <exception cref="InvalidOperationException">The destination is unreachable from the origin.</exception>
     private int[] FindPath(List<Node> graph, int start, int goal)
     {
         var key = (ReferenceEquals(graph, streets), start, goal);
@@ -1003,12 +1140,30 @@ public sealed partial class TownSimulation
     }
     private static void Connect(List<Node> graph, int a, int b) { graph[a].Edges.Add(b); graph[b].Edges.Add(a); }
     internal static double Approach(double value, double target, double amount) => value < target ? Math.Min(value + amount, target) : Math.Max(value - amount, target);
+
+    /// <summary>Estimates how long to reserve a junction for a vehicle starting from the stop line.</summary>
+    /// <param name="car">Vehicle whose cruising speed determines the travel and acceleration allowance.</param>
+    /// <returns>Clearance time in simulation seconds, including a safety margin.</returns>
     private static double IntersectionClearance(Car car) => 2 * (StopGap + 1) / car.Cruise + car.Cruise / 3.8 + .5;
+
+    /// <summary>Checks whether a vehicle can join traffic away from junctions and other road users.</summary>
+    /// <param name="car">Vehicle being placed, excluded from the clearance check.</param>
+    /// <param name="position">Proposed world position along its route.</param>
+    /// <param name="activeCars">Number of initial fleet entries to check, excluding pending vehicles.</param>
+    /// <param name="activePeople">Number of initial resident entries to check.</param>
+    /// <returns>True if the position meets the spacing limits for this map.</returns>
     private bool CanPlaceCar(Car car, Point position, int activeCars, int activePeople) =>
         streets.All(n => n.Position.Distance(position) > 9) &&
         (!autonomous || SceneGeometry.DistanceToParkedScenery(position) > 4.5) &&
         cars.Take(activeCars).Where(c => c != car && !c.Pending).All(c => c.Position.Distance(position) > 6) &&
         neighbors.Take(activePeople).All(n => n.Position.Distance(position) > 3);
+
+    /// <summary>
+    /// Checks whether a vehicle still holds a junction, including any trailer or reserved maneuver.
+    /// </summary>
+    /// <param name="carId">Road user ID, including visiting and emergency vehicles.</param>
+    /// <param name="node">Street node identifying the junction.</param>
+    /// <returns>True while the admitted vehicle, tow, or maneuver still occupies the junction.</returns>
     internal bool OccupiesIntersection(int carId, int node)
     {
         if (carId >= traffic && carId < Visitors.FirstVisitor) return false;
@@ -1018,6 +1173,10 @@ public sealed partial class TownSimulation
                 autonomous && car.ManeuverUntil > car.Distance &&
                 car.Route.Stops.Any(s => s.Node == node && s.Distance >= car.ManeuverStart && s.Distance <= car.ManeuverUntil));
     }
+
+    /// <summary>Locates the next route stop within the approach window, including a small overrun.</summary>
+    /// <param name="car">Vehicle whose current route distance anchors the search.</param>
+    /// <returns>The first matching stop in route order, or <see langword="null"/> if none is nearby.</returns>
     internal static Stop? UpcomingStop(Car car) =>
         car.Route.Stops.FirstOrDefault(s => s.Distance > car.Distance - 2 && s.Distance < car.Distance + 16);
 
@@ -1025,6 +1184,9 @@ public sealed partial class TownSimulation
     /// Checks whether another vehicle should take the next turn. Responding fire
     /// engines get priority in the queue but still need a clear path and exit.
     /// </summary>
+    /// <param name="car">Vehicle requesting the next available gap.</param>
+    /// <param name="stop">Junction and turn the vehicle is about to take.</param>
+    /// <returns>True if another driver has priority over this movement.</returns>
     internal bool OlderLaneWaiter(Car car, Stop stop)
     {
         bool Responding(Car vehicle) => vehicle.Kind == "fire" && Events.Incidents.Fire.Current is { ClearAt: < 0 };
@@ -1054,11 +1216,15 @@ public sealed partial class TownSimulation
                 Maneuvers.CorridorsOverlap(car, car.Distance, Maneuvers.JunctionEnd(car, stop), other, other.Distance, Maneuvers.JunctionEnd(other, otherStop)) &&
                 !CrossingInUse(other, otherStop, population, false) && !Maneuvers.ManeuverBlocksJunction(other, otherStop)));
     }
+
     /// <summary>
     /// Checks for space beyond the junction before allowing entry. A tow needs
     /// room for both vehicles. For a final turn into a bay or a short ladder
     /// truck approach, the clearance check ends at the vehicle's stopping point.
     /// </summary>
+    /// <param name="car">Vehicle seeking clearance, including its tow when applicable.</param>
+    /// <param name="stop">Upcoming turn and exit distance on the vehicle’s route.</param>
+    /// <returns>True when the vehicle has enough space to leave the junction or reach its final stop.</returns>
     internal bool HasExitRoom(Car car, Stop stop)
     {
         // A coupled pair needs a full extra vehicle length beyond the
@@ -1091,6 +1257,12 @@ public sealed partial class TownSimulation
         return Math.Abs(offset.X * Math.Sin(car.Yaw) + offset.Z * Math.Cos(car.Yaw)) < 2.5 &&
             Math.Abs(offset.X * Math.Cos(car.Yaw) - offset.Z * Math.Sin(car.Yaw)) < 1.25;
     }
+
+    /// <summary>
+    /// Places newly active vehicles where they fit and moves returning pedestrians out of occupied crossings.
+    /// Vehicles without a safe starting position remain pending.
+    /// </summary>
+    /// <param name="count">Active pedestrian count on the original map. Autonomous towns use the configured population.</param>
     internal void PrepareActiveAgents(int count)
     {
         if (autonomous) { Society.PrepareSocietyPopulation(); return; }
@@ -1119,6 +1291,10 @@ public sealed partial class TownSimulation
         }
         lastTraffic = traffic; lastPopulation = count;
     }
+
+    /// <summary>Checks the current signal phase for a vehicle’s approach.</summary>
+    /// <param name="stop">Junction and direction of travel on the approaching lane.</param>
+    /// <returns>True when the approach has a green light or no signal applies.</returns>
     internal bool SignalAllows(Stop stop) => !autonomous || !TownLayout.HasSignal(stop.Node) ||
         TownLayout.SignalPhaseAt(stop.Node, elapsed) == (stop.EastWest ? "east-west" : "north-south");
 }

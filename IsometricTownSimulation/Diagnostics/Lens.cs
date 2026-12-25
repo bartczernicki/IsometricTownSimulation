@@ -13,6 +13,10 @@ internal sealed class Lens(TownSimulation town)
 {
     private DebugView? navigationView;
 
+    /// <summary>
+    /// Builds the lines and markers for the selected diagnostic view, reusing the fixed navigation overlay.
+    /// </summary>
+    /// <returns>A view of the requested simulation data, or <see langword="null"/> when no overlay is selected.</returns>
     internal DebugView? Build()
     {
         if (town.DebugMode == "none") return null;

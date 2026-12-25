@@ -10,6 +10,10 @@ namespace IsometricTownSimulation.Intelligence;
 /// </remarks>
 internal sealed class SeededRandom(ulong seed)
 {
+    /// <summary>Derives a repeatable starting state for an independent random stream.</summary>
+    /// <param name="seed">Seed shared by the entire simulation.</param>
+    /// <param name="stream">Stable stream identifier, such as a resident ID.</param>
+    /// <returns>Initial state for this seed and stream.</returns>
     public static ulong Derive(int seed, int stream)
     {
         var z = unchecked((ulong)(long)seed + (ulong)(stream + 1) * 0x9E3779B97F4A7C15UL);
@@ -18,6 +22,9 @@ internal sealed class SeededRandom(ulong seed)
         return z ^ (z >> 31);
     }
     public ulong State { get; set; } = seed;
+
+    /// <summary>Advances the stream once and converts its high 53 output bits into a uniform draw.</summary>
+    /// <returns>A value from zero inclusive to one exclusive.</returns>
     public double Next()
     {
         State += 0x9E3779B97F4A7C15UL;

@@ -4,6 +4,10 @@ public sealed partial record TownLayout
 {
     internal static IReadOnlyDictionary<string, ActivitySlot[]> ActivitySlots { get; } = MakeActivitySlots();
 
+    /// <summary>
+    /// Builds seating, play, and meeting positions together with their walkable approach points.
+    /// </summary>
+    /// <returns>Activity IDs mapped to ordered slots with stable IDs, world positions, and headings.</returns>
     private static Dictionary<string, ActivitySlot[]> MakeActivitySlots()
     {
         var slots = new Dictionary<string, ActivitySlot[]>(StringComparer.Ordinal);

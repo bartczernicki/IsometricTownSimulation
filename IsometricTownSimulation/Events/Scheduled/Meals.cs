@@ -33,8 +33,21 @@ internal sealed class Meals(TownSimulation town)
         nextMeal = 0;
     }
 
+    /// <summary>
+    /// Includes travel time before lunch or dinner and one town hour of service.
+    /// </summary>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="start">The scheduled hour of service, 12 for lunch or 18 for dinner.</param>
+    /// <returns><see langword="true"/> while guests can approach or attend the meal.</returns>
     internal bool MealWindow(double h, int start) => h >= start - town.Schedule.TravelLead(22) && h < start + 1;
 
+    /// <summary>
+    /// Books a server at the start of each service, admits up to ten diners at a time
+    /// and resumes interrupted shifts for eligible guests who have finished eating.
+    /// </summary>
+    /// <param name="brain">The controller used to assign meals and restore work goals.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="wet">Whether rain restricts new meals to indoor service.</param>
     internal void Plan(IntelligenceWorld brain, double h, bool wet)
     {
         var lunch = MealWindow(h, 12);
@@ -84,6 +97,11 @@ internal sealed class Meals(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Finds a walking customer for the bulletin to follow until service is visible.
+    /// </summary>
+    /// <param name="wet">Whether customers are heading indoors because of rain.</param>
+    /// <returns>The nearest approaching diner’s ID, or <see langword="null"/> to frame the meal location.</returns>
     internal int? ApproachingMeal(bool wet)
     {
         // A visit during the walk to a meal should show a real customer. Once
@@ -105,6 +123,16 @@ internal sealed class Meals(TownSimulation town)
         return guest;
     }
 
+    /// <summary>
+    /// Alternates a server between kitchen and patio tables, moving service indoors in rain.
+    /// </summary>
+    /// <param name="d">The meal assignment tracking the service hour, tray and next stop.</param>
+    /// <param name="n">The resident serving the meal.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="wet">Whether the server should work inside the diner.</param>
+    /// <param name="at">Whether the resident has reached the current target.</param>
+    /// <param name="age">Simulation seconds since reaching the current target, or zero before arrival.</param>
+    /// <returns><see langword="true"/> while the assigned meal window is open.</returns>
     internal bool Direct(Appointment d, Resident n, double h, bool wet, bool at, double age)
     {
         if (!MealWindow(h, d.MealHour)) return false;

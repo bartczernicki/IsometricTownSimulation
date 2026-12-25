@@ -34,6 +34,16 @@ internal sealed class Homes(TownSimulation town)
     internal int HomeBuilding(int id) => homes[id].Building;
     internal bool AtHomeDoor(Resident n) => n.Node == homes[n.Id].Door;
 
+    /// <summary>
+    /// Compares the next school or work start with the resident’s usual return home,
+    /// accounting for obligations that fall on the next day.
+    /// </summary>
+    /// <param name="id">Resident ID for the household and shift lookup.</param>
+    /// <param name="hour">Current town time in decimal hours.</param>
+    /// <returns>
+    /// The earlier obligation and simulation seconds until it starts, or <see langword="null"/>
+    /// when the day cycle is off or no household obligation applies.
+    /// </returns>
     internal (string Name, double InSeconds)? NextObligation(int id, double hour)
     {
         if (!town.DayCycle || id >= homes.Length) return null;
@@ -49,6 +59,8 @@ internal sealed class Homes(TownSimulation town)
         return home.Return < 36 ? ("Return home", untilHome / TownHoursPerSecond) : null;
     }
 
+    /// <summary>Marks the next schedule refresh as a clock change so it can reconstruct missed journeys.</summary>
+    /// <param name="opening">Whether to apply the staggered departures used on the town’s first morning.</param>
     internal void BeginClockChange(bool opening = false)
     {
         openingMorning = opening;
@@ -63,7 +75,15 @@ internal sealed class Homes(TownSimulation town)
 
     internal void ResetClock() => previousClock = double.NaN;
 
+    /// <summary>Places an overnight routine on one continuous timeline starting at noon.</summary>
+    /// <param name="h">Time of day in decimal hours from 0 up to 24, exclusive.</param>
+    /// <returns>An hour in [12, 36), with morning hours assigned to the following day.</returns>
     internal static double EveningHour(double h) => h < 12 ? h + 24 : h;
+
+    /// <summary>Shifts night workers’ schedules before mapping local time onto the household timeline.</summary>
+    /// <param name="id">Resident ID used to select any shift offset.</param>
+    /// <param name="h">Current town time in decimal hours.</param>
+    /// <returns>The time to compare with the household’s return, bedtime, and morning departure.</returns>
     private static double HouseholdHour(int id, double h) => EveningHour(id switch
     {
         PoliceDispatch.NightOfficer => (h + 12) % 24,
@@ -71,6 +91,11 @@ internal sealed class Homes(TownSimulation town)
         _ => h
     });
 
+    /// <summary>
+    /// Rebuilds household assignments and balcony availability. Derives return, sleep, and departure
+    /// times from each resident’s traits, shift, commute, and expected walking time.
+    /// </summary>
+    /// <param name="brain">Decision model supplying resident identities, home addresses, schedules, and travel estimates.</param>
     internal void SetUpHomes(IntelligenceWorld brain)
     {
         foreach (var r in brain.Residents) brain.ReleaseDuty(r.Id);
@@ -163,6 +188,12 @@ internal sealed class Homes(TownSimulation town)
         return entering ? "Entering the shop" : "Leaving the shop";
     }
 
+    /// <summary>
+    /// Chooses the indoor activity description from the current doorway, assignment, and sleep progress.
+    /// </summary>
+    /// <param name="n">Resident inside the building.</param>
+    /// <param name="intent">Planned activity and gesture, including whether the resident is ready to leave.</param>
+    /// <returns>Text describing the resident’s current indoor state.</returns>
     internal string InsideStory(Resident n, AgentIntent intent)
     {
         if (n.Node == town.Police.Door) return intent.Narrative;
@@ -178,6 +209,8 @@ internal sealed class Homes(TownSimulation town)
         return "Inside the shop";
     }
 
+    /// <summary>Frees a reserved railing and delays the resident’s next balcony visit.</summary>
+    /// <param name="id">Resident whose household may hold a balcony position.</param>
     private void LeaveBalcony(int id)
     {
         var home = homes[id];
@@ -187,6 +220,10 @@ internal sealed class Homes(TownSimulation town)
         home.NextOutside = town.Elapsed + 45 + id % 23;
     }
 
+    /// <summary>Releases the home assignment and any balcony place, then marks the resident as away.</summary>
+    /// <param name="brain">Decision model that records the outcome of the home routine.</param>
+    /// <param name="id">Resident whose stay is ending.</param>
+    /// <param name="completed">True when the routine ran to its scheduled end. Missing the door still counts as abandonment.</param>
     internal void EndStay(IntelligenceWorld brain, int id, bool completed = false)
     {
         var home = homes[id];
@@ -206,9 +243,12 @@ internal sealed class Homes(TownSimulation town)
         home.Hangover = false;
     }
 
-    // Scrubbing from night to a busy afternoon skips hundreds of individual
-    // departures. Give each a clear starting point on a real sidewalk so the
-    // entire building doesn't pour through the front door on the next frame.
+    /// <summary>
+    /// Looks for a clear sidewalk position after a clock jump skips a departure.
+    /// Keeps children near school and leaves the resident in place if no spot is clear.
+    /// </summary>
+    /// <param name="brain">Decision model to resume at the chosen position.</param>
+    /// <param name="n">Resident whose previous journey is cleared on successful placement.</param>
     internal void ResumeDayOut(IntelligenceWorld brain, Resident n)
     {
         var child = brain.Residents[n.Id].Appearance!.Category == "child";
@@ -230,6 +270,13 @@ internal sealed class Homes(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Releases residents whose rest period has ended and reconstructs missed departures
+    /// after clock changes. The first morning uses staggered departure times.
+    /// </summary>
+    /// <param name="brain">Decision model tracking household assignments and competing duties.</param>
+    /// <param name="h">Current town time in decimal hours.</param>
+    /// <param name="skipped">Whether the clock jumped past part of the normal household routine.</param>
     internal void WakeHouseholds(IntelligenceWorld brain, double h, bool skipped)
     {
         if (h >= 9) openingMorning = false;
@@ -256,9 +303,12 @@ internal sealed class Homes(TownSimulation town)
         }
     }
 
-    // Time slider changes skip part of a day. Reconstruct journeys that would
-    // already be over at the selected time. The running clock always uses the
-    // normal walking paths, and a live vehicle or crossing is never interrupted.
+    /// <summary>
+    /// Reconstructs a completed journey by placing the resident just inside the doorway.
+    /// Callers check that live vehicle trips and crossings can continue uninterrupted.
+    /// </summary>
+    /// <param name="n">Resident whose walking state will be reset.</param>
+    /// <param name="door">Walking node ID of the destination entrance.</param>
     internal void ArriveDuringClockJump(Resident n, int door)
     {
         var place = town.Walks[door];
@@ -270,6 +320,11 @@ internal sealed class Homes(TownSimulation town)
         n.Node = door;
     }
 
+    /// <summary>
+    /// Clears a resident’s route, detours, waiting timers, and cached goal, then increments
+    /// the revision so the renderer can recognize a position change.
+    /// </summary>
+    /// <param name="n">Resident about to be placed at a new starting position.</param>
     internal static void ResetJourney(Resident n)
     {
         n.Path = ArraySegment<int>.Empty;
@@ -282,6 +337,15 @@ internal sealed class Homes(TownSimulation town)
         n.Revision++;
     }
 
+    /// <summary>
+    /// Schedules trips home early enough for the expected journey and updates evening and morning routines.
+    /// A resident caught in a crossing finishes it before a skipped journey is applied.
+    /// </summary>
+    /// <param name="brain">Decision model used to check competing plans, estimate travel, and assign home activities.</param>
+    /// <param name="h">Current time of day in decimal town hours.</param>
+    /// <param name="wet">Whether rain prevents balcony visits.</param>
+    /// <param name="skipped">Whether an explicit clock change may have skipped a trip home.</param>
+    /// <param name="firstNewResident">First newly enabled resident ID, or the population count if nobody joined.</param>
     internal void PlanHomes(IntelligenceWorld brain, double h, bool wet, bool skipped, int firstNewResident)
     {
         for (int id = 0; id < town.Population; id++)
@@ -374,6 +438,13 @@ internal sealed class Homes(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Transfers a severe late-night walk to a recovery stay when the resident gets home before noon.
+    /// </summary>
+    /// <param name="brain">Decision model that completes the walk and assigns sleep.</param>
+    /// <param name="appointment">Walk-home appointment with the patron’s recovery state.</param>
+    /// <param name="h">Current time of day in decimal town hours.</param>
+    /// <returns>True if recovery at home took over the assignment.</returns>
     internal bool SleepOffHangover(IntelligenceWorld brain, Appointment appointment, double h)
     {
         var id = appointment.Actor;
@@ -386,6 +457,14 @@ internal sealed class Homes(TownSimulation town)
         return true;
     }
 
+    /// <summary>
+    /// Updates the household state and publishes the matching intent, converting night workers’
+    /// shifted schedules back to town time for the decision history.
+    /// </summary>
+    /// <param name="brain">Decision model receiving the home assignment.</param>
+    /// <param name="id">Resident ID and index of the household.</param>
+    /// <param name="phase">New stage of the resident’s home routine.</param>
+    /// <param name="atDoor">Whether the resident has reached the home entrance or is already inside.</param>
     private void SetHouseholdPhase(IntelligenceWorld brain, int id, HomePhase phase, bool atDoor)
     {
         var home = homes[id];
@@ -419,6 +498,9 @@ internal sealed class Homes(TownSimulation town)
                     (home.Return + offset) % 24, ((openingMorning ? home.FirstLeave : home.Leave) + offset) % 24));
     }
 
+    /// <summary>Resolves a balcony occupant’s position and animation for a dry evening.</summary>
+    /// <param name="n">Resident to check against the household’s reserved railing.</param>
+    /// <returns>The balcony pose, or <see langword="null"/> when the resident cannot be shown outside.</returns>
     internal ActivityPose? BalconyPose(Resident n)
     {
         var home = homes[n.Id];
@@ -430,6 +512,8 @@ internal sealed class Homes(TownSimulation town)
             Math.Atan2(door.Outward.X, door.Outward.Z), (town.Elapsed - home.Changed) % 12 / 12);
     }
 
+    /// <summary>Adds visitable balcony scenes for active residents who are visible outside.</summary>
+    /// <param name="items">List to extend with the current balcony scenes.</param>
     internal void BalconyMoments(List<LiveMoment> items)
     {
         for (int building = 3; building < 9; building++)

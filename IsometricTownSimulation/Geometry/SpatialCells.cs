@@ -16,7 +16,10 @@ internal sealed class SpatialCells<T>
 
     public ReadOnlySpan<(int X, int Z, List<T> Items)> Occupied => CollectionsMarshal.AsSpan(occupied);
 
-    // Maplewood fits in the dense window; off-map observations use the same cell keys.
+    /// <summary>Maps a signed cell coordinate to the dense central grid.</summary>
+    /// <param name="x">The cell index along X.</param>
+    /// <param name="z">The cell index along Z.</param>
+    /// <returns>The flat array index, or -1 for a cell handled by the sparse lookup.</returns>
     private static int Index(int x, int z)
     {
         x += Half;
@@ -24,12 +27,20 @@ internal sealed class SpatialCells<T>
         return (uint)x < Side && (uint)z < Side ? x * Side + z : -1;
     }
 
+    /// <summary>Looks up a grid cell without allocating a bucket for an unseen location.</summary>
+    /// <param name="x">The cell index along X.</param>
+    /// <param name="z">The cell index along Z.</param>
+    /// <returns>The live item list, which can be empty after clearing, or <see langword="null"/> for an unallocated cell.</returns>
     public List<T>? Get(int x, int z)
     {
         var index = Index(x, z);
         return index >= 0 ? bins[index] : outside?.GetValueOrDefault((x, z));
     }
 
+    /// <summary>Adds an item to its grid cell and records the cell when its first item arrives.</summary>
+    /// <param name="x">The cell index along X.</param>
+    /// <param name="z">The cell index along Z.</param>
+    /// <param name="value">The item to include in subsequent neighborhood queries.</param>
     public void Add(int x, int z, T value)
     {
         List<T> bin;
@@ -45,6 +56,7 @@ internal sealed class SpatialCells<T>
         bin.Add(value);
     }
 
+    /// <summary>Empties occupied cells while retaining their lists for the next index rebuild.</summary>
     public void Clear()
     {
         foreach (var (_, _, bin) in occupied) bin.Clear();

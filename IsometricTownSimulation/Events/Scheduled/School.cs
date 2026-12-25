@@ -13,6 +13,14 @@ namespace IsometricTownSimulation.Events.Scheduled;
 /// </summary>
 internal sealed class School(TownSimulation town)
 {
+    /// <summary>
+    /// Fills vacant desks, pairs pupils with escorts and schedules recess and dismissal.
+    /// Rebuilds the morning walk if the clock returns to the start of school.
+    /// </summary>
+    /// <param name="brain">The controller that releases previous assignments and reserves play activities.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="wet">Whether rain prevents outdoor recess.</param>
+    /// <param name="skipped">Whether a clock jump may have skipped part of the journey.</param>
     internal void Plan(IntelligenceWorld brain, double h, bool wet, bool skipped)
     {
         var startClass = town.Program.Enter("classes", h >= 7 && h < 16);
@@ -105,6 +113,13 @@ internal sealed class School(TownSimulation town)
     private static Point GatePosition(int slot) =>
         DailySchedule.SchoolGate + new Point((slot % 12 - 5.5) * .86, .13 + (slot / 12) * .6);
 
+    /// <summary>
+    /// Routes an escort and pupils to their meeting point, then toward school
+    /// once the group assembles or the wait expires.
+    /// </summary>
+    /// <param name="d">The escort or pupil appointment whose target may change.</param>
+    /// <param name="n">The assigned walker. The meeting check currently uses appointment IDs instead.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
     internal void SchoolWalk(Appointment d, Resident n, double h)
     {
         var adult = d.Kind == "escort" ? d : town.Schedule.Duties.GetValueOrDefault(d.Guide);
@@ -123,6 +138,12 @@ internal sealed class School(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Slows a walker who has pulled ahead of a nearby companion on the way to school.
+    /// </summary>
+    /// <param name="n">The pupil or escort taking the step.</param>
+    /// <param name="dt">The duration of this step in simulation seconds.</param>
+    /// <returns>The time to use for walking, reduced to 48 percent when waiting for a companion.</returns>
     internal double GroupStep(Resident n, double dt)
     {
         if (!town.Schedule.Duties.TryGetValue(n.Id, out var d) || d.Kind is not ("pupil" or "escort")) return dt;
@@ -140,6 +161,17 @@ internal sealed class School(TownSimulation town)
         return dt;
     }
 
+    /// <summary>
+    /// Guides escorts and pupils through drop-off, attendance and staggered dismissal,
+    /// then sends children home or to the playground.
+    /// </summary>
+    /// <param name="d">The school appointment whose stage and destination may change.</param>
+    /// <param name="n">The pupil, escort or adult at pickup.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="wet">Whether rain requires pupils to go home instead of visiting the playground.</param>
+    /// <param name="at">Whether the resident has reached the current target.</param>
+    /// <param name="age">Simulation seconds since reaching the current target, or zero before arrival.</param>
+    /// <returns><see langword="true"/> while the appointment should remain in the schedule.</returns>
     internal bool Direct(Appointment d, Resident n, double h, bool wet, bool at, double age)
     {
         string title;

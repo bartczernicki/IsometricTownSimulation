@@ -54,6 +54,12 @@ internal sealed class SaturdayProgram(TownSimulation town, BijouTheater bijou, M
     internal void OpenWindow(string key) => windows.Add(key);
     internal void CloseWindow(string key) => windows.Remove(key);
 
+    /// <summary>
+    /// Records whether a scheduling window is open and rearms it when the window closes.
+    /// </summary>
+    /// <param name="key">The key identifying the activity or shift.</param>
+    /// <param name="active">Whether the current time and conditions fall within the window.</param>
+    /// <returns><see langword="true"/> only on the first active update after the window was closed.</returns>
     internal bool Enter(string key, bool active)
     {
         if (active) return windows.Add(key);
@@ -61,6 +67,11 @@ internal sealed class SaturdayProgram(TownSimulation town, BijouTheater bijou, M
         return false;
     }
 
+    /// <summary>
+    /// Creates a new bulletin occurrence once the truck and shopkeeper are ready to unload.
+    /// </summary>
+    /// <param name="kind">The scheduled delivery kind used to find its title.</param>
+    /// <param name="position">The camera target between the truck and shop door.</param>
     internal void StartDelivery(string kind, Point position)
     {
         var show = Scenes.First(s => s.Kind == kind);
@@ -68,6 +79,11 @@ internal sealed class SaturdayProgram(TownSimulation town, BijouTheater bijou, M
             double.MaxValue, show.Title, position.X, position.Z);
     }
 
+    /// <summary>
+    /// Resolves the current delivery at the time of the last handoff.
+    /// </summary>
+    /// <param name="kind">The kind of the active delivery.</param>
+    /// <param name="amount">The number of crates received, including the unit for the bulletin.</param>
     internal void FinishDelivery(string kind, string amount)
     {
         performances[kind] = performances[kind] with
@@ -76,6 +92,13 @@ internal sealed class SaturdayProgram(TownSimulation town, BijouTheater bijou, M
         };
     }
 
+    /// <summary>
+    /// Reconciles scheduled scenes with participant availability, weather and the clock.
+    /// Preserves occurrence IDs as camera targets move and leaves deliveries to their trucks.
+    /// </summary>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="wet">Whether rain cancels outdoor activities and moves meals indoors.</param>
+    /// <param name="refreshOnly"><see langword="true"/> to update existing occurrences without announcing new ones.</param>
     internal void Update(double h, bool wet, bool refreshOnly = false)
     {
         foreach (var show in Scenes)

@@ -21,6 +21,8 @@ internal sealed class SpatialHash
 
     private static (int, int) Key(double x, double z) => ((int)Math.Floor(x / Cell), (int)Math.Floor(z / Cell));
 
+    /// <summary>Replaces the spatial index with this tick's active outdoor pedestrians.</summary>
+    /// <param name="observations">Physical samples to group by world position.</param>
     public void Rebuild(IEnumerable<AgentSample> observations)
     {
         cells.Clear();
@@ -32,6 +34,12 @@ internal sealed class SpatialHash
         }
     }
 
+    /// <summary>
+    /// Counts pedestrians within four world units, checking each pedestrian pair only once. Riders receive
+    /// counts without adding to them.
+    /// </summary>
+    /// <param name="counts">Output indexed by resident ID, cleared first and capped at nine per resident.</param>
+    /// <param name="observations">Samples from the current index rebuild, including riders.</param>
     public void FillCrowds(Span<int> counts, IReadOnlyList<AgentSample> observations)
     {
         counts.Clear();
@@ -56,6 +64,11 @@ internal sealed class SpatialHash
                 counts[person.Id] = CountCrowd(person.X, person.Z);
     }
 
+    /// <summary>Credits both pedestrians in each nearby pair while respecting the crowd count cap.</summary>
+    /// <param name="first">Pedestrians in the first cell.</param>
+    /// <param name="second">The same group or pedestrians in a neighboring cell.</param>
+    /// <param name="counts">Running counts indexed by resident ID.</param>
+    /// <param name="sameCell">Whether both spans refer to one cell so self-pairs and repeated pairs can be skipped.</param>
     private static void Accumulate(ReadOnlySpan<AgentSample> first, ReadOnlySpan<AgentSample> second,
         Span<int> counts, bool sameCell)
     {
@@ -77,6 +90,12 @@ internal sealed class SpatialHash
         }
     }
 
+    /// <summary>
+    /// Counts pedestrians near a rider by searching only cells that can intersect the four-unit radius.
+    /// </summary>
+    /// <param name="x">Rider's world X coordinate.</param>
+    /// <param name="z">Rider's world Z coordinate.</param>
+    /// <returns>Number of outdoor pedestrians within range, capped at nine.</returns>
     private int CountCrowd(double x, double z)
     {
         var (cx, cz) = Key(x, z);
@@ -96,6 +115,10 @@ internal sealed class SpatialHash
         return count;
     }
 
+    /// <summary>Restricts a crowd search to neighboring cells within reach along one axis.</summary>
+    /// <param name="coordinate">World coordinate of the query point on the selected axis.</param>
+    /// <param name="cell">Cell index containing the query coordinate.</param>
+    /// <returns>Inclusive lower and upper offsets from the current cell.</returns>
     private static (int From, int To) CrowdOffsets(double coordinate, int cell)
     {
         var lower = cell * Cell;
@@ -105,6 +128,11 @@ internal sealed class SpatialHash
         return (coordinate - lower > CrowdRadius ? 0 : -1, upper - coordinate > CrowdRadius ? 0 : 1);
     }
 
+    /// <summary>Scans the cells overlapping a search radius and filters by exact distance.</summary>
+    /// <param name="x">World X coordinate of the search origin.</param>
+    /// <param name="z">World Z coordinate of the search origin.</param>
+    /// <param name="radius">Inclusive search radius in world units.</param>
+    /// <returns>Indexed pedestrian observations within the radius, including the caller if present.</returns>
     public IEnumerable<AgentSample> Nearby(double x, double z, double radius)
     {
         var (cx, cz) = Key(x, z);

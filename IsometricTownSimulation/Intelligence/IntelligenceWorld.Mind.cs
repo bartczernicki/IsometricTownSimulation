@@ -19,6 +19,9 @@ public sealed partial class IntelligenceWorld
     /// </remarks>
     private sealed class Mind
     {
+        /// <summary>Links a resident's decision history, memory, and reservation checks to one identity.</summary>
+        /// <param name="identity">Resident whose ID determines ownership of decisions and activity slots.</param>
+        /// <param name="random">Independent random stream for this resident's choices.</param>
         public Mind(ResidentIdentity identity, SeededRandom random)
         {
             Identity = identity;

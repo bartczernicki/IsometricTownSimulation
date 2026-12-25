@@ -44,6 +44,10 @@ internal sealed class PoliceDispatch(TownSimulation town)
     internal PoliceRun? Run { get; set; }
     internal PoliceRun? WaitingFight => waitingFight;
 
+    /// <summary>
+    /// Locates the pedestrian entrance to the station and chooses a home bay for the wagon,
+    /// favoring approaches that avoid road crossings.
+    /// </summary>
     internal void SetUpPolice()
     {
         var site = town.Brain.Site("police");
@@ -52,21 +56,41 @@ internal sealed class PoliceDispatch(TownSimulation town)
             .MinBy(b => PoliceDistance(b, Desk))!.Id;
     }
 
+    /// <summary>
+    /// Scores a bay by the walk from its boarding point to the scene, penalizing road crossings.
+    /// </summary>
+    /// <param name="bay">The candidate wagon bay.</param>
+    /// <param name="scene">The destination the officer will approach on foot.</param>
+    /// <returns>The walking distance plus a penalty of 30 distance units for crossing a road.</returns>
     private double PoliceDistance(ParkingBay bay, Point scene)
     {
         var stand = bay.Position + new Point(-bay.Direction.Z, bay.Direction.X) * (bay.Offset < 5.1 ? 1.7 : -1.7);
         return stand.Distance(scene) + (town.WalkDetours.CrossesRoad(scene, stand) ? 30 : 0);
     }
 
+    /// <summary>
+    /// Filters curb spaces for wagon access, excluding reserved uses and occupied vehicle footprints.
+    /// </summary>
+    /// <returns>Free response bays outside the station, in parking inventory order.</returns>
     private IEnumerable<ParkingBay> ResponseBays() => town.Parking.Bays
         .Where(b => b.CarId < 0 && b.Id != policeBase && !b.IsTowStand && !b.IsBicycle && !b.IsService &&
             town.Visitors.ActiveRoadUsers().All(c => !Society.VehicleFootprintsOverlap(b.Position, b.Yaw, c.Position, c.Yaw, "police", c.Kind)));
 
+    /// <summary>
+    /// Selects a vacant curb for the wagon, keeping the station bay and dedicated spaces clear.
+    /// </summary>
+    /// <param name="scene">The point the officer needs to reach after parking.</param>
+    /// <returns>The available bay with the lowest approach cost, or <see langword="null"/> if none is clear.</returns>
     internal ParkingBay? ResponseBay(Point scene) => ResponseBays().MinBy(b => PoliceDistance(b, scene));
 
-    // A car waiting behind a breakdown can block the final turn into the
-    // response curb. Approach the same scene from another block. The station
-    // stand is still exclusively reserved for returning and booking.
+    /// <summary>
+    /// Reroutes an outbound wagon around a blocked final turn, keeping the station stand for returns
+    /// and booking. Releases the original bay only after finding a reachable alternative.
+    /// </summary>
+    /// <param name="wagon">The police vehicle approaching the junction.</param>
+    /// <param name="inbound">The lane from which the replacement route must start.</param>
+    /// <param name="target">The reserved bay on the blocked lane.</param>
+    /// <param name="stop">The upcoming junction stop used to test exit space.</param>
     internal void DivertPoliceArrival(Car wagon, Lane inbound, ParkingBay target, Stop stop)
     {
         if (Run is not { Stage: PoliceStage.Outward, Redirecting: false } run ||
@@ -85,16 +109,33 @@ internal sealed class PoliceDispatch(TownSimulation town)
     }
 
     private int ScheduledDriver => DayShift ? DeskOfficer : NightOfficer;
-    // A driver finishing a call covers the incoming officer's post until
-    // booking. The day beat still starts and ends at the posted time.
+
+    /// <summary>
+    /// Checks shift coverage during a call. A driver can cover the incoming officer’s post through booking,
+    /// while the day beat keeps its posted hours.
+    /// </summary>
+    /// <param name="id">The officer's resident ID.</param>
+    /// <returns><see langword="true"/> if the officer is currently covering the shift or a continuing call.</returns>
     internal bool OnShift(int id) => id == BeatOfficer ? DayShift || FootCall != null : id == (Run?.Officer ?? ScheduledDriver);
     internal PoliceRun? FootCall => Run is { FootResponse: true } ? Run :
         waitingFight is { FootResponse: true } ? waitingFight : null;
 
+    /// <summary>
+    /// Checks whether police assignments, custody or release currently control a resident.
+    /// </summary>
+    /// <param name="id">The resident ID to check against both active and queued calls.</param>
+    /// <returns><see langword="true"/> for assigned officers, detainees, participants and spectators.</returns>
     internal bool IsPoliceDuty(int id) => OnShift(id) || town.Brain.Custody.ContainsKey(id) || releasing.Contains(id) ||
         Run is { } run && (run.Officer == id || Array.IndexOf(run.People, id) >= 0 || run.Spectators.ContainsKey(id)) ||
         waitingFight is { } queued && (Array.IndexOf(queued.People, id) >= 0 || queued.Spectators.ContainsKey(id));
 
+    /// <summary>
+    /// Coordinates shifts and custody releases, dispatches available officers and advances
+    /// both the current patrol and any fight awaiting the wagon.
+    /// </summary>
+    /// <param name="brain">The controller that supplies pending fights and tracks custody and duty outcomes.</param>
+    /// <param name="skipShift"><see langword="true"/> to place eligible on-duty officers at the station after a clock jump.</param>
+    /// <param name="refreshOnly"><see langword="true"/> to refresh assignments without advancing calls, patrols or releases.</param>
     internal void Update(IntelligenceWorld brain, bool skipShift, bool refreshOnly = false)
     {
         if (!refreshOnly && releasing.Count > 0)
@@ -205,9 +246,27 @@ internal sealed class PoliceDispatch(TownSimulation town)
         if (Run != null) AdvanceRun(brain, Run, wagon);
     }
 
+    /// <summary>
+    /// Tests whether a resident has arrived on foot and is free to take part in the scene.
+    /// </summary>
+    /// <param name="n">The resident whose travel state and position are checked.</param>
+    /// <param name="target">The required standing position.</param>
+    /// <param name="precise">Whether to use a tolerance of 0.06 distance units instead of 0.3.</param>
+    /// <returns><see langword="true"/> when the resident is within tolerance and free of other movement constraints.</returns>
     private static bool AtPoliceMark(Resident n, Point target, bool precise = false) => n.VisitStage == "" && !n.Crossing &&
         !n.VehicleId.HasValue && n.CourtesyPoint == null && n.Position.Distance(target) < (precise ? .06 : .3);
 
+    /// <summary>
+    /// Issues a movement or stationary assignment and ties the decision to its call,
+    /// custody record or scheduled shift. Unchanged orders keep their existing intent.
+    /// </summary>
+    /// <param name="n">The officer, participant or spectator receiving the order.</param>
+    /// <param name="goal">The assigned position or station entrance.</param>
+    /// <param name="story">The description displayed for this duty.</param>
+    /// <param name="pose">The gesture to perform at the destination, if any.</param>
+    /// <param name="inside">Whether the resident should enter the station on arrival.</param>
+    /// <param name="precise">Whether arrival requires the tighter tolerance used for scene positions.</param>
+    /// <param name="operation">The call responsible for the order, if applicable.</param>
     internal void PoliceOrder(Resident n, Point goal, string story, string pose = "", bool inside = false, bool precise = false,
         PoliceRun? operation = null)
     {
@@ -234,6 +293,12 @@ internal sealed class PoliceDispatch(TownSimulation town)
             brain.Assign(n.Id, intent, this, DecisionType.ScheduledObligation, n.Id == NightOfficer ? NightDuty : DayDuty);
     }
 
+    /// <summary>
+    /// Starts an eligible fight and queues the response if the wagon already has a call.
+    /// </summary>
+    /// <param name="a">The first participant's resident ID.</param>
+    /// <param name="b">The second participant's resident ID.</param>
+    /// <param name="officer">The responding officer's resident ID.</param>
     internal void DispatchFight(int a, int b, int officer)
     {
         if (town.Events.Fight.TryStart(a, b, officer) is not { } call) return;
@@ -241,6 +306,12 @@ internal sealed class PoliceDispatch(TownSimulation town)
         else waitingFight = call;
     }
 
+    /// <summary>
+    /// Looks beside and along the line of participants for a clear place for the officer to stand.
+    /// </summary>
+    /// <param name="center">The center of the arrest scene.</param>
+    /// <param name="axis">The unit direction along the line of participants.</param>
+    /// <returns>The first suitable off-road position, or <see langword="null"/> if none is clear.</returns>
     internal Point? ArrestMark(Point center, Point axis)
     {
         var side = new Point(-axis.Z, axis.X);
@@ -255,6 +326,10 @@ internal sealed class PoliceDispatch(TownSimulation town)
         return null;
     }
 
+    /// <summary>
+    /// Finds patrons on actual walks home who can be considered for a closing-time stop.
+    /// </summary>
+    /// <returns>Each candidate and the number of rounds they completed at the bar.</returns>
     internal IEnumerable<(Resident Patron, int Rounds)> ClosingPatrons()
     {
         foreach (var d in town.Schedule.Duties.Values)
@@ -267,6 +342,11 @@ internal sealed class PoliceDispatch(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Keeps participants at their assigned positions, updates the fight phase
+    /// and turns each participant toward the other fighter or the officer.
+    /// </summary>
+    /// <param name="run">The active or queued call whose participants should remain at the scene.</param>
     private void HoldScene(PoliceRun run)
     {
         var phase = FightPhase.Waiting;
@@ -296,6 +376,12 @@ internal sealed class PoliceDispatch(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Replaces a closing patrol's route with a response route once the wagon can turn safely.
+    /// Leaves the request pending if the current maneuver or lack of a bay prevents rerouting.
+    /// </summary>
+    /// <param name="run">The new call that took over the patrol.</param>
+    /// <param name="wagon">The moving wagon whose route and curb reservation may change.</param>
     private void RedirectPatrol(PoliceRun run, Car wagon)
     {
         if (wagon.CurrentBay >= 0 || wagon.TargetBay < 0 || wagon.ManeuverUntil > wagon.Distance ||
@@ -313,6 +399,13 @@ internal sealed class PoliceDispatch(TownSimulation town)
         run.Redirecting = false;
     }
 
+    /// <summary>
+    /// Advances the current dispatch stage, waiting for the officer, passengers or vehicle
+    /// as needed. Booking starts custody only once everyone is inside the station.
+    /// </summary>
+    /// <param name="brain">The controller that records duty outcomes, custody terms and the incident resolution.</param>
+    /// <param name="run">The active patrol or incident and its current stage.</param>
+    /// <param name="wagon">The wagon shared by the officer and any detainees.</param>
     private void AdvanceRun(IntelligenceWorld brain, PoliceRun run, Car wagon)
     {
         var officer = town.Residents[run.Officer];
@@ -415,6 +508,11 @@ internal sealed class PoliceDispatch(TownSimulation town)
 
     internal bool InsideStation(Resident n) => n.Node == policeDoor && n.VisitStage == "inside" && n.Aisle >= 1;
 
+    /// <summary>
+    /// Checks every participant's arrival at their assigned position, using tighter spacing for fights.
+    /// </summary>
+    /// <param name="run">The call whose participant positions must be checked.</param>
+    /// <returns><see langword="true"/> when all participants are in place. The officer is checked separately.</returns>
     private bool AtScene(PoliceRun run)
     {
         for (int i = 0; i < run.People.Length; i++)
@@ -422,6 +520,11 @@ internal sealed class PoliceDispatch(TownSimulation town)
         return true;
     }
 
+    /// <summary>
+    /// Ends a participant’s walking route and synchronizes their pose and occupancy with the wagon.
+    /// </summary>
+    /// <param name="wagon">Police vehicle receiving the occupant.</param>
+    /// <param name="n">Officer or passenger who has finished boarding.</param>
     private static void Embark(Car wagon, Resident n)
     {
         Homes.ResetJourney(n);
@@ -431,6 +534,13 @@ internal sealed class PoliceDispatch(TownSimulation town)
         n.Yaw = wagon.Yaw;
     }
 
+    /// <summary>
+    /// Waits until the parked wagon can discharge everyone, then places each occupant
+    /// beside the vehicle and reconnects them to the walking network.
+    /// </summary>
+    /// <param name="wagon">The wagon to empty once all exit positions are clear.</param>
+    /// <param name="run">The call that identifies the officer and passengers in boarding order.</param>
+    /// <returns><see langword="true"/> once everyone is out, or <see langword="false"/> to retry later.</returns>
     private bool Unload(Car wagon, PoliceRun run)
     {
         if (wagon.Trip || wagon.CurrentBay < 0 || wagon.Velocity > .01 || town.Elapsed < wagon.StayUntil) return false;
@@ -453,8 +563,14 @@ internal sealed class PoliceDispatch(TownSimulation town)
         return true;
     }
 
-    // A short final leg needs no return to a distant graph corner. The
-    // normal pedestrian controller still owns every crossing and detour.
+    /// <summary>
+    /// Handles the short final approach to a police assignment when it is directly reachable.
+    /// Ordinary pedestrian movement still handles crossings and detours.
+    /// </summary>
+    /// <param name="n">The resident following the order.</param>
+    /// <param name="intent">The assignment's travel state, destination and narrative.</param>
+    /// <param name="dt">The duration of this step in simulation seconds.</param>
+    /// <returns><see langword="true"/> if this controller handled the step, including a detour around a sleeper.</returns>
     internal bool StepPolice(Resident n, AgentIntent intent, double dt)
     {
         if (!intent.Travelling)
@@ -474,6 +590,11 @@ internal sealed class PoliceDispatch(TownSimulation town)
         return true;
     }
 
+    /// <summary>
+    /// Selects the station, fight or arrest animation for a participant and computes its progress.
+    /// </summary>
+    /// <param name="n">The resident being drawn.</param>
+    /// <returns>The matching pose, or <see langword="null"/> when no police animation applies.</returns>
     internal ActivityPose? PolicePose(Resident n)
     {
         if (n.VehicleId.HasValue) return null;
@@ -509,6 +630,11 @@ internal sealed class PoliceDispatch(TownSimulation town)
         return new($"{e.Id}/{index}", pose, n.Position.X, n.Position.Z, n.Yaw, Math.Clamp(progress, 0, 1));
     }
 
+    /// <summary>
+    /// Follows a police incident from its original location to the participants or returning wagon.
+    /// </summary>
+    /// <param name="e">The bulletin event to match against current and queued calls.</param>
+    /// <returns>The current title, position and optional vehicle or resident IDs for camera tracking.</returns>
     internal (string Title, Point Position, int? Car, int? Person, int? Partner) PoliceTarget(TownEvent e)
     {
         var run = waitingFight?.Incident == e ? waitingFight : Run;
@@ -529,6 +655,10 @@ internal sealed class PoliceDispatch(TownSimulation town)
         return (title, subject.Position, null, subject.Id, run.People.Length == 2 ? run.People[1] : run.Officer);
     }
 
+    /// <summary>
+    /// Releases inactive spectators and cancels calls that lost a required participant or vehicle
+    /// after a density change. An available officer can still return the wagon.
+    /// </summary>
     internal void RetirePoliceCall()
     {
         if (waitingFight != null) town.Events.Fight.ReleaseSpectators(waitingFight, inactiveOnly: true);
@@ -570,6 +700,10 @@ internal sealed class PoliceDispatch(TownSimulation town)
         Run = null;
     }
 
+    /// <summary>
+    /// Clears patrol and release state after a clock change, frees wagon reservations
+    /// and places passengers and residents in custody at the station.
+    /// </summary>
     internal void ResetPolice()
     {
         waitingFight = null;

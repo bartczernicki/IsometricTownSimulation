@@ -10,6 +10,9 @@ namespace IsometricTownSimulation.Transportation.Roads;
 /// </summary>
 internal sealed class Traffic(TownSimulation town)
 {
+    /// <summary>Checks whether a live trip is still associated with its owner, including a roadside inspection.</summary>
+    /// <param name="id">The resident fleet vehicle ID to check.</param>
+    /// <returns><see langword="true"/> for an active trip whose owner is aboard or inspecting the vehicle.</returns>
     internal bool TripInProgress(int id)
     {
         if (id < 0 || id >= town.Traffic) return false;
@@ -19,12 +22,22 @@ internal sealed class Traffic(TownSimulation town)
              town.Events.Breakdowns.FindInspection(c.OwnerId)?.Car == c);
     }
 
-    // Only count the straight road portion of an occupied trip. Leaving a
-    // bay or waiting for the attendant is part of a stop, not a traffic queue.
+    /// <summary>
+    /// Selects the driving portion of an occupied trip for queue detection, excluding parking,
+    /// fuel service, and breakdown maneuvers.
+    /// </summary>
+    /// <param name="c">The resident vehicle to classify.</param>
+    /// <returns><see langword="true"/> while the vehicle is on the road outside parking, service and breakdown maneuvers.</returns>
     internal bool Driving(Car c) => TripInProgress(c.Id) && !c.Broken && !c.Parking && !c.AwaitingBay &&
         !c.Reversing && c.Boarding <= 0 && c.Id != town.Fuel.VehicleId && !town.Events.IsInspecting(c.OwnerId) &&
         c.ManeuverUntil <= c.Distance && c.Distance >= c.DepartureEnd && c.Distance < c.ParkingStart;
 
+    /// <summary>
+    /// Matches the vehicle's position and heading to a lane away from the junctions
+    /// and computes how long it must wait to qualify for a queue report.
+    /// </summary>
+    /// <param name="id">The resident fleet vehicle ID to locate.</param>
+    /// <returns>The lane, longitudinal and lateral offsets and wait threshold in seconds, or <see langword="null"/> if ineligible.</returns>
     internal Intelligence.IntelligenceWorld.Approach? QueueApproach(int id)
     {
         var car = town.Cars[id];
@@ -47,8 +60,12 @@ internal sealed class Traffic(TownSimulation town)
         return null;
     }
 
-    // Check the current physical cause after movement. A crossing or a long
-    // red light alone should never make a driver shake a fist.
+    /// <summary>
+    /// Checks for a stopped vehicle ahead or a blocked turn after movement.
+    /// A pedestrian crossing or red light alone does not count as a traffic blockage.
+    /// </summary>
+    /// <param name="car">The resident vehicle whose delay is being classified.</param>
+    /// <returns><see langword="true"/> when the driver is nearly stationary and another road user or maneuver blocks progress.</returns>
     internal bool BlockedInTraffic(Car car)
     {
         if (car.Velocity >= .2 || !Driving(car)) return false;
@@ -67,6 +84,11 @@ internal sealed class Traffic(TownSimulation town)
              town.Maneuvers.ManeuverBlocksJunction(car, stop));
     }
 
+    /// <summary>Finds the wait needed to span the most recently completed green for this approach.</summary>
+    /// <param name="elapsed">Elapsed simulation seconds at the time of the check.</param>
+    /// <param name="node">The ID of a signalized junction.</param>
+    /// <param name="eastWest"><see langword="true"/> for east-west traffic or <see langword="false"/> for north-south traffic.</param>
+    /// <returns>Simulation seconds since the start of the last fully elapsed green interval.</returns>
     private static double GreenOpportunity(double elapsed, int node, bool eastWest)
     {
         var site = TownLayout.SignalAt(node);

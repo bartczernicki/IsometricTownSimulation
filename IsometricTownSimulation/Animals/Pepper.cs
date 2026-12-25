@@ -28,6 +28,8 @@ internal sealed class Pepper(TownSimulation town)
         scentStops = 0;
     }
 
+    /// <summary>Computes the dog’s animation progress from the current scent-stop phase.</summary>
+    /// <returns>The visible dog pose, or <see langword="null"/> if Pepper or the owner is absent.</returns>
     internal DogPose? PepperPose()
     {
         if (pepper is not { } dog || DogOwner >= town.Population) return null;
@@ -40,6 +42,12 @@ internal sealed class Pepper(TownSimulation town)
         return new(dog.Position.X, dog.Position.Z, dog.Yaw, dog.Action, progress, dog.Distance);
     }
 
+    /// <summary>
+    /// Stops the owner and turns them toward Pepper during a scent stop when no crossing,
+    /// active duty, or vehicle detour takes priority.
+    /// </summary>
+    /// <param name="n">Pedestrian being considered for a pause.</param>
+    /// <returns>True if waiting for Pepper consumes this movement step.</returns>
     internal bool HoldForPepper(Resident n)
     {
         if (n.Id != DogOwner || pepper is not { Scent: not null } dog || n.Crossing ||
@@ -51,6 +59,10 @@ internal sealed class Pepper(TownSimulation town)
         return true;
     }
 
+    /// <summary>
+    /// Updates Pepper after the owner moves. Keeps the pair together at crossings, checks room
+    /// for scent stops, and removes Pepper when the owner leaves the outdoor walk.
+    /// </summary>
     internal void Step()
     {
         var owner = town.Residents[DogOwner];
@@ -123,6 +135,12 @@ internal sealed class Pepper(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Chooses a reachable hydrant or tree with standing room and schedules the next search
+    /// using only time spent walking.
+    /// </summary>
+    /// <param name="dog">Companion whose scent target, standing position, and action timer may change.</param>
+    /// <param name="owner">Walker whose position limits the search distance.</param>
     private void FindScent(DogCompanion dog, Resident owner)
     {
         // Retry only after some walking. The cooldown doesn't run while the
@@ -154,6 +172,12 @@ internal sealed class Pepper(TownSimulation town)
         dog.Yaw += Math.Clamp(turn, -5 * FixedStep, 5 * FixedStep);
     }
 
+    /// <summary>
+    /// Steps toward a target without overshooting and updates heading, stride distance, and gait.
+    /// </summary>
+    /// <param name="dog">Companion to move and animate.</param>
+    /// <param name="target">Desired world position.</param>
+    /// <param name="speed">Travel speed in world units per simulation second.</param>
     private static void MovePepper(DogCompanion dog, Point target, double speed)
     {
         var delta = target - dog.Position;

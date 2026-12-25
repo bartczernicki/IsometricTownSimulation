@@ -11,14 +11,19 @@ internal sealed class ObservationIndex<T>(int capacity) where T : struct
     private readonly List<T> values = new(capacity);
     public IReadOnlyList<T> Values => values;
 
+    /// <summary>Starts a new observation pass by removing samples and resetting the ID lookup.</summary>
     public void Clear()
     {
         Array.Clear(positions);
         values.Clear();
     }
 
-    // Callers validate each sample first. A duplicate replaces its value
-    // without moving the ID from its first valid position in this tick.
+    /// <summary>
+    /// Stores a validated sample. A repeated ID replaces the previous value without changing
+    /// its position in the observation order for this step.
+    /// </summary>
+    /// <param name="id">Zero-based entity ID within the capacity of this index.</param>
+    /// <param name="sample">Latest observation for this entity.</param>
     public void Set(int id, T sample)
     {
         var position = positions[id];
@@ -30,6 +35,10 @@ internal sealed class ObservationIndex<T>(int capacity) where T : struct
         else values[position - 1] = sample;
     }
 
+    /// <summary>Looks up the latest observation of an entity in the current step.</summary>
+    /// <param name="id">Resident or vehicle ID to look up.</param>
+    /// <param name="sample">Receives the observation when found, otherwise the default value for the sample type.</param>
+    /// <returns>True if the ID is within capacity and has been observed since the last clear.</returns>
     public bool TryGetValue(int id, out T sample)
     {
         if ((uint)id < (uint)positions.Length && positions[id] != 0)

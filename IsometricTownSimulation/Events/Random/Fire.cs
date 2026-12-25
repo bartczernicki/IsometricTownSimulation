@@ -34,12 +34,17 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
     /// Checks whether the resident still has an evacuation duty, including the wait
     /// at the assembly point. The duty ends before the engines return to the station.
     /// </summary>
+    /// <param name="id">The resident ID to look up.</param>
+    /// <returns><see langword="true"/> while the resident belongs to the active evacuation.</returns>
     internal bool IsEvacuating(int id) => Current?.Evacuees.ContainsKey(id) == true;
 
     /// <summary>
     /// Includes tenants inside or entering the affected home. Residents in vehicles
     /// or on police duty remain under their current controller.
     /// </summary>
+    /// <param name="n">The resident to check.</param>
+    /// <param name="building">The court number under alarm.</param>
+    /// <returns><see langword="true"/> if the resident is home and available for evacuation.</returns>
     private bool AtAffectedHome(Resident n, int building) =>
         town.Homes.HomeBuilding(n.Id) == building && town.Homes.AtHomeDoor(n) &&
         n.VehicleId == null && n.VisitStage is "inside" or "entering" && !town.Police.IsPoliceDuty(n.Id);
@@ -48,6 +53,7 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
     /// Validates the player's apartment court ID before starting a fire there.
     /// At a vacant court the fire starts at a street-facing window.
     /// </summary>
+    /// <param name="buildingId">The layout ID of the apartment court selected by the player.</param>
     /// <returns><see langword="false"/> for an unknown court or an ongoing response.</returns>
     internal bool TryStart(string buildingId) =>
         buildingId != null && TownLayout.CourtNames.ContainsKey(buildingId) &&
@@ -87,6 +93,8 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
     /// Interrupts the resident's routine, assigns a staggered evacuation start time,
     /// and directs them to their assembly point to await the all clear.
     /// </summary>
+    /// <param name="n">The tenant whose journey and duties the alarm interrupts.</param>
+    /// <param name="scene">The fire response that assigns the exit route and waiting position.</param>
     private void Evacuate(Resident n, ApartmentFire scene)
     {
         var id = n.Id;
@@ -112,6 +120,7 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
     /// Updates the resident's position, pose, and activity as they leave the building,
     /// walk to their assembly point, and wait there for the all clear.
     /// </summary>
+    /// <param name="n">The resident to advance if enrolled in the evacuation.</param>
     /// <returns>
     /// <see langword="true"/> if the resident is part of the current evacuation,
     /// even while stationary, or <see langword="false"/> otherwise.
@@ -176,9 +185,10 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
     }
 
     /// <summary>
-    /// Reports the resident's current evacuation pose and height above ground,
-    /// or <see langword="null"/> when the resident is outside the evacuation.
+    /// Reports the resident's current evacuation pose and height above ground.
     /// </summary>
+    /// <param name="n">The resident being drawn.</param>
+    /// <returns>The evacuation pose, or <see langword="null"/> if the resident has no evacuation assignment.</returns>
     internal ActivityPose? EvacuationPose(Resident n) =>
         Current?.Evacuees.TryGetValue(n.Id, out var e) == true
             ? new($"evacuation/{n.Id}", e.Pose, n.Position.X, n.Position.Z, n.Yaw, 0, e.Height)
@@ -188,6 +198,8 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
     /// Both trucks drive on the lane graph. Take the through road to the
     /// appropriate court, then loop around the next block for the return.
     /// </summary>
+    /// <param name="index">Zero for the lead engine or one for the ladder truck.</param>
+    /// <param name="home"><see langword="true"/> to return to the station, or <see langword="false"/> to respond to the alarm.</param>
     private void EngineRoute(int index, bool home)
     {
         var f = Current!;
@@ -310,6 +322,7 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
     /// Ends each evacuation duty and lets residents choose their next activity
     /// from their current position on the walking network.
     /// </summary>
+    /// <param name="f">The response whose evacuation assignments should be cleared.</param>
     private void ReleaseEvacuees(ApartmentFire f)
     {
         foreach (var id in f.Evacuees.Keys)
@@ -348,9 +361,8 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
 
     /// <summary>
     /// Captures rescue timing, water progress, and both engine positions for the renderer.
-    /// The snapshot remains available during the return trip and becomes
-    /// <see langword="null"/> when the incident ends.
     /// </summary>
+    /// <returns>The response state through the return trip, or <see langword="null"/> once both engines are back.</returns>
     internal FirePose? Snapshot()
     {
         if (Current is not { } f) return null;

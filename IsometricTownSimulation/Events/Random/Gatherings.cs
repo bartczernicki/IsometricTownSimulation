@@ -24,6 +24,13 @@ internal sealed class Gatherings(TownSimulation town)
 
     internal Gathering? FindByIncident(string id) => groups.Find(g => g.Incident?.Id == id);
 
+    /// <summary>
+    /// Queues a request to find neighbors and a meeting place on the next full update.
+    /// </summary>
+    /// <param name="title">The title to use if enough guests arrive.</param>
+    /// <param name="x">The preferred meeting point's X coordinate.</param>
+    /// <param name="z">The preferred meeting point's Z coordinate.</param>
+    /// <param name="station">Whether to use the meeting spots beside the station platform.</param>
     internal void Invite(string title, double x, double z, bool station) =>
         invitations.Add((title, new(x, z), station));
 
@@ -42,6 +49,12 @@ internal sealed class Gatherings(TownSimulation town)
         return p;
     }
 
+    /// <summary>
+    /// Tests the route and clearance around a prospective guest position.
+    /// </summary>
+    /// <param name="center">The proposed conversation center.</param>
+    /// <param name="mark">The guest's standing position.</param>
+    /// <returns><see langword="true"/> if the spot is reachable from the center and clear of scenery and entrances.</returns>
     private bool ChatSpot(Point center, Point mark) =>
         SceneGeometry.StandingRoom(mark) && town.SceneGeometry.ClearScenePath(center, mark) &&
         !TownLayout.ParkPlantings.Any(t => mark.Distance(new(t.X, t.Z)) < 1) &&
@@ -49,6 +62,14 @@ internal sealed class Gatherings(TownSimulation town)
         !TownLayout.ParkedScenery.Any(c => mark.Distance(new(c.X, c.Z)) < 3) &&
         !town.SceneGeometry.NearEntrance(mark);
 
+    /// <summary>
+    /// Searches for a cluster of three or four eligible walkers who can reach distinct
+    /// standing positions without crossing a road, then assigns their invitations.
+    /// </summary>
+    /// <param name="brain">The resident controller used to check availability and assign guests.</param>
+    /// <param name="title">The proposed gathering title.</param>
+    /// <param name="origin">The preferred center for a neighborhood gathering.</param>
+    /// <param name="station">Whether to restrict the search to the station meeting spots.</param>
     private void InviteNeighbors(IntelligenceWorld brain, string title, Point origin, bool station)
     {
         var available = town.ActiveResidents.Where(n =>
@@ -103,6 +124,11 @@ internal sealed class Gatherings(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Processes invitations, announces groups once three guests arrive and releases guests
+    /// when the gathering ends or loses too many members.
+    /// </summary>
+    /// <param name="refreshOnly"><see langword="true"/> to update membership without new invitations or conversation turns.</param>
     internal void Update(bool refreshOnly = false)
     {
         var brain = town.Brain;
@@ -154,6 +180,13 @@ internal sealed class Gatherings(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Rotates the speaker every four simulation seconds, turns listeners toward them
+    /// and shares news once after twenty seconds.
+    /// </summary>
+    /// <param name="brain">The controller that records conversation roles and shared news.</param>
+    /// <param name="group">The guests and their assigned positions.</param>
+    /// <param name="incident">The announced gathering whose lifetime governs the conversation.</param>
     private void ContinueConversation(IntelligenceWorld brain, Gathering group, TownEvent incident)
     {
         var age = town.Elapsed - incident.Started;
@@ -186,14 +219,23 @@ internal sealed class Gatherings(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Selects the current speaking or listening pose for a guest who has stopped walking.
+    /// </summary>
+    /// <param name="n">The resident whose activity and gesture are sampled.</param>
+    /// <returns>The conversation pose, or <see langword="null"/> before arrival or outside a conversation.</returns>
     internal ActivityPose? ConversationPose(Resident n) =>
         n is { Activity: "gathering", Walking: false } &&
         town.Brain.GetCurrentIntent(n.Id) is { Activity: "gathering", Gesture: "speaking" or "listening" } chat
             ? new($"gathering/{n.Id}", chat.Gesture, n.Position.X, n.Position.Z, n.Yaw, 0)
             : null;
 
-    // Only people already on this pavement were invited. Keep the short
-    // approach off the road and yield if a parking vehicle cuts across it.
+    /// <summary>
+    /// Walks an invited guest to a spot on the same sidewalk, yielding to vehicles crossing the approach.
+    /// </summary>
+    /// <param name="n">The guest whose movement and activity state are updated.</param>
+    /// <param name="intent">The assigned destination and current conversation gesture.</param>
+    /// <param name="dt">The duration of this step in simulation seconds.</param>
     internal void Step(Resident n, AgentIntent intent, double dt)
     {
         n.State = intent.Gesture.Length == 0 ? "Joining the neighbors" : intent.Gesture;

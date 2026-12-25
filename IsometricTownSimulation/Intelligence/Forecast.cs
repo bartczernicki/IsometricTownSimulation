@@ -14,6 +14,9 @@ public sealed partial class IntelligenceWorld
     /// holds knowledge, weather and other residents' reservations fixed. It never runs the
     /// behavior tree, samples a duration, reserves a place or records a decision.
     /// </summary>
+    /// <param name="m">Resident whose needs, position and schedule are projected.</param>
+    /// <param name="current">Pending decision and progress, or <see langword="null"/> if there is no active plan.</param>
+    /// <returns>Candidates ranked by projected probability, or an explanation of why an estimate is unavailable.</returns>
     private DecisionForecast Forecast(Mind m, DecisionRecord? current)
     {
         var id = m.Identity.Id;

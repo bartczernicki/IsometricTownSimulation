@@ -47,6 +47,7 @@ internal sealed class DailySchedule(TownSimulation town)
     internal bool RemoveDuty(int id) => duties.Remove(id);
     internal void RequestRefresh() => dayChanged = true;
 
+    /// <summary>Clears appointments, queues, and program state so the next update can rebuild the day.</summary>
     internal void ResetDay()
     {
         duties.Clear();
@@ -59,6 +60,18 @@ internal sealed class DailySchedule(TownSimulation town)
         nextProgram = 0;
     }
 
+    /// <summary>
+    /// Selects an available resident by distance, accounting for indoor visits, road crossings,
+    /// and any preference for a particular participant.
+    /// </summary>
+    /// <param name="point">Destination from which to measure travel distance.</param>
+    /// <param name="child">True to select a child, false to select a non-child.</param>
+    /// <param name="workplace">Required workplace ID, or null to allow any workplace.</param>
+    /// <param name="meal">Whether to exclude residents who recently ate.</param>
+    /// <param name="preferred">Resident ID to favor if eligible and close enough, or -1 for no preference.</param>
+    /// <param name="preferSameSide">Whether to add a distance penalty when reaching the destination requires crossing a road.</param>
+    /// <param name="mandatory">Whether to apply the decision model’s attendance rules for a required duty.</param>
+    /// <returns>The best eligible resident, or <see langword="null"/> when no one qualifies.</returns>
     internal Resident? NearbyResident(Point point, bool child = false, string? workplace = null, bool meal = false, int preferred = -1, bool preferSameSide = false, bool mandatory = false)
     {
         Resident? best = null;
@@ -81,6 +94,17 @@ internal sealed class DailySchedule(TownSimulation town)
         return best;
     }
 
+    /// <summary>Registers one appointment for a resident and invalidates the previous walking goal.</summary>
+    /// <param name="n">Participant to book, or null if no eligible resident was found.</param>
+    /// <param name="kind">Activity identifier used to direct the appointment.</param>
+    /// <param name="site">Identifier of the venue or activity location.</param>
+    /// <param name="target">World position the participant should reach.</param>
+    /// <param name="type">Decision category recorded for this assignment.</param>
+    /// <param name="trigger">Reason and scheduling evidence for the decision history.</param>
+    /// <param name="yaw">Heading in radians to assume at the target.</param>
+    /// <param name="slot">Position or role index within the activity.</param>
+    /// <returns>The new duty, or <see langword="null"/> if no participant was supplied.</returns>
+    /// <exception cref="ArgumentException">The resident already has a registered appointment.</exception>
     internal Appointment? Book(Resident? n, string kind, string site, Point target,
         DecisionType type, DecisionTrigger trigger, double yaw = 0, int slot = 0)
     {
@@ -92,6 +116,11 @@ internal sealed class DailySchedule(TownSimulation town)
         return duty;
     }
 
+    /// <summary>
+    /// Places a resident directly at the appointment after a time change if the target is clear.
+    /// Leaves crossings and occupied vehicle trips in progress.
+    /// </summary>
+    /// <param name="d">Appointment supplying the resident, destination, and final heading.</param>
     internal void SkipWalkTo(Appointment d)
     {
         var n = town.Residents[d.Actor];
@@ -103,15 +132,26 @@ internal sealed class DailySchedule(TownSimulation town)
         n.Yaw = d.Yaw;
     }
 
+    /// <summary>Checks whether a scheduled participant is still due to attend.</summary>
+    /// <param name="d">Appointment to compare against the resident’s current booking.</param>
+    /// <returns>True if the resident is active, still booked, and either newly assigned or still on duty.</returns>
     internal bool StillExpected(Appointment d) => d.Actor < town.Population && duties.GetValueOrDefault(d.Actor) == d &&
         (d.Started >= town.Elapsed - .001 || town.Brain.Assigned(d.Actor));
 
+    /// <summary>Checks whether the participant has reached the exact outdoor activity position.</summary>
+    /// <param name="d">Appointment defining the participant and target.</param>
+    /// <returns>True within 0.04 world units of the target while outside and off a crossing.</returns>
     internal bool AtMark(Appointment d)
     {
         var n = town.Residents[d.Actor];
         return !n.Crossing && n.VisitStage == "" && n.Position.Distance(d.Target) < .04;
     }
 
+    /// <summary>
+    /// Plans appointments at schedule boundaries and when town settings change.
+    /// Directs ongoing duties before releasing finished ones so a follow-up activity can take over.
+    /// </summary>
+    /// <param name="brain">Decision model used to check attendance, record outcomes, and assign follow-up activities.</param>
     internal void Update(IntelligenceWorld brain)
     {
         var h = town.ClockHour;
@@ -197,6 +237,11 @@ internal sealed class DailySchedule(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Requests a return to the resident’s regular work assignment after a break or temporary duty.
+    /// </summary>
+    /// <param name="brain">Decision model containing the shift and its opening hours.</param>
+    /// <param name="id">Resident ID used to look up the assigned shift.</param>
     internal static void ResumeShift(IntelligenceWorld brain, int id)
     {
         var shift = brain.Site("shift-" + id);
@@ -204,10 +249,15 @@ internal sealed class DailySchedule(TownSimulation town)
             new("Return to work", "Resume the assigned shift after a break or a scheduled task.", shift.Opens, shift.Closes));
     }
 
-    // Walks take the same physical time at any calendar rate. A held clock
-    // starts the walk when the player selects the event.
+    /// <summary>Converts walking time into the advance notice needed for a scheduled departure.</summary>
+    /// <param name="seconds">Expected trip duration in simulation seconds.</param>
+    /// <returns>Lead time in town hours, or zero when the clock is held at the selected hour.</returns>
     internal double TravelLead(double seconds) => town.DayCycle ? seconds * TownHoursPerSecond : 0;
 
+    /// <summary>
+    /// Appends live program entries and visible activities such as school escorts or shop openings.
+    /// </summary>
+    /// <param name="items">List that receives the scenes available to visit this frame.</param>
     internal void DayMoments(List<LiveMoment> items)
     {
         foreach (var e in town.Program.Bulletin)
@@ -237,8 +287,11 @@ internal sealed class DailySchedule(TownSimulation town)
         }
     }
 
-    // Paused controls can change the hour and weather without advancing a single
-    // movement tick. Hide obsolete actions until the residents can replan.
+    /// <summary>
+    /// Filters obsolete actions after a paused clock or weather change, before movement resumes.
+    /// </summary>
+    /// <param name="d">Appointment whose display window and weather requirements should be checked.</param>
+    /// <returns>True when the appointment can be shown under the current conditions.</returns>
     private bool VisibleAtClock(Appointment d)
     {
         var h = town.ClockHour;
@@ -259,6 +312,12 @@ internal sealed class DailySchedule(TownSimulation town)
         };
     }
 
+    /// <summary>
+    /// Builds a pose for a visible scheduled action, leaving ordinary walking and postal deliveries
+    /// to their own animations.
+    /// </summary>
+    /// <param name="n">Resident whose current duty supplies the gesture and progress.</param>
+    /// <returns>The scheduled pose, or <see langword="null"/> if there is no visible action to render.</returns>
     internal ActivityPose? AppointmentPose(Resident n)
     {
         // Postal deliveries already use the articulated envelope and handoff in life.js.
@@ -268,6 +327,14 @@ internal sealed class DailySchedule(TownSimulation town)
         return new($"day/{d.Site}/{n.Id}", d.Pose, n.Position.X, n.Position.Z, n.Yaw, d.Progress);
     }
 
+    /// <summary>
+    /// Dispatches a duty to its activity controller and tracks arrival time for actions at a fixed location.
+    /// </summary>
+    /// <param name="d">Appointment to advance.</param>
+    /// <param name="n">Participant assigned to the appointment.</param>
+    /// <param name="h">Current town hour in the range [0, 24).</param>
+    /// <param name="wet">Whether the selected weather or a temporary shower is producing rain.</param>
+    /// <returns>True to keep the appointment active, false to release it.</returns>
     private bool Direct(Appointment d, Resident n, double h, bool wet)
     {
         if (d.Kind == "evacuation") return town.Events.Incidents.Fire.IsEvacuating(n.Id);
@@ -297,6 +364,16 @@ internal sealed class DailySchedule(TownSimulation town)
         };
     }
 
+    /// <summary>
+    /// Publishes the appointment’s destination and pose as a resident intent.
+    /// Reuses the previous intent while its details match and its commitment remains valid.
+    /// </summary>
+    /// <param name="d">Appointment supplying the target, gesture, and progress.</param>
+    /// <param name="n">Participant associated with the appointment. The appointment supplies the actor ID.</param>
+    /// <param name="title">Current narrative shown for this stage of the appointment.</param>
+    /// <param name="at">Whether the participant has reached the activity position.</param>
+    /// <param name="site">Optional location ID overriding the appointment’s usual site.</param>
+    /// <returns>True to keep the duty active, including when its existing intent is reused.</returns>
     internal bool DirectToMark(Appointment d, Resident n, string title, bool at, string? site = null)
     {
         site ??= d.Site;

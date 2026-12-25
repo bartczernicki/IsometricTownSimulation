@@ -32,6 +32,11 @@ internal sealed class Incidents
     internal bool HasLateDriver => lateCar != null;
     internal IEnumerable<SocietyIncident> Bulletin => localIncidents.Values;
 
+    /// <summary>
+    /// Initializes separate random streams and countdowns for fires and pedestrian accidents.
+    /// </summary>
+    /// <param name="town">The town whose residents, vehicles and bulletin participate in incidents.</param>
+    /// <param name="seed">The town seed from which each incident stream is derived.</param>
     internal Incidents(TownSimulation town, int seed)
     {
         this.town = town;
@@ -89,6 +94,11 @@ internal sealed class Incidents
     /// Replaces the bulletin entry for this kind of incident. Reusing the original
     /// start time keeps the incident ID stable through resolution.
     /// </summary>
+    /// <param name="kind">The incident category used as the bulletin key.</param>
+    /// <param name="title">The current description or final outcome.</param>
+    /// <param name="position">The scene location in town coordinates.</param>
+    /// <param name="start">The original incident time in elapsed simulation seconds.</param>
+    /// <param name="done"><see langword="true"/> to resolve the entry at the current simulation time.</param>
     private void SceneEvent(string kind, string title, Point position, double start, bool done = false)
     {
         localIncidents[kind] = new(SceneId(kind, start), kind, null, done, done ? title : "",
@@ -102,6 +112,8 @@ internal sealed class Incidents
     /// The final movement check still tests other obstacles and requires physical
     /// contact before recording an impact.
     /// </summary>
+    /// <param name="c">The approaching vehicle whose braking may be delayed.</param>
+    /// <param name="stop">The junction stop used to check signals, exit space and crossing pedestrians.</param>
     internal void CheckApproach(Car c, Stop stop)
     {
         if (untilAccident > 0 || town.EventFrequency <= 0 || Collision != null || lateCar != null) return;
@@ -137,6 +149,8 @@ internal sealed class Incidents
     /// Stops the driver, assigns the pedestrian a recovery duty, and schedules
     /// the next accident from the time of impact.
     /// </summary>
+    /// <param name="c">The striking vehicle, whose speed and direction are captured before it stops.</param>
+    /// <param name="n">The pedestrian who receives the emergency recovery duty.</param>
     internal void StartImpact(Car c, Resident n)
     {
         var direction = new Point(Math.Sin(c.Yaw), Math.Cos(c.Yaw));
@@ -160,6 +174,7 @@ internal sealed class Incidents
     /// Moves the pedestrian through a brief flight and a decelerating slide.
     /// The recovery duty continues until the pedestrian has stood up.
     /// </summary>
+    /// <param name="hit">The collision that supplies the pedestrian, trajectory and start time.</param>
     internal void MoveImpact(Impact hit)
     {
         var n = hit.Person;
@@ -175,6 +190,11 @@ internal sealed class Incidents
         if (age >= flight + Fight.KnockoutDuration + Fight.RecoveryDuration) FinishImpact(completed: true);
     }
 
+    /// <summary>
+    /// Selects the pedestrian's flight, knockout or recovery animation from time since impact.
+    /// </summary>
+    /// <param name="hit">The collision whose speed and start time determine the animation phase.</param>
+    /// <returns>The pedestrian's pose with progress relative to the current phase.</returns>
     internal ActivityPose ImpactPose(Impact hit)
     {
         var t = town.Elapsed - hit.Start;

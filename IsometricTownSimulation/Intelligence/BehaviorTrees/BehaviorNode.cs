@@ -7,5 +7,9 @@ namespace IsometricTownSimulation.Intelligence.BehaviorTrees;
 internal abstract class BehaviorNode<T>(string name)
 {
     public string Name { get; } = name;
+
+    /// <summary>Evaluates this node for one decision cycle.</summary>
+    /// <param name="context">State shared by the nodes participating in this cycle.</param>
+    /// <returns>The node's current success, failure or running status.</returns>
     public abstract BehaviorStatus Tick(T context);
 }

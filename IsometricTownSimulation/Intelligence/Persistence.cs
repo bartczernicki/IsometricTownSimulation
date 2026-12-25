@@ -8,6 +8,11 @@ namespace IsometricTownSimulation.Intelligence;
 
 public sealed partial class IntelligenceWorld
 {
+    /// <summary>
+    /// Captures the town's cognitive state, including random streams, decision evidence, events and civilian
+    /// reservations. Controller assignments are rebuilt separately.
+    /// </summary>
+    /// <returns>A version 2 JSON snapshot for a world with matching seed and capacities.</returns>
     public string ExportMemory()
     {
         // Convert needs, emotions and reservations to the existing save records
@@ -45,6 +50,12 @@ public sealed partial class IntelligenceWorld
         return JsonSerializer.Serialize(data, IntelligenceJsonContext.Default.WorldMemory);
     }
 
+    /// <summary>
+    /// Migrates and checks saved state in an isolated world before applying it here. Surviving goals wait for
+    /// new observations before replanning.
+    /// </summary>
+    /// <param name="json">Version 2 memory JSON with the same seed and resident and vehicle capacities.</param>
+    /// <exception cref="InvalidDataException">The input is empty, exceeds 32 million characters, is malformed or fails snapshot validation.</exception>
     public void ImportMemory(string json)
     {
         if (string.IsNullOrWhiteSpace(json) || json.Length > 32_000_000)
@@ -77,6 +88,12 @@ public sealed partial class IntelligenceWorld
         RestoreMemory(data);
     }
 
+    /// <summary>
+    /// Registers saved incidents in a temporary world and checks identities, bounds, references, decision
+    /// evidence and reservations.
+    /// </summary>
+    /// <param name="d">Migrated snapshot to check against this world's seed and destination catalog.</param>
+    /// <exception cref="InvalidDataException">The snapshot is incompatible with this world or contains inconsistent state.</exception>
     private void ValidateMemory(WorldMemory d)
     {
         static void Require(bool condition, string message) { if (!condition) throw new InvalidDataException(message); }
@@ -200,6 +217,11 @@ public sealed partial class IntelligenceWorld
         TargetId = e.TargetId, IsFallenCargo = e.IsFallenCargo, Resolved = e.Resolved, Resolution = CurrentVenueNames(e.Resolution)
     };
 
+    /// <summary>
+    /// Restores clocks, random streams, events and resident histories. Clears transient plans and
+    /// reservations so travel can resume from fresh observations.
+    /// </summary>
+    /// <param name="d">Snapshot already validated against the town's identities and destinations.</param>
     private void RestoreMemory(WorldMemory d)
     {
         SetFuelService(null, null);

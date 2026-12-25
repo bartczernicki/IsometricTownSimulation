@@ -15,8 +15,12 @@ internal sealed class DecisionLifecycle(int residentId, MemoryRetention memory)
     private long? displacedId;
     private double displacedAt;
 
-    // A handoff can release one duty and install its replacement in two calls.
-    // Only decisions displaced during this update can be the predecessor.
+    /// <summary>
+    /// Ends any pending decision and links the new plan to a decision displaced at the same
+    /// simulation time, even when the previous controller released its duty in a separate call.
+    /// </summary>
+    /// <param name="now">Current elapsed simulation time in seconds.</param>
+    /// <returns>The displaced decision ID, or <see langword="null"/> when no replacement link applies.</returns>
     private long? BeginCommitment(double now)
     {
         // A new commitment always supersedes a pending one, regardless of its source.
@@ -27,10 +31,33 @@ internal sealed class DecisionLifecycle(int residentId, MemoryRetention memory)
         return id;
     }
 
+    /// <summary>
+    /// Replaces the current commitment and preserves the sampled evidence in the resident's memory.
+    /// </summary>
+    /// <param name="now">Current elapsed simulation time in seconds.</param>
+    /// <param name="id">Town-wide ID assigned to this decision.</param>
+    /// <param name="source">Whether this draw began a free choice or replaced an earlier plan.</param>
+    /// <param name="temperature">Softmax temperature used for this selection.</param>
+    /// <param name="sample">Selected candidate, random draw and winning interval.</param>
+    /// <param name="choices">All candidates scored for this draw, including any later omitted from history.</param>
+    /// <param name="reason">Explanation recorded with the selection.</param>
+    /// <param name="eventId">ID of the incident behind the choice, if any.</param>
+    /// <param name="priority">Protection against later interruptions, determined at acceptance.</param>
     internal void BeginSample(double now, long id, DecisionSource source, double temperature,
         SampledChoice sample, List<ChoiceEstimate> choices, string reason, string? eventId, DecisionPriority priority) =>
         memory.RememberDecision(now, id, source, temperature, sample, choices, reason, eventId, BeginCommitment(now), priority);
 
+    /// <summary>Starts a rule-based decision and links it to any plan displaced at this instant.</summary>
+    /// <param name="now">Current elapsed simulation time in seconds.</param>
+    /// <param name="id">Town-wide ID assigned to this decision.</param>
+    /// <param name="type">Rule or interaction that initiated the commitment.</param>
+    /// <param name="activity">Activity key for the new commitment.</param>
+    /// <param name="destinationId">Destination key, if the plan has a site.</param>
+    /// <param name="destination">Display name of the destination, if known.</param>
+    /// <param name="trigger">Reason and eligibility evidence for the decision.</param>
+    /// <param name="priority">Protection against later interruptions, determined at acceptance.</param>
+    /// <param name="owner">Physical controller owning the assignment, if any.</param>
+    /// <param name="social">Paired invitation evidence for a conversation, if applicable.</param>
     internal void Begin(double now, long id, DecisionType type, string activity, string? destinationId,
         string? destination, DecisionTrigger trigger, DecisionPriority priority,
         object? owner = null, SocialDecisionEvidence? social = null)
@@ -41,6 +68,13 @@ internal sealed class DecisionLifecycle(int residentId, MemoryRetention memory)
             SocialEvidence: social, InterruptedDecisionId: predecessor) { IsDuty = owner is not null, Priority = priority });
     }
 
+    /// <summary>
+    /// Closes the pending decision in its original history and retains a replacement link for unfinished
+    /// work.
+    /// </summary>
+    /// <param name="now">Current elapsed simulation time in seconds.</param>
+    /// <param name="outcome">Final status of the commitment.</param>
+    /// <param name="reason">Explanation retained with the outcome.</param>
     internal void End(double now, DecisionOutcome outcome, string reason)
     {
         var id = History.Pending?.DecisionId ?? memory.ActiveDecisionId;
@@ -53,6 +87,13 @@ internal sealed class DecisionLifecycle(int residentId, MemoryRetention memory)
         else memory.EndDecision(now, outcome, reason);
     }
 
+    /// <summary>
+    /// Rebuilds the decision histories and closes duties, conversations and unavailable goals that cannot
+    /// resume after loading.
+    /// </summary>
+    /// <param name="now">Current elapsed simulation time in seconds.</param>
+    /// <param name="saved">Validated decision history and retained sample for this resident.</param>
+    /// <param name="goalId">Restored destination key, or <see langword="null"/> when no goal survived.</param>
     internal void Restore(double now, ResidentMemory saved, string? goalId)
     {
         displacedId = null;

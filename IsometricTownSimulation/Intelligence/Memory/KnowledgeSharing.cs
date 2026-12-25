@@ -9,6 +9,13 @@ internal sealed class KnowledgeSharing(IReadOnlyDictionary<string, TownEvent> ev
     internal const int InformationLimit = 32;
     private readonly List<string> expired = [];
 
+    /// <summary>
+    /// Passes on up to three active stories in confidence order, reducing confidence with each retelling.
+    /// </summary>
+    /// <param name="speaker">Resident to credit as the source.</param>
+    /// <param name="source">Speaker's memory of incidents.</param>
+    /// <param name="recipient">Listener's memory to update.</param>
+    /// <param name="now">Current elapsed simulation time in seconds.</param>
     internal void Share(ResidentIdentity speaker, MemoryRetention source, MemoryRetention recipient, double now)
     {
         // Resolved news remains in memory but must not displace active stories.
@@ -24,6 +31,15 @@ internal sealed class KnowledgeSharing(IReadOnlyDictionary<string, TownEvent> ev
     internal void Witness(MemoryRetention memory, TownEvent incident, double now) =>
         Learn(memory, incident, now, null, 1);
 
+    /// <summary>
+    /// Records a new or stronger account, updates the audience size and reveals the destination associated
+    /// with the news.
+    /// </summary>
+    /// <param name="memory">Memory of the resident receiving the information.</param>
+    /// <param name="incident">Event described by the account.</param>
+    /// <param name="now">Current elapsed simulation time in seconds.</param>
+    /// <param name="source">Speaker, or <see langword="null"/> for a firsthand observation.</param>
+    /// <param name="confidence">Reliability of the account relative to earlier information.</param>
     private void Learn(MemoryRetention memory, TownEvent incident, double now, ResidentIdentity? source, double confidence)
     {
         var information = memory.Information;
@@ -39,6 +55,9 @@ internal sealed class KnowledgeSharing(IReadOnlyDictionary<string, TownEvent> ev
         memory.Remember(now, "information", text, source?.Id, incident.Id, confidence * .8);
     }
 
+    /// <summary>Forgets stale or retired events and removes their temporary response destinations.</summary>
+    /// <param name="memory">Resident's knowledge and discoveries to update.</param>
+    /// <param name="now">Current elapsed simulation time in seconds.</param>
     internal void Expire(MemoryRetention memory, double now)
     {
         expired.Clear();

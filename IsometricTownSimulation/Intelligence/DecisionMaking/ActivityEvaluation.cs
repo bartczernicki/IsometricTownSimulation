@@ -11,6 +11,15 @@ namespace IsometricTownSimulation.Intelligence.DecisionMaking;
 internal readonly struct ActivityEvaluation(Personality personality, NeedState needs, List<ScheduleEntry> schedule,
     MemoryRetention memory, double hour, double sociability, bool raining, bool expanded, double elapsed, bool carrying)
 {
+    /// <summary>
+    /// Combines activity utility with the resident's schedule, destination conditions and the time cost of
+    /// discretionary travel.
+    /// </summary>
+    /// <param name="site">Eligible destination to evaluate.</param>
+    /// <param name="distance">Straight-line distance in world units.</param>
+    /// <param name="preference">Resident's learned preference for this activity.</param>
+    /// <param name="travelSeconds">Estimated travel time in simulation seconds. Zero skips the extra time penalty.</param>
+    /// <returns>The utility score and its contributing factors before probability normalization.</returns>
     internal ActivityScore Estimate(SemanticAffordance site, double distance, double preference,
         double travelSeconds = 0)
     {
@@ -34,9 +43,12 @@ internal readonly struct ActivityEvaluation(Personality personality, NeedState n
             distance, terms.ToBreakdown());
     }
 
-    // The timetable uses elapsed simulation time, even when the town clock is held.
-    // Leave two seconds to settle on the platform. Use a typical walking pace to
-    // estimate the time left for a visit without coupling cognition to pathfinding.
+    /// <summary>
+    /// Scores the time left to visit the platform after a typical walk and two seconds to settle.
+    /// The train follows elapsed simulation time even when the town clock is held.
+    /// </summary>
+    /// <param name="distance">Straight-line distance to the platform in world units.</param>
+    /// <returns>A utility adjustment from -6 to 2.4, negative when the visit would miss departure.</returns>
     private double PlatformAdjustment(double distance)
     {
         const double walkingPace = .85;
@@ -44,6 +56,13 @@ internal readonly struct ActivityEvaluation(Personality personality, NeedState n
         return Math.Clamp(visitTime * .3, -6, 2.4);
     }
 
+    /// <summary>
+    /// Scores neighborhood-specific benefits and the cost of tying up scarce seats during long walks.
+    /// </summary>
+    /// <param name="a">Destination being scored.</param>
+    /// <param name="distance">Distance to the destination in world units.</param>
+    /// <param name="terms">Running breakdown updated with the applied adjustments.</param>
+    /// <returns>Net change to the candidate's utility.</returns>
     private double SiteAdjustment(SemanticAffordance a, double distance, ref UtilityContributions terms)
     {
         // Don't tie up a seat for a cross-town journey if someone already nearby could use it.

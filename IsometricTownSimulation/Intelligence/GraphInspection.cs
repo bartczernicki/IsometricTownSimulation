@@ -8,6 +8,8 @@ public sealed partial class IntelligenceWorld
     /// Returns a lightweight update for a selected resident. Only two steps and their winners
     /// cross the worker boundary. Expanding the graph requests the complete retained evidence.
     /// </summary>
+    /// <param name="id">ID of the selected resident.</param>
+    /// <returns>The resident's story, up to two recent decisions and a conditional forecast.</returns>
     internal InspectorReport InspectGraph(int id)
     {
         var m = GetMind(id);

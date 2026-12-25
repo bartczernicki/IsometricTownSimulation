@@ -6,6 +6,10 @@ namespace IsometricTownSimulation.Intelligence;
 
 public sealed partial class IntelligenceWorld
 {
+    /// <summary>
+    /// Extends the base catalog with district venues, shared playground activities, garden benches and
+    /// apartment shelters.
+    /// </summary>
     private void CreateNeighborhood()
     {
         void Site(string id, string name, string activity, int capacity, double duration, double opens,
@@ -45,9 +49,12 @@ public sealed partial class IntelligenceWorld
                 "a private apartment and porch shelter", new(Safety: -.5));
     }
 
-    // The first four households in each column occupy the three cottages
-    // and the six courts. Subsequent rows fill the courts only. Keep the
-    // original court for every existing tenant and give each a unique pane.
+    /// <summary>
+    /// Maps a resident to a stable home. In the expanded town the first four rows fill
+    /// cottages and courts, then subsequent rows fill unique units in the courts only.
+    /// </summary>
+    /// <param name="id">Zero-based resident ID.</param>
+    /// <returns>Building and unit indexes for the resident's home.</returns>
     private (int Building, int Unit) AddressOf(int id)
     {
         if (!expanded) return (id % 3, id / 3);
@@ -60,8 +67,10 @@ public sealed partial class IntelligenceWorld
             : (building, first + 1 + row % 2);
     }
 
-    // These venues allocate a specific stool, work station or table before a
-    // visit. Keep them out of the pool of unscheduled errands and day jobs.
+    /// <summary>
+    /// Registers opening hours for venues that require a reserved station.
+    /// These venues stay outside the pool of unscheduled errands and ordinary jobs.
+    /// </summary>
     private void AddNightVenues()
     {
         void Venue(string id, string name, string activity, int capacity, int opens, int closes)
@@ -75,6 +84,14 @@ public sealed partial class IntelligenceWorld
         Venue("press", "Maplewood Daily News", "work", 5, 4, 14);
     }
 
+    /// <summary>
+    /// Assigns a resident category and draws consistent physical features from a separate appearance stream.
+    /// </summary>
+    /// <param name="seed">Town seed used to derive the appearance stream.</param>
+    /// <param name="id">Stable resident ID used for the stream and category rules.</param>
+    /// <param name="role">Assigned role used to identify children and walking residents.</param>
+    /// <param name="ownsCar">Whether a walking resident must be excluded from the pupil pool due to car ownership.</param>
+    /// <returns>The resident's category, proportions and visual variations.</returns>
     private static ResidentAppearance ComposeAppearance(int seed, int id, string role, bool ownsCar)
     {
         var rng = new SeededRandom(SeededRandom.Derive(seed, id + 500_000));
@@ -88,6 +105,13 @@ public sealed partial class IntelligenceWorld
             (int)(rng.Next() * 3), (int)(rng.Next() * 4), (int)(rng.Next() * 5));
     }
 
+    /// <summary>
+    /// Looks for a feasible food or rest stop within sight, prioritizing urgent needs before walking
+    /// distance.
+    /// </summary>
+    /// <param name="mind">Resident whose needs and commitments determine whether a detour is allowed.</param>
+    /// <param name="observation">Physical state and starting point for the search.</param>
+    /// <returns>True if the resident started a nearby meal or rest plan.</returns>
     private bool TryNearbyRelief(Mind mind, AgentSample observation)
     {
         var hunger = mind.Needs.Hunger;
@@ -131,6 +155,12 @@ public sealed partial class IntelligenceWorld
 
     private string Carrying(Mind m) => Carrying(m, now);
 
+    /// <summary>
+    /// Resolves the item being carried, giving a temporary pickup priority over role and gesture defaults.
+    /// </summary>
+    /// <param name="m">Resident whose role, tools, and current activity determine the fallback item.</param>
+    /// <param name="elapsed">Elapsed simulation seconds used to check whether the pickup has expired.</param>
+    /// <returns>An item identifier for the renderer, or an empty string for empty hands.</returns>
     private static string Carrying(Mind m, double elapsed)
     {
         if (m.CarryUntil > elapsed) return m.CarriedItem;

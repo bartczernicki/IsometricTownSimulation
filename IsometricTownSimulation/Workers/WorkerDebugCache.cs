@@ -13,6 +13,11 @@ internal sealed class WorkerDebugCache(TownSimulation town)
 
     internal void Invalidate() => workerDebug = null;
 
+    /// <summary>
+    /// Builds the requested overlay or reuses a worker view for up to half a simulation second.
+    /// Traffic signal changes, a new mode, and clock rollback force an earlier refresh.
+    /// </summary>
+    /// <returns>The current overlay, or <see langword="null"/> when debugging is off.</returns>
     internal DebugView? GetView()
     {
         if (!town.ThrottleWorkerDebug) return town.Lens.Build();

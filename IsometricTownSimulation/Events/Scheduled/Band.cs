@@ -21,8 +21,13 @@ internal sealed class Band(TownSimulation town)
     // initial held 3:30 PM start the musicians can already set out on foot.
     private double BandCall => town.DayCycle ? 10 : 15.5;
 
-    // Measure the actual walk, including the crossing and the last steps
-    // from the path. Leave extra time to exit the house and yield to cars.
+    /// <summary>
+    /// Works backward from the concert start using the route from home, including crossings,
+    /// the final approach, and a margin for leaving the building and yielding to cars.
+    /// </summary>
+    /// <param name="n">The musician whose home and brisk walking pace determine travel time.</param>
+    /// <param name="mark">The musician's assigned position on the bandstand.</param>
+    /// <returns>The departure time in fractional town hours before staggering the quartet.</returns>
     private double BandDeparture(Resident n, Point mark)
     {
         var route = town.FindWalkPath(town.Homes.HomeDoor(n.Id), town.WalkDetours.NearestWalkNode(mark));
@@ -32,6 +37,13 @@ internal sealed class Band(TownSimulation town)
         return 16 - (distance / n.BriskPace + 28) * TownHoursPerSecond;
     }
 
+    /// <summary>
+    /// Schedules the musicians and invites standing and seated listeners when the concert window opens.
+    /// </summary>
+    /// <param name="brain">The controller used to select performers and request bench seats.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="wet">Whether rain cancels the concert.</param>
+    /// <param name="skipped">Whether a clock jump may have skipped part of the journey.</param>
     internal void Plan(IntelligenceWorld brain, double h, bool wet, bool skipped)
     {
         PlanMusicians(brain, h, wet, skipped);
@@ -52,6 +64,14 @@ internal sealed class Band(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Fills missing instrument slots with available local musicians and schedules
+    /// staggered departures from home, reconstructing missed trips after clock changes.
+    /// </summary>
+    /// <param name="brain">The controller that checks age and availability.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="wet">Whether rain prevents booking the band.</param>
+    /// <param name="skipped">Whether a clock jump may have skipped part of the journey.</param>
     private void PlanMusicians(IntelligenceWorld brain, double h, bool wet, bool skipped)
     {
         if (wet || h < BandCall || h >= 17 || town.Program.IsResolved("concert")) return;
@@ -89,6 +109,15 @@ internal sealed class Band(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Sends a musician home for an instrument, adjusts the pace of a late approach
+    /// and starts the performance once the musician is in position.
+    /// </summary>
+    /// <param name="d">The musician's departure time, stage position and instrument assignment.</param>
+    /// <param name="n">The performer whose pace may change.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="wet">Whether rain cancels the performance.</param>
+    /// <returns><see langword="true"/> while the musician should keep the concert appointment.</returns>
     internal bool Direct(Appointment d, Resident n, double h, bool wet)
     {
         if (wet || h < BandCall || h >= 17) return false;
@@ -129,6 +158,15 @@ internal sealed class Band(TownSimulation town)
             h < 16 ? "Waiting for the four o’clock concert." : "Playing in the Maplewood Municipal Band.", ready);
     }
 
+    /// <summary>
+    /// Directs a spectator to the bandstand and starts applause once the concert begins.
+    /// </summary>
+    /// <param name="d">The audience assignment and standing position.</param>
+    /// <param name="n">The invited spectator.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="wet">Whether rain cancels the concert.</param>
+    /// <param name="at">Whether the resident has reached the current target.</param>
+    /// <returns><see langword="true"/> while the spectator should remain assigned to the concert.</returns>
     internal bool DirectAudience(Appointment d, Resident n, double h, bool wet, bool at)
     {
         if (wet || h < 16 - town.Schedule.TravelLead(45) || h >= 17) return false;

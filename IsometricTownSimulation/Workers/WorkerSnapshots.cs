@@ -29,6 +29,11 @@ internal sealed class WorkerSnapshots
     public int MaxUpdateBytes { get; private set; }
     public int DebugUpdates { get; private set; }
 
+    /// <summary>
+    /// Encodes the next frame, records its byte count, and retains the comparison state for the next call.
+    /// </summary>
+    /// <param name="snapshot">Current frame from the same town as all previous packets in this stream.</param>
+    /// <returns>Full snapshot JSON for the first frame, then ordered updates for the same decoder.</returns>
     public string Encode(Snapshot snapshot)
     {
         string json;
@@ -57,8 +62,12 @@ internal sealed class WorkerSnapshots
         return json;
     }
 
-    // The matching decoder is wwwroot/js/worker-snapshots.js. Arrays keep field names and
-    // immutable metadata off the hot path without quantizing coordinates, phases or times.
+    /// <summary>
+    /// Writes the compact packet consumed by <c>wwwroot/js/worker-snapshots.js</c>.
+    /// Motion is sent at full precision. Unchanged rooms, places, moments, and debug views may be omitted.
+    /// </summary>
+    /// <param name="writer">Destination for one update object. The caller flushes the writer.</param>
+    /// <param name="snapshot">Frame to compare against the last encoded snapshot.</param>
     private void WriteUpdate(Utf8JsonWriter writer, Snapshot snapshot)
     {
         writer.WriteStartObject();

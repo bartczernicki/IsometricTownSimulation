@@ -22,6 +22,12 @@ internal sealed class ShopHours(TownSimulation town)
 
     internal void Reset() => keepers.Clear();
 
+    /// <summary>
+    /// Assigns employees to open shops without an owner and to close shops at day's end,
+    /// preferring the previous key holder when available.
+    /// </summary>
+    /// <param name="brain">The controller that supplies shop hours, locations and workplace IDs.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
     internal void Plan(IntelligenceWorld brain, double h)
     {
         var lead = town.Schedule.TravelLead(45);
@@ -50,6 +56,14 @@ internal sealed class ShopHours(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Times an owner's unlocking gesture during the final moments before a shift.
+    /// </summary>
+    /// <param name="d">The work appointment whose pose and progress may change.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="start">The shift start in fractional town hours.</param>
+    /// <param name="name">The shop name to include in the activity description.</param>
+    /// <returns>The description of waiting for work or unlocking the door.</returns>
     internal static string OwnerAtDoor(Appointment d, double h, double start, string name)
     {
         if (d.Kind != "shopkeeper" || h < start - 6 * TownHoursPerSecond)
@@ -59,6 +73,15 @@ internal sealed class ShopHours(TownSimulation town)
         return $"Unlocking {name} to get ready for the day.";
     }
 
+    /// <summary>
+    /// Guides a key holder to the shop and times the opening or closing gesture after arrival.
+    /// </summary>
+    /// <param name="d">The door assignment and shop ID.</param>
+    /// <param name="n">The employee holding the keys.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="at">Whether the resident has reached the current target.</param>
+    /// <param name="age">Simulation seconds since reaching the current target, or zero before arrival.</param>
+    /// <returns><see langword="true"/> until the gesture finishes or the assignment expires.</returns>
     internal bool Direct(Appointment d, Resident n, double h, bool at, double age)
     {
         var shop = town.Brain.Site(d.Site);

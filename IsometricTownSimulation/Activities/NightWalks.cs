@@ -31,6 +31,8 @@ internal sealed class NightWalks(TownSimulation town)
         curbMarks.Clear();
     }
 
+    /// <summary>Computes the remaining opacity of each pavement mark using elapsed simulation time.</summary>
+    /// <returns>Current mark IDs, positions, and opacity values between zero and one.</returns>
     internal GroundMark[] GroundMarks()
     {
         if (curbMarks.Count == 0) return [];
@@ -55,9 +57,13 @@ internal sealed class NightWalks(TownSimulation town)
 
     private const double Stumble = 1.35, Fall = 1.1, SitUp = 2.8, Balance = 1.05;
 
-    // The reverse aisle walk has reached the inside of the door. Give this
-    // visitor a separate walking appointment before freeing the bar stool.
-    // The house planner and car controller cannot claim them until they arrive.
+    /// <summary>
+    /// Replaces a completed bar visit with a walk home for an unsteady guest at the door.
+    /// The walking duty keeps other appointments from claiming the guest en route.
+    /// </summary>
+    /// <param name="brain">Decision model tracking the guest’s current assignment.</param>
+    /// <param name="old">Visit that just finished its return through the aisle.</param>
+    /// <returns>True when a walking appointment has taken over the guest’s movement.</returns>
     internal bool StartWalkHome(IntelligenceWorld brain, Appointment old)
     {
         if (old.Visit is not { Building.Id: VenueVisits.Club, Leaving: true, Leg: < 0 } visit ||
@@ -73,6 +79,12 @@ internal sealed class NightWalks(TownSimulation town)
         return DirectWalkHome(walk, guest, walk.WalkHome);
     }
 
+    /// <summary>
+    /// Searches the frontage for a clear, unclaimed spot with enough room for the next rest stop.
+    /// </summary>
+    /// <param name="guest">Guest to exclude from the pedestrian clearance check.</param>
+    /// <param name="walk">Walk specifying the kind of stop and the first resting place to try.</param>
+    /// <returns>A clear curb position, or <see langword="null"/> if the guest must wait.</returns>
     private Point? FindCurb(Resident guest, NightWalk walk)
     {
         var door = town.VenueVisits.Places[0].Doorstep;
@@ -94,6 +106,13 @@ internal sealed class NightWalks(TownSimulation town)
         return null;
     }
 
+    /// <summary>
+    /// Updates the guest’s intended destination and pose through the walk, rest stops, and arrival home.
+    /// </summary>
+    /// <param name="d">Walking appointment that retains the last assigned intent.</param>
+    /// <param name="n">Guest whose location and current intent determine whether the walk continues.</param>
+    /// <param name="walk">Progress, timing, and planned stops for this departure.</param>
+    /// <returns>True while the assignment is active, false after arrival indoors or a change of intent.</returns>
     internal bool DirectWalkHome(Appointment d, Resident n, NightWalk walk)
     {
         var door = town.Homes.Households[n.Id].Door;
@@ -145,6 +164,13 @@ internal sealed class NightWalks(TownSimulation town)
         return true;
     }
 
+    /// <summary>
+    /// Advances a curbside stop through sickness and recovery, adding a single mark at the first impact.
+    /// </summary>
+    /// <param name="d">Appointment receiving the pose and animation progress.</param>
+    /// <param name="n">Guest whose position determines where the mark appears.</param>
+    /// <param name="walk">Stop state recording the mark and any subsequent rest.</param>
+    /// <param name="age">Simulation seconds since the guest stopped at the curb.</param>
     private void Sickness(Appointment d, Resident n, NightWalk walk, double age)
     {
         d.Pose = age < 4 ? "sick" : "recover";
@@ -164,6 +190,13 @@ internal sealed class NightWalks(TownSimulation town)
         d.Progress = 0;
     }
 
+    /// <summary>
+    /// Advances the stumble, fall, sleep, and recovery stages, recording the experience on waking.
+    /// </summary>
+    /// <param name="d">Appointment receiving the pose and animation progress.</param>
+    /// <param name="n">Guest whose memory and comfort change on waking.</param>
+    /// <param name="walk">Walk containing the sleep duration and reserved resting place.</param>
+    /// <param name="age">Simulation seconds since the guest reached the resting place.</param>
     private void SidewalkSleep(Appointment d, Resident n, NightWalk walk, double age)
     {
         var asleep = age - Stumble - Fall;
@@ -182,7 +215,14 @@ internal sealed class NightWalks(TownSimulation town)
         }
     }
 
-    // Vary stride speed without swaying outside the collision-tested path.
+    /// <summary>
+    /// Handles pauses and curb detours while varying stride speed along the collision-tested route.
+    /// </summary>
+    /// <param name="n">Resident following a late-night walking assignment.</param>
+    /// <param name="dt">
+    /// Available simulation seconds. An unsteady stride can rescale this value even when ordinary walking resumes.
+    /// </param>
+    /// <returns>True if the stop or detour handled this step. False lets normal movement continue.</returns>
     internal bool StepNightWalk(Resident n, ref double dt)
     {
         if (!town.Schedule.Duties.TryGetValue(n.Id, out var d) || d.WalkHome is not { } walk) return false;
@@ -212,6 +252,13 @@ internal sealed class NightWalks(TownSimulation town)
         return true;
     }
 
+    /// <summary>
+    /// Attempts a short step along the storefront, stopping for scenery and reserved sleeping areas.
+    /// </summary>
+    /// <param name="n">Pedestrian whose pose and walking state may change.</param>
+    /// <param name="target">Next waypoint along the storefront or curb.</param>
+    /// <param name="dt">Walking time in simulation seconds after any stride adjustment.</param>
+    /// <param name="state">Activity text shown even if the pedestrian has to wait.</param>
     private void StepAlongFrontage(Resident n, Point target, double dt, string state)
     {
         var delta = target - n.Position;
@@ -223,6 +270,10 @@ internal sealed class NightWalks(TownSimulation town)
         n.Walking = true;
     }
 
+    /// <summary>Checks the next walking segment against the resting places reserved outside the bar.</summary>
+    /// <param name="n">Pedestrian at the start of the segment.</param>
+    /// <param name="target">Proposed endpoint in world coordinates.</param>
+    /// <returns>True when another resident’s reserved sleeping area intersects the segment.</returns>
     internal bool SleeperBlocks(Resident n, Point target)
     {
         var door = town.VenueVisits.Places[0].Doorstep;
@@ -232,7 +283,13 @@ internal sealed class NightWalks(TownSimulation town)
             WalkDetours.SegmentRectangle(n.Position - spot, target - spot, RestHalfLength, RestHalfWidth));
     }
 
-    // Leave the curb-side row to the bodies, then resume the original path.
+    /// <summary>
+    /// Diverts a pedestrian along the storefront when a sleeping neighbor blocks the direct route.
+    /// </summary>
+    /// <param name="n">Pedestrian whose position and heading may change.</param>
+    /// <param name="target">Next point on the intended route.</param>
+    /// <param name="dt">Available walking time in simulation seconds.</param>
+    /// <returns>True if a detour was needed, even if the pedestrian had to wait.</returns>
     internal bool SkirtSleeper(Resident n, Point target, double dt)
     {
         if (!SleeperBlocks(n, target)) return false;

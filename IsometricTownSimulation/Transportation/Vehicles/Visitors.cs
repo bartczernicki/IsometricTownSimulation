@@ -39,8 +39,15 @@ internal sealed class Visitors(TownSimulation town)
     internal void Initialize(int seed) => visitorRandom = new(SeededRandom.Derive(seed, 607_000));
 
     internal static double RoadHalfWidth(double z) => z == TownLayout.VisitorRoadZ ? TownLayout.VisitorGateX : z == 43 ? TownLayout.OuterAvenue : RoadColumns[^1];
+
+    /// <summary>Resolves an ID in the shared vehicle numbering scheme used by junction reservations.</summary>
+    /// <param name="id">A valid road user ID from the resident, visitor or fire engine fleet.</param>
+    /// <returns>The vehicle assigned to that ID, regardless of whether it is active.</returns>
     internal Car RoadUser(int id) => id < FirstVisitor ? town.Cars[id] : id < FirstEngine ? visitors[id - FirstVisitor] : town.Events.Incidents.Fire.Engines[id - FirstEngine];
     internal IEnumerable<Car> ActiveVisitors() => visitors.Where(c => !c.Pending);
+
+    /// <summary>Combines road users from all fleets for clearance and conflict checks.</summary>
+    /// <returns>Active resident vehicles, visiting traffic and the engines assigned to a current fire.</returns>
     internal IEnumerable<Car> ActiveRoadUsers()
     {
         for (var i = 0; i < town.Traffic; i++)
@@ -50,6 +57,8 @@ internal sealed class Visitors(TownSimulation town)
         if (town.Events.Incidents.Fire.Current != null) foreach (var c in town.Events.Incidents.Fire.Engines) yield return c;
     }
 
+    /// <summary>Captures each active visitor's movement and the cargo and driver of a delivery in progress.</summary>
+    /// <returns>Visitor poses with a supplier pose while the driver is at the delivery site.</returns>
     internal VisitorPose[] VisitorSnapshot()
     {
         if (!visitors.Any(c => !c.Pending)) return [];
@@ -79,6 +88,9 @@ internal sealed class Visitors(TownSimulation town)
     }
     internal bool DeliveryAtCurb(string site) => DeliveryTruck(site) is { Parking: true };
 
+    /// <summary>Admits the site's assigned truck at the gate and starts its route to the loading curb.</summary>
+    /// <param name="site">The site identifier of the scheduled delivery.</param>
+    /// <returns><see langword="true"/> if the site is known and the truck entered town.</returns>
     internal bool TrySendDelivery(string site)
     {
         var slot = Array.FindIndex(TownLayout.LoadingStops, stop => stop.Site == site);
@@ -90,6 +102,9 @@ internal sealed class Visitors(TownSimulation town)
         return true;
     }
 
+    /// <summary>Starts the site's parked truck on its departure route to the edge of town.</summary>
+    /// <param name="site">The site identifier whose delivery is complete.</param>
+    /// <returns><see langword="true"/> if a truck was parked there and started its departure.</returns>
     internal bool SendDeliveryAway(string site)
     {
         if (DeliveryTruck(site) is not { Parking: true } truck) return false;
@@ -97,12 +112,16 @@ internal sealed class Visitors(TownSimulation town)
         return true;
     }
 
+    /// <summary>Clears visiting vehicles, their junction reservations and scheduled delivery state.</summary>
     internal void ResetOutsideTraffic()
     {
         ResetVisitors();
         town.Scheduled.Deliveries.Reset();
     }
 
+    /// <summary>
+    /// Withdraws visiting vehicles, releases their junction reservations, and resets the arrival timer.
+    /// </summary>
     private void ResetVisitors()
     {
         foreach (var v in visitors)
@@ -116,6 +135,10 @@ internal sealed class Visitors(TownSimulation town)
         nextThroughTraffic = 0;
     }
 
+    /// <summary>
+    /// Schedules arrivals at day or night intervals and attempts to admit one or two
+    /// through cars when due. A blocked arrival is retried after a short delay.
+    /// </summary>
     internal void StepThroughTraffic()
     {
         if (town.Traffic == 0) return;
@@ -152,6 +175,10 @@ internal sealed class Visitors(TownSimulation town)
             nextThroughTraffic = town.Elapsed + (night ? visitorRandom.Between(3, 4) : visitorRandom.Between(1, 2)) / TownHoursPerSecond;
     }
 
+    /// <summary>Activates an unused visitor slot at a clear gate and sets the vehicle's heading and speed.</summary>
+    /// <param name="car">The pending visitor or delivery vehicle.</param>
+    /// <param name="direction">The direction of motion along X, +1 from the west or -1 from the east.</param>
+    /// <returns><see langword="true"/> if traffic is enabled and the vehicle was placed at the gate.</returns>
     internal bool TryEnterTown(Car car, int direction)
     {
         if (town.Traffic == 0 || !car.Pending) return false;
@@ -168,6 +195,14 @@ internal sealed class Visitors(TownSimulation town)
         return true;
     }
 
+    /// <summary>
+    /// Builds a route from a gate or loading curb through the specified junctions,
+    /// then starts the trip with fresh stop and turn state.
+    /// </summary>
+    /// <param name="car">The visiting vehicle at the start of its journey.</param>
+    /// <param name="junctions">The ordered street node IDs to traverse.</param>
+    /// <param name="direction">The X direction for the outer segments, +1 eastbound or -1 westbound.</param>
+    /// <param name="curb">The loading position for an inbound delivery, or <see langword="null"/> to finish at a town gate.</param>
     internal void RouteVisitor(Car car, IReadOnlyList<int> junctions, int direction, Point? curb = null)
     {
         var route = new Route();
@@ -205,6 +240,11 @@ internal sealed class Visitors(TownSimulation town)
         car.Status = curb.HasValue ? "Bringing a delivery into town" : "Driving through Maplewood";
     }
 
+    /// <summary>
+    /// Advances active visitors using the shared traffic rules, parking deliveries
+    /// at their loading stops and freeing slots for vehicles that leave town.
+    /// </summary>
+    /// <param name="dt">The duration of this traffic step in simulation seconds.</param>
     internal void Step(double dt)
     {
         foreach (var car in visitors)

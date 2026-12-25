@@ -49,6 +49,11 @@ internal sealed class Deliveries(TownSimulation town, int seed)
         return null;
     }
 
+    /// <summary>
+    /// Dispatches each supplier once per delivery window and advances unloading one step.
+    /// The driver waits for the owner, hands over each crate and leaves when finished
+    /// or when the owner can no longer receive the shipment.
+    /// </summary>
     internal void Update()
     {
         if (town.Traffic == 0) return;

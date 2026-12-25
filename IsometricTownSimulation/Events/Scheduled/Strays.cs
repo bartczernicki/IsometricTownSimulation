@@ -49,6 +49,15 @@ internal static class Strays
         new(29.62, 82.23), new(30.62, 82.35), new(33.14, 82.35)
     ];
 
+    /// <summary>
+    /// Moves an animal from its starting point onto the shared chase trail and back.
+    /// The cat starts farther along the trail to keep the pair separated.
+    /// </summary>
+    /// <param name="id">The animal's zero-based route index.</param>
+    /// <param name="kind">The species to include in the pose.</param>
+    /// <param name="t">Simulation seconds since the chase sequence began.</param>
+    /// <param name="paired">Whether the other animal is present for the encounter.</param>
+    /// <returns>The position, heading, action and progress at this point in the encounter.</returns>
     private static StrayPose ChaseAt(int id, string kind, double t, bool paired)
     {
         var cat = id < 2;
@@ -86,6 +95,15 @@ internal static class Strays
         return Move(corner, home, (t - start) / (NightCycle - QuietRounds - start), "walk");
     }
 
+    /// <summary>
+    /// Samples an animal's repeating yard route, alternating chase partners on dry nights
+    /// and keeping the animal under cover in the rain.
+    /// </summary>
+    /// <param name="id">The route index, zero or one for cats and two or three for dogs.</param>
+    /// <param name="t">The elapsed simulation time in seconds.</param>
+    /// <param name="rain">Whether the animal should shelter under the laundry roof.</param>
+    /// <param name="count">The number of animals currently in the yard, used to find available partners.</param>
+    /// <returns>The animal's location, facing and progress through the current action.</returns>
     internal static StrayPose StrayAt(int id, double t, bool rain, int count)
     {
         var path = Rounds[id];
@@ -142,6 +160,13 @@ internal static class Strays
         }
     }
 
+    /// <summary>
+    /// Stages arrivals and departures around midnight and samples each animal still in the yard.
+    /// </summary>
+    /// <param name="hour">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="elapsed">The elapsed simulation time in seconds.</param>
+    /// <param name="wet">Whether the animals should shelter from rain.</param>
+    /// <returns>The visible animals' poses, or an empty array outside the nightly gathering.</returns>
     internal static StrayPose[] NightRounds(double hour, double elapsed, bool wet)
     {
         var h = Homes.EveningHour(hour);

@@ -14,11 +14,19 @@ internal sealed class Venue(string id, TownLayout.Station[] stations, int open, 
     public Point Center => new(entry.X, entry.Z + (Id == "studio" ? 1.1 : -2.6));
     public Point Doorstep => new(entry.X, entry.Z);
     public int Door;
+
+    /// <summary>Checks opening hours, including schedules that span midnight.</summary>
+    /// <param name="hour">Town hour in the range [0, 24).</param>
+    /// <returns>True from opening time up to, but excluding, closing time.</returns>
     public bool IsOpen(double hour) => Open < Close ? hour >= Open && hour < Close : hour >= Open || hour < Close;
     public int StaffAndGuests(double hour, bool dayCycle = false) => attendance(hour, dayCycle);
 
-    // The last leg is reversed at closing. These aisles go behind the
-    // stools and around the ends of the counter, tables and printing press.
+    /// <summary>
+    /// Builds an indoor aisle route around the counter, furniture, and equipment.
+    /// Visitors follow the same points in reverse when leaving.
+    /// </summary>
+    /// <param name="slot">Zero-based station index within the venue.</param>
+    /// <returns>World positions from the entry aisle to the assigned station, in walking order.</returns>
     public Point[] Route(int slot)
     {
         var station = Stations[slot];

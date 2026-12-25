@@ -9,9 +9,14 @@ internal sealed class ActivitySelection
     private double[] weights = new double[32];
     private ActivityScore[] scores = new ActivityScore[32];
 
+    /// <summary>Maps the town's randomness setting to a positive softmax temperature.</summary>
+    /// <param name="randomness">Randomness setting from zero to three.</param>
+    /// <returns>Temperature controlling how strongly utility differences affect probabilities.</returns>
     internal static double Temperature(double randomness) => .12 + .75 * randomness;
 
     /// <summary>Reserves enough scratch space for the current evaluation, including any closed sites.</summary>
+    /// <param name="capacity">Maximum number of candidate scores needed.</param>
+    /// <returns>A writable slice of reusable storage, valid for the current evaluation.</returns>
     internal Span<ActivityScore> ScoreBuffer(int capacity)
     {
         if (capacity > scores.Length) scores = new ActivityScore[capacity * 2];
@@ -19,6 +24,9 @@ internal sealed class ActivitySelection
     }
 
     /// <summary>Assigns probabilities in candidate order, preserving the scores for the inspector.</summary>
+    /// <param name="candidates">Scored destinations in the order used for sampling.</param>
+    /// <param name="temperature">Positive, finite temperature. Higher values spread probability more evenly.</param>
+    /// <returns>An independent list of choice estimates and their softmax probabilities.</returns>
     internal List<ChoiceEstimate> AssignProbabilities(ReadOnlySpan<ActivityScore> candidates, double temperature)
     {
         if (candidates.Length > weights.Length) weights = new double[candidates.Length * 2];
@@ -32,6 +40,9 @@ internal sealed class ActivitySelection
     }
 
     /// <summary>After commitment expires, only a substantially stronger option warrants a new plan.</summary>
+    /// <param name="choices">Current estimates for the resident's eligible activities.</param>
+    /// <param name="goalId">Destination key of the existing goal.</param>
+    /// <returns>True if another score exceeds the current one by more than 1.4, or a missing goal has an alternative.</returns>
     internal static bool ShouldReplan(List<ChoiceEstimate> choices, string goalId)
     {
         if (choices.Count == 0) return false;
@@ -40,10 +51,17 @@ internal sealed class ActivitySelection
     }
 
     /// <summary>Uses one draw from the resident's stream, or none if no activity is eligible.</summary>
+    /// <param name="choices">Eligible choices in sampling order with normalized probabilities.</param>
+    /// <param name="random">Resident's random stream.</param>
+    /// <returns>The sampled choice with its draw and interval, or <see langword="null"/> for an empty list.</returns>
     internal static SampledChoice? Sample(List<ChoiceEstimate> choices, SeededRandom random) =>
         choices.Count == 0 ? null : Select(choices, random.Next());
 
     /// <summary>Locates an observed draw before candidates are ranked or omitted from history.</summary>
+    /// <param name="choices">Nonempty list of candidates in original sampling order.</param>
+    /// <param name="draw">Uniform draw in [0, 1) to locate in the distribution.</param>
+    /// <returns>The winning choice and interval. A draw on a shared boundary favors the earlier choice.</returns>
+    /// <exception cref="ArgumentException">The candidate list is empty.</exception>
     internal static SampledChoice Select(IReadOnlyList<ChoiceEstimate> choices, double draw)
     {
         var remaining = draw;

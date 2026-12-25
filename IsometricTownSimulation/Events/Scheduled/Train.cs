@@ -16,7 +16,11 @@ internal static class Train
     internal static string Title(bool nightMail) =>
         nightMail ? "The night mail from Chicago" : "The Chicago train brings mail and returning families";
 
-    // The next arrival is strictly after the sample, even on the arrival tick.
+    /// <summary>
+    /// Finds the next platform arrival, advancing a full cycle when sampled exactly at arrival.
+    /// </summary>
+    /// <param name="elapsed">The elapsed simulation time in seconds.</param>
+    /// <returns>The elapsed simulation time in seconds at the next arrival.</returns>
     internal static double NextArrival(double elapsed)
     {
         var arrival = Math.Floor(elapsed / Cycle) * Cycle + Arrival;
@@ -28,6 +32,12 @@ internal static class Train
     internal static double StopProgress(double elapsed) =>
         Math.Clamp((elapsed % Cycle - Arrival) / (Departure - Arrival), 0, 1);
 
+    /// <summary>
+    /// Computes the train's deceleration, platform stop and accelerating departure
+    /// within its repeating two-minute cycle.
+    /// </summary>
+    /// <param name="elapsed">The elapsed simulation time in seconds.</param>
+    /// <returns>The position along the track, speed, visibility and travel phase.</returns>
     internal static Pose Sample(double elapsed)
     {
         var cycle = elapsed % Cycle;

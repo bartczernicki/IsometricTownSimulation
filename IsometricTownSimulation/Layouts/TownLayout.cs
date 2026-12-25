@@ -18,8 +18,13 @@ public sealed partial record TownLayout(double[] RoadX, double[] RoadZ)
     public IReadOnlyList<DistrictSite> Sites => RoadZ.Length > 4 ? CompactSites : [];
     public GardenLayout? Garden => RoadZ.Length > 4 ? GardenLayout.North : null;
 
-    // Keep every apartment number as the courts spread over three blocks.
-    // Width follows the street, depth runs from the entrance into the lot.
+    /// <summary>
+    /// Places an apartment court by its stable building number with the door facing the inner avenue.
+    /// Width runs along the street and depth extends into the lot.
+    /// </summary>
+    /// <param name="id">The numeric home ID used to select the block and side of the street.</param>
+    /// <returns>The court site with its entrance, facing direction and dimensions.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The home ID is outside the range 3 through 8.</exception>
     private static DistrictSite Court(int id)
     {
         var (z, width) = id switch

@@ -6,6 +6,13 @@ public sealed partial class IntelligenceWorld
     // A standalone mind simulation has no walker controller.
     internal Action<string, double, double, bool>? InviteGathering { get; set; }
 
+    /// <summary>
+    /// Asks the host to invite neighbors or announces a gathering directly in a standalone simulation.
+    /// </summary>
+    /// <param name="title">Description of the proposed gathering.</param>
+    /// <param name="x">World X coordinate of the meeting point.</param>
+    /// <param name="z">World Z coordinate of the meeting point.</param>
+    /// <param name="station">Whether the invitation coincides with a train arrival.</param>
     private void ProposeGathering(string title, double x, double z, bool station = false)
     {
         if (InviteGathering != null) InviteGathering(title, x, z, station);
@@ -21,8 +28,12 @@ public sealed partial class IntelligenceWorld
         if (!incident.Resolved) Resolve(incident, "The neighbors went their separate ways.");
     }
 
-    // Called once after each participant has had time to speak. One group
-    // conversation can create several relationships but only one memory each.
+    /// <summary>
+    /// Shares news and updates relationships between each pair after everyone has spoken.
+    /// Each participant remembers the conversation as one experience.
+    /// </summary>
+    /// <param name="incident">Gathering to associate with the memory.</param>
+    /// <param name="participants">Resident IDs of neighbors who attended and spoke.</param>
     internal void ExchangeNews(TownEvent incident, IReadOnlyList<int> participants)
     {
         foreach (var id in participants)

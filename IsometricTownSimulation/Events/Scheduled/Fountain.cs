@@ -10,9 +10,15 @@ internal static class Fountain
     private const double Duration = 8;
 
     /// <summary>
-    /// Returns the duration of a new display, zero to cancel a display after
-    /// a clock jump, or null to leave the current display unchanged.
+    /// Detects an hour boundary during normal playback. On startup or after a clock
+    /// change, a display starts only when the clock lands exactly on the hour.
     /// </summary>
+    /// <param name="previousTime">The previous town time in hours, or <see langword="null"/> for the first sample.</param>
+    /// <param name="previousElapsed">The elapsed simulation seconds at the previous sample.</param>
+    /// <param name="time">The new town time in hours.</param>
+    /// <param name="elapsed">The elapsed simulation time in seconds.</param>
+    /// <param name="clockChanged">Whether the town clock was explicitly set, even to the same hour.</param>
+    /// <returns>Eight seconds to start, zero to cancel, or <see langword="null"/> to keep the current display.</returns>
     internal static double? DisplayDuration(double? previousTime, double previousElapsed,
         double time, double elapsed, bool clockChanged)
     {

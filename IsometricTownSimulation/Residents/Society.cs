@@ -45,6 +45,9 @@ internal sealed class Society(TownSimulation town)
     internal double EventFrequency => cognitiveEvents;
     internal bool HasYieldingDriver => hasYieldingDriver;
 
+    /// <summary>Keeps the town’s behavior settings in sync with the decision model across memory loads.</summary>
+    /// <param name="key">Name of the randomness, sociability, or event frequency control.</param>
+    /// <param name="setting">Numeric control value to retain and forward to the decision model.</param>
     internal void Configure(string key, double setting)
     {
         switch (key)
@@ -56,6 +59,11 @@ internal sealed class Society(TownSimulation town)
         intelligence?.Configure(key, setting);
     }
 
+    /// <summary>
+    /// Connects decision making to town services, creates the walking and parking links,
+    /// and places residents and their vehicles. Entrances must be in place before parking is allocated.
+    /// </summary>
+    /// <param name="seed">Seed shared by visitor traffic and the resident decision model.</param>
     internal void Initialize(int seed)
     {
         town.Visitors.Initialize(seed);
@@ -121,6 +129,11 @@ internal sealed class Society(TownSimulation town)
         }
     }
 
+    /// <summary>Combines a decision report with current household, duty, passenger, and road conditions.</summary>
+    /// <param name="id">Resident or vehicle identifier, for example <c>person-4</c> or <c>car-1</c>.</param>
+    /// <param name="detailed">Whether to append household details or road and parking telemetry.</param>
+    /// <param name="graph">Whether to request graph data for a compact resident inspection.</param>
+    /// <returns>The enriched report, or <see langword="null"/> if the entity or decision model is unavailable.</returns>
     internal InspectorReport? Inspect(string id, bool detailed = true, bool graph = false)
     {
         if (intelligence is null) return null;
@@ -223,6 +236,11 @@ internal sealed class Society(TownSimulation town)
     }
 
     internal string ExportMemory() => intelligence?.ExportMemory() ?? "";
+
+    /// <summary>
+    /// Resolves live incident locations and titles before appending scheduled and emergency bulletins.
+    /// </summary>
+    /// <returns>Current and resolved reports, or an empty array before the model is initialized.</returns>
     internal SocietyIncident[] GetIncidents() => intelligence?.Events.Select(e =>
     {
         var position = e.Kind == "breakdown" && e.TargetId is int id && town.Recovery.Repairs.ContainsKey(id)
@@ -237,6 +255,13 @@ internal sealed class Society(TownSimulation town)
         return new SocietyIncident(e.Id, e.Kind, e.TargetId, e.Resolved, e.Resolution,
             e.Started, e.Expires, title, position.X, position.Z, e.KnownBy);
     }).Concat(town.Program.Bulletin).Concat(town.Events.Incidents.Bulletin).ToArray() ?? [];
+
+    /// <summary>
+    /// Restores a validated save, clears transient travel and incident state, and rebuilds routines
+    /// at the saved hour while retaining the current weather and behavior controls.
+    /// </summary>
+    /// <param name="json">Memory JSON for the same town seed and capacities.</param>
+    /// <exception cref="InvalidDataException">The saved data is invalid or incompatible with this town.</exception>
     internal void ImportMemory(string json)
     {
         if (intelligence is null) return;
@@ -270,6 +295,9 @@ internal sealed class Society(TownSimulation town)
     /// into the next call. A pending crowd calculation must finish before
     /// another call can change the clock or the observations.
     /// </summary>
+    /// <param name="realSeconds">Wall-clock seconds since the previous frame, clamped before applying town speed.</param>
+    /// <returns>The initialized decision model for this frame.</returns>
+    /// <exception cref="InvalidOperationException">The model is missing or a previous step is awaiting crowd counts.</exception>
     private IntelligenceWorld PrepareSocietyAdvance(double realSeconds)
     {
         if (awaitingCrowding) throw new InvalidOperationException("A crowding calculation is still in progress.");
@@ -287,6 +315,9 @@ internal sealed class Society(TownSimulation town)
         return brain;
     }
 
+    /// <summary>Runs complete fixed steps using local crowd counts and carries unused time forward.</summary>
+    /// <param name="realSeconds">Elapsed wall-clock seconds before clamping, pausing, and speed adjustment.</param>
+    /// <returns>The resulting frame, even when no step was due.</returns>
     internal Snapshot Advance(double realSeconds)
     {
         var brain = PrepareSocietyAdvance(realSeconds);
@@ -298,13 +329,18 @@ internal sealed class Society(TownSimulation town)
         return SocietySnapshot(brain);
     }
 
-    /// <summary>
-    /// Advance one fixed step at a time. Each callback owns its observation array
-    /// and may keep it. Return null to count nearby residents locally for that step.
-    /// </summary>
+    /// <summary>Advances autonomous steps using independently owned observations for each callback.</summary>
+    /// <param name="realSeconds">Elapsed wall-clock seconds before clamping and scaling.</param>
+    /// <param name="calculateCrowding">
+    /// Receives a snapshot it may retain. Return one count per resident ID, or <see langword="null"/>
+    /// to count locally for this step.
+    /// </param>
+    /// <returns>A task yielding the frame after all complete steps.</returns>
     internal Task<Snapshot> AdvanceParallel(double realSeconds, Func<AgentObservation[], Task<int[]?>> calculateCrowding) =>
         AdvanceWithHelpers(realSeconds, calculateCrowding, static society => society.CopyCallbackObservations());
 
+    /// <summary>Copies this step’s observations, sharing unchanged immutable records across steps.</summary>
+    /// <returns>An array the caller can retain or modify without changing the simulation buffers.</returns>
     private AgentObservation[] CopyCallbackObservations()
     {
         // External callers can retain or replace array entries. Share unchanged
@@ -319,11 +355,18 @@ internal sealed class Society(TownSimulation town)
         return (AgentObservation[])cache.Clone();
     }
 
-    // Only the internal worker borrows the packed buffer. It must finish reading
-    // before completing the task, so no per-step observation snapshot is needed.
+    /// <summary>Advances the worker simulation using a reusable buffer for crowd calculations.</summary>
+    /// <param name="realSeconds">Elapsed wall-clock seconds before clamping and scaling.</param>
+    /// <param name="calculateCrowding">
+    /// Borrows X, Z, and flag triples until its task completes. Return counts in resident ID order
+    /// or <see langword="null"/> to use the local index.
+    /// </param>
+    /// <returns>A task yielding the snapshot after the last complete step.</returns>
     internal Task<Snapshot> AdvancePacked(double realSeconds, Func<double[], Task<int[]?>> calculateCrowding) =>
         AdvanceWithHelpers(realSeconds, calculateCrowding, static society => society.PackCrowding());
 
+    /// <summary>Packs the current observations into the worker’s reusable input buffer.</summary>
+    /// <returns>X, Z, and flag triples in resident ID order, valid until the next packing pass.</returns>
     private double[] PackCrowding()
     {
         var buffer = crowdingTriples ??= new double[observedPeople.Length * Crowding.Stride];
@@ -331,6 +374,18 @@ internal sealed class Society(TownSimulation town)
         return buffer;
     }
 
+    /// <summary>
+    /// Captures each step before awaiting its crowd counts, then applies decisions and movement.
+    /// While the callback is pending, another advance cannot overwrite the observations.
+    /// </summary>
+    /// <typeparam name="T">Element type of the callback’s observation or packed coordinate array.</typeparam>
+    /// <param name="realSeconds">Elapsed wall-clock seconds before clamping and speed adjustment.</param>
+    /// <param name="calculateCrowding">Computes counts from 0 through 9 for all residents or returns null to use local counts.</param>
+    /// <param name="prepareInput">Builds the callback input from the observations captured for this step.</param>
+    /// <returns>A task yielding the current snapshot after all whole steps have run.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="calculateCrowding"/> is null.</exception>
+    /// <exception cref="ArgumentException">The crowd counts have an invalid length or value.</exception>
+    /// <exception cref="InvalidOperationException">An autonomous town has no decision model or another crowd calculation is pending.</exception>
     private async Task<Snapshot> AdvanceWithHelpers<T>(double realSeconds, Func<T[], Task<int[]?>> calculateCrowding,
         Func<Society, T[]> prepareInput)
     {
@@ -386,6 +441,8 @@ internal sealed class Society(TownSimulation town)
     /// residents. Rebuilds the spatial index so drivers check the pedestrians'
     /// updated positions.
     /// </summary>
+    /// <param name="brain">Decision model that consumes the observations captured at the start of the step.</param>
+    /// <param name="crowdCounts">Counts indexed by resident ID, or <see langword="null"/> to compute them from the same observations.</param>
     private void FinishSocietyStep(IntelligenceWorld brain, int[]? crowdCounts)
     {
         town.Fuel.Update(brain);
@@ -406,6 +463,11 @@ internal sealed class Society(TownSimulation town)
         town.Visitors.Step(FixedStep);
     }
 
+    /// <summary>
+    /// Rebuilds assignments and visible activity descriptions after a clock or schedule change
+    /// without advancing motion or conversation timers.
+    /// </summary>
+    /// <param name="brain">Decision model to synchronize with the town clock and updated duties.</param>
     private void RefreshSchedule(IntelligenceWorld brain)
     {
         // Reconstruct the scene without spending any motion or bubble time.
@@ -423,6 +485,11 @@ internal sealed class Society(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Applies outstanding scene changes and copies mutable poses and passenger lists for the renderer.
+    /// </summary>
+    /// <param name="brain">Source of resident appearance, carried items, and traffic wait information.</param>
+    /// <returns>A snapshot that can be retained while the simulation advances.</returns>
     private Snapshot SocietySnapshot(IntelligenceWorld brain)
     {
         if (town.Homes.ManualTimeChange || town.Paused && (town.Schedule.PreviousPopulation.HasValue || town.Schedule.LastWet != town.Schedule.Wet))
@@ -448,6 +515,12 @@ internal sealed class Society(TownSimulation town)
             town.NightWalks.GroundMarks(), town.Pepper.PepperPose(), town.Visitors.VisitorSnapshot(), town.Events.Incidents.Fire.Snapshot());
     }
 
+    /// <summary>
+    /// Adjusts walking pace, moves the resident, and advances the walking animation
+    /// by the distance actually covered.
+    /// </summary>
+    /// <param name="n">Resident whose movement and animation phase are updated.</param>
+    /// <param name="dt">Duration of this movement step in simulation seconds.</param>
     internal void MoveResident(Resident n, double dt)
     {
         var start = n.Position;
@@ -467,6 +540,8 @@ internal sealed class Society(TownSimulation town)
     /// During ordinary travel, a resident already crossing the road follows
     /// the crossing path before acting on a new destination.
     /// </summary>
+    /// <param name="n">Resident whose intent, current trip, or emergency response determines the next movement.</param>
+    /// <param name="dt">Simulation seconds available for walking, boarding, or crossing a doorway.</param>
     private void StepResident(Resident n, double dt)
     {
         var intent = intelligence!.GetCurrentIntent(n.Id);
@@ -685,6 +760,8 @@ internal sealed class Society(TownSimulation town)
     /// The vehicle keeps its original bay reserved until it clears the departure
     /// maneuver so another vehicle cannot park there too early.
     /// </summary>
+    /// <param name="car">Resident or service vehicle whose parking, trip, and occupant positions are updated.</param>
+    /// <param name="dt">Simulation seconds available for this vehicle’s movement.</param>
     private void MoveOwnedVehicle(Car car, double dt)
     {
         if (town.Events.Breakdowns.HandleVehicle(car, dt)) return;
@@ -739,6 +816,10 @@ internal sealed class Society(TownSimulation town)
         foreach (var occupant in car.Occupants) town.Residents[occupant].Position = car.Position;
     }
 
+    /// <summary>
+    /// Ends trips affected by a population or traffic reduction, returns occupants to clear sidewalk corners,
+    /// and releases parking bays, junction reservations, and affected service calls.
+    /// </summary>
     internal void RetireInactivePairs()
     {
         town.Events.Breakdowns.RetireInspections();
@@ -768,6 +849,12 @@ internal sealed class Society(TownSimulation town)
         intelligence!.RetireTraffic(id => town.Recovery.Repairs.ContainsKey(id) || town.RoadTraffic.TripInProgress(id), reset: false);
     }
 
+    /// <summary>
+    /// Tests a parking bay against eligibility, occupancy, other vehicles, and nearby pedestrians.
+    /// </summary>
+    /// <param name="car">Vehicle to place, excluded from footprint checks.</param>
+    /// <param name="bay">Candidate space with its parked position and heading.</param>
+    /// <returns>True if the vehicle can be placed there without displacing another road user.</returns>
     internal bool SafeParkingSpace(Car car, ParkingBay bay) =>
         bay.CarId < 0 && town.Parking.CanUseBay(car, bay) &&
         town.Visitors.ActiveRoadUsers().Where(c => c != car).All(c =>
@@ -775,6 +862,9 @@ internal sealed class Society(TownSimulation town)
         town.Residents.Take(town.Population).Where(n => !n.VehicleId.HasValue).All(n =>
             car.Id == VehicleRecovery.Wrecker && n.Id == car.OwnerId && n.Position == VehicleRecovery.TowStand || n.Position.Distance(bay.Position) > 3);
 
+    /// <summary>Transfers a vehicle to a chosen bay and resets its trip, route, and boarding state.</summary>
+    /// <param name="car">Vehicle to remove from any previous bay and mark as parked.</param>
+    /// <param name="bay">Available space whose position, heading, and lane direction define the new pose.</param>
     internal void PlaceParkedVehicle(Car car, ParkingBay bay)
     {
         if (car.CurrentBay >= 0) town.Parking.Bays[car.CurrentBay].CarId = -1;
@@ -787,6 +877,10 @@ internal sealed class Society(TownSimulation town)
         car.Route = new Route(); car.Route.Add(bay.Position); car.Route.Add(bay.Position + bay.Direction);
     }
 
+    /// <summary>
+    /// Retries parking for pending vehicles, moves returning pedestrians clear of traffic,
+    /// and records the active counts for the next population change.
+    /// </summary>
     internal void PrepareSocietyPopulation()
     {
         foreach (var car in town.Cars.Take(town.Traffic).Where(c => c.Pending))
@@ -806,6 +900,13 @@ internal sealed class Society(TownSimulation town)
         town.RememberActiveCounts();
     }
 
+    /// <summary>
+    /// Selects parking and a legal lane path for the trip. Drivers can wait for a bay,
+    /// while a cyclist without a destination rack leaves the bicycle behind.
+    /// </summary>
+    /// <param name="car">Vehicle starting from its current parking bay.</param>
+    /// <param name="destination">World position of the errand or appointment, used to rank available spaces.</param>
+    /// <param name="preferredBay">Preselected destination bay, or <see langword="null"/> to search near the destination.</param>
     internal void PlanTrip(Car car, Point destination, ParkingBay? preferredBay = null)
     {
         car.TripX = destination.X; car.TripZ = destination.Z;
@@ -835,6 +936,16 @@ internal sealed class Society(TownSimulation town)
         FollowLanes(car, lanePath, bay, source);
     }
 
+    /// <summary>
+    /// Reserves the destination bay when provided and builds the vehicle’s departure, turns,
+    /// and arrival along a directed lane path.
+    /// </summary>
+    /// <param name="car">Vehicle whose current position starts the new route.</param>
+    /// <param name="lanePath">At least two ordered lane IDs, including the starting and destination lanes.</param>
+    /// <param name="bay">Space to claim at the destination. A null bay requires a custom arrival.</param>
+    /// <param name="source">Departure bay, or null to continue from the current position and keep the queue wait.</param>
+    /// <param name="specialArrival">Optional callback that appends the final approach using the route and outgoing direction.</param>
+    /// <param name="fromGarage">Whether to append a garage exit before joining the street.</param>
     internal void FollowLanes(Car car, IReadOnlyList<int> lanePath, ParkingBay? bay, ParkingBay? source,
         Action<Route, Point>? specialArrival = null, bool fromGarage = false)
     {
@@ -881,8 +992,16 @@ internal sealed class Society(TownSimulation town)
         car.Status = car.Kind == "bicycle" ? "Cycling to the bicycle rack" : "Driving to a chosen destination";
     }
 
-    // All traffic takes the same signed lane, stop line and turning arc,
-    // including when the previous or next segment leads out of town.
+    /// <summary>
+    /// Appends a lane-aligned turn and records its stop and exit distances.
+    /// A towing vehicle uses a shorter curve handle on tight turns.
+    /// </summary>
+    /// <param name="route">Route that receives the approach, turn samples, and stop.</param>
+    /// <param name="car">Vehicle whose heading and towing state constrain the turn.</param>
+    /// <param name="node">Street node at the center of the junction.</param>
+    /// <param name="incoming">Unit direction of travel toward the junction.</param>
+    /// <param name="outgoing">Unit direction of travel leaving the junction.</param>
+    /// <param name="first">Whether to omit the approach point if it is already behind the vehicle.</param>
     internal void AddJunction(Route route, Car car, int node, Point incoming, Point outgoing, bool first)
     {
         var intersection = town.Streets[node].Position;
@@ -907,6 +1026,12 @@ internal sealed class Society(TownSimulation town)
         route.Stops.Add(new(node, stopDistance, Math.Abs(incoming.X) > .5, route.Length + (9 - 4.4)));
     }
 
+    /// <summary>Appends a sampled cubic Bézier curve with endpoint headings taken from its tangents.</summary>
+    /// <param name="route">Route to extend from the curve’s start.</param>
+    /// <param name="a">Start point, excluded from the appended samples.</param>
+    /// <param name="b">Control point defining the departure tangent.</param>
+    /// <param name="c">Control point defining the arrival tangent.</param>
+    /// <param name="d">End point, included as the last sample.</param>
     internal static void AddCurve(Route route, Point a, Point b, Point c, Point d)
     {
         for (var k = 1; k <= 32; k++)
@@ -918,6 +1043,9 @@ internal sealed class Society(TownSimulation town)
         }
     }
 
+    /// <summary>Chooses a boarding or dismount point beside the vehicle or its bicycle rack.</summary>
+    /// <param name="car">Vehicle being entered or left.</param>
+    /// <returns>The pedestrian’s target position in world coordinates.</returns>
     internal Point VehicleDoorStand(Car car)
     {
         if (car.CurrentBay >= 0 && town.Parking.Bays[car.CurrentBay].IsBicycle) return Bicycles.BikeStand(town.Parking.Bays[car.CurrentBay]);
@@ -928,6 +1056,13 @@ internal sealed class Society(TownSimulation town)
     private static double HalfLength(string kind) =>
         kind == "delivery" ? 2.54 : kind == "fire" ? 2.44 : kind == "bicycle" ? 1.45 : 2.25;
 
+    /// <summary>
+    /// Builds an oriented vehicle footprint, accounting for the offset pivots of longer vehicles.
+    /// </summary>
+    /// <param name="position">World position of the vehicle’s pivot.</param>
+    /// <param name="yaw">Heading in radians, measured from the positive Z axis toward positive X.</param>
+    /// <param name="kind">Vehicle type controlling half-length, half-width, and pivot offset.</param>
+    /// <returns>The footprint center, local axes, and half-extents in world units.</returns>
     internal static BodyHull VehicleHull(Point position, double yaw, string kind)
     {
         var forward = new Point(Math.Sin(yaw), Math.Cos(yaw)); var side = new Point(forward.Z, -forward.X);
@@ -936,14 +1071,33 @@ internal sealed class Society(TownSimulation town)
     }
 
     internal static bool InsideVehicle(Point point, Car car) => PointInsideVehicle(point, car.Position, car.Yaw, car.Kind);
+
+    /// <summary>Measures a point’s clearance from a vehicle’s unpadded footprint.</summary>
+    /// <param name="point">World position to test.</param>
+    /// <param name="car">Vehicle at its current pose.</param>
+    /// <returns>Largest signed gap along either local axis. Negative values are inside the footprint.</returns>
     internal static double VehicleClearance(Point point, Car car) =>
         VehicleClearance(point, VehicleHull(car.Position, car.Yaw, car.Kind));
+
+    /// <summary>Projects a point onto both axes of a precomputed vehicle footprint.</summary>
+    /// <param name="point">World position to test.</param>
+    /// <param name="hull">Vehicle footprint without the extra pedestrian margin.</param>
+    /// <returns>Largest signed gap from the two axis bounds, with zero on the boundary.</returns>
     internal static double VehicleClearance(Point point, in BodyHull hull)
     {
         var delta = point - hull.Center;
         return Math.Max(Math.Abs(delta.X * hull.Forward.X + delta.Z * hull.Forward.Z) - hull.Length,
             Math.Abs(delta.X * hull.Side.X + delta.Z * hull.Side.Z) - hull.Width);
     }
+
+    /// <summary>
+    /// Tests a point against a vehicle pose, discarding distant points before building the footprint.
+    /// </summary>
+    /// <param name="point">World position to test.</param>
+    /// <param name="position">Vehicle pivot in world coordinates.</param>
+    /// <param name="yaw">Vehicle heading in radians.</param>
+    /// <param name="kind">Vehicle type used to choose the footprint dimensions.</param>
+    /// <returns>True when the point lies within the footprint plus the pedestrian clearance margin.</returns>
     internal static bool PointInsideVehicle(Point point, Point position, double yaw, string kind)
     {
         // Even the delivery van's furthest padded corner is within 3.4 units
@@ -951,6 +1105,11 @@ internal sealed class Society(TownSimulation town)
         if (Math.Abs(point.X - position.X) > 4 || Math.Abs(point.Z - position.Z) > 4) return false;
         return PointInsideVehicle(point, VehicleHull(position, yaw, kind));
     }
+
+    /// <summary>Tests pedestrian clearance along both local axes of a vehicle.</summary>
+    /// <param name="point">World position to test.</param>
+    /// <param name="hull">Oriented footprint of the vehicle.</param>
+    /// <returns>True if the point lies strictly inside the footprint expanded by 0.15 world units on each side.</returns>
     internal static bool PointInsideVehicle(Point point, in BodyHull hull)
     {
         var delta = point - hull.Center;
@@ -958,9 +1117,21 @@ internal sealed class Society(TownSimulation town)
             Math.Abs(delta.X * hull.Side.X + delta.Z * hull.Side.Z) < hull.Width + .15;
     }
 
+    /// <summary>Tests whether two vehicle poses leave enough clearance for movement or parking.</summary>
+    /// <param name="a">First vehicle’s pivot position.</param>
+    /// <param name="yawA">First heading in radians.</param>
+    /// <param name="b">Second vehicle’s pivot position.</param>
+    /// <param name="yawB">Second heading in radians.</param>
+    /// <param name="kindA">Type determining the first vehicle’s dimensions.</param>
+    /// <param name="kindB">Type determining the second vehicle’s dimensions.</param>
+    /// <returns>True if the two oriented footprints overlap or violate the required gap.</returns>
     internal static bool VehicleFootprintsOverlap(Point a, double yawA, Point b, double yawB, string kindA = "sedan", string kindB = "sedan") =>
         VehicleFootprintsOverlap(VehicleHull(a, yawA, kindA), VehicleHull(b, yawB, kindB));
 
+    /// <summary>Tests the forward and lateral axes of both vehicles for a separating gap.</summary>
+    /// <param name="hullA">First oriented vehicle footprint.</param>
+    /// <param name="hullB">Second oriented vehicle footprint.</param>
+    /// <returns>True when no axis separates the footprints by at least 0.05 world units.</returns>
     internal static bool VehicleFootprintsOverlap(in BodyHull hullA, in BodyHull hullB)
     {
         var delta = hullB.Center - hullA.Center;
@@ -980,14 +1151,23 @@ internal sealed class Society(TownSimulation town)
     // Bicycles, the patrol wagon and the wrecker retain their own pace.
     internal static double DriverPace(Car car) => car.Kind == "bicycle" || car.Id is PoliceDispatch.Wagon or VehicleRecovery.Wrecker ? 1 : 1.1;
 
-    // A rider queues behind the actual length of a bicycle or passenger car.
-    // Keep the full motor gap for trucks with an overhanging rear and for
-    // drivers. The predicted-pose check still protects every turning hull.
+    /// <summary>Sets the minimum spacing between vehicle pivots when following traffic.</summary>
+    /// <param name="car">Following vehicle. A bicycle can queue more closely behind short vehicles.</param>
+    /// <param name="leader">Vehicle ahead, whose body length can limit the rider’s approach.</param>
+    /// <returns>Required longitudinal separation in world units.</returns>
     internal static double FollowingDistance(Car car, Car leader) =>
         car.Kind == "bicycle" && leader.Kind is not ("delivery" or "fire")
             ? HalfLength(car.Kind) + HalfLength(leader.Kind) : 4.5;
 
-    /// <summary>IDM: desired speed, personality headway, relative velocity and net bumper gap.</summary>
+    /// <summary>
+    /// Applies the Intelligent Driver Model to the requested speed, driver traits,
+    /// and gaps and relative speeds of vehicles ahead.
+    /// </summary>
+    /// <param name="car">Vehicle whose current speed, owner, and cruising speed determine the response.</param>
+    /// <param name="forward">Unit vector along the current heading, used to identify traffic ahead.</param>
+    /// <param name="desired">Target speed in world units per simulation second after applying traffic controls.</param>
+    /// <param name="dt">Duration of the acceleration or braking step in simulation seconds.</param>
+    /// <returns>Proposed nonnegative speed before the final movement clearance checks.</returns>
     internal double DriverVelocity(Car car, Point forward, double desired, double dt)
     {
         if (desired < .02) return Math.Max(0, car.Velocity - 5.5 * dt);
@@ -1025,6 +1205,10 @@ internal sealed class Society(TownSimulation town)
         return Math.Clamp(car.Velocity + Math.Clamp(change, -5.5, acceleration) * dt, 0, car.Cruise);
     }
 
+    /// <summary>
+    /// Indexes active road users and pedestrians outside buildings and vehicles.
+    /// Refreshes the yielding-driver flag used to decide whether pedestrians need to give way.
+    /// </summary>
     internal void RebuildSpatialIndex()
     {
         // Rebuild twice per tick, before walkers move and again before cars move.
@@ -1045,9 +1229,11 @@ internal sealed class Society(TownSimulation town)
         }
     }
 
-    // Scan the same cells as NearbyCars(origin, 6) and stop at the first
-    // obstruction. This avoids a query and predicate allocation per walking step.
-    // Test the proposed position against each car, even across a cell boundary.
+    /// <summary>Checks a proposed walking position against vehicles in cells near the start of the step.</summary>
+    /// <param name="origin">Current pedestrian position used to select nearby cells.</param>
+    /// <param name="next">Proposed world position to test against each vehicle footprint.</param>
+    /// <param name="except">Optional vehicle to ignore, for example the one the pedestrian is leaving.</param>
+    /// <returns>True when another vehicle’s padded footprint contains the proposed position.</returns>
     internal bool VehicleBlocksStep(Point origin, Point next, Car? except = null)
     {
         var lastX = (int)Math.Floor((origin.X + 6) / CellSize);
@@ -1063,6 +1249,14 @@ internal sealed class Society(TownSimulation town)
     private static void AddCell<T>(SpatialCells<T> cells, Point point, T value) =>
         cells.Add((int)Math.Floor(point.X / CellSize), (int)Math.Floor(point.Z / CellSize), value);
 
+    /// <summary>
+    /// Enumerates spatial cells intersecting the search square. Callers apply any exact distance test.
+    /// </summary>
+    /// <typeparam name="T">Type of road user stored in the grid.</typeparam>
+    /// <param name="cells">Spatial index to search.</param>
+    /// <param name="point">Center of the search square in world coordinates.</param>
+    /// <param name="range">Half the square’s side length in world units.</param>
+    /// <returns>All entries in the selected cells, including candidates outside the requested range.</returns>
     private static IEnumerable<T> QueryCells<T>(SpatialCells<T> cells, Point point, double range)
     {
         var lastX = (int)Math.Floor((point.X + range) / CellSize);
@@ -1072,7 +1266,17 @@ internal sealed class Society(TownSimulation town)
             for (var z = firstZ; z <= lastZ; z++)
                 if (cells.Get(x, z) is { } items) foreach (var item in items) yield return item;
     }
+
+    /// <summary>Selects vehicles for local traffic checks.</summary>
+    /// <param name="point">Center of the search area.</param>
+    /// <param name="range">Half-width of the search square in world units.</param>
+    /// <returns>Candidates from intersecting cells, or all active, placed cars on the original map.</returns>
     internal IEnumerable<Car> NearbyCars(Point point, double range) => town.Autonomous ? QueryCells(carCells, point, range) : town.Cars.Take(town.Traffic).Where(c => !c.Pending);
+
+    /// <summary>Selects pedestrians for local clearance checks.</summary>
+    /// <param name="point">Center of the search area.</param>
+    /// <param name="range">Half-width of the search square in world units.</param>
+    /// <returns>Outdoor pedestrians in intersecting cells, or all active residents on the original map.</returns>
     internal IEnumerable<Resident> NearbyResidents(Point point, double range) => town.Autonomous ? QueryCells(residentCells, point, range) : town.Residents.Take(town.Population);
     private TrainPose TrainState()
     {

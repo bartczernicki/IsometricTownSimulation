@@ -4,7 +4,10 @@ namespace IsometricTownSimulation.Intelligence;
 
 public sealed partial class IntelligenceWorld
 {
-    /// <summary>Returns the original decision and live commitment, or null when no decision is active.</summary>
+    /// <summary>Combines the original decision evidence with the resident's current commitment.</summary>
+    /// <param name="residentId">ID of the resident whose active plan to inspect.</param>
+    /// <returns>The pending decision with current progress, or <see langword="null"/> if none is pending.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="residentId"/> is outside the resident registry.</exception>
     public DecisionRecord? GetCurrentDecision(int residentId)
     {
         var m = GetMind(residentId);
@@ -21,6 +24,9 @@ public sealed partial class IntelligenceWorld
     /// Returns the most recent 16 commitments across all decision types, newest first.
     /// Reading this history never re-evaluates a goal or consumes a resident's random stream.
     /// </summary>
+    /// <param name="residentId">ID of the resident whose recorded decisions to combine.</param>
+    /// <returns>The merged history with live progress attached to any active decision.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="residentId"/> is outside the resident registry.</exception>
     public IReadOnlyList<DecisionRecord> GetDecisionHistory(int residentId)
     {
         var m = GetMind(residentId);
@@ -28,6 +34,12 @@ public sealed partial class IntelligenceWorld
         return m.Decisions.History.Read(sampled, Commitment(m));
     }
 
+    /// <summary>
+    /// Builds a decision history record from the original draw and retained choice evidence.
+    /// </summary>
+    /// <param name="id">ID of the resident who made the choice.</param>
+    /// <param name="entry">Episode containing the sampled choice and evidence.</param>
+    /// <returns>Decision with its original cause, destination, priority and outcome.</returns>
     private DecisionRecord SampleRecord(int id, MemoryEntry entry)
     {
         var trace = Trace(id, entry);
@@ -41,6 +53,12 @@ public sealed partial class IntelligenceWorld
             { Priority = entry.Decision.Evidence.Priority };
     }
 
+    /// <summary>
+    /// Explains why a plan is still active and estimates remaining travel or activity progress when
+    /// available.
+    /// </summary>
+    /// <param name="m">Resident whose physical state and plan determine the current stage.</param>
+    /// <returns>The stage, reason and applicable time or progress estimates.</returns>
     private CommitmentStatus Commitment(Mind m)
     {
         const DecisionType continuing = DecisionType.ContinuedCommitment;

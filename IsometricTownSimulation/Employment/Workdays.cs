@@ -13,6 +13,14 @@ namespace IsometricTownSimulation.Employment;
 /// </summary>
 internal sealed class Workdays(TownSimulation town)
 {
+    /// <summary>
+    /// Books rostered workers for active shifts and reconstructs their positions on startup,
+    /// a clock jump, or a population increase. Emergency duties take priority.
+    /// </summary>
+    /// <param name="brain">Decision model containing workplace locations and existing assignments.</param>
+    /// <param name="h">Current time of day in decimal town hours.</param>
+    /// <param name="skipped">Whether an explicit clock change skipped normal travel.</param>
+    /// <param name="firstNewResident">First newly enabled resident ID, or the population count if nobody joined.</param>
     internal void Plan(IntelligenceWorld brain, double h, bool skipped, int firstNewResident)
     {
         foreach (var shift in TownStaff.Roster.Values)
@@ -67,6 +75,13 @@ internal sealed class Workdays(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Guides a worker to the door and through setup, service, or the mail route as the shift progresses.
+    /// </summary>
+    /// <param name="d">Shift appointment whose arrival time, indoor status, and pose are updated.</param>
+    /// <param name="n">Employee assigned to the shift.</param>
+    /// <param name="h">Current time of day in decimal town hours.</param>
+    /// <returns>True while the work assignment should remain active.</returns>
     internal bool DirectWorkday(Appointment d, Resident n, double h)
     {
         var shift = TownStaff.Roster[n.Id];

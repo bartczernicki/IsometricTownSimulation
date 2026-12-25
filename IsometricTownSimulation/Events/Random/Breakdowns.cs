@@ -26,6 +26,9 @@ internal sealed class Breakdowns(TownSimulation town)
     internal void CancelInspection(int id) => inspections.Remove(id);
     internal int InspectionCount => inspections.Count;
 
+    /// <summary>
+    /// Rebuilds the set of stalled vehicles from unresolved breakdowns that have yet to expire.
+    /// </summary>
     internal void Update()
     {
         brokenVehicles.Clear();
@@ -34,6 +37,13 @@ internal sealed class Breakdowns(TownSimulation town)
                 brokenVehicles.Add(id);
     }
 
+    /// <summary>
+    /// Coasts a stalled vehicle clear of a junction, then stops it for inspection.
+    /// Keeps it stationary until the driver finishes inspecting it.
+    /// </summary>
+    /// <param name="car">The vehicle whose breakdown state and movement are updated.</param>
+    /// <param name="dt">The duration of this step in simulation seconds.</param>
+    /// <returns><see langword="true"/> when the breakdown or inspection takes over vehicle movement for this step.</returns>
     internal bool HandleVehicle(Car car, double dt)
     {
         car.Broken = brokenVehicles.Contains(car.Id);
@@ -63,6 +73,11 @@ internal sealed class Breakdowns(TownSimulation town)
         return false;
     }
 
+    /// <summary>
+    /// Checks whether the garage can recover a moving vehicle if it breaks down.
+    /// </summary>
+    /// <param name="id">The candidate vehicle ID.</param>
+    /// <returns>A priority of two for an eligible vehicle or zero to exclude it.</returns>
     internal int FaultPriority(int id)
     {
         var c = town.Vehicle(id);
@@ -71,6 +86,13 @@ internal sealed class Breakdowns(TownSimulation town)
         return 2;
     }
 
+    /// <summary>
+    /// Samples the path from the curbside door to the engine for obstacles, vehicles and pedestrians.
+    /// </summary>
+    /// <param name="c">The stalled vehicle to exclude from clearance checks.</param>
+    /// <param name="door">The driver's starting position beside the door.</param>
+    /// <param name="forward">The unit vector pointing toward the front of the vehicle.</param>
+    /// <returns><see langword="true"/> if every sample leaves room for the driver.</returns>
     internal bool InspectionClear(Car c, Point door, Point forward)
     {
         for (var i = 0; i <= 6; i++)
@@ -84,6 +106,11 @@ internal sealed class Breakdowns(TownSimulation town)
         return true;
     }
 
+    /// <summary>
+    /// Moves the owner out of a stopped vehicle and reserves a path to the engine
+    /// when the vehicle is away from junctions and the curbside path is clear.
+    /// </summary>
+    /// <param name="c">The vehicle whose owner may begin an inspection.</param>
     internal void TryInspect(Car c)
     {
         if (c.Kind == "bicycle" || town.Fuel.AtFuelService(c.Id) || c.OwnerId >= town.Population || c.Velocity > .001 ||
@@ -109,6 +136,12 @@ internal sealed class Breakdowns(TownSimulation town)
         driver.Walking = false;
     }
 
+    /// <summary>
+    /// Checks whether a proposed vehicle position would obstruct another driver's inspection.
+    /// </summary>
+    /// <param name="moving">The moving vehicle, excluded from checks against its own inspection.</param>
+    /// <param name="hull">The proposed vehicle footprint.</param>
+    /// <returns><see langword="true"/> if the footprint covers the door, engine or midpoint of an inspection path.</returns>
     internal bool ReservedForInspection(Car moving, in BodyHull hull)
     {
         if (inspections.Count == 0) return false;
@@ -121,6 +154,12 @@ internal sealed class Breakdowns(TownSimulation town)
         return false;
     }
 
+    /// <summary>
+    /// Advances a resident's roadside inspection when one is active.
+    /// </summary>
+    /// <param name="n">The resident whose movement is being processed.</param>
+    /// <param name="dt">The duration of this step in simulation seconds.</param>
+    /// <returns><see langword="true"/> if the inspection handled this step, including its final step.</returns>
     internal bool TryMoveInspector(Resident n, double dt)
     {
         if (!inspections.TryGetValue(n.Id, out var stop)) return false;
@@ -128,6 +167,13 @@ internal sealed class Breakdowns(TownSimulation town)
         return true;
     }
 
+    /// <summary>
+    /// Directs the driver to the hood, then back to the seat when the fault clears
+    /// or on to the recovery service when the garage takes over.
+    /// </summary>
+    /// <param name="n">The driver inspecting the vehicle.</param>
+    /// <param name="stop">The inspection path, elapsed time and hood position to update.</param>
+    /// <param name="dt">The duration of this step in simulation seconds.</param>
     private void MoveInspector(Resident n, Inspection stop, double dt)
     {
         var car = stop.Car;
@@ -184,6 +230,11 @@ internal sealed class Breakdowns(TownSimulation town)
         };
     }
 
+    /// <summary>
+    /// Selects the animation and progress for a stationary stage of an inspection.
+    /// </summary>
+    /// <param name="driver">The driver being drawn.</param>
+    /// <returns>The current pose, or <see langword="null"/> while walking or outside an inspection.</returns>
     internal ActivityPose? InspectionPose(Resident driver)
     {
         if (inspections.TryGetValue(driver.Id, out var stop) && stop.Stage is "stepping out" or "lifting" or "inspecting" or "closing")
@@ -199,6 +250,10 @@ internal sealed class Breakdowns(TownSimulation town)
         return null;
     }
 
+    /// <summary>
+    /// Reunites drivers with their vehicles before a population or traffic reduction
+    /// so normal trip cleanup can release each driver safely.
+    /// </summary>
     internal void RetireInspections()
     {
         if (inspections.Count == 0) return;

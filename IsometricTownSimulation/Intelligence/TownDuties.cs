@@ -16,6 +16,10 @@ public sealed partial class IntelligenceWorld
     /// Checks whether a controller can book the resident before reserving a place.
     /// A mandatory shift can take priority over a leisure commitment.
     /// </summary>
+    /// <param name="id">ID of the prospective participant.</param>
+    /// <param name="scheduled">Whether an appointment can override the usual partner and reserved-slot checks.</param>
+    /// <param name="mandatory">Whether a deadline can displace a noncritical commitment.</param>
+    /// <returns>True if the resident can accept the assignment under these conditions.</returns>
     internal bool CanAttend(int id, bool scheduled = false, bool mandatory = false)
     {
         var m = minds[id];
@@ -28,6 +32,10 @@ public sealed partial class IntelligenceWorld
     /// Checks whether the resident can leave for home. If a clock change skipped
     /// the journey, an eligible resident also ends any shared chat or game.
     /// </summary>
+    /// <param name="id">ID of the resident considering the trip home.</param>
+    /// <param name="missedJourney">Whether a clock change skipped the journey and permits ending shared activities.</param>
+    /// <param name="deadline">Whether departure can override a noncritical commitment.</param>
+    /// <returns>True if the resident can return home now.</returns>
     internal bool CanGoHome(int id, bool missedJourney, bool deadline = true)
     {
         var m = minds[id];
@@ -42,6 +50,8 @@ public sealed partial class IntelligenceWorld
     /// Rechecks availability after a clock or weather edit and releases reservations
     /// for activities that have closed, without advancing needs or movement.
     /// </summary>
+    /// <param name="h">New town time in fractional hours.</param>
+    /// <param name="sky">Selected weather used to refresh outdoor availability.</param>
     internal void SetClockWhilePaused(double h, string sky)
     {
         hour = h;
@@ -56,6 +66,10 @@ public sealed partial class IntelligenceWorld
     /// Records the resident's current outdoor position so their next decision
     /// starts where the duty ended. They can reconsider on the next update.
     /// </summary>
+    /// <param name="id">ID of the resident returning to independent decisions.</param>
+    /// <param name="x">World X coordinate of the release point.</param>
+    /// <param name="z">World Z coordinate of the release point.</param>
+    /// <param name="narrative">Explanation of the handoff for the resident's idle state.</param>
     internal void ResumeFromPavement(int id, double x, double z, string narrative)
     {
         var m = minds[id];
@@ -74,6 +88,11 @@ public sealed partial class IntelligenceWorld
     /// Repeated updates from the same owner refresh the intent without opening
     /// a new decision record.
     /// </summary>
+    /// <param name="id">ID of the resident taking the assignment.</param>
+    /// <param name="intent">Current movement and activity instructions from the controller.</param>
+    /// <param name="owner">Controller instance used to recognize later updates and releases.</param>
+    /// <param name="type">Decision category used when the assignment begins.</param>
+    /// <param name="trigger">Rule and supporting evidence recorded for a new owner.</param>
     internal void Assign(int id, AgentIntent intent, object owner, DecisionType type, DecisionTrigger trigger)
     {
         var m = minds[id];
@@ -96,6 +115,11 @@ public sealed partial class IntelligenceWorld
         m.Reason = intent.Narrative;
     }
 
+    /// <summary>Applies the benefits of a scheduled activity and records the shared experience.</summary>
+    /// <param name="id">ID of the participant.</param>
+    /// <param name="text">Description to remember.</param>
+    /// <param name="benefit">Changes to the participant's unmet needs.</param>
+    /// <param name="companion">ID of an accompanying resident, if any.</param>
     internal void RecallSaturday(int id, string text, NeedDelta benefit, int? companion = null)
     {
         var mind = minds[id];
@@ -104,6 +128,10 @@ public sealed partial class IntelligenceWorld
     }
 
     /// <summary>Ends the record at a direct handoff without resetting the resident's physical intent.</summary>
+    /// <param name="id">ID of the resident assigned to the duty.</param>
+    /// <param name="owner">Controller instance that must still own the assignment.</param>
+    /// <param name="outcome">Final status of the duty.</param>
+    /// <param name="reason">Explanation to retain with the decision.</param>
     internal void EndDutyDecision(int id, object owner, DecisionOutcome outcome, string reason)
     {
         var decisions = minds[id].Decisions;
@@ -111,6 +139,10 @@ public sealed partial class IntelligenceWorld
     }
 
     /// <summary>Releases only the assignment owned by this controller, ignoring stale callbacks.</summary>
+    /// <param name="id">ID of the resident assigned to the duty.</param>
+    /// <param name="owner">Controller instance that must still own the assignment.</param>
+    /// <param name="outcome">Final status of the duty.</param>
+    /// <param name="reason">Explanation to retain with the decision.</param>
     internal void ReleaseDuty(int id, object owner, DecisionOutcome outcome, string reason)
     {
         if (ReferenceEquals(minds[id].Decisions.DutyOwner, owner)) ReleaseDuty(id, outcome, reason);
@@ -120,8 +152,16 @@ public sealed partial class IntelligenceWorld
     /// Interrupts the current duty regardless of its owner. Reserved for town-wide
     /// resets and other unconditional interventions.
     /// </summary>
+    /// <param name="id">ID of the resident to release unconditionally.</param>
     internal void ReleaseDuty(int id) => ReleaseDuty(id, DecisionOutcome.Interrupted, "The town released this assignment.");
 
+    /// <summary>
+    /// Closes any owned decision, ends recess reservations and makes the resident available for an immediate
+    /// decision.
+    /// </summary>
+    /// <param name="id">ID of the resident assigned to the duty.</param>
+    /// <param name="outcome">Final status of the duty.</param>
+    /// <param name="reason">Explanation to retain with the decision.</param>
     private void ReleaseDuty(int id, DecisionOutcome outcome, string reason)
     {
         var m = minds[id];
@@ -134,6 +174,13 @@ public sealed partial class IntelligenceWorld
         m.NextThink = now;
     }
 
+    /// <summary>
+    /// Resolves the breakdown and records the repair for both residents, strengthening the owner's trust in
+    /// the mechanic.
+    /// </summary>
+    /// <param name="incident">Breakdown associated with the repaired vehicle.</param>
+    /// <param name="owner">Resident ID of the vehicle owner.</param>
+    /// <param name="mechanic">Resident ID of the mechanic who performed the repair.</param>
     internal void CompleteGarageRepair(TownEvent incident, int owner, int mechanic)
     {
         if (incident.Resolved) return;
@@ -155,6 +202,13 @@ public sealed partial class IntelligenceWorld
         return true;
     }
 
+    /// <summary>
+    /// Invites an available resident to a scheduled diner meal and starts the trip when a seat is available.
+    /// </summary>
+    /// <param name="id">ID of the invited guest.</param>
+    /// <param name="place">Destination key of the dining area.</param>
+    /// <param name="dinner">True for evening service, false for lunch.</param>
+    /// <returns>True if the guest started a meal plan.</returns>
     internal bool Meal(int id, string place, bool dinner)
     {
         var start = dinner ? 18 : 12;

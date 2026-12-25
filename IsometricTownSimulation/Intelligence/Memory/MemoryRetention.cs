@@ -24,6 +24,11 @@ internal sealed class MemoryRetention
     internal MemoryEntry? RetainedDecision => tracked is { } saved &&
         !Entries.Any(e => ReferenceEquals(e.Decision, saved.Decision)) ? saved : null;
 
+    /// <summary>
+    /// Enumerates recorded draws, including the separately retained sample if the original episode has been
+    /// evicted.
+    /// </summary>
+    /// <returns>Episodes with sampling evidence, newest first.</returns>
     internal IEnumerable<MemoryEntry> SampledDecisions()
     {
         if (RetainedDecision is { } retained) yield return retained;
@@ -31,6 +36,14 @@ internal sealed class MemoryRetention
             if (Entries[i].Decision?.Evidence is not null) yield return Entries[i];
     }
 
+    /// <summary>Appends an episode and evicts the oldest entry if the memory limit is exceeded.</summary>
+    /// <param name="now">Current elapsed simulation time in seconds.</param>
+    /// <param name="kind">Episode category used for recall.</param>
+    /// <param name="text">Description to retain.</param>
+    /// <param name="other">ID of the other resident, if involved.</param>
+    /// <param name="eventId">ID of the related event, if any.</param>
+    /// <param name="salience">Initial strength of the memory, clamped to [0, 1].</param>
+    /// <param name="decision">Optional historical evidence for an activity choice.</param>
     internal void Remember(double now, string kind, string text, int? other, string? eventId, double salience,
         DecisionMemory? decision = null)
     {
@@ -39,6 +52,16 @@ internal sealed class MemoryRetention
     }
 
     /// <summary>Retains the selected choice even when it falls outside the most probable alternatives.</summary>
+    /// <param name="now">Current elapsed simulation time in seconds.</param>
+    /// <param name="id">Town-wide ID assigned to this decision.</param>
+    /// <param name="source">Whether this draw began a free choice or replaced an earlier plan.</param>
+    /// <param name="temperature">Softmax temperature used for this selection.</param>
+    /// <param name="sample">Selected candidate, random draw and winning interval.</param>
+    /// <param name="choices">All candidates scored for this draw, including any later omitted from history.</param>
+    /// <param name="reason">Explanation recorded with the selection.</param>
+    /// <param name="eventId">ID of the incident behind the choice, if any.</param>
+    /// <param name="interruptedId">ID of the displaced decision, if any.</param>
+    /// <param name="priority">Protection against later interruptions, determined at acceptance.</param>
     internal void RememberDecision(double now, long id, DecisionSource source, double temperature,
         SampledChoice sample, List<ChoiceEstimate> choices, string reason, string? eventId, long? interruptedId = null,
         DecisionPriority? priority = null)
@@ -71,6 +94,9 @@ internal sealed class MemoryRetention
     }
 
     /// <summary>Closes the original episode without changing its age or evicting another memory.</summary>
+    /// <param name="now">Current elapsed simulation time in seconds.</param>
+    /// <param name="outcome">Final status of the commitment.</param>
+    /// <param name="reason">Explanation retained with the outcome.</param>
     internal void EndDecision(double now, DecisionOutcome outcome, string reason)
     {
         if (tracked?.Decision is not { Evidence: { Outcome: DecisionOutcome.Pending } evidence } decision) return;
@@ -88,6 +114,9 @@ internal sealed class MemoryRetention
     }
 
     /// <summary>Reconnects the sole pending decision to the saved goal after validation and migration.</summary>
+    /// <param name="now">Current elapsed simulation time in seconds.</param>
+    /// <param name="goalId">Restored destination key, if the resident still has a goal.</param>
+    /// <param name="retained">Sample kept separately when its original episode fell out of memory.</param>
     internal void RestoreDecision(double now, string? goalId, MemoryEntry? retained)
     {
         tracked = retained ?? Entries.LastOrDefault(e => e.Decision?.Evidence?.Outcome == DecisionOutcome.Pending);
@@ -96,6 +125,8 @@ internal sealed class MemoryRetention
     }
 
     /// <summary>Estimates familiarity from up to eight completed visits recorded in the activity history.</summary>
+    /// <param name="siteId">Destination key to match in remembered activity descriptions.</param>
+    /// <returns>Recorded visits divided by eight, capped at one.</returns>
     internal double Familiarity(string siteId)
     {
         // Version 2 stores the destination in the episode text. Keep the original match
@@ -107,6 +138,11 @@ internal sealed class MemoryRetention
         return visits / 8d;
     }
 
+    /// <summary>
+    /// Reduces episode salience and removes memories that are too old or too weak to recall.
+    /// </summary>
+    /// <param name="now">Current elapsed simulation time in seconds.</param>
+    /// <param name="delta">Simulation seconds since this resident's last memory update.</param>
     internal void Decay(double now, double delta)
     {
         var retention = Math.Exp(-delta / 600);

@@ -14,6 +14,7 @@ public sealed partial class IntelligenceWorld
     /// Estimates the remaining journey in simulation seconds, falling back to
     /// straight-line walking time when no route estimator is available.
     /// </summary>
+    /// <param name="m">Resident whose current travel intent supplies the destination and travel mode.</param>
     /// <returns>The estimated time, or <see langword="null"/> when no journey can be estimated.</returns>
     private double? RemainingTravel(Mind m)
     {
@@ -28,6 +29,8 @@ public sealed partial class IntelligenceWorld
     /// stop. Only simulation updates may refresh progress so inspecting a resident
     /// cannot extend their commitment.
     /// </summary>
+    /// <param name="m">Resident whose last known progress is updated.</param>
+    /// <param name="o">Current position to compare with the last recorded location.</param>
     private void ObserveProgress(Mind m, AgentSample o)
     {
         if (m.Goal == null) return;
@@ -46,6 +49,9 @@ public sealed partial class IntelligenceWorld
     /// Gives an active resident 20 simulation seconds from the start of the goal
     /// or the most recent sign of progress before treating the journey as stalled.
     /// </summary>
+    /// <param name="m">Resident with the journey under review.</param>
+    /// <param name="o">Latest physical sample used to verify that the resident is active.</param>
+    /// <returns>True while an active resident is within the progress window.</returns>
     private bool MakingProgress(Mind m, AgentSample o) =>
         o.Active && now - Math.Max(m.GoalStarted, m.LastProgress) < 20;
 
@@ -56,6 +62,9 @@ public sealed partial class IntelligenceWorld
     /// the clock removes this time cost while preserving distance costs and
     /// the elapsed-time limit on the goal.
     /// </summary>
+    /// <param name="m">Resident whose travel options determine the estimate.</param>
+    /// <param name="distance">Straight-line distance to the destination in world units.</param>
+    /// <returns>Estimated travel cost in simulation seconds, or zero while the clock is held.</returns>
     private double CalendarTravel(Mind m, double distance) =>
         ClockAdvances ? Travel!.Estimate(m.Identity.Id, distance, m.Identity.VehicleId) : 0;
 
@@ -69,6 +78,12 @@ public sealed partial class IntelligenceWorld
     /// travel to the store, pickup before closing, and time to finish the repair
     /// before the call expires.
     /// </remarks>
+    /// <param name="site">Candidate destination, potentially linked to a fallen cargo incident.</param>
+    /// <param name="origin">Resident ID and starting position for the possible detour.</param>
+    /// <param name="elapsed">Current or projected elapsed simulation time in seconds.</param>
+    /// <param name="atHour">Current or projected town time in fractional hours.</param>
+    /// <param name="hasTools">Whether the resident can help without collecting tools.</param>
+    /// <returns>True when cargo response restrictions allow the trip or do not apply.</returns>
     private bool CanJoinResponse(SemanticAffordance site, in AgentSample origin, double elapsed, double atHour, bool hasTools)
     {
         if (site.EventId is not { } id || FindIncident(id) is not { IsFallenCargo: true } call) return true;
@@ -100,6 +115,11 @@ public sealed partial class IntelligenceWorld
     /// When the town clock advances, also checks closing time and, for optional
     /// visits, allows time to reach the next obligation.
     /// </summary>
+    /// <param name="m">Resident whose transport options, patience and obligations affect the estimate.</param>
+    /// <param name="a">Candidate site supplying the activity duration and opening hours.</param>
+    /// <param name="distance">Straight-line distance to the destination in world units.</param>
+    /// <param name="atHour">Current or projected town time in fractional hours.</param>
+    /// <returns>True if no applicable travel, closing or scheduling constraint rules out the visit.</returns>
     private bool Feasible(Mind m, SemanticAffordance a, double distance, double atHour)
     {
         if (Travel is null || a.Activity == "assist") return true;

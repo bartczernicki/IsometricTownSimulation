@@ -16,6 +16,13 @@ internal sealed class Commutes(TownSimulation town)
 {
     private bool reconstructShifts = true;
 
+    /// <summary>
+    /// Plans a vehicle commute and sets a departure time from the shift start,
+    /// home-to-work distance and resident's punctuality, with a 5 AM lower bound.
+    /// </summary>
+    /// <param name="person">The resident whose role, age group, vehicle and addresses determine eligibility.</param>
+    /// <param name="shift">The work interval that anchors both legs of the commute.</param>
+    /// <returns>The round-trip plan, or <see langword="null"/> if the resident does not qualify for a vehicle commute.</returns>
     internal Commute? PlanCommute(ResidentIdentity person, ScheduleEntry shift)
     {
         if (person.Role != "walker" || person.VehicleId is not int vehicle ||
@@ -31,9 +38,16 @@ internal sealed class Commutes(TownSimulation town)
         return new(Math.Max(5, shift.StartHour - lead), shift, door.Id);
     }
 
+    /// <summary>Chooses the reference point for placing an owner's vehicle at startup.</summary>
+    /// <param name="car">The vehicle being parked.</param>
+    /// <returns>The home entrance for a commuter or the owner's current position otherwise.</returns>
     internal Point InitialParkingTarget(Car car) => town.Homes.Households[car.OwnerId].Commute is not null
         ? town.Walks[town.Homes.Households[car.OwnerId].Door].Position : town.Residents[car.OwnerId].Position;
 
+    /// <summary>Registers the current leg or work shift as a scheduled obligation owned by the commute.</summary>
+    /// <param name="brain">The decision system that tracks the obligation.</param>
+    /// <param name="id">The commuting resident's ID.</param>
+    /// <param name="trip">The commute with its current intent already set.</param>
     private static void AssignCommute(IntelligenceWorld brain, int id, Commute trip)
     {
         brain.Assign(id, trip.Intent!, trip, DecisionType.ScheduledObligation, new("Work commute",
@@ -41,6 +55,11 @@ internal sealed class Commutes(TownSimulation town)
             trip.Shift.StartHour, trip.Shift.EndHour));
     }
 
+    /// <summary>Finishes a commute and releases the duty only if the resident still follows its intent.</summary>
+    /// <param name="brain">The decision system holding the resident's current intent.</param>
+    /// <param name="id">The commuting resident's ID.</param>
+    /// <param name="trip">The commute whose intent is cleared.</param>
+    /// <param name="completed"><see langword="true"/> for an arrival home or <see langword="false"/> for an interruption.</param>
     private static void ReleaseCommute(IntelligenceWorld brain, int id, Commute trip, bool completed = false)
     {
         if (ReferenceEquals(trip.Intent, brain.GetCurrentIntent(id)))
@@ -50,8 +69,13 @@ internal sealed class Commutes(TownSimulation town)
         trip.Phase = CommutePhase.Finished;
     }
 
-    // A workday owns the same vehicle for both legs. Keep the boarding decision
-    // stable while walking past other destinations, even on a short last block.
+    /// <summary>
+    /// Advances commuters through departure, work, and the return home using the same vehicle for both legs.
+    /// Rebuilds the spatial index when a clock change places commuters at a curb or workplace.
+    /// </summary>
+    /// <param name="brain">The decision system that grants and releases work duties.</param>
+    /// <param name="h">The current town hour, including its fractional part.</param>
+    /// <param name="skipped"><see langword="true"/> to reset commute phases and reconstruct shifts after a clock jump.</param>
     internal void Update(IntelligenceWorld brain, double h, bool skipped)
     {
         reconstructShifts |= skipped;
@@ -150,8 +174,15 @@ internal sealed class Commutes(TownSimulation town)
         if (placed) town.Society.RebuildSpatialIndex();
     }
 
-    // A fresh afternoon or a jump past the morning needs parked workers for
-    // the return journey. Leave every live journey and crossing intact.
+    /// <summary>
+    /// Reconstructs a missed commute by placing an idle worker at work with parking for the return trip.
+    /// Leaves active trips and crossings intact.
+    /// </summary>
+    /// <param name="brain">The decision system that receives the reconstructed work duty.</param>
+    /// <param name="n">The resident whose shift is already underway.</param>
+    /// <param name="car">The resident's parked vehicle.</param>
+    /// <param name="trip">The commute to resume in the working phase.</param>
+    /// <returns><see langword="true"/> if the commuter and vehicle were placed successfully.</returns>
     private bool RestoreWorkParking(IntelligenceWorld brain, Resident n, Car car, Commute trip)
     {
         if (n.Walking || n.Path.Count != 0 || n.WaitingCrossing >= 0 || !car.Parking ||
@@ -172,6 +203,14 @@ internal sealed class Commutes(TownSimulation town)
         return true;
     }
 
+    /// <summary>
+    /// Resets the resident's walking goal and assigns travel to work or home.
+    /// A returning commuter walks if the vehicle is no longer in the recorded work bay.
+    /// </summary>
+    /// <param name="brain">The decision system receiving the travel intent.</param>
+    /// <param name="n">The resident starting the leg.</param>
+    /// <param name="car">The vehicle assigned to the commute.</param>
+    /// <param name="trip">The commute whose phase determines the destination.</param>
     private void StartCommuteLeg(IntelligenceWorld brain, Resident n, Car car, Commute trip)
     {
         var returning = trip.Phase == CommutePhase.Returning;
@@ -186,6 +225,10 @@ internal sealed class Commutes(TownSimulation town)
         AssignCommute(brain, n.Id, trip);
     }
 
+    /// <summary>Switches a matching commute to its last walk and records where the outbound vehicle was left.</summary>
+    /// <param name="n">The commuter leaving the vehicle.</param>
+    /// <param name="car">The vehicle at the end of the ride.</param>
+    /// <param name="intent">The travel intent to match against the current commute before changing it.</param>
     internal void LeaveCommuteVehicle(Resident n, Car car, AgentIntent intent)
     {
         if (town.Homes.Households[n.Id].Commute is not { } trip || !ReferenceEquals(trip.Intent, intent)) return;

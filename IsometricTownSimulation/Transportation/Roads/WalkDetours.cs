@@ -11,6 +11,14 @@ namespace IsometricTownSimulation.Transportation.Roads;
 /// </summary>
 internal sealed class WalkDetours(TownSimulation town)
 {
+    /// <summary>
+    /// Searches for or reuses a short path around parked vehicles and advances one step.
+    /// Rechecks the next step against current obstacles and delays retries after a failed search.
+    /// </summary>
+    /// <param name="n">The pedestrian whose cached detour and walking state may change.</param>
+    /// <param name="target">The walking waypoint to reach without entering a road.</param>
+    /// <param name="dt">Duration of the movement step in simulation seconds.</param>
+    /// <returns><see langword="true"/> if a detour step was taken. A successful step need not reach the target.</returns>
     internal bool WalkDetour(Resident n, Point target, double dt)
     {
         if (n.Crossing) return false;
@@ -67,9 +75,12 @@ internal sealed class WalkDetours(TownSimulation town)
         return true;
     }
 
-    // The nearest waypoint by distance can be across the road, particularly
-    // at middle bays on a long block. Enter and leave the graph on this curb
-    // so that the graph's crossing reservations govern every road crossing.
+    /// <summary>
+    /// Finds a bicycle approach or nearby walking node on the same curb so road crossings
+    /// use the graph’s reservations and the route avoids residential lots.
+    /// </summary>
+    /// <param name="point">The position where the walk joins or leaves the graph.</param>
+    /// <returns>The selected node ID, falling back to the closest node by distance if every approach is blocked.</returns>
     internal int NearestWalkNode(Point point)
     {
         if (town.Bicycles.Approaches.TryGetValue(point, out var approach)) return approach;
@@ -107,12 +118,21 @@ internal sealed class WalkDetours(TownSimulation town)
             new VehicleObstacle("mailbox", m.X + .25, m.Z - .72, m.X + 1.65, m.Z + .72))
     ];
 
+    /// <summary>Checks whether a direct walk would cut through a cottage, residential court or garden.</summary>
+    /// <param name="from">The starting position, which may already lie inside a lot.</param>
+    /// <param name="to">The proposed destination.</param>
+    /// <returns><see langword="true"/> if the walk enters a protected area from outside it.</returns>
     internal static bool CutsThroughLot(Point from, Point to) =>
         CutsThroughCottage(from, to) || CutsThrough(from, to, residentialLots);
 
     private static bool CutsThroughCottage(Point from, Point to) =>
         Math.Max(from.X, to.X) > 25 && Math.Min(from.Z, to.Z) < 15 && CutsThrough(from, to, cottageLots);
 
+    /// <summary>Tests a path against lot boundaries while allowing a walker to leave the lot they start in.</summary>
+    /// <param name="from">The walker's initial position.</param>
+    /// <param name="to">The proposed endpoint.</param>
+    /// <param name="lots">The ground-level rectangles to test.</param>
+    /// <returns><see langword="true"/> if the segment enters the interior of any other lot.</returns>
     private static bool CutsThrough(Point from, Point to, VehicleObstacle[] lots)
     {
         if (from == to) return false;
@@ -128,10 +148,20 @@ internal sealed class WalkDetours(TownSimulation town)
         return false;
     }
 
+    /// <summary>Validates a local detour segment against roads, cottage obstructions and vehicle bodies.</summary>
+    /// <param name="a">The start of the proposed step.</param>
+    /// <param name="b">The end of the proposed step.</param>
+    /// <param name="cars">Nearby vehicles to treat as obstacles.</param>
+    /// <returns><see langword="true"/> if the pedestrian can use the segment.</returns>
     private bool WalkingSegmentClear(Point a, Point b, IReadOnlyList<Car> cars) =>
         !CrossesRoad(a, b) && !CutsThroughCottage(a, b) && WalkingBodyClear(a, b, cars);
 
     private static readonly Point[] OuterStreets = [new(-TownLayout.OuterAvenue, 54.5), new(TownLayout.OuterAvenue, 54.5)];
+
+    /// <summary>Tests a direct walk against the road grid, including the outer avenues and visitor approaches.</summary>
+    /// <param name="a">The start of the walking segment.</param>
+    /// <param name="b">The end of the walking segment.</param>
+    /// <returns><see langword="true"/> if any part of the segment lies inside a roadway.</returns>
     internal bool CrossesRoad(Point a, Point b)
     {
         foreach (var extension in OuterStreets)
@@ -144,6 +174,15 @@ internal sealed class WalkDetours(TownSimulation town)
         return false;
     }
 
+    /// <summary>
+    /// Tests a walking segment in each vehicle's local frame. A walker already in the
+    /// safety margin can move away provided the path stays clear of the vehicle itself.
+    /// </summary>
+    /// <param name="a">The walker's current position.</param>
+    /// <param name="b">The proposed position.</param>
+    /// <param name="cars">Vehicles whose current footprints may block the walk.</param>
+    /// <param name="padding">Extra clearance in meters around each side of the vehicle footprint.</param>
+    /// <returns><see langword="true"/> if every vehicle permits the proposed step.</returns>
     internal static bool WalkingBodyClear(Point a, Point b, IEnumerable<Car> cars, double padding = .15)
     {
         foreach (var car in cars)
@@ -167,6 +206,12 @@ internal sealed class WalkDetours(TownSimulation town)
         return true;
     }
 
+    /// <summary>Clips a segment against an axis-aligned rectangle centered at the local origin.</summary>
+    /// <param name="a">The first endpoint in the rectangle's coordinate frame.</param>
+    /// <param name="b">The second endpoint in the same frame.</param>
+    /// <param name="halfX">Distance from the center to either edge along X.</param>
+    /// <param name="halfZ">Distance from the center to either edge along Z.</param>
+    /// <returns><see langword="true"/> for an intersection with the interior, excluding contact only along an edge or corner.</returns>
     internal static bool SegmentRectangle(Point a, Point b, double halfX, double halfZ)
     {
         var min = 0.0; var max = 1.0;

@@ -19,6 +19,14 @@ internal sealed class Recess(TownSimulation town)
     internal bool CrossingBlocked => town.Elapsed < nextClassCrossing;
     internal void RecordCrossing() => nextClassCrossing = town.Elapsed + .65;
 
+    /// <summary>
+    /// Selects pupils inside the school and assigns paired games, individual activities
+    /// or open lawn space. A clock jump past recess restores classroom assignments.
+    /// </summary>
+    /// <param name="brain">The controller that reserves playground slots and ends skipped activities.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="wet">Whether rain prevents a new outing.</param>
+    /// <param name="skipped">Whether a clock jump may have skipped part of the journey.</param>
     internal void Plan(IntelligenceWorld brain, double h, bool wet, bool skipped)
     {
         if (skipped && (h < 10 || h >= 11))
@@ -92,6 +100,10 @@ internal sealed class Recess(TownSimulation town)
         }
     }
 
+    /// <summary>
+    /// Restores the pupil's classroom assignment, clearing play partners, poses and arrival state.
+    /// </summary>
+    /// <param name="d">The existing school appointment to redirect to the gate.</param>
     internal static void ReturnToClass(Appointment d)
     {
         d.Kind = "pupil";
@@ -103,6 +115,15 @@ internal sealed class Recess(TownSimulation town)
         d.Yaw = Math.PI;
     }
 
+    /// <summary>
+    /// Staggers departures, synchronizes playmates' arrival times and sends pupils
+    /// back to class in groups when their play hour ends or rain starts.
+    /// </summary>
+    /// <param name="d">The recess assignment, including partner, play position and return state.</param>
+    /// <param name="n">The pupil following the assignment.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="wet">Whether rain requires an early return.</param>
+    /// <returns><see langword="true"/> while the assignment remains active, including its transition back to class.</returns>
     internal bool Direct(Appointment d, Resident n, double h, bool wet)
     {
         var brain = town.Brain;
@@ -161,6 +182,10 @@ internal sealed class Recess(TownSimulation town)
         return town.Schedule.DirectToMark(d, n, "Playing at Iza’s Playground.", true, goal ?? "hall");
     }
 
+    /// <summary>
+    /// Checks for a queue backed up on the playground side of the crossing.
+    /// </summary>
+    /// <returns><see langword="true"/> if at least eight pupils are returning on that side and one is waiting to cross.</returns>
     private bool ReturnLineFull()
     {
         var waiting = 0;
@@ -176,14 +201,26 @@ internal sealed class Recess(TownSimulation town)
         return false;
     }
 
-    // Spread across the pavement and the marked crossing. Keep the original
-    // graph nodes for crossing admission and the exact targets at both ends.
+    /// <summary>
+    /// Offsets corner positions so pupils walk in two files while retaining the original crossing nodes
+    /// and exact start and end points.
+    /// </summary>
+    /// <param name="pupil">The pupil whose slot selects the side.</param>
+    /// <param name="corner">The original walking-network corner.</param>
+    /// <returns>The adjusted position used for movement through the corner.</returns>
     internal Point RecessCorner(Resident pupil, Point corner)
     {
         var side = town.Schedule.Duties[pupil.Id].Slot % 2 == 0 ? .36 : -.36;
         return corner + new Point(side, corner.Z < town.RoadRow(4) ? -side : side);
     }
 
+    /// <summary>
+    /// Limits a pupil's stride behind nearby classmates while keeping pupils moving in a crossing.
+    /// </summary>
+    /// <param name="pupil">The pupil taking the step.</param>
+    /// <param name="direction">The intended walking direction toward the next path node.</param>
+    /// <param name="step">The proposed walking distance for this step.</param>
+    /// <returns>The permitted distance, at least 62 percent of the proposed step while crossing.</returns>
     internal double ClassStep(Resident pupil, Point direction, double step)
     {
         // Once off the sidewalk the children fan out to individual play spots.

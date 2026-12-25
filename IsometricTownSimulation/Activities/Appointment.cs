@@ -36,12 +36,21 @@ internal sealed class Appointment(int actor, string kind, string site, Point tar
     // Arrived can reset between legs of the same assignment, for instance on the mail route.
     private bool attended;
 
+    /// <summary>Records attendance across multiple legs and assigns the current stage to the resident.</summary>
+    /// <param name="brain">Decision model tracking the duty and its history.</param>
+    /// <param name="intent">Movement or activity the resident should perform next.</param>
     internal void Assign(IntelligenceWorld brain, AgentIntent intent)
     {
         attended |= Arrived >= 0 || Kind == "server" && Inside;
         brain.Assign(Actor, intent, this, type, trigger);
     }
 
+    /// <summary>
+    /// Ends the duty and records whether it was interrupted, abandoned, or completed after arrival.
+    /// </summary>
+    /// <param name="brain">Decision model that owns the resident’s assignment.</param>
+    /// <param name="interrupted">Whether a clock or population change cut the appointment short.</param>
+    /// <param name="wet">Whether rain ended an outdoor garden or concert activity.</param>
     internal void Release(IntelligenceWorld brain, bool interrupted, bool wet)
     {
         if (interrupted)

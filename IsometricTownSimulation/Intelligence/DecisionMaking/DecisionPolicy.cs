@@ -14,19 +14,55 @@ namespace IsometricTownSimulation.Intelligence.DecisionMaking;
 /// </remarks>
 public static class DecisionPolicy
 {
+    /// <summary>Estimates one resident's willingness to start or accept a conversation.</summary>
+    /// <param name="p">Personality traits of the resident considering the invitation.</param>
+    /// <param name="needs">Current social need and fatigue.</param>
+    /// <param name="emotion">Current emotional state supplying the stress level.</param>
+    /// <param name="trust">Resident's trust in the other person.</param>
+    /// <param name="sociability">Town multiplier applied before clamping willingness.</param>
+    /// <returns>Probability of agreement, clamped to the range 0.01 through 0.98.</returns>
     public static double SocialAcceptance(Personality p, Needs needs, Emotion emotion, double trust, double sociability = 1) =>
         SocialAcceptanceCore(p, new NeedState(needs), new EmotionState(emotion), trust, sociability);
 
+    /// <summary>Combines social need, traits and trust with the effects of fatigue and stress.</summary>
+    /// <param name="p">Personality traits of the resident considering the invitation.</param>
+    /// <param name="needs">Current social need and fatigue.</param>
+    /// <param name="emotion">Current emotional state supplying the stress level.</param>
+    /// <param name="trust">Resident's trust in the other person.</param>
+    /// <param name="sociability">Town multiplier applied before clamping willingness.</param>
+    /// <returns>Willingness to participate, clamped to the range 0.01 through 0.98.</returns>
     internal static double SocialAcceptanceCore(Personality p, in NeedState needs, in EmotionState emotion,
         double trust, double sociability) =>
         Math.Clamp((.08 + .43 * p.Extraversion + .19 * p.Agreeableness + .24 * needs.Social +
             .13 * trust - .3 * emotion.Stress - .16 * needs.Fatigue) * sociability, .01, .98);
 
+    /// <summary>Scores the appeal of an activity before destination-specific adjustments.</summary>
+    /// <param name="p">Resident traits used to weight motives and travel cost.</param>
+    /// <param name="n">Resident's current unmet needs.</param>
+    /// <param name="activity">Activity key selecting the relevant motives.</param>
+    /// <param name="distance">Distance to the destination in world units.</param>
+    /// <param name="preference">Resident's learned preference for the activity.</param>
+    /// <param name="schedule">Combined importance of matching schedule entries.</param>
+    /// <param name="rain">Whether rain increases the appeal of shelter.</param>
+    /// <param name="familiarity">Fraction of the familiarity threshold reached by past visits.</param>
+    /// <param name="sociality">Town multiplier for social motivation.</param>
+    /// <returns>A utility score in which larger values indicate a stronger preference.</returns>
     public static double Utility(Personality p, Needs n, string activity, double distance, double preference,
         double schedule, bool rain, double familiarity, double sociality = 1) =>
         UtilityCore(p, new NeedState(n), activity, distance, preference, schedule, rain, familiarity, sociality, out _);
 
-    // Score all candidates against the same state without copying seven doubles per candidate.
+    /// <summary>Scores an activity and records the contribution of each motive for inspection.</summary>
+    /// <param name="p">Resident traits used to weight motives and travel cost.</param>
+    /// <param name="n">Resident's unmet needs, passed by reference to avoid a copy for each candidate.</param>
+    /// <param name="activity">Activity key selecting the relevant motives.</param>
+    /// <param name="distance">Distance to the destination in world units.</param>
+    /// <param name="preference">Resident's learned preference for the activity.</param>
+    /// <param name="schedule">Combined importance of matching schedule entries.</param>
+    /// <param name="rain">Whether rain increases the appeal of shelter.</param>
+    /// <param name="familiarity">Fraction of the familiarity threshold reached by past visits.</param>
+    /// <param name="sociality">Town multiplier for social motivation.</param>
+    /// <param name="terms">Receives the individual contributions to the returned utility.</param>
+    /// <returns>The sum of the activity and context contributions.</returns>
     internal static double UtilityCore(Personality p, in NeedState n, string activity, double distance, double preference,
         double schedule, bool rain, double familiarity, double sociality, out UtilityContributions terms)
     {
@@ -52,6 +88,12 @@ public static class DecisionPolicy
             terms.Familiarity(familiarity * p.Habit * .5) + terms.TravelCost(-distance * (.013 + .012 * (1 - p.Patience)));
     }
 
+    /// <summary>Converts utilities into selection probabilities while preserving the input scores.</summary>
+    /// <param name="utilities">Finite candidate scores in sampling order.</param>
+    /// <param name="temperature">Positive, finite temperature. Higher values spread probability more evenly.</param>
+    /// <returns>Probabilities in candidate order, or an empty array when there are no scores.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The temperature is nonpositive or nonfinite.</exception>
+    /// <exception cref="ArgumentException">A candidate score is nonfinite.</exception>
     public static IReadOnlyList<double> Softmax(IReadOnlyList<double> utilities, double temperature)
     {
         if (!double.IsFinite(temperature) || temperature <= 0) throw new ArgumentOutOfRangeException(nameof(temperature));
@@ -62,8 +104,13 @@ public static class DecisionPolicy
         return result;
     }
 
-    // Accumulate in candidate order. Even a small change in rounding can
-    // shift a probability threshold and redirect a seeded choice.
+    /// <summary>
+    /// Subtracts the maximum score for numerical stability and normalizes exponential weights in place.
+    /// Accumulating in candidate order keeps rounding at selection boundaries stable for seeded replays.
+    /// </summary>
+    /// <param name="utilities">Candidate scores to overwrite with probabilities in the same order.</param>
+    /// <param name="temperature">Positive, finite temperature. Higher values spread probability more evenly.</param>
+    /// <exception cref="ArgumentException">A candidate score is nonfinite.</exception>
     internal static void SoftmaxInPlace(Span<double> utilities, double temperature)
     {
         if (utilities.IsEmpty) return;

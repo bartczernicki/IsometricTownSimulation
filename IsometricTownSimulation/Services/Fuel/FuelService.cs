@@ -24,6 +24,12 @@ internal sealed class FuelService(TownSimulation town)
     private bool returningToGarage;
     internal bool StationOpen => town.Hour >= 6 && town.Hour < 22;
 
+    /// <summary>
+    /// Plans a fuel stop for an eligible trip when the pump is available.
+    /// Stores the original destination for departure or routes directly there if no stop is possible.
+    /// </summary>
+    /// <param name="car">The occupied vehicle starting the trip.</param>
+    /// <param name="destination">The intended destination after any fuel stop.</param>
     internal void StartJourney(Car car, Point destination)
     {
         if (VehicleId < 0 && StationOpen && town.Elapsed >= nextService && town.Population > Mechanic &&
@@ -40,9 +46,19 @@ internal sealed class FuelService(TownSimulation town)
         town.Society.PlanTrip(car, destination);
     }
 
+    /// <summary>
+    /// Checks that the assigned vehicle has completed its trip and settled into a service bay.
+    /// </summary>
+    /// <param name="car">The vehicle to test for arrival.</param>
+    /// <returns><see langword="true"/> once the vehicle is parked and nearly stationary at the pump.</returns>
     internal bool AtPump(Car car) => car.Id == VehicleId && !car.Trip && car.CurrentBay >= 0 &&
         town.Parking.Bays[car.CurrentBay].IsService && car.Velocity < .1;
 
+    /// <summary>
+    /// Calls the attendant as the vehicle approaches and times filling only while the attendant is ready.
+    /// Releases the vehicle after filling, a timeout or closing time once it can drive away.
+    /// </summary>
+    /// <param name="brain">The resident controller that directs the mechanic to and from the pump.</param>
     internal void Update(IntelligenceWorld brain)
     {
         if (VehicleId < 0) return;
@@ -76,6 +92,10 @@ internal sealed class FuelService(TownSimulation town)
         if (!ready) fillingSince = -1;
     }
 
+    /// <summary>
+    /// Clears the pump assignment, prepares the mechanic's return and sets a delay before the next stop.
+    /// </summary>
+    /// <param name="brain">The controller whose fuel service request should be cleared.</param>
     internal void EndService(IntelligenceWorld brain)
     {
         brain.SetFuelService(null, null);
@@ -85,6 +105,13 @@ internal sealed class FuelService(TownSimulation town)
         reachedPump = fillingSince = -1;
     }
 
+    /// <summary>
+    /// Guides the mechanic along the aisle between the garage and the pump
+    /// and updates the filling gesture while the vehicle is being served.
+    /// </summary>
+    /// <param name="n">The resident whose movement is being processed.</param>
+    /// <param name="dt">The duration of this step in simulation seconds.</param>
+    /// <returns><see langword="true"/> if fuel service handled movement or work at the pump for this step.</returns>
     internal bool AttendFuelPump(Resident n, double dt)
     {
         if (n.Id != Mechanic || n.VisitStage.Length != 0 ||
@@ -118,6 +145,10 @@ internal sealed class FuelService(TownSimulation town)
         return true;
     }
 
+    /// <summary>
+    /// Samples the approach, wait or filling phase for the service animation.
+    /// </summary>
+    /// <returns>The participants, pump location and progress, or <see langword="null"/> without an active vehicle.</returns>
     internal ServicePose? FuelServiceSnapshot()
     {
         if (VehicleId < 0 || town.Cars[VehicleId].Pending || VehicleId >= town.Traffic) return null;

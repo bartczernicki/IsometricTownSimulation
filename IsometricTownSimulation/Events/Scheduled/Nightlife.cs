@@ -26,6 +26,12 @@ internal sealed class Nightlife(TownSimulation town)
 
     internal static Venue CreateVenue() => new(Site, TownLayout.Club, 17, LastCall.CloseHour, Attendance);
 
+    /// <summary>
+    /// Raises the target number of occupied stations through supper and the late set.
+    /// </summary>
+    /// <param name="hour">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="dayCycle">The venue clock mode. Tavern attendance uses the same targets in either mode.</param>
+    /// <returns>The number of staff and guest places to fill, or zero outside opening hours.</returns>
     private static int Attendance(double hour, bool dayCycle) => hour switch
     {
         >= 17 and < 19 => 4,
@@ -54,6 +60,10 @@ internal sealed class Nightlife(TownSimulation town)
     internal bool RecentlyVisited(int id) => town.Elapsed - lastNightOut.GetValueOrDefault(id, -1000) < 80;
     internal void RecordDeparture(int id) => lastNightOut[id] = town.Elapsed;
 
+    /// <summary>
+    /// Releases a substitute and resets any pending pour when the regular bartender returns to the population.
+    /// </summary>
+    /// <param name="firstNewResident">The first resident ID added by the population increase.</param>
     internal void RestoreBartender(int firstNewResident)
     {
         // A small population may have borrowed a bartender. Hand the single
@@ -69,9 +79,11 @@ internal sealed class Nightlife(TownSimulation town)
         ResetCounter();
     }
 
-    // A round starts only when both people are physically at the counter.
-    // Elapsed simulation time advances the handoff and the guest's own sips.
-    // A clock edit can fill the stools but cannot credit unobserved drinks.
+    /// <summary>
+    /// Times counter service from the moment both participants arrive and credits completed rounds,
+    /// including table service during the final set. Skipping time cannot advance an unfinished drink.
+    /// </summary>
+    /// <param name="hour">The current town time in fractional hours on the 24-hour clock.</param>
     internal void ServeCounter(double hour)
     {
         if (!town.VenueVisits.Tavern.IsOpen(hour)) { ResetCounter(); return; }
@@ -120,11 +132,27 @@ internal sealed class Nightlife(TownSimulation town)
         ResetCounter();
     }
 
-    // A held clock still lets customers finish and turn over their seats.
+    /// <summary>
+    /// Checks whether a guest has finished supper or had time to leave after the third round.
+    /// Seats can turn over with the clock held, but guests stay through the final set.
+    /// </summary>
+    /// <param name="visit">The visit carrying the station task and drink history.</param>
+    /// <param name="slot">The station index used to stagger supper departures.</param>
+    /// <param name="id">The resident ID used to vary the wait before leaving.</param>
+    /// <param name="age">Simulation seconds since reaching the current target, or zero before arrival.</param>
+    /// <param name="finalSet">Whether the closing set is keeping guests in their seats.</param>
+    /// <returns><see langword="true"/> when the guest can leave before the scheduled closing.</returns>
     internal bool FinishedVisit(Visit visit, int slot, int id, double age, bool finalSet) =>
         !finalSet && (visit.Station.Task == "supper" && age >= 92 + slot * 8 + id % 37 ||
                       visit.Drinks == 3 && town.Elapsed - visit.FinishedAt >= 3 + id % 4);
 
+    /// <summary>
+    /// Describes the current bar activity using the assigned pose, service progress, and departure state.
+    /// </summary>
+    /// <param name="duty">Appointment holding the current gesture at the venue.</param>
+    /// <param name="visit">Guest or staff visit with the serving and departure state.</param>
+    /// <param name="finalSet">Whether the last set before closing is underway.</param>
+    /// <returns>The narrative to publish with the participant’s current intent.</returns>
     internal string Story(Appointment duty, Visit visit, bool finalSet)
     {
         if (duty.Pose == "toast")

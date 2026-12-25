@@ -11,12 +11,20 @@ internal sealed class DecisionHistory
 
     internal DecisionRecord? Pending => records is [.., { Outcome: DecisionOutcome.Pending } current] ? current : null;
 
+    /// <summary>Appends a rule-based decision, evicting the oldest entry when the history is full.</summary>
+    /// <param name="record">Decision to store in chronological order.</param>
     internal void Add(DecisionRecord record)
     {
         if (records.Count == Limit) records.RemoveAt(0);
         records.Add(record);
     }
 
+    /// <summary>
+    /// Records the outcome of the latest pending decision, leaving completed decisions unchanged.
+    /// </summary>
+    /// <param name="now">Elapsed simulation seconds at the end of the decision.</param>
+    /// <param name="outcome">Result of the resident’s commitment.</param>
+    /// <param name="reason">Explanation retained alongside the outcome in the inspector.</param>
     internal void Close(double now, DecisionOutcome outcome, string reason)
     {
         if (Pending is { } record)
@@ -31,6 +39,12 @@ internal sealed class DecisionHistory
         if (saved is not null) records.AddRange(saved);
     }
 
+    /// <summary>
+    /// Merges rule-based and sampled decisions and attaches live progress to a pending commitment.
+    /// </summary>
+    /// <param name="sampled">Sampled decisions retained in this resident's memory.</param>
+    /// <param name="status">Live progress to attach to the newest decision if it is active.</param>
+    /// <returns>Up to 16 decisions in descending town-wide ID order.</returns>
     internal IReadOnlyList<DecisionRecord> Read(IEnumerable<DecisionRecord> sampled, CommitmentStatus? status)
     {
         var latest = records.Concat(sampled).OrderByDescending(d => d.DecisionId).Take(Limit).ToArray();

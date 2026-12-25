@@ -26,6 +26,7 @@ internal sealed class ApartmentFire(DistrictSite site, int building, int unit, d
     /// residents around the corner beside the fire escape.
     /// </summary>
     /// <param name="index">The resident's zero-based position in the evacuation order.</param>
+    /// <returns>The resident's assigned waiting position on the pavement.</returns>
     internal Point AssemblyPoint(int index)
     {
         if (index < 24)
@@ -41,6 +42,9 @@ internal sealed class ApartmentFire(DistrictSite site, int building, int unit, d
     /// Returns the next point along the pavement to avoid cutting through the building.
     /// Residents leaving the rear stairs can go straight to a spot on the same side.
     /// </summary>
+    /// <param name="from">The evacuee's current position.</param>
+    /// <param name="spot">The assigned assembly point.</param>
+    /// <returns>The next sidewalk turn or the destination when it can be reached directly.</returns>
     internal Point AssemblyWaypoint(Point from, Point spot)
     {
         if (Math.Abs(from.Z - spot.Z) < .001) return spot;

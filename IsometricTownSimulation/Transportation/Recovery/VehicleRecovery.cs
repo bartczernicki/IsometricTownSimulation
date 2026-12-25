@@ -32,6 +32,9 @@ internal sealed class VehicleRecovery(TownSimulation town)
             job.Stage == RecoveryStage.Repair ? Math.Clamp((town.Elapsed - job.Since) / RepairDuration, 0, 1) :
             job.Stage >= RecoveryStage.Ready ? 1 : job.Stage == RecoveryStage.Hitching ? Math.Min(1, (town.Elapsed - job.Since) / 4) : 0)).ToArray();
 
+    /// <summary>Describes the current recovery stage and estimates the time remaining at the workshop.</summary>
+    /// <param name="job">Recovery whose stage, bay, and start time determine the message.</param>
+    /// <returns>A status line with remaining town minutes while the vehicle is under repair.</returns>
     internal string RepairTitle(Recovery job) => job.Stage switch
     {
         RecoveryStage.Inspect => "A motor stalls · checking under the hood",
@@ -46,6 +49,10 @@ internal sealed class VehicleRecovery(TownSimulation town)
 
     internal bool WreckerAvailable => town.Traffic > Wrecker && town.Cars[Wrecker] is { Pending: false } truck &&
         truck.OwnerId >= 0 && truck.OwnerId < town.Population;
+
+    /// <summary>Identifies residents whose workshop responsibilities take precedence over ordinary trips.</summary>
+    /// <param name="id">The resident ID to check.</param>
+    /// <returns><see langword="true"/> for the available wrecker's operator or the owner of a vehicle in the repair queue.</returns>
     internal bool IsRecoveryDuty(int id) => id == town.Cars[Wrecker].OwnerId && WreckerAvailable ||
         repairs.Count != 0 && town.Brain.Residents[id].VehicleId is int car && repairs.ContainsKey(car);
 
@@ -53,6 +60,8 @@ internal sealed class VehicleRecovery(TownSimulation town)
     internal bool HasRepair(int carId) => repairs.ContainsKey(carId);
 
     internal static readonly Point TowStand = new(26.15, 34.7);
+
+    /// <summary>Places the available operator on standby at the tow stand and sets the truck's response speed.</summary>
     internal void PrepareWrecker()
     {
         if (!WreckerAvailable) return;
@@ -69,9 +78,12 @@ internal sealed class VehicleRecovery(TownSimulation town)
         truck.Status = "Miller’s wrecker · on call";
     }
 
-    // Only admit a call on a straight, recoverable stretch. A clear road
-    // beyond the next crossing lets the truck approach from a side street,
-    // then reverse towards the hood without driving through the queue.
+    /// <summary>
+    /// Checks that a straight stretch of road leaves room for inspection, reversing the truck into position,
+    /// and towing without obstructing another recovery.
+    /// </summary>
+    /// <param name="motor">The moving vehicle considered for a breakdown.</param>
+    /// <returns><see langword="true"/> if the vehicle is on a suitable lane and the roadside recovery checks pass.</returns>
     internal bool CanRecover(Car motor)
     {
         if (town.RoadTraffic.QueueApproach(motor.Id) is not { } a) return false;
@@ -92,6 +104,11 @@ internal sealed class VehicleRecovery(TownSimulation town)
         return town.Events.Breakdowns.InspectionClear(motor, door, lane.Direction);
     }
 
+    /// <summary>
+    /// Registers eligible breakdowns in the two repair bays, advances the jobs and
+    /// moves each garage door according to the approaching truck, car or owner.
+    /// </summary>
+    /// <param name="brain">The decision system providing breakdown events and tracking driver duties.</param>
     internal void UpdateWorkshop(IntelligenceWorld brain)
     {
         if (!WreckerAvailable) return;
@@ -151,6 +168,10 @@ internal sealed class VehicleRecovery(TownSimulation town)
         }
     }
 
+    /// <summary>Assigns the owner a walking leg tied to the active breakdown event.</summary>
+    /// <param name="job">The repair that owns the driver's recovery duty.</param>
+    /// <param name="goal">The original destination or the garage collection point.</param>
+    /// <param name="description">The explanation shown for this part of the journey.</param>
     private void AssignWalk(Recovery job, Point goal, string description)
     {
         var n = town.Residents[job.Motor.OwnerId];
@@ -160,6 +181,12 @@ internal sealed class VehicleRecovery(TownSimulation town)
                 EventId: job.Call.Id, Eligibility: "Owner of the stalled car"));
     }
 
+    /// <summary>
+    /// Ends the stalled trip after inspection, queues the tow and sends the owner
+    /// toward the original destination on foot, using the near curb when possible.
+    /// </summary>
+    /// <param name="carId">The stalled vehicle's ID in the active repair queue.</param>
+    /// <param name="n">The driver who has finished inspecting the vehicle.</param>
     internal void ReleaseDriver(int carId, Resident n)
     {
         var job = repairs[carId];
@@ -182,6 +209,13 @@ internal sealed class VehicleRecovery(TownSimulation town)
         AssignWalk(job, job.Destination, "Continuing on foot while Miller’s repairs the motor");
     }
 
+    /// <summary>
+    /// Handles collection at the garage, including waiting for the door to open
+    /// and a usable route to a parking space near the original destination.
+    /// </summary>
+    /// <param name="n">The resident who may be collecting a repaired car.</param>
+    /// <param name="dt">Simulation seconds to add to the time spent boarding.</param>
+    /// <returns><see langword="true"/> if collection handles this step, including time spent waiting for a departure route.</returns>
     internal bool CollectMotor(Resident n, double dt)
     {
         if (repairs.Count == 0 || n.VehicleId.HasValue || town.Brain.Residents[n.Id].VehicleId is not int id ||
@@ -215,8 +249,15 @@ internal sealed class VehicleRecovery(TownSimulation town)
 
     private Lane GarageExit => town.Parking.Lanes.First(l => l.From == 11 && l.To == 15);
 
-    // A rescue cannot reuse a cached A* path through the very queue it must
-    // clear. Search only on transitions between legs, never every frame.
+    /// <summary>
+    /// Searches for legal turns around vehicles awaiting pickup using breadth-first search.
+    /// Recomputes the route between recovery legs so a cached path cannot lead back into the queue.
+    /// </summary>
+    /// <param name="start">The lane where the vehicle starts.</param>
+    /// <param name="goal">The destination lane to reach.</param>
+    /// <param name="avoidSecondSignal"><see langword="true"/> to exclude subsequent lanes that lead to traffic lights.</param>
+    /// <param name="blockedLane">An additional lane ID to avoid entering, or -1 for no extra restriction.</param>
+    /// <returns>A path with the fewest lane transitions, including both endpoints, or <see langword="null"/> if none exists.</returns>
     internal int[]? ServicePath(Lane start, Lane goal, bool avoidSecondSignal = false, int blockedLane = -1)
     {
         var prior = new int[town.Parking.Lanes.Count];
@@ -246,6 +287,12 @@ internal sealed class VehicleRecovery(TownSimulation town)
         return null;
     }
 
+    /// <summary>
+    /// Routes the wrecker beyond the stalled car and adds a reversing approach
+    /// to the hitch point. The job stays queued if no approach is available.
+    /// </summary>
+    /// <param name="job">The waiting call selected for pickup.</param>
+    /// <param name="truck">The unoccupied wrecker at its stand.</param>
     private void DispatchTruck(Recovery job, Car truck)
     {
         var stand = town.Parking.Bays[town.Parking.TowBase];
@@ -272,6 +319,12 @@ internal sealed class VehicleRecovery(TownSimulation town)
         });
     }
 
+    /// <summary>
+    /// Starts the tow when a legal path back is available and extends the route
+    /// through the assigned workshop bay.
+    /// </summary>
+    /// <param name="job">The hitched vehicle and its workshop assignment.</param>
+    /// <param name="truck">The wrecker at the pickup point.</param>
     private void HaulToGarage(Recovery job, Car truck)
     {
         var path = ServicePath(job.Lane, town.Parking.Lanes[town.Parking.Bays[town.Parking.TowBase].LaneId]);
@@ -292,6 +345,9 @@ internal sealed class VehicleRecovery(TownSimulation town)
         job.Tail = -TowGap;
     }
 
+    /// <summary>Appends a curve from a workshop bay onto the street at the east exit.</summary>
+    /// <param name="route">The departure route to extend.</param>
+    /// <param name="position">The vehicle's starting position, whose Z coordinate selects the bay.</param>
     internal static void AddGarageExit(Route route, Point position)
     {
         var start = new Point(39, position.Z);
@@ -299,15 +355,29 @@ internal sealed class VehicleRecovery(TownSimulation town)
         Society.AddCurve(route, start, start + new Point(3.5, 0), new(45.35, position.Z + 1.3), new(45.35, position.Z + 4.5));
     }
 
+    /// <summary>Identifies the last junction of a pickup or tow where clearance extends to the route end.</summary>
+    /// <param name="c">The vehicle approaching a junction.</param>
+    /// <param name="stop">The stop being considered for admission.</param>
+    /// <returns><see langword="true"/> if the wrecker needs one continuous clearance through the final maneuver.</returns>
     internal bool SpecialArrival(Car c, Stop stop) => c.Id == Wrecker &&
         Dispatch is { Stage: RecoveryStage.Towing or RecoveryStage.Responding } && ReferenceEquals(c.Route.Stops[^1], stop);
 
+    /// <summary>Checks whether a towed vehicle still occupies a junction behind the wrecker.</summary>
+    /// <param name="id">The ID of the lead vehicle.</param>
+    /// <param name="node">The street node ID of the junction.</param>
+    /// <returns><see langword="true"/> if the attached vehicle remains within the junction clearance radius.</returns>
     internal bool TailInJunction(int id, int node) => id == Wrecker && Dispatch is { Stage: RecoveryStage.Towing } j &&
         j.Motor.Position.Distance(town.Streets[node].Position) < 9;
 
-    // Follow the actual wheel path. On a bend a fixed arc-length offset would
-    // shorten the tow line. Solve for a constant centre-to-centre distance on
-    // the preceding path, then admit both vehicle footprints atomically.
+    /// <summary>
+    /// Traces the truck’s path to keep the two vehicle centers a fixed distance apart around bends.
+    /// Moves the towed vehicle only after the proposed movement clears both footprints.
+    /// </summary>
+    /// <param name="truck">The lead vehicle proposing a step.</param>
+    /// <param name="distance">The proposed distance along the lead vehicle's route, in meters.</param>
+    /// <param name="lead">The proposed position of the lead vehicle.</param>
+    /// <param name="yaw">The proposed heading of the lead vehicle in radians.</param>
+    /// <returns><see langword="true"/> if no trailer is attached or the trailer moved safely.</returns>
     internal bool TrailerClear(Car truck, double distance, Point lead, double yaw)
     {
         if (truck.Id != Wrecker || Dispatch is not { Stage: RecoveryStage.Towing } job) return true;
@@ -346,6 +416,15 @@ internal sealed class VehicleRecovery(TownSimulation town)
         return true;
     }
 
+    /// <summary>
+    /// Handles one movement step for the wrecker or a vehicle under repair,
+    /// including pickup, drop-off and return to the tow stand.
+    /// </summary>
+    /// <param name="c">The vehicle being processed by the traffic update.</param>
+    /// <returns>
+    /// <see langword="true"/> if recovery handles this step or <see langword="false"/> to continue
+    /// with normal driving, including garage departures.
+    /// </returns>
     internal bool MoveRecovery(Car c)
     {
         if (c.Id != Wrecker)
@@ -405,8 +484,11 @@ internal sealed class VehicleRecovery(TownSimulation town)
         return true;
     }
 
-    // Worker reloads restore memories, not in-flight vehicles. A density edit
-    // can also retire either end of the tow while the clock is paused.
+    /// <summary>
+    /// Cancels affected repairs, frees reservations, and separates owners from vehicles that need
+    /// placement after a reload or a change in active counts, even while paused.
+    /// </summary>
+    /// <param name="reset">Set to <see langword="true"/> to cancel even jobs that can still run.</param>
     internal void RetireRecoveries(bool reset)
     {
         foreach (var job in repairs.Values)

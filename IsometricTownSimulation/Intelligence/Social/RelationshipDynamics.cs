@@ -9,6 +9,12 @@ internal static class RelationshipDynamics
     internal const int Capacity = 32;
 
     /// <summary>Records an encounter from one resident's perspective. Disputes do not count as conversations.</summary>
+    /// <param name="relationships">Contact records keyed by the other resident's ID.</param>
+    /// <param name="residentId">ID of the resident who owns the records.</param>
+    /// <param name="otherId">ID of the neighbor encountered.</param>
+    /// <param name="amount">Signed change to both trust and affinity.</param>
+    /// <param name="now">Current elapsed simulation time in seconds.</param>
+    /// <param name="conversation">Whether to increment the number of completed conversations.</param>
     internal static void Update(Dictionary<int, Relationship> relationships, int residentId, int otherId,
         double amount, double now, bool conversation)
     {
@@ -25,6 +31,10 @@ internal static class RelationshipDynamics
     }
 
     /// <summary>Applies the elapsed time since this resident's last update and removes stale contacts.</summary>
+    /// <param name="relationships">Resident's contact records to update in place.</param>
+    /// <param name="now">Current elapsed simulation time in seconds.</param>
+    /// <param name="delta">Simulation seconds since this resident's previous review.</param>
+    /// <param name="ids">Reusable list cleared and filled with contact IDs before records are changed.</param>
     internal static void Decay(Dictionary<int, Relationship> relationships, double now, double delta, List<int> ids)
     {
         var amount = relationships.Count == 0 ? 1 : Math.Exp(-delta / 7200);
@@ -40,6 +50,12 @@ internal static class RelationshipDynamics
         Trim(relationships, now);
     }
 
+    /// <summary>
+    /// Evicts contacts with the lowest combined trust and recency scores until the relationship limit is
+    /// satisfied.
+    /// </summary>
+    /// <param name="relationships">Resident's contacts, keyed by the other resident's ID.</param>
+    /// <param name="now">Current elapsed simulation seconds used to normalize meeting times.</param>
     private static void Trim(Dictionary<int, Relationship> relationships, double now)
     {
         while (relationships.Count > Capacity)

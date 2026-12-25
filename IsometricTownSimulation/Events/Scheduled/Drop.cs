@@ -20,6 +20,10 @@ internal sealed class Drop(int owner, string kind, double leadMinutes, string go
     public double Progress, Phase, Reception, Since;
     public Point Position, Door;
     public double Yaw;
+
+    /// <summary>Begins a new delivery stage and resets progress for its movement or timed action.</summary>
+    /// <param name="stage">Next stage of the truck or driver’s delivery.</param>
+    /// <param name="now">Elapsed simulation seconds at the transition.</param>
     public void Start(DropStage stage, double now)
     {
         Stage = stage;

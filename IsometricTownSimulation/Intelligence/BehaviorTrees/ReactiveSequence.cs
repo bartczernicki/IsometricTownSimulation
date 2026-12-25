@@ -6,6 +6,9 @@ namespace IsometricTownSimulation.Intelligence.BehaviorTrees;
 /// </summary>
 internal sealed class ReactiveSequence<T>(string name, params BehaviorNode<T>[] children) : BehaviorNode<T>(name)
 {
+    /// <summary>Rechecks prerequisites from the first child before advancing through the sequence.</summary>
+    /// <param name="context">State passed to each child in order.</param>
+    /// <returns>The first failure or running status, or success when all children succeed.</returns>
     public override BehaviorStatus Tick(T context)
     {
         foreach (var child in children)

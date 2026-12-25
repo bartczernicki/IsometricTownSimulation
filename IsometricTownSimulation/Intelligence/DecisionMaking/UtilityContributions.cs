@@ -25,7 +25,14 @@ internal struct UtilityContributions
     internal double Assistance(double points) => Add(ref assistance, points);
     internal double Destination(double points) => Add(ref destination, points);
 
-    // Sociability scales the entire expression after the three terms have been added.
+    /// <summary>
+    /// Applies sociability to the combined social score while recording separate need and personality terms.
+    /// </summary>
+    /// <param name="need">Weighted contribution of the resident’s need for company.</param>
+    /// <param name="extraversion">Weighted contribution of extraversion.</param>
+    /// <param name="agreeableness">Weighted contribution of agreeableness.</param>
+    /// <param name="sociability">Town-wide multiplier applied to the sum of all three terms.</param>
+    /// <returns>The total social contribution to the activity’s utility.</returns>
     internal double Socialize(double need, double extraversion, double agreeableness, double sociability)
     {
         social += sociability * need;

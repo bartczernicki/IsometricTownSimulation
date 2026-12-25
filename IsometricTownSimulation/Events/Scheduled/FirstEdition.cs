@@ -15,7 +15,12 @@ internal static class FirstEdition
 
     internal static Venue CreateVenue() => new("press", TownLayout.Newsroom, Start, End, Attendance);
 
-    // The compositor and press operators need time to walk to work.
+    /// <summary>
+    /// Allows the newsroom crew to set out early on a running clock and reduces staffing after the morning rush.
+    /// </summary>
+    /// <param name="hour">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="dayCycle">Whether the town clock is advancing.</param>
+    /// <returns>The number of workers to schedule, including those still walking to the newsroom.</returns>
     private static int Attendance(double hour, bool dayCycle)
     {
         if (hour < (dayCycle ? Start - 1 : Start) || hour >= End) return 0;

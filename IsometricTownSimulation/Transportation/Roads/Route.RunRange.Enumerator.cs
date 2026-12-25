@@ -12,6 +12,9 @@ internal sealed partial class Route
         public struct Enumerator(Route route, int index, double start, double end)
         {
             public (Point A, Point B, double Yaw) Current { get; private set; }
+
+            /// <summary>Clips the next nonzero segment to the requested interval, including endpoint contact.</summary>
+            /// <returns><see langword="true"/> if a clipped segment is available in <see cref="Current"/>.</returns>
             public bool MoveNext()
             {
                 while (index < route.samples.Count)

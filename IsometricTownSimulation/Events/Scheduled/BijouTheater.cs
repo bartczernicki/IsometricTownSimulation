@@ -25,8 +25,9 @@ internal sealed class BijouTheater(TownSimulation town)
 
     internal static Point BoxOffice => (TicketStand + TicketPosition(0)) * .5;
 
-    // Announce the show at the first ticket handoff. Keep it live while
-    // the next guest walks up to the usher.
+    /// <summary>Checks whether the usher can be featured at the first ticket handoff or between guests.</summary>
+    /// <param name="alreadyAnnounced">Whether this occurrence already has a bulletin entry.</param>
+    /// <returns>The usher to feature, or <see langword="null"/> if the line is inactive or still forming.</returns>
     internal Appointment? ActiveUsher(bool alreadyAnnounced) =>
         usher?.Pose is "usher" or "doorman" && ticketLine.Count > 0 &&
         (alreadyAnnounced || ticketLine[0].Pose == "ticket") ? usher : null;
@@ -38,6 +39,13 @@ internal sealed class BijouTheater(TownSimulation town)
         usher = null;
     }
 
+    /// <summary>
+    /// Books an usher and up to six guests within the theater's remaining capacity.
+    /// Keeps the window available until at least one guest can join the usher.
+    /// </summary>
+    /// <param name="brain">The controller that supplies theater occupancy, capacity and workplace details.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="skipped">Whether a clock jump may have skipped part of the journey.</param>
     internal void Plan(IntelligenceWorld brain, double h, bool skipped)
     {
         var booking = h >= 19 - town.Schedule.TravelLead(40) && h < 20;
@@ -73,6 +81,9 @@ internal sealed class BijouTheater(TownSimulation town)
         if (h >= 19 && (skipped || town.Paused)) PlaceTicketLine();
     }
 
+    /// <summary>
+    /// Places the usher and up to three waiting guests at their marks when the clock skips the approach.
+    /// </summary>
     private void PlaceTicketLine()
     {
         if (usher is null || !town.Schedule.StillExpected(usher) || ticketLine.Count == 0) return;
@@ -81,6 +92,11 @@ internal sealed class BijouTheater(TownSimulation town)
             if (town.Schedule.StillExpected(ticketLine[i]) && !town.Schedule.AtMark(ticketLine[i])) town.Schedule.SkipWalkTo(ticketLine[i]);
     }
 
+    /// <summary>
+    /// Removes unavailable guests, moves arrivals ahead of distant walkers and times
+    /// each ticket exchange before directing its holder through the theater door.
+    /// </summary>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
     internal void AdvanceAdmissions(double h)
     {
         if (usher == null) return;
@@ -124,6 +140,13 @@ internal sealed class BijouTheater(TownSimulation town)
         ticketLine.RemoveAt(0);
     }
 
+    /// <summary>
+    /// Updates a guest's or usher's pose and synchronizes both sides of the ticket exchange.
+    /// </summary>
+    /// <param name="d">The usher or moviegoer appointment, including admission and seat timing.</param>
+    /// <param name="h">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="at">Whether the resident has reached the current target.</param>
+    /// <returns>The activity description, or <see langword="null"/> when the appointment should end.</returns>
     internal string? PictureShowStory(Appointment d, double h, bool at)
     {
         if (d.Inside)
@@ -145,8 +168,13 @@ internal sealed class BijouTheater(TownSimulation town)
         return d == usher ? "Welcoming the Saturday crowd." : "Waiting under the marquee, ticket in hand.";
     }
 
-    // Queue positions share one stretch of clear pavement. Move up a
-    // place directly instead of routing back to the nearest street corner.
+    /// <summary>
+    /// Moves a guest directly to the next place in line on clear pavement, avoiding a trip back to the corner.
+    /// </summary>
+    /// <param name="n">The guest taking a step.</param>
+    /// <param name="target">The new place in line.</param>
+    /// <param name="dt">The duration of this step in simulation seconds.</param>
+    /// <returns><see langword="true"/> if the queue handled movement, or <see langword="false"/> to use ordinary routing.</returns>
     internal bool StepInLine(Resident n, Point target, double dt)
     {
         if (n.VisitStage != "" || n.Crossing || Math.Abs(n.Position.Z - TicketStand.Z) > .08 ||

@@ -11,6 +11,14 @@ namespace IsometricTownSimulation.Events.Random;
 /// </summary>
 internal sealed class Arrest(TownSimulation town)
 {
+    /// <summary>
+    /// Starts a closing-time arrest near the bar or adds a second eligible patron to an existing stop.
+    /// Removes the detained patrons' scheduled duties and records their positions.
+    /// </summary>
+    /// <param name="run">The patrol that will approach and detain the patrons.</param>
+    /// <param name="places">The station's remaining capacity for this call, including anyone already stopped.</param>
+    /// <param name="entrance">The bar entrance used to limit the search area.</param>
+    /// <returns><see langword="true"/> if at least one patron was added to the stop.</returns>
     internal bool TryMakeArrest(PoliceRun run, int places, Point entrance)
     {
         var officer = town.Resident(run.Officer);

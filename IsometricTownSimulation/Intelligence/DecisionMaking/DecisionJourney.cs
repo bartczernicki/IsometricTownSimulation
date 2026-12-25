@@ -11,6 +11,9 @@ public sealed record DecisionJourney(IReadOnlyList<DecisionRecord> Steps,
     /// Follows replacements in both directions. Missing or ambiguous links end the path.
     /// An unavailable or ambiguous selection returns an empty path.
     /// </summary>
+    /// <param name="history">Captured history containing the selection and its potential replacements.</param>
+    /// <param name="selectedId">Decision ID from which to follow the links.</param>
+    /// <returns>The linked plans and transitions in chronological order, including any missing predecessor flag.</returns>
     public static DecisionJourney Build(IReadOnlyList<DecisionRecord> history, long selectedId)
     {
         var byId = new Dictionary<long, DecisionRecord?>();
@@ -39,8 +42,13 @@ public sealed record DecisionJourney(IReadOnlyList<DecisionRecord> Steps,
         return new(steps.AsReadOnly(), Array.AsReadOnly(transitions), steps[0].InterruptedDecisionId.HasValue);
     }
 
-    // The lookup establishes an explicit link. Strictly increasing town IDs rule out
-    // cycles even for several decisions recorded at the same simulation instant.
+    /// <summary>
+    /// Validates an explicit replacement link. Increasing decision IDs prevent cycles even when
+    /// several decisions share the same simulation time.
+    /// </summary>
+    /// <param name="prior">Earlier plan that was interrupted or abandoned.</param>
+    /// <param name="next">Proposed replacement from the captured history.</param>
+    /// <returns>True if the resident, outcome, decision types, and timestamps allow the replacement.</returns>
     private static bool Replaced(DecisionRecord prior, DecisionRecord next) =>
         prior.ResidentId == next.ResidentId && prior.DecisionId > 0 && next.DecisionId > prior.DecisionId &&
         prior.Outcome is DecisionOutcome.Abandoned or DecisionOutcome.Interrupted &&
@@ -48,6 +56,13 @@ public sealed record DecisionJourney(IReadOnlyList<DecisionRecord> Steps,
         prior.SimulationTime >= 0 && next.SimulationTime >= prior.SimulationTime && double.IsFinite(next.SimulationTime) &&
         (prior.OutcomeTime is not double end || (end >= prior.SimulationTime && end <= next.SimulationTime));
 
+    /// <summary>
+    /// Explains how a new commitment displaced the previous plan and whether the earlier destination remained
+    /// an option.
+    /// </summary>
+    /// <param name="prior">Displaced decision in a validated replacement chain.</param>
+    /// <param name="next">Decision that replaced it.</param>
+    /// <returns>Time between decisions, cause of the change and any evidence about the prior destination.</returns>
     private static DecisionTransition Transition(DecisionRecord prior, DecisionRecord next)
     {
         var oldId = prior.ProbabilisticTrace?.SelectedAffordanceId;
@@ -65,6 +80,8 @@ public sealed record DecisionJourney(IReadOnlyList<DecisionRecord> Steps,
     /// Keeps the strongest unchosen option and groups the remaining candidates, including
     /// any probability mass omitted when the original decision was saved.
     /// </summary>
+    /// <param name="trace">Evidence retained for one sampled decision.</param>
+    /// <returns>The strongest rival, the remaining candidate count and their combined probability.</returns>
     public static DecisionBranches Branches(DecisionTrace trace)
     {
         var others = trace.Candidates.Where(c => c.AffordanceId != trace.SelectedAffordanceId);

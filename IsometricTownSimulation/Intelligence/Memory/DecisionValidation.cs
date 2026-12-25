@@ -10,6 +10,15 @@ internal static class DecisionValidation
 {
     private const double Tolerance = 1e-12;
 
+    /// <summary>
+    /// Checks a saved winner against its candidates, probability interval and outcome before restoring the
+    /// episode.
+    /// </summary>
+    /// <param name="entry">Memory entry containing the saved choice.</param>
+    /// <param name="goalId">Resident's saved destination key, if any.</param>
+    /// <param name="world">Snapshot supplying the time and decision sequence bounds.</param>
+    /// <param name="ids">Shared set that records decision IDs and detects duplicates across residents.</param>
+    /// <returns>True if the choice and all available sampling evidence are consistent.</returns>
     internal static bool IsValid(MemoryEntry entry, string? goalId, WorldMemory world, HashSet<long> ids)
     {
         var decision = entry.Decision!;
@@ -63,6 +72,10 @@ internal static class DecisionValidation
     }
 
     /// <summary>Validates both histories together. A resident can have only one active commitment.</summary>
+    /// <param name="resident">Resident whose rule-based records and sampled episodes are being validated.</param>
+    /// <param name="world">World snapshot containing this resident.</param>
+    /// <param name="ids">Shared ID set, updated with the retained sample and rule-based records.</param>
+    /// <returns>True if the histories agree and only the newest commitment can be pending.</returns>
     internal static bool HistoryValid(ResidentMemory resident, WorldMemory world, HashSet<long> ids)
     {
         var newest = 0L;
@@ -100,6 +113,11 @@ internal static class DecisionValidation
         return pending == 0 || pending == newest;
     }
 
+    /// <summary>Checks a rule-based decision's trigger, timing and outcome against its saved owner.</summary>
+    /// <param name="d">Decision record being validated.</param>
+    /// <param name="resident">Saved resident supplying partner and goal references.</param>
+    /// <param name="world">Snapshot supplying the available resident IDs and elapsed time.</param>
+    /// <returns>True if the decision can be restored consistently.</returns>
     private static bool RuleValid(DecisionRecord d, ResidentMemory resident, WorldMemory world)
     {
         if (!Enum.IsDefined(d.DecisionType) || !Enum.IsDefined(d.Outcome) ||
@@ -130,6 +148,12 @@ internal static class DecisionValidation
             d.DestinationId == "general" && resident.GoalId is null);
     }
 
+    /// <summary>
+    /// Compares a pending conversation with the other participant's saved interaction and random draws.
+    /// </summary>
+    /// <param name="left">One resident's saved invitation evidence.</param>
+    /// <param name="partner">The other participant's saved decision history.</param>
+    /// <returns>True if the pending records agree on the encounter and identify opposite roles.</returns>
     internal static bool Paired(SocialDecisionEvidence left, ResidentMemory partner) =>
         partner.Decisions?.LastOrDefault() is { Outcome: DecisionOutcome.Pending, SocialEvidence: { } right } &&
         left.InteractionId == right.InteractionId && left.IsInitiator != right.IsInitiator &&

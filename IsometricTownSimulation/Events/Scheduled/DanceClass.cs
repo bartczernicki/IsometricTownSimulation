@@ -14,6 +14,12 @@ internal static class DanceClass
 
     internal static Venue CreateVenue() => new("studio", TownLayout.Studio, Start, End, Attendance);
 
+    /// <summary>
+    /// Opens every studio position for class, allowing an extra hour for travel on a running clock.
+    /// </summary>
+    /// <param name="hour">The current town time in fractional hours on the 24-hour clock.</param>
+    /// <param name="dayCycle">Whether the town clock is advancing.</param>
+    /// <returns>The number of dancers to schedule, or zero outside the class and travel window.</returns>
     private static int Attendance(double hour, bool dayCycle) =>
         hour >= (dayCycle ? Start - 1 : Start) && hour < End ? TownLayout.Studio.Length : 0;
 

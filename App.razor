@@ -404,6 +404,12 @@
         StateHasChanged();
     }
 
+    /// <summary>
+    /// Starts the town on first render, restores the seed’s saved memories, and connects the renderer.
+    /// Falls back to the main thread if the background worker cannot be created.
+    /// </summary>
+    /// <param name="firstRender">Whether this is the first render of the component.</param>
+    /// <returns>A task that completes after startup and worker selection, or immediately on later renders.</returns>
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
@@ -441,13 +447,22 @@
         catch (JSException ex) { error = ex.Message; StateHasChanged(); }
     }
 
-    // Collapse slider bursts without holding up local labels or camera controls.
+    /// <summary>
+    /// Keeps the latest pending value for each control and shares one task across a burst of slider changes.
+    /// </summary>
+    /// <param name="key">Town control to update.</param>
+    /// <param name="value">New value replacing any queued value for this control.</param>
+    /// <returns>The task processing the pending settings.</returns>
     private Task QueueSetting(string key, object value)
     {
         pendingSettings[key] = value;
         return settingsTask ??= FlushSettings();
     }
 
+    /// <summary>
+    /// Applies pending controls in batches and includes the clock revision when a batch changes the time.
+    /// </summary>
+    /// <returns>A task that completes when the queue drains or the simulation becomes unavailable or reports an error.</returns>
     private async Task FlushSettings()
     {
         try
@@ -542,6 +557,13 @@
         finally { startingFire = false; }
     }
 
+    /// <summary>
+    /// Pauses at a live scene or refreshes the bulletin if it has ended.
+    /// Ignores requests and replies belonging to an earlier town.
+    /// </summary>
+    /// <param name="id">Moment identifier from the current bulletin or renderer.</param>
+    /// <param name="generation">Town generation that produced the selected moment.</param>
+    /// <returns>A task that completes after the visit or expiry notice has been processed.</returns>
     [JSInvokable]
     public async Task VisitMoment(string id, int generation)
     {
@@ -598,6 +620,14 @@
     private Task SetClock(double value) => ChangeClock(value, true);
     private Task SetScene(DailyScene scene) =>
         ChangeClock(scene.Start, hold: false, closingScene: scene.Kind == TownSimulation.BarClosing);
+
+    /// <summary>
+    /// Queues one clock edit and increments its revision so older frames cannot overwrite the selection.
+    /// </summary>
+    /// <param name="value">Selected time of day in decimal hours.</param>
+    /// <param name="hold">Whether to turn off the day cycle and hold the selected hour.</param>
+    /// <param name="closingScene">Whether to stage the bar’s closing scene in place of a normal time change.</param>
+    /// <returns>A task that waits for any open visit to close and the clock change to be processed.</returns>
     private async Task ChangeClock(double value, bool hold, bool closingScene = false)
     {
         if (hold && dayCycle)
@@ -646,6 +676,13 @@
         catch (JSException ex) { notice = $"The worker count was not changed: {ex.Message}"; Console.WriteLine(notice); }
         finally { changingWorkers = false; }
     }
+
+    /// <summary>
+    /// Prepares a new town with its own saved memories and the current controls.
+    /// Switches the renderer only after the old town’s history has been saved.
+    /// </summary>
+    /// <param name="e">Seed control change containing an integer from 1 through 1,000,000.</param>
+    /// <returns>A task that completes after the switch is handled and any suspended simulation is resumed.</returns>
     private async Task ChangeSeed(ChangeEventArgs e)
     {
         if (visiting || switchingSeed || !ready || module is null || simulation is null) return;
@@ -695,6 +732,13 @@
         }
     }
 
+    /// <summary>Loads browser storage for the requested seed and restores it through the target host.</summary>
+    /// <param name="target">Town that will receive the saved resident history.</param>
+    /// <param name="targetSeed">Seed identifying the history in browser storage.</param>
+    /// <returns>
+    /// A task yielding false on a restore error so the original history can be protected.
+    /// An absent save or uninitialized browser module returns true.
+    /// </returns>
     private async Task<bool> RestoreMemories(LifeHost target, int targetSeed)
     {
         if (module is null) return true;
@@ -716,6 +760,11 @@
         }
     }
 
+    /// <summary>
+    /// Serializes save requests for the active town and disables further writes if another tab has saved a newer copy.
+    /// </summary>
+    /// <param name="seedSwitch">Whether this request is the outgoing town’s final save during a seed change.</param>
+    /// <returns>A task yielding true only after the history is stored successfully.</returns>
     private async Task<bool> SaveMemories(bool seedSwitch = false)
     {
         await saveLock.WaitAsync();
@@ -821,6 +870,13 @@
     [JSInvokable] public async Task<InspectorReport?> GetIntelligence(string id) => simulation is null ? null : await simulation.Inspect(id);
     [JSInvokable] public async Task<SocietyIncident[]> GetIncidents() => simulation is null ? [] : await simulation.GetIncidents();
     [JSInvokable] public async Task SetSimulationFocus(double x, double z) { if (simulation is not null) await simulation.SetFocus(x, z); }
+
+    /// <summary>
+    /// Accepts a renderer frame for the active town, refreshes the selection and incidents,
+    /// and saves resident history when due. Stale clock revisions cannot move the time control.
+    /// </summary>
+    /// <param name="value">Frame statistics, town generation, clock revision, and selection data from the renderer.</param>
+    /// <returns>A task that completes after the frame is processed or ignored.</returns>
     [JSInvokable] public async Task UpdateStats(TownStats value)
     {
         if (value.Generation != simulationGeneration || switchingSeed || simulation is null) return;

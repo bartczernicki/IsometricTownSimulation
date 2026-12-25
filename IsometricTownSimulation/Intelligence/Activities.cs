@@ -13,13 +13,26 @@ public sealed partial class IntelligenceWorld
     private static bool NeedsDryWeather(string id) =>
         id is "cafe" or "hall" or "play" or "catch" or "hopscotch" or "bench-6" or "bench-7";
 
-    // The live registry and projected choices use the same availability rules. The railway
-    // runs on elapsed time, even when the player holds the town clock at a particular hour.
+    /// <summary>
+    /// Checks hours, weather, train presence and incident lifetime for a live or projected destination.
+    /// Train arrivals and incident expiry follow elapsed time even when the town clock is held.
+    /// </summary>
+    /// <param name="a">Site whose availability is being tested.</param>
+    /// <param name="atHour">Current or projected town time in fractional hours.</param>
+    /// <param name="elapsed">Current or projected elapsed simulation time in seconds.</param>
+    /// <param name="rain">Whether rain rules out dry-weather activities.</param>
+    /// <param name="incident">Incident linked to this site, if any.</param>
+    /// <returns>True if the site is open before resident eligibility and capacity checks.</returns>
     private static bool AvailableAt(SemanticAffordance a, double atHour, double elapsed, bool rain, TownEvent? incident) =>
         a.Enabled && ScheduleEntry.InHours(atHour, a.Opens, a.Closes) && (!rain || !NeedsDryWeather(a.Id)) &&
         (a.Id != "platform" || ScheduledTrain.AtPlatform(elapsed)) &&
         (a.EventId is null || incident is { Resolved: false } && (incident.Expires <= 0 || elapsed < incident.Expires));
 
+    /// <summary>Adjusts the destination's need changes for what the resident actually did there.</summary>
+    /// <param name="a">Destination supplying the base changes.</param>
+    /// <param name="gesture">Activity selected for the reserved slot, if any.</param>
+    /// <param name="intentGesture">Current pose, used to distinguish conversation from quiet sitting.</param>
+    /// <returns>Need changes to apply when the activity ends.</returns>
     private static NeedDelta CompletionEffects(SemanticAffordance a, string? gesture, string intentGesture) =>
         gesture switch
         {
@@ -38,8 +51,12 @@ public sealed partial class IntelligenceWorld
 
     internal int? PlayPartner(int id) => minds[id].Playmate;
 
-    // A teacher-led outing uses the same equipment and approach paths as
-    // independent visits. The school holds each claim until the walk back.
+    /// <summary>
+    /// Reserves a pupil's place on the shared playground equipment until the class walks back.
+    /// </summary>
+    /// <param name="id">Resident ID of the pupil on duty.</param>
+    /// <param name="activity">Key of the requested playground activity.</param>
+    /// <returns>The assigned slot, or <see langword="null"/> when no place is assigned.</returns>
     internal TownLayout.ActivitySlot? ReserveRecess(int id, string activity)
     {
         var m = minds[id];
@@ -50,6 +67,10 @@ public sealed partial class IntelligenceWorld
         return m.Slot;
     }
 
+    /// <summary>Marks a pupil as playing and places them at the appropriate point in the activity.</summary>
+    /// <param name="id">ID of a pupil with a reserved recess activity.</param>
+    /// <param name="progress">Fraction of the activity completed, from zero to one.</param>
+    /// <returns>Pose name and world X and Z coordinates for the pupil.</returns>
     internal (string Pose, double X, double Z) RecessPose(int id, double progress)
     {
         var m = minds[id];
@@ -71,9 +92,10 @@ public sealed partial class IntelligenceWorld
             Interrupt(m, "Putting the playground equipment away.", false, keepDuty: true);
     }
 
-    // Weather is a manual control. Publish a single bulletin as soon as
-    // rain is selected, including when the simulation is paused. A dry
-    // choice retires any older rain event before exposing outdoor activities.
+    /// <summary>
+    /// Applies a manual weather change and updates the rain bulletin even while the town is paused.
+    /// </summary>
+    /// <param name="sky">Selected weather. Choosing a value other than <c>rain</c> closes active showers.</param>
     internal void SetWeather(string sky)
     {
         weather = sky;
@@ -97,6 +119,12 @@ public sealed partial class IntelligenceWorld
         UpdateRound(byAffordance["hopscotch"], 18);
     }
 
+    /// <summary>
+    /// Starts paired play when both children arrive, interrupts broken pairings and grants benefits only
+    /// after the round finishes.
+    /// </summary>
+    /// <param name="game">Game whose two reservations identify the players.</param>
+    /// <param name="duration">Length of a complete round in simulation seconds.</param>
     private void UpdateRound(SemanticAffordance game, double duration)
     {
         Mind? first = game.Slots.Count > 0 ? minds[game.Slots[0].ResidentId] : null;
@@ -139,6 +167,14 @@ public sealed partial class IntelligenceWorld
     private readonly Dictionary<string, int> visitorCounts = new(StringComparer.Ordinal);
     private PlaceHours[]? previousHours;
 
+    /// <summary>
+    /// Combines posted hours and weather closures with staff and visitor counts, grouping outdoor activities
+    /// under their host venues.
+    /// </summary>
+    /// <param name="currentHour">Town time in fractional hours.</param>
+    /// <param name="currentWeather">Weather selection to combine with active rain incidents.</param>
+    /// <param name="activeCount">Number of resident IDs to count, starting at zero.</param>
+    /// <returns>One opening status and occupant count for each venue with posted hours.</returns>
     internal PlaceHours[] PlaceSchedule(double currentHour, string currentWeather, int activeCount)
     {
         var localHour = (currentHour % 24 + 24) % 24;
@@ -185,6 +221,13 @@ public sealed partial class IntelligenceWorld
         shift.Z = z ?? counter.Z;
     }
 
+    /// <summary>
+    /// Records a destination claim and, where applicable, assigns a free physical slot without moving other
+    /// occupants.
+    /// </summary>
+    /// <param name="m">Resident whose eligibility has already been checked.</param>
+    /// <param name="a">Destination receiving the reservation.</param>
+    /// <param name="until">Absolute expiry in elapsed simulation seconds.</param>
     private void Reserve(Mind m, SemanticAffordance a, double until)
     {
         if (expanded && TownLayout.ActivitySlots.TryGetValue(a.Id, out var slots))
@@ -203,6 +246,10 @@ public sealed partial class IntelligenceWorld
         a.Slots.Add(new(m.Identity.Id, until));
     }
 
+    /// <summary>
+    /// Tries nearby benches in a fixed order and extends newspaper possession if a reading trip starts.
+    /// </summary>
+    /// <param name="m">Resident leaving the newsstand.</param>
     private void FindReadingSeat(Mind m)
     {
         // From the newsstand, try the southwest corner of the square first.
@@ -221,6 +268,15 @@ public sealed partial class IntelligenceWorld
 
     private string SlotActivity(Mind m, SemanticAffordance a) => SlotActivity(m, a, now, m.Needs.Hunger);
 
+    /// <summary>
+    /// Chooses the activity for a reserved place using the site, carried items and current or projected
+    /// hunger.
+    /// </summary>
+    /// <param name="m">Resident occupying the slot.</param>
+    /// <param name="a">Reserved destination.</param>
+    /// <param name="elapsed">Current or projected elapsed simulation time in seconds.</param>
+    /// <param name="hunger">Hunger level at the start of the activity.</param>
+    /// <returns>Gesture used to determine the activity's timing and effects.</returns>
     private static string SlotActivity(Mind m, SemanticAffordance a, double elapsed, double hunger) => a.Id switch
     {
         "station-wait" => "waiting",
@@ -233,6 +289,13 @@ public sealed partial class IntelligenceWorld
         _ => "sitting"
     };
 
+    /// <summary>
+    /// Chooses the visible action for the current activity, including conversation between residents seated
+    /// together.
+    /// </summary>
+    /// <param name="m">Resident whose assigned gesture may change.</param>
+    /// <param name="target">Destination whose other seated participants can join the conversation.</param>
+    /// <returns>Gesture for the current performance intent.</returns>
     private string PerformanceGesture(Mind m, SemanticAffordance target)
     {
         if (m.SlotGesture is null) return Gesture(m, target.Activity);
@@ -248,6 +311,11 @@ public sealed partial class IntelligenceWorld
         return m.SlotGesture;
     }
 
+    /// <summary>
+    /// Explains an outdoor activity only once the resident is performing it at an assigned slot.
+    /// </summary>
+    /// <param name="m">Resident whose slot, gesture, and carried item determine the description.</param>
+    /// <returns>The activity description, or null when no outdoor story applies.</returns>
     private string? OutdoorStory(Mind m) => m.Stage != "Perform" || m.Slot is null ? null : m.Intent.Gesture switch
     {
         "catch" => "Tossing a ball back and forth on the grass.",
@@ -274,6 +342,13 @@ public sealed partial class IntelligenceWorld
         return 73.75 + 1.2 * climb + 1.35 * descent * descent;
     }
 
+    /// <summary>
+    /// Resolves a stop to its reserved position, following the slide or hopscotch path during play.
+    /// </summary>
+    /// <param name="m">Resident whose slot may override the destination center.</param>
+    /// <param name="a">Stop in the current plan.</param>
+    /// <param name="progress">Fraction of the action completed, from zero to one.</param>
+    /// <returns>World X and Z coordinates to use for the resident at this point.</returns>
     private static (double X, double Z) Destination(Mind m, SemanticAffordance a, double progress)
     {
         if (m.Slot is not { } slot || a != m.Goal) return (a.X, a.Z);
