@@ -12,7 +12,7 @@ namespace IsometricTownSimulation.Transportation.Roads;
 internal sealed class WalkDetours(TownSimulation town)
 {
     /// <summary>
-    /// Searches for or reuses a short path around parked vehicles and advances one step.
+    /// Searches for or reuses a short path around parked vehicles and fixed obstacles and advances one step.
     /// Rechecks the next step against current obstacles and delays retries after a failed search.
     /// </summary>
     /// <param name="n">The pedestrian whose cached detour and walking state may change.</param>
@@ -34,6 +34,21 @@ internal sealed class WalkDetours(TownSimulation town)
             var obstacles = town.Society.NearbyCars(n.Position, 12)
                 .Where(c => c.Parking || c.Broken || c.CurrentBay >= 0 && c.Velocity < .05).ToArray();
             var points = new List<Point> { n.Position, target };
+            // A short off-network approach can be blocked by a post or a planter.
+            // Add its outside corners to the same search used for parked cars.
+            if (town.SceneGeometry.BlockingFixture(n.Position, target) is { } item)
+            {
+                // A walker beside the playground gate may need to regain the
+                // sidewalk before turning past the next building.
+                points.Add(new(n.Position.X, target.Z));
+                points.Add(new(target.X, n.Position.Z));
+                var dx = item.HalfWidth + SceneGeometry.WalkingRadius + .05;
+                var dz = item.HalfDepth == 0 ? dx : item.HalfDepth + SceneGeometry.WalkingRadius + .05;
+                points.Add(new(item.X - dx, item.Z - dz));
+                points.Add(new(item.X - dx, item.Z + dz));
+                points.Add(new(item.X + dx, item.Z - dz));
+                points.Add(new(item.X + dx, item.Z + dz));
+            }
             foreach (var curb in TownLayout.CottageRefuges)
                 if (curb.Distance(n.Position) < 12) points.Add(curb);
             foreach (var c in obstacles)
@@ -69,7 +84,8 @@ internal sealed class WalkDetours(TownSimulation town)
         if (town.NightWalks.SleeperBlocks(n, nextPoint) || !WalkingSegmentClear(n.Position, nextPoint, town.Society.NearbyCars(nextPoint, 6).ToArray()))
         { n.Detour.Clear(); n.DetourRetry = town.Elapsed + .5; return false; }
         n.Position = nextPoint; n.Yaw = Math.Atan2(delta.X, delta.Z); n.Walking = true;
-        n.State = "Walking around a parked vehicle";
+        n.State = town.SceneGeometry.WalkingPathClear(n.Position, target)
+            ? "Walking around a parked vehicle" : "Walking around an obstacle";
         if (n.Position.Distance(n.Detour[0]) < .01) n.Detour.RemoveAt(0);
         if (n.Detour.Count == 0) n.DetourGoal = null;
         return true;
@@ -83,14 +99,16 @@ internal sealed class WalkDetours(TownSimulation town)
     /// <returns>The selected node ID, falling back to the closest node by distance if every approach is blocked.</returns>
     internal int NearestWalkNode(Point point)
     {
-        if (town.Bicycles.Approaches.TryGetValue(point, out var approach)) return approach;
+        if (town.Bicycles.Approaches.TryGetValue(point, out var approach) &&
+            town.SceneGeometry.WalkingPathClear(point, town.Walks[approach].Position)) return approach;
         var nearest = -1;
         var best = double.PositiveInfinity;
         foreach (var node in town.Walks)
         {
             var delta = node.Position - point;
             var distance = delta.LengthSquared;
-            if (distance >= best || CrossesRoad(point, node.Position) || CutsThroughLot(point, node.Position)) continue;
+            if (distance >= best || !town.SceneGeometry.WalkingPathClear(point, node.Position) ||
+                CrossesRoad(point, node.Position) || CutsThrough(point, node.Position, residentialLots)) continue;
             nearest = node.Id;
             best = distance;
         }
@@ -113,9 +131,7 @@ internal sealed class WalkDetours(TownSimulation town)
             c.Bounds(.8, c.FenceHalfWidth + .48, -4.75, c.FenceDepth + .65),
             c.Bounds(-.8, .8, -4.75, 3.5),
             c.Bounds(c.YardOffset - c.YardHalfWidth - .35, c.YardOffset + c.YardHalfWidth + .35, -2.7, 5.45)
-        }),
-        .. TownLayout.CottageSites.Select(c => c.MailStand).Select(m =>
-            new VehicleObstacle("mailbox", m.X + .25, m.Z - .72, m.X + 1.65, m.Z + .72))
+        })
     ];
 
     /// <summary>Checks whether a direct walk would cut through a cottage, residential court or garden.</summary>
@@ -125,22 +141,22 @@ internal sealed class WalkDetours(TownSimulation town)
     internal static bool CutsThroughLot(Point from, Point to) =>
         CutsThroughCottage(from, to) || CutsThrough(from, to, residentialLots);
 
-    private static bool CutsThroughCottage(Point from, Point to) =>
-        Math.Max(from.X, to.X) > 25 && Math.Min(from.Z, to.Z) < 15 && CutsThrough(from, to, cottageLots);
+    internal static bool CutsThroughCottage(Point from, Point to) =>
+        Math.Max(from.X, to.X) > 25 && Math.Min(from.Z, to.Z) < 15 && CutsThrough(from, to, cottageLots, allowExit: false);
 
     /// <summary>Tests a path against lot boundaries while allowing a walker to leave the lot they start in.</summary>
     /// <param name="from">The walker's initial position.</param>
     /// <param name="to">The proposed endpoint.</param>
     /// <param name="lots">The ground-level rectangles to test.</param>
+    /// <param name="allowExit">Allow a resident to leave a lot, but never pass through its solid fixtures.</param>
     /// <returns><see langword="true"/> if the segment enters the interior of any other lot.</returns>
-    private static bool CutsThrough(Point from, Point to, VehicleObstacle[] lots)
+    private static bool CutsThrough(Point from, Point to, VehicleObstacle[] lots, bool allowExit = true)
     {
-        if (from == to) return false;
         foreach (var lot in lots)
         {
             if (Math.Max(from.Z, to.Z) <= lot.MinZ || Math.Min(from.Z, to.Z) >= lot.MaxZ ||
                 Math.Max(from.X, to.X) <= lot.MinX || Math.Min(from.X, to.X) >= lot.MaxX) continue;
-            if (from.X >= lot.MinX && from.X <= lot.MaxX && from.Z >= lot.MinZ && from.Z <= lot.MaxZ) continue;
+            if (allowExit && from.X >= lot.MinX && from.X <= lot.MaxX && from.Z >= lot.MinZ && from.Z <= lot.MaxZ) continue;
             var center = new Point((lot.MinX + lot.MaxX) / 2, (lot.MinZ + lot.MaxZ) / 2);
             if (SegmentRectangle(from - center, to - center, (lot.MaxX - lot.MinX) / 2, (lot.MaxZ - lot.MinZ) / 2))
                 return true;
@@ -154,7 +170,7 @@ internal sealed class WalkDetours(TownSimulation town)
     /// <param name="cars">Nearby vehicles to treat as obstacles.</param>
     /// <returns><see langword="true"/> if the pedestrian can use the segment.</returns>
     private bool WalkingSegmentClear(Point a, Point b, IReadOnlyList<Car> cars) =>
-        !CrossesRoad(a, b) && !CutsThroughCottage(a, b) && WalkingBodyClear(a, b, cars);
+        town.SceneGeometry.WalkingPathClear(a, b) && !CrossesRoad(a, b) && WalkingBodyClear(a, b, cars);
 
     private static readonly Point[] OuterStreets = [new(-TownLayout.OuterAvenue, 54.5), new(TownLayout.OuterAvenue, 54.5)];
 
@@ -186,24 +202,27 @@ internal sealed class WalkDetours(TownSimulation town)
     internal static bool WalkingBodyClear(Point a, Point b, IEnumerable<Car> cars, double padding = .15)
     {
         foreach (var car in cars)
-        {
-            var hull = Society.VehicleHull(car.Position, car.Yaw, car.Kind);
-            Point Local(Point p)
-            {
-                var d = p - hull.Center;
-                return new(d.Dot(hull.Side), d.Dot(hull.Forward));
-            }
-            var start = Local(a); var end = Local(b);
-            if (!SegmentRectangle(start, end, hull.Width + padding, hull.Length + padding)) continue;
-            // If a vehicle moved close, permit walking out of its safety margin.
-            // A path beginning outside the margin must also stay outside it,
-            // or its first step can be blocked forever even though the end is clear.
-            var clearance = Society.VehicleClearance(a, hull);
-            if (clearance >= 0 && clearance < padding && Society.VehicleClearance(b, hull) > clearance &&
-                !SegmentRectangle(start, end, hull.Width, hull.Length)) continue;
-            return false;
-        }
+            if (!WalkingBodyClear(a, b, car, padding)) return false;
         return true;
+    }
+
+    /// <summary>Checks a single vehicle from either a nearby grid cell or a planned detour.</summary>
+    internal static bool WalkingBodyClear(Point a, Point b, Car car, double padding = .15)
+    {
+        var hull = Society.VehicleHull(car.Position, car.Yaw, car.Kind);
+        Point Local(Point p)
+        {
+            var d = p - hull.Center;
+            return new(d.Dot(hull.Side), d.Dot(hull.Forward));
+        }
+        var start = Local(a);
+        var end = Local(b);
+        if (!SegmentRectangle(start, end, hull.Width + padding, hull.Length + padding)) return true;
+        // A turning vehicle can bring the walker inside its safety margin.
+        // Permit retreat only when the walk stays outside the body itself.
+        var clearance = Society.VehicleClearance(a, hull);
+        return clearance >= 0 && clearance < padding && Society.VehicleClearance(b, hull) > clearance &&
+            !SegmentRectangle(start, end, hull.Width, hull.Length);
     }
 
     /// <summary>Clips a segment against an axis-aligned rectangle centered at the local origin.</summary>

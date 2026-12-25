@@ -171,7 +171,9 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
             var destination = f.AssemblyWaypoint(n.Position, e.Spot);
             var delta = destination - n.Position;
             var next = n.Position + delta.Normalized * Math.Min(delta.Length, FixedStep * 1.65);
-            if (!town.Society.VehicleBlocksStep(n.Position, next)) n.Position = next;
+            // Once off the ladder or stairs, use the same pavement clearance as other walkers.
+            if (town.SceneGeometry.WalkingPathClear(n.Position, next) &&
+                !town.Society.VehicleBlocksStep(n.Position, next)) n.Position = next;
             n.Yaw = Math.Atan2(delta.X, delta.Z);
             if (n.Position.Distance(e.Spot) < .05)
             {

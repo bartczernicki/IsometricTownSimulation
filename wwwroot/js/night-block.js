@@ -25,7 +25,7 @@ function momentArea(model, kind, width, height, depth) {
 
 // Just the animals and the laundry flutter. The fence, tubs and gardens join
 // the same instance batches as the streets, even when viewed from above.
-function courtyards(world, { lamp, fence, tree, flowerBed, crate }) {
+function courtyards(world, { fence, flowerBed, crate }) {
     const { statics } = world;
     const yard = group(statics, 33.25, floor, 81.35);
     rounded(yard, '#929d70', 0, -.085, 0, 10.72, .17, 7.12);
@@ -72,7 +72,6 @@ function courtyards(world, { lamp, fence, tree, flowerBed, crate }) {
         for (const s of [-.31, .31]) box(cloth, oak, s, 0, 0, .04, .14, .075);
         world.animated.push({ type: 'laundry', object: cloth, phase: i * .64 });
     }
-    lamp(37.83, 83.32);
     world.washLight = new THREE.PointLight('#ffe0a6', 0, 9, 2);
     world.washLight.position.set(33.25, 3.42, 81.55);
     world.dynamic.add(world.washLight);
@@ -110,9 +109,7 @@ function courtyards(world, { lamp, fence, tree, flowerBed, crate }) {
         box(garden, trim, x, .87, 2.69, .72, .34, .042);
         sphere(garden, x < 0 ? '#668f4b' : '#c14331', x, .86, 2.722, .114, .108, .028);
     }
-    tree(statics, -38.46, 78.42, 4.95);
     crate(garden, -4.54, .04, 2.7);
-    lamp(-28.47, 83.75);
     world.register(garden, { id: 'allotment', entrance: new THREE.Vector3(-33.25, .45, 85.08), name: 'The victory plots', kind: 'KITCHEN GARDEN',
         momentArea: momentArea(garden, 'garden', 10.64, 2.4, 7.2),
         description: 'Maple Court kept its wartime gardens. Each family takes a turn with the watering can. The first tomatoes go to the diner.',
@@ -243,10 +240,6 @@ export function buildNightBlock(world, sites, helpers) {
     world.nightBlock = { club, press };
     furnishClub(world, club);
     furnishPress(world, press);
-    helpers.lamp(-14.44, 83.53);
-    helpers.lamp(-.67, 83.82);
-    helpers.lamp(12.36, 83.9);
-    helpers.tree(world.statics, 13.5, 80.63, 4.51);
     helpers.flowerBed(world.statics, 13, 82.24, 1.59, .84);
     helpers.flowerBed(world.statics, -.68, 80.57, 1.08, 1.47);
 }

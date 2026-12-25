@@ -21,15 +21,20 @@ internal sealed class VictoryGarden(TownSimulation town)
     /// <param name="wet">Whether rain prevents garden work.</param>
     internal void Plan(double h, bool wet)
     {
-        if (town.Program.Enter("garden", !wet && h >= 9.5 - town.Schedule.TravelLead(32) && h < 11 &&
-            !town.Program.IsResolved("garden")))
+        if (wet || h < 9.5 - town.Schedule.TravelLead(32) || h >= 11 || town.Program.IsResolved("garden")) return;
+
+        // After a clock jump all nearby adults can still be leaving home.
+        // Retry an unfilled row on the next schedule pass without replacing its partner.
+        for (var row = 0; row < 2; row++)
         {
-            var trigger = new DecisionTrigger("Garden work", "Help tend a row of vegetables.", 9.5, 11,
-                Eligibility: "Nearby adult available in dry weather");
-            town.Schedule.Book(town.Schedule.NearbyResident(CabbageRow), "garden", "allotment", CabbageRow,
-                DecisionType.AssignedActivity, trigger, -Math.PI / 2);
-            town.Schedule.Book(town.Schedule.NearbyResident(TomatoRow), "garden", "allotment", TomatoRow,
-                DecisionType.AssignedActivity, trigger, Math.PI / 2, 1);
+            if (town.Schedule.Duties.Values.Any(d => d.Kind == "garden" && d.Slot == row)) continue;
+            var mark = row == 0 ? CabbageRow : TomatoRow;
+            var neighbor = town.Schedule.NearbyResident(mark);
+            // A distant volunteer could spend the entire morning getting here.
+            if (neighbor == null || neighbor.Position.Distance(mark) > 48) return;
+            town.Schedule.Book(neighbor, "garden", "allotment", mark, DecisionType.AssignedActivity,
+                new("Garden work", "Help tend a row of vegetables.", 9.5, 11,
+                    Eligibility: "Nearby adult available in dry weather"), row == 0 ? -Math.PI / 2 : Math.PI / 2, row);
         }
     }
 

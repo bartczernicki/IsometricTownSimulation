@@ -121,7 +121,7 @@ export function shopWindows(envelope, diner) {
     const glass = envelope.glass = windowGlass();
     const style = { paint: material, frame: diner ? '#c6d0c8' : '#f3d7a2', rail: diner ? '#427470' : '#ae7543',
         glass, sill: diner ? 1 : .82, head: 3.12 };
-    const front = diner ? [[-5.62, 3.47], [-1.92, 3.47], [1.78, 3.47], [4.64, 1.78]] :
+    const front = diner ? [[-5.47, 3.17], [-1.92, 3.47], [1.78, 3.47], [4.64, 1.78]] :
         [[-5.12, 1.32], [-1.75, 1.44], [1.75, 1.44], [5.12, 1.32]];
     glazedWall(p, 0, d / 2, 0, w, h, style, front, openings);
     if (!diner) return;
@@ -135,7 +135,7 @@ export function shopWindows(envelope, diner) {
         for (const y of [.48, .7, 3.37, 4.1]) box(side, '#5e8b88', 0, y, .056, d + .24, .118, .121);
     }
     const kitchen = glazedWall(p, 0, -d / 2, Math.PI, w, 4,
-        { ...style, sill: 1.43 }, [[-6.69, 1.56], [-4.89, 1.56], [4.89, 1.56], [6.69, 1.56]]);
+        { ...style, sill: 1.43 }, [[-6.18, 1.38], [-4.58, 1.38], [4.58, 1.38], [6.18, 1.38]]);
     envelope.fixed = new Set([kitchen]);
     box(p, material, 0, (h + 4) / 2, -d / 2 + .108, w, h - 4, .216);
     for (const y of [.48, .7, 1.12, 3.37, 4.1]) box(p, '#5e8b88', 0, y, -d / 2 - .056, w + .24, .118, .121);

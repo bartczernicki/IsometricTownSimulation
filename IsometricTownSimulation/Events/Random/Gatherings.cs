@@ -56,7 +56,7 @@ internal sealed class Gatherings(TownSimulation town)
     /// <param name="mark">The guest's standing position.</param>
     /// <returns><see langword="true"/> if the spot is reachable from the center and clear of scenery and entrances.</returns>
     private bool ChatSpot(Point center, Point mark) =>
-        SceneGeometry.StandingRoom(mark) && town.SceneGeometry.ClearScenePath(center, mark) &&
+        town.SceneGeometry.StandingRoom(mark) && town.SceneGeometry.ClearScenePath(center, mark) &&
         !TownLayout.ParkPlantings.Any(t => mark.Distance(new(t.X, t.Z)) < 1) &&
         !TownLayout.StreetHydrants.Any(t => mark.Distance(new(t.X, t.Z)) < 1) &&
         !TownLayout.ParkedScenery.Any(c => mark.Distance(new(c.X, c.Z)) < 3) &&
@@ -242,7 +242,7 @@ internal sealed class Gatherings(TownSimulation town)
         var delta = new Point(intent.DestinationX, intent.DestinationZ) - n.Position;
         if (delta.Length < .04) return;
         var next = n.Position + delta.Normalized * Math.Min(delta.Length, n.WalkingPace * dt);
-        if (town.Society.VehicleBlocksStep(n.Position, next)) return;
+        if (!town.SceneGeometry.WalkingPathClear(n.Position, next) || town.Society.VehicleBlocksStep(n.Position, next)) return;
         n.Position = next;
         n.Walking = true;
         n.Yaw = Math.Atan2(delta.X, delta.Z);

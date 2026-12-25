@@ -608,6 +608,7 @@ function createFootShadows(world, people) {
 export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
     const cars = snapshot.cars.map(pose => createVehicle(world, pose.kind, pose.id, false, snapshot.neighbors[pose.ownerId]));
     const people = snapshot.neighbors.map(pose => createCharacter(world, pose));
+    const { bandstand, bandstandRadius } = world.layout;
     const visitors = createVisitors(world, snapshot.cars.length, createVehicle, createCharacter);
     const rigging = createRigging(world, cars);
     const strays = createStrays(world);
@@ -864,10 +865,12 @@ export function createLife(world, snapshot, gpuStatusChanged = () => {}) {
             const u = person.resetPose ? 1 : blend, walk = person.walking;
             const phase = person.displayPhase = lerp(person.fromPhase, person.phase, u);
             person.displayProgress = lerp(person.fromProgress, person.actionProgress, u);
-            // The platform deck is elevated above the path leading around the station.
+            // Lift walkers as they step onto either deck, including musicians arriving before the performance.
             const location = person.group.position;
             if (person.indoor) location.y = person.indoor.floor;
             if (location.x >= -44 && location.x <= -22 && location.z < -46.4 && location.z >= -48.6)
+                location.y = .85;
+            if ((location.x - bandstand.x) ** 2 + (location.z - bandstand.z) ** 2 <= bandstandRadius ** 2)
                 location.y = .85;
             if (person.engaged) {
                 animateActivity(world, person, u);

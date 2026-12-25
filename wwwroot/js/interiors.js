@@ -12,7 +12,12 @@ const matrix = new THREE.Matrix4(), transform = new THREE.Matrix4();
 export function addInteriorPick(world, record, size) {
     const layout = interiorLayout[record.id];
     if (!layout || world.interiors.has(record.id)) return;
-    const { width, height, depth, centerZ, floor } = layout;
+    const { height, floor } = layout;
+    // Keep the cutaway walls and pick surfaces inside the visible corner facades.
+    const shell = world.envelopes.get(record.object);
+    const width = shell?.w ?? layout.width;
+    const depth = layout.site === 'gas' ? shell.d : layout.depth;
+    const centerZ = layout.site === 'gas' ? shell.centerZ : layout.centerZ;
     const model = record.object;
     const mat = world.inspectionMaterial ??= new THREE.MeshBasicMaterial({
         transparent: true, opacity: 0, depthWrite: false, colorWrite: false
@@ -39,7 +44,7 @@ export function addInteriorPick(world, record, size) {
     const boundsTransform = model.matrixWorld.clone();
     boundsTransform.elements[13] = floor;
     world.interiors.set(record.id, {
-        ...layout, id: record.id, model, box: bounds.applyMatrix4(boundsTransform), proxy, pad, wall, lid,
+        ...layout, width, depth, centerZ, id: record.id, model, box: bounds.applyMatrix4(boundsTransform), proxy, pad, wall, lid,
         windowed: false,
         revealed: false, progress: 0
     });

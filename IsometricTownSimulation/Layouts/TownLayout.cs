@@ -29,7 +29,7 @@ public sealed partial record TownLayout(double[] RoadX, double[] RoadZ)
     {
         var (z, width) = id switch
         {
-            3 or 4 => (74.3, 5.95),
+            3 or 4 => (74.3, 5.56),
             5 or 6 => (54.5, 10.6),
             7 or 8 => (100.0, 7.8),
             _ => throw new ArgumentOutOfRangeException(nameof(id))

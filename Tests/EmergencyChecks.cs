@@ -23,9 +23,21 @@ public sealed partial class TownSimulation
             for (var i = 0; i < capacity; i++)
             {
                 var spot = scene.AssemblyPoint(i);
-                if (spots.Any(p => p.Distance(spot) < .4) || WalkDetours.CrossesRoad(spot, spot) ||
+                if (!SceneGeometry.WalkingPositionClear(spot) || spots.Any(p => p.Distance(spot) < .4) ||
+                    WalkDetours.CrossesRoad(spot, spot) ||
                     TownLayout.Obstacles.Any(w => spot.X > w.MinX && spot.X < w.MaxX && spot.Z > w.MinZ && spot.Z < w.MaxZ))
-                    throw new Exception($"No clear pavement for evacuee {i} at {id}.");
+                    throw new Exception($"No clear pavement for evacuee {i} at {id} ({spot.X:F2},{spot.Z:F2}).");
+
+                // A clear waiting spot is only useful if the tenant can reach it from the door.
+                var from = scene.Door;
+                for (var turn = 0; turn < 3 && from != spot; turn++)
+                {
+                    var next = scene.AssemblyWaypoint(from, spot);
+                    if (!SceneGeometry.WalkingPathClear(from, next) || WalkDetours.CrossesRoad(from, next))
+                        throw new Exception($"Blocked evacuation route at {id} from {from.X:F2},{from.Z:F2} to {next.X:F2},{next.Z:F2}.");
+                    from = next;
+                }
+                if (from != spot) throw new Exception($"Unreachable assembly point {i} at {id}.");
                 spots.Add(spot);
             }
         }
@@ -202,17 +214,25 @@ public sealed partial class TownSimulation
         var c = cars[4];
         var n = neighbors.First(n => n.Id > 50 && Intelligence!.Residents[n.Id].Appearance!.Category != "child");
         c.Velocity = 3.4;
-        n.Position = new(0, 0);
+        // A sideways impact must leave the opposite curb reachable past the signal.
+        c.Yaw = Math.PI / 2;
+        var start = new Point(14.9, 20);
+        var curb = walks.First(w => w.Position == new Point(14.9, 25.1));
+        n.Position = start;
+        n.Crossing = true;
+        n.Path = new([curb.Id]);
         Events.Incidents.StartImpact(c, n);
         for (int i = 0; i < 660; i++)
         {
             elapsed += FixedStep;
             if (Events.Incidents.Collision is not { } hit) break;
             Events.Incidents.MoveImpact(hit);
-            if (i == 45 && (GetActivity(n.Id)?.Kind != "knockout" || n.Position.Length < .7 || c.Velocity > 0))
+            if (i == 45 && (GetActivity(n.Id)?.Kind != "knockout" || n.Position.Distance(start) < .7 || c.Velocity > 0))
                 throw new Exception("Missing impact motion or daze");
         }
         if (Events.Incidents.Collision != null) throw new Exception("Pedestrian did not recover");
+        if (!SceneGeometry.WalkingPathClear(n.Position, curb.Position))
+            throw new Exception("Pedestrian stranded behind a signal after recovery");
         Console.WriteLine("PASS · impact, stopped car, daze and recovery");
     }
 

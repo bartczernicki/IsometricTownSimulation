@@ -256,7 +256,7 @@ internal sealed class Homes(TownSimulation town)
         for (int i = 0; i < daytimePavement.Count; i++)
         {
             var (point, yaw) = daytimePavement[(start + i) % daytimePavement.Count];
-            if (child && point.Distance(DailySchedule.SchoolGate) > 49) continue;
+            if (child && point.Distance(DailySchedule.SchoolGate) > 49 || !town.SceneGeometry.WalkingPositionClear(point)) continue;
             if (town.Residents.Any(r => r != n && r.Id < town.Population && r.VisitStage != "inside" &&
                 r.Position.Distance(point) < .85) || !WalkDetours.WalkingBodyClear(point, point, town.Cars.Where(c => !c.Pending))) continue;
             ResetJourney(n);
@@ -330,6 +330,7 @@ internal sealed class Homes(TownSimulation town)
         n.Path = ArraySegment<int>.Empty;
         n.Detour.Clear();
         n.DetourGoal = n.CourtesyPoint = n.CachedGoalDestination = null;
+        n.Seat = null;
         n.WaitingCrossing = -1;
         n.GoalNode = -1;
         n.Walking = false;

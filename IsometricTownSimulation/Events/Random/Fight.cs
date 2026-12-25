@@ -105,14 +105,14 @@ internal sealed class Fight(TownSimulation town)
         {
             var left = center - axis * .6;
             var right = center + axis * .6;
-            if (!SceneGeometry.StandingRoom(left) || !SceneGeometry.StandingRoom(right) ||
+            if (!town.SceneGeometry.StandingRoom(left) || !town.SceneGeometry.StandingRoom(right) ||
                 !town.SceneGeometry.ClearScenePath(p, left) || !town.SceneGeometry.ClearScenePath(q, right) || !town.SceneGeometry.ClearScenePath(left, right) ||
                 town.Police.ArrestMark(center, axis) is not { } officer) continue;
             for (int i = 0; i < 2; i++)
             {
                 var down = preferred ^ i;
                 var end = center + axis * (down == 0 ? -1.95 : 1.95);
-                if (SceneGeometry.StandingRoom(end) && town.SceneGeometry.ClearScenePath(center, end) && SceneGeometry.SceneClearance(center, end, officer) > .85)
+                if (town.SceneGeometry.StandingRoom(end) && town.SceneGeometry.ClearScenePath(center, end) && SceneGeometry.SceneClearance(center, end, officer) > .85)
                     return (center, left, right, officer, down);
             }
         }
@@ -172,7 +172,7 @@ internal sealed class Fight(TownSimulation town)
                     var angle = i * Math.PI / 8;
                     var mark = center + new Point(Math.Cos(angle), Math.Sin(angle)) * 2.8;
                     var distance = n.Position.Distance(mark);
-                    if (distance >= shortest || mark.Distance(aisle) < 1.2 || !SceneGeometry.StandingRoom(mark) ||
+                    if (distance >= shortest || mark.Distance(aisle) < 1.2 || !town.SceneGeometry.StandingRoom(mark) ||
                         run.Spectators.Values.Any(p => p.Distance(mark) < 1.15) ||
                         SceneGeometry.SceneClearance(n.Position, mark, center) + .001 < Math.Min(1.75, n.Position.Distance(center)) ||
                         !town.SceneGeometry.ClearScenePath(n.Position, mark) || !town.SceneGeometry.ClearScenePath(center, mark)) continue;

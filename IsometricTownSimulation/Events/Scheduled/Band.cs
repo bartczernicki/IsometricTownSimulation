@@ -51,7 +51,8 @@ internal sealed class Band(TownSimulation town)
         {
             for (var i = 0; i < 6; i++)
                 town.Schedule.Book(town.Schedule.NearbyResident(DailySchedule.Bandstand), "audience", "gazebo",
-                    DailySchedule.Bandstand + new Point(-2.55 + i * 1.01, 2.67 + (i % 2) * .44), DecisionType.AssignedActivity,
+                    // Stagger the listeners within the aisle between the stage and the concert bench.
+                    DailySchedule.Bandstand + new Point(-2.55 + i * 1.01, 2.67 + (i % 2) * .2), DecisionType.AssignedActivity,
                     new("Concert audience", "Join the audience at the bandstand.", 16, 17,
                         Eligibility: "Nearby adult with a free standing place"), Math.PI + (i - 2.5) * .24, i);
             for (var i = 0; i < 2; i++)

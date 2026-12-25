@@ -24,12 +24,13 @@ internal sealed class Courtesy(TownSimulation town)
         {
             var delta = point - n.Position;
             n.State = "Giving the driver room";
-            if (delta.Length > 1e-6)
+            if (delta.Length >= .00001)
             {
                 var next = n.Position + delta.Normalized * Math.Min(delta.Length, n.Pace * dt);
                 // Recheck the approved escape segment against moving bodies, not monotonic distance:
                 // rounding a bumper can briefly reduce clearance without entering the vehicle.
-                if (!WalkDetours.WalkingBodyClear(n.Position, next, town.Society.NearbyCars(next, 6), 0))
+                if (!town.SceneGeometry.WalkingPathClear(n.Position, next) ||
+                    !WalkDetours.WalkingBodyClear(n.Position, next, town.Society.NearbyCars(next, 6), 0))
                 { n.CourtesyPoint = null; n.GoalNode = -1; return false; }
                 n.Walking = true; n.Yaw = Math.Atan2(delta.X, delta.Z);
                 n.Position = next;
@@ -104,24 +105,31 @@ internal sealed class Courtesy(TownSimulation town)
             if (Math.Abs(candidate.X) > edge + verge ||
                 candidate.Z < town.RoadRows[0] - verge || candidate.Z > town.RoadRows[^1] + verge) continue;
             if (OnRoad(candidate) || tow.HasValue && Society.PointInsideVehicle(candidate, tow.Value)) continue;
-            if (!WalkDetours.WalkingBodyClear(n.Position, candidate, town.Visitors.ActiveRoadUsers())) continue;
-            var valid = true;
-            var samples = Math.Max(8, (int)Math.Ceiling(candidate.Distance(n.Position) / .15));
-            for (var k = 1; k <= samples; k++)
-            {
-                var p = n.Position + (candidate - n.Position) * (k / (double)samples);
-                if (!onRoad && (OnRoad(p) || TownLayout.Obstacles.Any(w =>
-                    p.X > w.MinX && p.X < w.MaxX && p.Z > w.MinZ && p.Z < w.MaxZ)))
-                { valid = false; break; }
-            }
-
-            if (!valid) continue;
+            if (!town.SceneGeometry.WalkingPathClear(n.Position, candidate) ||
+                !onRoad && town.WalkDetours.CrossesRoad(n.Position, candidate) ||
+                !WalkDetours.WalkingBodyClear(n.Position, candidate, town.Visitors.ActiveRoadUsers())) continue;
+            if (!RefugeFree(n, candidate)) continue;
             n.CourtesyPoint = candidate; n.CourtesyUntil = town.Elapsed + 9;
             n.Path = ArraySegment<int>.Empty; n.GoalNode = -1;
             n.Detour.Clear(); n.DetourGoal = null;
             n.State = "Giving the driver room"; return true;
         }
         return false;
+    }
+
+    // Keep reservations distinct. Walkers squeezed together by a turning tow
+    // may need several short steps to separate. Each one must increase the gap.
+    private bool RefugeFree(Resident walker, Point candidate)
+    {
+        foreach (var other in town.ActiveResidents)
+        {
+            if (other == walker) continue;
+            if (other.CourtesyPoint is { } reserved && reserved.Distance(candidate) < .7) return false;
+            if (other.VehicleId.HasValue || other.VisitStage == "inside") continue;
+            var gap = other.Position.Distance(candidate);
+            if (gap < .7 && gap <= other.Position.Distance(walker.Position)) return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -158,16 +166,22 @@ internal sealed class Courtesy(TownSimulation town)
             tow = Society.VehicleHull(next.Position, next.Yaw, driver.Kind);
         }
         var turning = tow.Value;
-        if (!Society.PointInsideVehicle(start, turning)) yield break;
+        // A turning bumper can already be holding the walker against a wall
+        // even if the next pose swings clear of their current position.
+        if (!Society.PointInsideVehicle(start, turning) && Society.VehicleClearance(start, driver) >= .2) yield break;
         foreach (var side in new[] { -1, 1 })
         {
             var curb = start + along * (1.8 * side);
             if (!Society.PointInsideVehicle(curb, turning)) yield return curb;
         }
+        // Between two bicycles a full stride can hit the other rack.
+        // Try a smaller step only if it also clears the pending turn.
+        foreach (var size in new[] { .65, .25 })
         for (var x = -1; x <= 1; x++)
         for (var z = -1; z <= 1; z++)
         {
-            var step = start + new Point(.65 * x, .65 * z);
+            if (x == 0 && z == 0) continue;
+            var step = start + new Point(size * x, size * z);
             if (!Society.PointInsideVehicle(step, turning)) yield return step;
         }
     }

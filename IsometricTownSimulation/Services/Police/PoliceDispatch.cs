@@ -319,7 +319,7 @@ internal sealed class PoliceDispatch(TownSimulation town)
             axis * 1.15 + side * .4, axis * -1.15 + side * .4, axis * 1.15 - side * .4, axis * -1.15 - side * .4 })
         {
             var mark = center + offset;
-            if (town.Courtesy.OnRoad(mark) || !SceneGeometry.StandingRoom(mark) || TownLayout.Obstacles.Any(w => mark.X > w.MinX - .2 && mark.X < w.MaxX + .2 &&
+            if (town.Courtesy.OnRoad(mark) || !town.SceneGeometry.StandingRoom(mark) || TownLayout.Obstacles.Any(w => mark.X > w.MinX - .2 && mark.X < w.MaxX + .2 &&
                 mark.Z > w.MinZ - .2 && mark.Z < w.MaxZ + .2)) continue;
             if (WalkDetours.WalkingBodyClear(center, mark, town.Society.NearbyCars(center, 6), .35)) return mark;
         }
@@ -549,7 +549,7 @@ internal sealed class PoliceDispatch(TownSimulation town)
         for (int i = 0; i < wagon.Occupants.Count; i++)
         {
             var exit = stand + direction * (1 - i);
-            if (town.Society.VehicleBlocksStep(exit, exit)) return false;
+            if (!town.SceneGeometry.WalkingPositionClear(exit) || town.Society.VehicleBlocksStep(exit, exit)) return false;
         }
         for (int i = 0; i < wagon.Occupants.Count; i++)
         {

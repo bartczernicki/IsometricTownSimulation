@@ -181,19 +181,19 @@ function cinema(room, p) {
     box(p, iron, 0, 3.03, -4.57, 10.38, 4.12, .224);
     box(p, '#bebeb7', 0, 3.03, -4.452, 10.05, 3.85, .017);
     mesh(p, 'plane', screen, 0, 3.03, -4.426, 10.05, 3.85);
-    box(p, walnut, 0, .192, -3.68, 15.49, .381, 1.73);
-    box(p, brass, 0, .343, -2.809, 15.46, .044, .051);
+    box(p, walnut, 0, .192, -3.68, 14.26, .381, 1.73);
+    box(p, brass, 0, .343, -2.809, 14.22, .044, .051);
     for (const s of sides) {
         for (let k = 0; k < 6; k++)
             cylinder(p, k % 2 ? '#862735' : '#ba4041', s * (5.45 + k * .377), 2.86, -4.28, .257, 4.992);
         for (const y of [1.77, 1.88]) box(p, brass, s * 6.4, y, -4.022, 2.4, .053, .053);
         for (const x of [1.1, 7.16]) box(p, brass, s * x, .008, .4, .055, .015, 6.42);
-        for (const z of [-1.21, .647, 2.395]) sphere(p, room.lamps, s * 7.746, .411, z, .072, .084, .125);
+        for (const z of [-1.21, .647, 2.395]) sphere(p, room.lamps, s * 7.13, .411, z, .072, .084, .125);
     }
     for (let k = -6; k <= 6; k++) sphere(p, scarlet, k * .82, 5.37, -4.25, .526, .326, .239);
     // The cone originates at the projector lens. One additive surface
     // catches the light without a new point light or a post-process pass.
-    const projector = group(p, -7.38, 0, 4.51);
+    const projector = group(p, -6.72, 0, 4.51);
     cylinder(projector, iron, 0, 1.492, 0, .076, 2.984);
     box(projector, iron, 0, 3, 0, .513, .51, .74);
     for (const z of [-.22, .307]) {
@@ -203,8 +203,8 @@ function cinema(room, p) {
     cylinder(projector, brass, 0, 3, -.455, .159, .238).rotation.x = right;
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute([
-        -7.38, 3, 3.93, -4.99, 4.91, -4.42, 4.99, 4.91, -4.42,
-        -7.38, 3, 3.93, 4.99, 4.91, -4.42, 4.99, 1.15, -4.42
+        -6.72, 3, 3.93, -4.99, 4.91, -4.42, 4.99, 4.91, -4.42,
+        -6.72, 3, 3.93, 4.99, 4.91, -4.42, 4.99, 1.15, -4.42
     ], 3));
     const light = new THREE.MeshBasicMaterial({ color: '#fff5be', transparent: true, opacity: .046,
         blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false });
@@ -217,7 +217,7 @@ function cinema(room, p) {
 }
 
 function jukebox(p, room) {
-    const boxTop = group(p, -7.32, 0, 1.75, right);
+    const boxTop = group(p, -6.67, 0, 1.75, right);
     rounded(boxTop, walnut, 0, .825, 0, 1.424, 1.647, .772);
     cylinder(boxTop, walnut, 0, 1.61, 0, .711, .749).rotation.x = right;
     for (const [r, mat, z] of [[.626, brass, .387], [.568, red, .415], [.49, room.lamps, .443], [.414, iron, .464]])
@@ -694,7 +694,7 @@ function tools(p, x, z, width) {
 function garage(room, p) {
     // All the floor paint stays at road level, including the inspection
     // rectangles around a real car's wheels. Neither lane has a fixed lift.
-    box(p, '#a4aaa0', 0, -.072, -2.4, 12, .144, 8.2);
+    box(p, '#a4aaa0', 0, -.072, room.centerZ, 12, .144, room.depth);
     for (const z of [-4.7, -1.3]) {
         for (const side of sides) {
             box(p, '#eed689', 0, .002, z + side * 1.427, 11.95, .004, .077);
@@ -714,28 +714,29 @@ function garage(room, p) {
 
     // Compress the fittings into the protected thirteen-centimeter rear
     // wall. Tools and reels still have individual relief and silhouettes.
-    box(p, '#d9d6b7', 0, 1.762, -6.478, 12, 3.524, .044);
+    const rear = group(p, 0, 0, room.centerZ - room.depth / 2 + 6.5);
+    box(rear, '#d9d6b7', 0, 1.762, -6.478, 12, 3.524, .044);
     for (const x of [-3.824, .046, 3.867]) {
-        const board = group(p, x, 0, -6.439);
+        const board = group(rear, x, 0, -6.439);
         board.scale.z = .21;
         tools(board, 0, 0, 3.173);
-        box(p, iron, x, .632, -6.428, 3.266, 1.23, .055);
-        box(p, steel, x, 1.23, -6.402, 3.346, .074, .054);
+        box(rear, iron, x, .632, -6.428, 3.266, 1.23, .055);
+        box(rear, steel, x, 1.23, -6.402, 3.346, .074, .054);
         for (const side of sides) for (let i = 0; i < 4; i++) {
             const drawer = x + side * .806, y = .232 + i * .265;
-            box(p, x > 0 ? tile : red, drawer, y, -6.394, 1.553, .227, .013);
-            box(p, nickel, drawer, y + .046, -6.382, .711, .031, .012);
+            box(rear, x > 0 ? tile : red, drawer, y, -6.394, 1.553, .227, .013);
+            box(rear, nickel, drawer, y + .046, -6.382, .711, .031, .012);
         }
     }
     for (const side of sides) {
         const x = side * 1.935;
         for (const y of [1.377, 2.478]) {
-            cylinder(p, steel, x, y, -6.436, .238, .035).rotation.x = right;
+            cylinder(rear, steel, x, y, -6.436, .238, .035).rotation.x = right;
             for (const r of [.139, .181, .221])
-                mesh(p, 'torus', iron, x, y, -6.404, r, r, .13);
-            box(p, red, x + .19, y - .255, -6.401, .047, .308, .029);
+                mesh(rear, 'torus', iron, x, y, -6.404, r, r, .13);
+            box(rear, red, x + .19, y - .255, -6.401, .047, .308, .029);
         }
-        box(p, room.lamps, x, 3.277, -6.406, .496, .148, .057);
+        box(rear, room.lamps, x, 3.277, -6.406, .496, .148, .057);
     }
     // Narrow check-in office facing the pumps. A single clear aisle
     // connects the front door to both counters and the parts shelves.
@@ -805,20 +806,20 @@ function postOffice(p) {
 function policeStation(room, p) {
     // The path from the front door turns through the sliding gate at x = -.47.
     // Keep the four seats behind the bars, clear of the entry aisle.
-    const bench = group(p, -3.045, 0, -2.72);
-    box(bench, oak, 0, .486, 0, 5.18, .108, .693);
-    for (const x of [-2.36, 0, 2.36]) {
+    const bench = group(p, -2.895, 0, -2.72);
+    box(bench, oak, 0, .486, 0, 4.8, .108, .693);
+    for (const x of [-2.23, 0, 2.23]) {
         box(bench, iron, x, .23, 0, .136, .46, .539);
         box(bench, iron, x, .74, -.33, .088, .599, .079);
     }
-    for (const y of [.732, .941]) box(bench, maple, 0, y, -.33, 5.17, .17, .078);
+    for (const y of [.732, .941]) box(bench, maple, 0, y, -.33, 4.8, .17, .078);
     function bars(parent, left, width, z, n) {
         for (const y of [.122, 2.283])
             box(parent, iron, left + width / 2, y, z, width + .068, .119, .099);
         for (let i = 0; i <= n; i++)
             box(parent, iron, left + i * width / n, 1.177, z, .057, 2.31, .057);
     }
-    bars(p, -5.76, 4.536, -.262, 17);
+    bars(p, -5.23, 4.006, -.262, 17);
     bars(group(p, .304, 0, -.262, right), 0, 3.75, 0, 14);
     const gate = room.gateSource = new THREE.Group();
     bars(gate, -1.224, 1.528, -.134, 6);

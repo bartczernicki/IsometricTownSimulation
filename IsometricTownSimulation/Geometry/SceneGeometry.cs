@@ -9,10 +9,71 @@ namespace IsometricTownSimulation.Geometry;
 /// </summary>
 internal sealed class SceneGeometry(TownSimulation town)
 {
-    private static readonly Point[] FlowerBeds =
-        [new(-8, -10), new(7.2, 10), new(-9.9, 8.1), new(4, -6), new(3.5, 10), new(-4.3, 10)];
-    private static readonly TownLayout.ActivitySlot[] BenchSeats = TownLayout.ActivitySlots.Values
-        .SelectMany(seats => seats).Where(s => s.Id.StartsWith("bench-", StringComparison.Ordinal)).ToArray();
+    internal const double WalkingRadius = .32;
+    private readonly SpatialCells<WalkingObstacle> fixtures = new();
+
+    // Index the shoulder clearance once. A step only visits cells touched by its center line.
+    private static int Cell(double value) => (int)Math.Floor(value / SpatialCells<WalkingObstacle>.Size);
+
+    internal void IndexWalkingObstacles()
+    {
+        WalkingObstacle[] obstacles =
+        [
+            .. TownLayout.BuildingObstacles(), .. TownLayout.SquareObstacles,
+            .. TownLayout.PlaygroundObstacles, .. TownLayout.StreetObstacles,
+            .. town.Bicycles.Racks.Select(rack => rack.Rail)
+        ];
+        foreach (var item in obstacles)
+        {
+            var width = item.HalfWidth + WalkingRadius;
+            var depth = item.HalfDepth == 0 ? width : item.HalfDepth + WalkingRadius;
+            for (var x = Cell(item.X - width); x <= Cell(item.X + width); x++)
+                for (var z = Cell(item.Z - depth); z <= Cell(item.Z + depth); z++)
+                    fixtures.Add(x, z, item);
+        }
+    }
+
+    /// <summary>Checks the same shoulder clearance for a standing mark as for a moving walker.</summary>
+    internal bool WalkingPositionClear(Point position) => WalkingPathClear(position, position);
+
+    /// <summary>Checks both endpoints and the entire walk between them.</summary>
+    internal bool WalkingPathClear(Point from, Point to, TownLayout.ActivitySlot? seat = null)
+    {
+        // A reserved chair or bench is accessible only along its assigned aisle,
+        // including the return walk when a reservation ends.
+        string? allowed = null;
+        if (seat?.SeatId is { } id)
+        {
+            var aisle = new Point(seat.ApproachX, seat.ApproachZ);
+            var target = new Point(seat.X, seat.Z);
+            if (SceneClearance(aisle, target, from) <= .13 && SceneClearance(aisle, target, to) <= .13)
+                allowed = id;
+        }
+        return BlockingFixture(from, to, allowed) is null && !WalkDetours.CutsThroughCottage(from, to);
+    }
+
+    internal WalkingObstacle? BlockingFixture(Point from, Point to, string? seat = null)
+    {
+        var lastX = Cell(Math.Max(from.X, to.X));
+        var lastZ = Cell(Math.Max(from.Z, to.Z));
+        var firstZ = Cell(Math.Min(from.Z, to.Z));
+        for (var x = Cell(Math.Min(from.X, to.X)); x <= lastX; x++)
+        for (var z = firstZ; z <= lastZ; z++)
+        {
+            if (fixtures.Get(x, z) is not { } nearby) continue;
+            foreach (var item in nearby)
+            {
+                if (item.Id == seat) continue;
+                var center = new Point(item.X, item.Z);
+                var width = item.HalfWidth + WalkingRadius;
+                if (item.HalfDepth == 0
+                    ? SceneClearance(from, to, center) < width
+                    : WalkDetours.SegmentRectangle(from - center, to - center, width, item.HalfDepth + WalkingRadius))
+                    return item;
+            }
+        }
+        return null;
+    }
 
     private static readonly Point[] ParkedCars = TownLayout.ParkedScenery.Select(c => new Point(c.X, c.Z)).ToArray();
 
@@ -30,35 +91,13 @@ internal sealed class SceneGeometry(TownSimulation town)
     /// <param name="start">The resident's initial position, used to find nearby vehicles.</param>
     /// <param name="end">The proposed endpoint of the walk.</param>
     /// <returns><see langword="true"/> if the resident can walk the segment without encountering those obstructions.</returns>
-    internal bool ClearScenePath(Point start, Point end)
-    {
-        if (town.WalkDetours.CrossesRoad(start, end) || !WalkDetours.WalkingBodyClear(start, end, town.Society.NearbyCars(start, 13))) return false;
-        foreach (var wall in TownLayout.Obstacles)
-        {
-            var center = new Point((wall.MinX + wall.MaxX) / 2, (wall.MinZ + wall.MaxZ) / 2);
-            if (WalkDetours.SegmentRectangle(start - center, end - center,
-                (wall.MaxX - wall.MinX) / 2 - .01, (wall.MaxZ - wall.MinZ) / 2 - .01)) return false;
-        }
-        return true;
-    }
+    internal bool ClearScenePath(Point start, Point end) =>
+        WalkingPathClear(start, end) && !town.WalkDetours.CrossesRoad(start, end) &&
+        !town.Society.VehicleBlocksStep(start, end);
 
-    /// <summary>
-    /// Checks a standing position against the square’s fixtures, beds, and benches,
-    /// which are outside the vehicle collision map.
-    /// </summary>
-    /// <param name="mark">The proposed standing position.</param>
-    /// <returns><see langword="true"/> if the position is clear of the fixtures or lies outside the square.</returns>
-    internal static bool StandingRoom(Point mark)
-    {
-        if (Math.Abs(mark.X) > 15 || Math.Abs(mark.Z) > 15) return true;
-        if (mark.Distance(new(2, 1.5)) < 3.85 || mark.Distance(DailySchedule.Bandstand) < 2.55 ||
-            Math.Abs(mark.X + 7) < 2.7 && Math.Abs(mark.Z + 6) < 2.7) return false;
-        foreach (var bed in FlowerBeds)
-            if (Math.Abs(mark.X - bed.X) < 2 && Math.Abs(mark.Z - bed.Z) < 1.15) return false;
-        foreach (var seat in BenchSeats)
-            if (mark.Distance(new(seat.X, seat.Z)) < 1) return false;
-        return true;
-    }
+    // Keep unscheduled groups off the bandstand even when the stage is empty.
+    internal bool StandingRoom(Point mark) =>
+        WalkingPositionClear(mark) && mark.Distance(DailySchedule.Bandstand) >= 2.55;
 
     /// <summary>Tests whether a standing position would obstruct a doorway or its approach.</summary>
     /// <param name="mark">The proposed standing position.</param>
@@ -80,7 +119,7 @@ internal sealed class SceneGeometry(TownSimulation town)
     {
         var d = to - from;
         var c = center - from;
-        var t = c.Dot(d) / Math.Max(.0001, d.LengthSquared);
+        var t = d.LengthSquared == 0 ? 0 : c.Dot(d) / d.LengthSquared;
         return center.Distance(from + d * Math.Clamp(t, 0, 1));
     }
 }

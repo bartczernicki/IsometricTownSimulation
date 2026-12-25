@@ -179,7 +179,7 @@ internal sealed class BijouTheater(TownSimulation town)
     {
         if (n.VisitStage != "" || n.Crossing || Math.Abs(n.Position.Z - TicketStand.Z) > .08 ||
             n.Position.X < TicketStand.X - .1 || n.Position.X > TicketPosition(5).X + .1 ||
-            n.Position.Distance(target) > 5.5 || !WalkDetours.WalkingBodyClear(n.Position, target, town.Society.NearbyCars(n.Position, 10)))
+            n.Position.Distance(target) > 5.5 || !town.SceneGeometry.ClearScenePath(n.Position, target))
             return false;
         var delta = target - n.Position;
         n.Path = ArraySegment<int>.Empty;

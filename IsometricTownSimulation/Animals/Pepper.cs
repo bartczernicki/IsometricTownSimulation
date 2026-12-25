@@ -155,7 +155,7 @@ internal sealed class Pepper(TownSimulation town)
             var direction = owner.Position - scent;
             if (direction.Length < 1.6 || direction.Length > reach) return false;
             var stand = scent + direction.Normalized * .92;
-            if (!SceneGeometry.StandingRoom(stand) || !town.SceneGeometry.ClearScenePath(owner.Position, stand) ||
+            if (!town.SceneGeometry.StandingRoom(stand) || !town.SceneGeometry.ClearScenePath(owner.Position, stand) ||
                 !town.SceneGeometry.ClearScenePath(dog.Position, stand) || town.Society.NearbyResidents(stand, 2).Any(n =>
                     n != owner && n.Position.Distance(stand) < .75)) return false;
             dog.Scent = scent;

@@ -38,15 +38,22 @@ internal sealed class ActivityLocations(TownSimulation town)
         Branch(tomatoes, VictoryGarden.CabbageRow.X, VictoryGarden.CabbageRow.Z);
 
         var gate = Existing(4.4, 71.1);
+        var corner = Existing(RoadColumns[2] - TownLayout.SidewalkOffset, 71.1);
+        // Approach the plaque from either sidewalk direction. Its original
+        // visit point stays on the pavement, apart from the raised plinth.
+        var memorial = TownLayout.CompactSites.Single(s => s.Id == "memorial");
+        town.ConnectWalks(Branch(gate, memorial.X, memorial.Z), corner);
         var playAisle = Branch(gate, 4.45, 73.15);
         var lawn = Branch(playAisle, 6.75, 73.1);
-        var sandboxAisle = Branch(playAisle, 4.45, 76.7);
+        var sandboxAisle = Branch(playAisle, 4.45, 76.8);
+        // Walk straight off the chute before turning past its handrail.
+        Branch(sandboxAisle, 5.45, 76.8);
         var dinerSidewalk = Existing(-.5, 37.9);
         var westSidewalk = Existing(-14.9, 37.9);
         var parkAisles = new Dictionary<string, int>
         {
-            ["bench-0"] = Branch(Existing(-12, 4), -9.4, 6),
-            ["bench-1"] = Existing(12, 12), ["bench-2"] = Branch(Existing(12, -12), 10.8, -7),
+            ["bench-0"] = Branch(Existing(-12, 4), -8.8, 6),
+            ["bench-1"] = Branch(Existing(12, 4), 9.4, 7), ["bench-2"] = Existing(7.5, -7),
             ["bench-3"] = Existing(-12, 12), ["bench-4"] = Existing(12, 4), ["bench-5"] = Existing(-12, 4)
         };
 
@@ -76,6 +83,11 @@ internal sealed class ActivityLocations(TownSimulation town)
         foreach (var (goal, slots) in TownLayout.ActivitySlots)
         foreach (var slot in slots)
         {
+            if (slot.Viewing)
+            {
+                activityApproaches[slot.Id] = Existing(slot.ApproachX, slot.ApproachZ);
+                continue;
+            }
             var origin = goal switch
             {
                 "catch" or "hopscotch" => lawn,
@@ -94,7 +106,7 @@ internal sealed class ActivityLocations(TownSimulation town)
             // The playground sidewalk is open from either end. Visitors
             // approaching from school can step off at their own spot.
             if (goal == "hall" && approach.X > town.Walks[gate].Position.X)
-                town.ConnectWalks(activityApproaches[slot.Id], Existing(RoadColumns[2] - TownLayout.SidewalkOffset, approach.Z));
+                town.ConnectWalks(activityApproaches[slot.Id], corner);
         }
     }
 
@@ -123,7 +135,7 @@ internal sealed class ActivityLocations(TownSimulation town)
         if (town.Homes.Households[id].Rail >= 0) return town.Homes.BalconyPose(town.Residents[id]);
         if (town.Events.Breakdowns.InspectionPose(town.Residents[id]) is { } inspection) return inspection;
         if (town.Interiors.IndoorPose(town.Residents[id]) is { } indoors) return indoors;
-        if (town.Brain.ActiveSlot(id) is not { } slot) return town.Schedule.AppointmentPose(town.Residents[id]);
+        if (town.Brain.ActiveSlot(id) is not { Viewing: false } slot) return town.Schedule.AppointmentPose(town.Residents[id]);
         var n = town.Residents[id];
         if (n.VehicleId.HasValue || n.VisitStage.Length > 0 || n.Walking) return null;
         if (town.Brain.PlayPartner(id) is int peer && (peer >= town.Population || town.Brain.PlayPartner(peer) != id)) return null;

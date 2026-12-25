@@ -116,7 +116,8 @@ internal sealed class Commutes(TownSimulation town)
                 if (town.Homes.OpeningMorning && skipped)
                 {
                     var curb = town.Society.VehicleDoorStand(car);
-                    if (WalkDetours.WalkingBodyClear(curb, curb, town.Cars.Where(c => !c.Pending && c != car)) &&
+                    if (town.SceneGeometry.WalkingPositionClear(curb) &&
+                        WalkDetours.WalkingBodyClear(curb, curb, town.Cars.Where(c => !c.Pending && c != car)) &&
                         !town.Residents.Take(town.Population).Any(other => other != n && other.VisitStage != "inside" &&
                             other.Position.Distance(curb) < .7))
                     {

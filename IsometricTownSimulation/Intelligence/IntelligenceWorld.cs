@@ -124,7 +124,7 @@ public sealed partial class IntelligenceWorld
             "Lopez", "Wallace", "Harper", "Zimmer", "Murphy", "Rivera", "Garcia", "West", "Morris", "Watson"];
         string[] roles = ["newsboy", "sweeper", "mechanic", "officer", "gardener", "seated", "seated", "hopscotch", "chase", "chase", "dogowner", "postal"];
         string[] occupations = ["Newspaper seller", "Street cleaner", "Mechanic", "Police officer", "Gardener", "Retired teacher", "Retired carpenter", "Student", "Student", "Student", "Accountant", "Postal carrier"];
-        (double X, double Z)[] legacyWork = [(-12, 26.8), (-25.5, 10.5), (38, 35), (-14.6, 15), (10.5, 10.5), (-12, 38.5), (-11, 39.6), (25.4, 4), (9, 7), (11, 7), (-14.7, -14.7), (14.8, -27)];
+        (double X, double Z)[] legacyWork = [(-12, 26.8), (-25.5, 10.5), (38, 35), (-14.6, 15), (10.5, 10.5), (-12, 38.5), (-11, 39.6), (25.1, 4), (9, 7), (11, 7), (-14.7, -14.7), (14.8, -27)];
         var ownerStart = capacity >= 160 ? 80 : Math.Max(0, capacity - vehicleCapacity);
         var ownerCount = Math.Min(vehicleCapacity, capacity - ownerStart);
         // Keep the former hall's workplace slot so unrelated seeded jobs stay stable.
@@ -1008,9 +1008,14 @@ public sealed partial class IntelligenceWorld
         AddPublic("clock", "Maplewood Clock Tower", "explore", -7, -9, 6, 10, 0, 24, false, "watch the clock", new(Stimulation: -.25));
         AddPublic("gazebo", "Saturday Bandstand", "socialize", 12, -9, 8, 22, 0, 24, false, "bandstand company", new(Social: -.4));
         AddPublic("newsstand", "Corner Newsstand", "read", -12, 26.8, 3, 9, 6, 19, false, "daily news", new(Stimulation: -.3));
-        (double X, double Z)[] benches = [(-6, 5.75), (7, 6.75), (7, -6.75), (-8, 10.75), (10.75, 2), (-10.75, 2)];
-        for (var i = 0; i < benches.Length; i++) AddPublic("bench-" + i, "Park bench " + (i + 1), "rest", benches[i].X, benches[i].Z, 2, 16, 0, 24, false, "park rest", new(Fatigue: -.35));
-        var mailboxes = TownLayout.MailRoute(expanded);
+        for (var i = 0; i < GardenBench.Square.Length; i++)
+        {
+            var bench = GardenBench.Square[i];
+            AddPublic(bench.Id, "Park bench " + (i + 1), "rest",
+                bench.X + .75 * Math.Sin(bench.Yaw), bench.Z + .75 * Math.Cos(bench.Yaw),
+                2, 16, 0, 24, false, "park rest", new(Fatigue: -.35));
+        }
+        var mailboxes = TownLayout.MailRoute;
         for (var i = 0; i < mailboxes.Length; i++) AddPublic("mailbox-" + i, "Three-cent letter " + (i + 1), "deliver", mailboxes[i].X, mailboxes[i].Z, 1, 5, 6, 20, false, "letter delivered; purpose");
     }
 
@@ -1240,7 +1245,8 @@ public sealed partial class IntelligenceWorld
 
         var priority = m.Decisions.Priority;
         var progressing = MakingProgress(m, observation);
-        if (CommitmentPolicy.ProtectsProgress(priority, m.Slot is not null, progressing) ||
+        // Standing apart at a landmark does not make a casual visit a fixed appointment.
+        if (CommitmentPolicy.ProtectsProgress(priority, m.Slot is { Viewing: false }, progressing) ||
             priority == DecisionPriority.Flexible && progressing && RemainingTravel(m) is <= 10)
             return true;
         m.Choices = Evaluate(m, observation, out _);

@@ -31,7 +31,7 @@ public sealed partial class IntelligenceWorld
             "neighbors meeting by the playground", new(Social: -.5));
         foreach (var game in new[] { "catch", "hopscotch" })
             Add(game, game == "catch" ? "Catch lawn" : "Chalk hopscotch", "hall", "socialize",
-                game == "catch" ? 13.2 : 8.35, 73.85, 2, 20, 8, 20, false, null,
+                game == "catch" ? PlaygroundLayout.District.CatchX.Average() : 8.35, 73.85, 2, 20, 8, 20, false, null,
                 "Two children present in dry weather", "Taking turns together",
                 needDeltas: new(Social: -.55, Stimulation: -.5));
         AddPublic("play", "Iza’s Playground equipment", "socialize", 4.4, 71.1, 4, 22, 8, 20, false,

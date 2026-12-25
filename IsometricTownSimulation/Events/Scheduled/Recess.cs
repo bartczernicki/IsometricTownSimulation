@@ -79,8 +79,9 @@ internal sealed class Recess(TownSimulation town)
             if (place != null) SetMark(d, place);
             else
             {
-                // Leave the chalk squares and catch lane clear for the pairs.
-                d.Target = new Point(10.05 + lawn % 6 * 1.08, 73.9 + lawn / 6 * 1.05 + (lawn >= 12 ? 1.3 : 0));
+                // Six places per row fit inside the fence even if all 24 desks
+                // need spare places. Leave the middle open for the ball.
+                d.Target = new Point(9.9 + lawn % 6 * .74, 73.9 + lawn / 6 * .9 + (lawn >= 12 ? 1.6 : 0));
                 d.Yaw = lawn / 6 % 2 == 0 ? 0 : Math.PI;
                 lawn++;
             }
@@ -93,8 +94,8 @@ internal sealed class Recess(TownSimulation town)
             // the gate and the aisle to the sandbox clear for the rest.
             if (place.Id.StartsWith("hall-", StringComparison.Ordinal))
             {
-                var column = place.X == 4.4 ? 6.35 : place.X;
-                pupil.Target = place.Yaw == 0 ? new(column + .3, 71.95) : new(column - .3, 72.6);
+                var column = place.X switch { 4.4 => 5.12, 5.5 => 5.84, _ => place.X };
+                pupil.Target = new(column, place.Yaw == 0 ? 71.85 : 72.55);
             }
             pupil.Yaw = place.Yaw;
         }
@@ -142,6 +143,9 @@ internal sealed class Recess(TownSimulation town)
             if (!wet) brain.RecallSaturday(d.Actor, "Played at Iza’s Playground during recess.",
                 new(Social: -.3, Stimulation: -.5));
             d.Returning = true;
+            // Finish the current crossing or sidewalk segment before turning
+            // back in rain. Discard the remaining route to the playground.
+            if (wet && n.Path.Count > 1) n.Path = n.Path.Slice(0, 1);
         }
         if (d.Returning)
         {
@@ -155,6 +159,7 @@ internal sealed class Recess(TownSimulation town)
             }
             d.Target = DailySchedule.SchoolGate;
             d.Yaw = Math.PI;
+            RejoinLine(n);
             if (!town.Schedule.AtMark(d))
                 return town.Schedule.DirectToMark(d, n, "Walking back to Kamila Elementary.", false);
             ReturnToClass(d);
@@ -180,6 +185,20 @@ internal sealed class Recess(TownSimulation town)
             if (goal != "hall") d.Target = new(x, z);
         }
         return town.Schedule.DirectToMark(d, n, "Playing at Iza’s Playground.", true, goal ?? "hall");
+    }
+
+    /// <summary>After yielding to traffic, resume from the pupil's place in the queue.</summary>
+    private void RejoinLine(Resident pupil)
+    {
+        // A fresh route starts at the nearest node. If that node is behind
+        // the pupil on this sidewalk, turning back would block both files.
+        if (pupil.Path.Count < 2 || pupil.Path[0] != pupil.Node) return;
+        var curb = town.RoadRow(4) + TownLayout.SidewalkOffset;
+        var from = town.WalkPosition(pupil.Node);
+        var next = town.WalkPosition(pupil.Path[1]);
+        if (from.Z == curb && next.Z == curb && Math.Abs(pupil.Position.Z - curb) < .45 &&
+            pupil.Position.X > from.X && pupil.Position.X < next.X)
+            pupil.Path = pupil.Path.Slice(1);
     }
 
     /// <summary>
@@ -211,7 +230,22 @@ internal sealed class Recess(TownSimulation town)
     internal Point RecessCorner(Resident pupil, Point corner)
     {
         var side = town.Schedule.Duties[pupil.Id].Slot % 2 == 0 ? .36 : -.36;
-        return corner + new Point(side, corner.Z < town.RoadRow(4) ? -side : side);
+        // The school wall is only .35 behind the centerline. Keep the
+        // inner file on that line and the second file nearer the curb.
+        return corner + new Point(side, corner.Z < town.RoadRow(4) ? .36 - side : side);
+    }
+
+    // A traffic queue can back up to the school. Let one pupil clear the
+    // threshold before another leaves, even when both are ready on the same tick.
+    internal bool DoorClear(Resident pupil, Point door)
+    {
+        foreach (var other in town.ActiveResidents)
+        {
+            if (other == pupil || other.Activity != "recess" || other.VisitStage == "inside") continue;
+            var start = other.VisitStage == "exiting" ? pupil.Position : door;
+            if (other.Position.Distance(start) < .68) return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -223,10 +257,12 @@ internal sealed class Recess(TownSimulation town)
     /// <returns>The permitted distance, at least 62 percent of the proposed step while crossing.</returns>
     internal double ClassStep(Resident pupil, Point direction, double step)
     {
-        // Once off the sidewalk the children fan out to individual play spots.
+        // Fan out to play, but keep spacing on the way back as children
+        // converge into the same narrow aisles from neighboring marks.
         var curb = town.RoadRow(4) + TownLayout.SidewalkOffset;
         var joining = pupil.Position.Z > curb + .45 && town.WalkPosition(pupil.Path[0]).Z <= curb;
-        if (pupil.Position.Z > curb + .45 && !joining && Math.Abs(direction.X) < .99) return step;
+        if (pupil.Position.Z > curb + .45 && !joining && Math.Abs(direction.X) < .99 &&
+            !town.Schedule.Duties[pupil.Id].Returning) return step;
         var fraction = 1d;
         // Compare progress along the sidewalk, even as the two files
         // gradually merge on the way from the corner to the school door.
@@ -240,6 +276,23 @@ internal sealed class Recess(TownSimulation town)
             var ahead = (alongX ? offset.X : offset.Z) * sign;
             var across = Math.Abs(alongX ? offset.Z : offset.X);
             if (ahead < 0 || ahead == 0 && pupil.Id < other.Id || ahead > 1.25 || across >= .68) continue;
+            // After stepping aside for traffic a pupil can rejoin the aisle
+            // heading the other way. Neither one is following the other.
+            if (pupil.Path[0] != pupil.Node && other.Path.Count > 0 && other.Path[0] != other.Node)
+            {
+                var heading = town.WalkPosition(other.Path[0]) - other.Position;
+                if (heading.Dot(direction) < -.7 * heading.Length) continue;
+            }
+            // Children walking down an aisle have priority over children
+            // joining it. At a simultaneous merge, let the closer pupil go first.
+            if (other.Path.Count > 0 && other.Path[0] == other.Node && pupil.Path[0] != pupil.Node) continue;
+            if (other.Path.Count > 0 && other.Path[0] == pupil.Path[0])
+            {
+                var merge = town.WalkPosition(pupil.Path[0]);
+                var own = pupil.Position.Distance(merge);
+                var peer = other.Position.Distance(merge);
+                if (own < peer || own == peer && pupil.Id < other.Id) continue;
+            }
             if (other.Activity == "recess" && other.Node != pupil.Path[0] && !(joining && other.Position.Z <= curb + .45))
             {
                 // Ignore children who are playing or leaving on a different path.

@@ -24,7 +24,8 @@ public sealed partial class IntelligenceWorld
     {
         var m = minds[id];
         return !(expanded && TownStaff.Roster.ContainsKey(id)) && Inspecting?.Invoke(id) != true &&
-            !m.OnDuty && CanYield(m, mandatory) && (scheduled || m.Partner is null && m.Slot is null) && m.Goal?.Activity != "assist" &&
+            !m.OnDuty && CanYield(m, mandatory) && (scheduled || m.Partner is null && m.Slot is not { Viewing: false }) &&
+            m.Goal?.Activity != "assist" &&
             m.Stage != "Acquire" && m.Identity.Role is not ("postal" or "mechanic" or "officer");
     }
 

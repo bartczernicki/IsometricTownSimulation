@@ -154,7 +154,7 @@ internal sealed class Deliveries(TownSimulation town, int seed)
                 var offset = goal - d.Position;
                 var distance = Math.Min(pace * FixedStep, offset.Length);
                 var point = d.Position + offset.Normalized * distance;
-                if (town.Society.VehicleBlocksStep(d.Position, point, truck)) return;
+                if (!town.SceneGeometry.WalkingPathClear(d.Position, point) || town.Society.VehicleBlocksStep(d.Position, point, truck)) return;
                 d.Position = point;
                 d.Yaw = Math.Atan2(offset.X, offset.Z);
                 d.Phase += distance * 5;

@@ -131,7 +131,8 @@ internal sealed class Bicycles(TownSimulation town)
         var from = town.WalkPosition(corner);
         var next = town.WalkPosition(path[1]);
         return from.Distance(stand) + stand.Distance(next) <= from.Distance(next) + 1e-8 &&
-            !town.WalkDetours.CrossesRoad(from, next) && !WalkDetours.CutsThroughLot(stand, next);
+            !town.WalkDetours.CrossesRoad(from, next) && town.SceneGeometry.WalkingPathClear(stand, next) &&
+            !WalkDetours.CutsThroughLot(stand, next);
     }
 
     /// <summary>

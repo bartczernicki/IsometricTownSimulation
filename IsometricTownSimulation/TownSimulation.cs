@@ -263,7 +263,7 @@ public sealed partial class TownSimulation
     private static readonly string[] Names = ["Arthur", "Eleanor", "Walter", "Dorothy", "Henry", "Margaret", "George", "Ruth", "Edward", "Betty", "Frank", "Alice", "James", "Helen", "William", "Clara", "Robert", "Mary", "Thomas", "Florence", "Charles", "Virginia", "Joseph", "Frances"];
     private static readonly string[] Surnames = ["Miller", "Bennett", "Harris", "Wilson", "Cooper", "Anderson", "Whitman", "Ellis", "Parker", "Sullivan"];
     private static readonly string[] Roles = ["newsboy", "sweeper", "mechanic", "officer", "gardener", "seated", "seated", "hopscotch", "chase", "chase", "dogowner", "postal"];
-    private static readonly Point[] Workplaces = [new(-12, 26.8), new(-25.5, 10.5), new(38, 35), new(-14.6, 15), new(10.5, 10.5), new(-12, 38.5), new(-11, 39.6), new(25.4, 4), new(9, 7), new(11, 7), new(-14.7, -14.7), new(14.8, -27)];
+    private static readonly Point[] Workplaces = [new(-12, 26.8), new(-25.5, 10.5), new(38, 35), new(-14.6, 15), new(10.5, 10.5), new(-12, 38.5), new(-11, 39.6), new(25.1, 4), new(4.5, 7.75), new(9.5, 7.75), new(-14.7, -14.7), new(14.8, -27)];
 
     /// <summary>
     /// Builds the road and walking networks, creates the fleet and residents,
@@ -394,22 +394,18 @@ public sealed partial class TownSimulation
             if (after != before) Connect(walks, after, approachId);
             walks.Add(new(walks.Count, p, true) { Outward = outward }); Connect(walks, approachId, walks.Count - 1);
         }
-        // The square has its own garden paths, linked to all four sidewalk approaches.
-        foreach (var p in new[] { new Point(-12, -12), new Point(0, -12), new Point(12, -12), new Point(-12, 0), new Point(0, 0), new Point(12, 0), new Point(-12, 12), new Point(0, 12), new Point(12, 12) })
-            walks.Add(new(walks.Count, p));
-        var parkStart = walks.Count - 9;
-        for (var z = 0; z < 3; z++) for (var x = 0; x < 3; x++)
-        {
-            var id = parkStart + z * 3 + x;
-            if (x < 2) Connect(walks, id, id + 1);
-            if (z < 2) Connect(walks, id, id + 3);
-        }
-        foreach (var id in new[] { 0, 2, 6, 8 })
-        {
-            var p = walks[parkStart + id].Position;
-            var nearest = walks.Take(StreetCornerCount).MinBy(n => n.Position.Distance(p))!;
-            Connect(walks, nearest.Id, parkStart + id);
-        }
+        ConnectSquarePaths();
+        // Follow the curb behind Miller’s. The middle of the block is occupied
+        // by the workshop and can hold a disabled vehicle for several hours.
+        var (westBay, eastBay) = FindSidewalkCorners(new(33, 25.1), false, "Workshop");
+        walks[westBay].Edges.Remove(eastBay);
+        walks[eastBay].Edges.Remove(westBay);
+        var bypass = walks.Count;
+        walks.Add(new(bypass, new(26.45, 24.32)));
+        walks.Add(new(bypass + 1, new(39.55, 24.32)));
+        ConnectWalks(westBay, bypass);
+        ConnectWalks(bypass, bypass + 1);
+        ConnectWalks(bypass + 1, eastBay);
         var platform = new Point(-33, -47.5);
         var platformApproach = walks.Take(StreetCornerCount).MinBy(n => n.Position.Distance(platform))!;
         walks.Add(new(walks.Count, platform)); Connect(walks, platformApproach.Id, walks.Count - 1);
@@ -459,14 +455,6 @@ public sealed partial class TownSimulation
         }
         if (autonomous)
         {
-            walks[parkStart + 4].Position = new(4, 4);
-            foreach (var side in new[] { 3, 5 })
-            {
-                var node = parkStart + side;
-                walks[node].Edges.Remove(parkStart + 4); walks[parkStart + 4].Edges.Remove(node);
-                walks.Add(new(walks.Count, new(side == 3 ? -12 : 12, 4)));
-                Connect(walks, node, walks.Count - 1); Connect(walks, walks.Count - 1, parkStart + 4);
-            }
             foreach (var cottage in TownLayout.CottageSites)
             {
                 var gate = new Node(walks.Count, cottage.Gate) { Outward = cottage.Outward };
@@ -478,6 +466,58 @@ public sealed partial class TownSimulation
                 AddCottageStop(new(walks.Count, point) { Outward = new(-1, 0) });
             Society.Initialize(options);
         }
+        else SceneGeometry.IndexWalkingObstacles();
+    }
+
+    /// <summary>Connects the square's promenades and the sidewalk behind the newsstand.</summary>
+    private void ConnectSquarePaths()
+    {
+        int Path(double x, double z, params int[] links)
+        {
+            var id = walks.Count;
+            walks.Add(new(id, new(x, z)));
+            foreach (var link in links) ConnectWalks(link, id);
+            return id;
+        }
+
+        int Corner(double x, double z)
+        {
+            var nearest = walks.Take(StreetCornerCount).MinBy(n => n.Position.Distance(new(x, z)))!;
+            return Path(x, z, nearest.Id);
+        }
+
+        // Shift the two through paths into the gap between the clock and fountain.
+        var topLeft = Corner(-12, -12.6);
+        var topRight = Corner(12, -12.6);
+        var bottomLeft = Corner(-12, 12);
+        var bottomRight = Corner(12, 12);
+        var top = Path(-2.1, -12.6, topLeft, topRight);
+        var bottom = Path(-2.1, 12, bottomLeft, bottomRight);
+        var clock = Path(-2.1, -9, top);
+        var stage = Path(12, -9, topRight);
+        var left = Path(-12, -2.75, topLeft);
+        var right = Path(12, -2.75, stage);
+        Path(-2.1, -2.75, left, right, clock, bottom);
+        Path(-12, 4, left, bottomLeft);
+        var eastBenches = Path(12, 4, right, bottomRight);
+
+        // Viewing points and stage entrances are spurs, so passersby stay off the stage.
+        Path(-7, -9, clock);
+        Path(5, 4, eastBenches);
+        // The eastern pair of musicians can enter between the side posts, clear of the audience.
+        Path(9.5, -8.7, stage);
+        var aisle = Path(9.6, -7, stage);
+        var opening = Path(7.5, -7, aisle);
+        Path(7.5, -8, opening);
+
+        // Replace the straight block through the kiosk with the clear strip beside the diner.
+        var (west, east) = FindSidewalkCorners(new(-12, 25.1), false, "Corner Newsstand");
+        walks[west].Edges.Remove(east);
+        walks[east].Edges.Remove(west);
+        var counter = Path(-14.9, 26.8, west);
+        var papers = Path(-12, 26.8, counter);
+        var turn = Path(-9.4, 26.8, papers);
+        Path(-9.4, 25.1, turn, east);
     }
 
     /// <summary>
@@ -715,13 +755,15 @@ public sealed partial class TownSimulation
         {
             if (n.Node / 4 != node) continue;
             if (!n.Crossing && (!pedestrianTurn || n.State != "Waiting to cross" || n.Path.Count == 0 || n.WaitingCrossing != n.Path[0])) continue;
-            if (!autonomous) return true;
             if (!n.Crossing && TownLayout.HasSignal(node))
             {
                 var horizontal = Math.Abs(walks[n.WaitingCrossing].Position.X - walks[n.Node].Position.X) > .5;
                 if (TownLayout.SignalPhaseAt(node, elapsed) != (horizontal ? "east-west" : "north-south")) continue;
             }
-            if (!Events.Incidents.DelayedBrake(car, n) && Maneuvers.PedestrianConflict(car, stop, n)) return true;
+            // After the reserved crossing window, only walks that intersect
+            // the driver's remaining turn need to hold the junction on either map.
+            if ((!autonomous || !Events.Incidents.DelayedBrake(car, n)) &&
+                Maneuvers.PedestrianConflict(car, stop, n)) return true;
         }
         return false;
     }
@@ -962,8 +1004,11 @@ public sealed partial class TownSimulation
             case "hopscotch":
                 n.State = "hopscotch"; n.Position = Workplaces[7] + new Point(0, Math.Sin(n.Phase * .6) * 1.7); n.Yaw = Math.Sin(n.Phase * .6) > 0 ? 0 : Math.PI; return;
             case "chase":
+                // Stay on the strip of lawn between the bench and the raised flower beds.
                 var a = n.Phase * .8 + n.Id * 1.7;
-                n.Position = new(8.5 + Math.Sin(a) * 3, 7 + Math.Cos(a) * 2); n.Yaw = Math.Atan2(Math.Cos(a) * 3, -Math.Sin(a) * 2); n.State = "chasing"; n.Walking = true; return;
+                n.Position = new(7 + Math.Sin(a) * 2.5, 7.75 + Math.Cos(a) * .8);
+                n.Yaw = Math.Atan2(Math.Cos(a) * 2.5, -Math.Sin(a) * .8);
+                n.State = "chasing"; n.Walking = true; return;
         }
         if (n.VisitStage.Length > 0)
         {
@@ -1033,7 +1078,7 @@ public sealed partial class TownSimulation
             var hurry = autonomous && TownLayout.HasSignal(n.Node / 4) &&
                 TownLayout.SignalPhaseAt(n.Node / 4, elapsed) != (Math.Abs(back.X) > Math.Abs(back.Z) ? "east-west" : "north-south");
             var next = n.Position + back.Normalized * Math.Min(back.Length, hurry ? 1.35 * step : n.Pace * dt);
-            n.Walking = !Society.NearbyCars(next, 6).Any(c => Society.InsideVehicle(next, c));
+            n.Walking = SceneGeometry.WalkingPathClear(n.Position, next) && !Society.VehicleBlocksStep(n.Position, next);
             n.State = hurry && n.Walking ? "Running across" : "Returning to the curb";
             if (n.Walking) { n.Position = next; n.Yaw = Math.Atan2(back.X, back.Z); }
             if (n.Position.Distance(curb) < .01) { n.Crossing = false; n.ReturningToCurb = false; }
@@ -1127,24 +1172,25 @@ public sealed partial class TownSimulation
         n.Walking = true; n.Yaw = Math.Atan2(delta.X, delta.Z);
         // Compute the proposed step once for all nearby cars. If it is blocked
         // mid-crossing, check the whole route back to the curb before retreating.
-        if (purposeful && Society.VehicleBlocksStep(n.Position, n.Position + delta.Normalized * Math.Min(delta.Length, step)))
+        var arrived = delta.Length <= step + .08;
+        var proposed = arrived ? target : n.Position + delta.Normalized * step;
+        if (!SceneGeometry.WalkingPathClear(n.Position, proposed))
+        {
+            if (!crossing && WalkDetours.WalkDetour(n, target, dt)) return;
+            n.Walking = false; n.State = "Waiting for a clear path"; return;
+        }
+        if (purposeful && Society.VehicleBlocksStep(n.Position, proposed))
         {
             if (crossing && n.Position.Distance(walks[n.Node].Position) > .12)
             {
-                var back = walks[n.Node].Position - n.Position;
-                var samples = Math.Max(1, (int)Math.Ceiling(back.Length / .15));
-                var clear = true;
-                for (var i = 1; i <= samples; i++)
-                {
-                    var point = n.Position + back * (i / (double)samples);
-                    if (Society.VehicleBlocksStep(point, point)) { clear = false; break; }
-                }
-                n.ReturningToCurb = clear;
+                var curb = walks[n.Node].Position;
+                n.ReturningToCurb = SceneGeometry.WalkingPathClear(n.Position, curb) &&
+                    !Society.VehicleBlocksStep(n.Position, curb);
             }
             if (!crossing && WalkDetours.WalkDetour(n, target, dt)) return;
             n.Walking = false; n.State = "Waiting for a vehicle to clear"; return;
         }
-        if (delta.Length <= step + .08)
+        if (arrived)
         {
             n.Position = target; n.Node = targetId; n.Path = n.Path.Slice(1); n.Crossing = false;
             if (n.Path.Count == 0)
@@ -1155,7 +1201,7 @@ public sealed partial class TownSimulation
                 else { n.Wait = 1 + random.NextDouble() * 6; n.State = "Taking in the afternoon"; }
             }
         }
-        else n.Position += delta.Normalized * step;
+        else n.Position = proposed;
     }
 
     /// <summary>

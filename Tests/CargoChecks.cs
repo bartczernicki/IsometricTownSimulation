@@ -177,8 +177,12 @@ public sealed partial class IntelligenceWorld
         var site = w.WitnessCargo();
         bool Projected() => w.InspectGraph(1).Forecast!.Candidates.Any(c => c.AffordanceId == site);
         RequireDecision(w.RequestActivity(1, "fountain"), "A witness visits the square");
-        w.ObserveCargo(0);
+        // First reach the reserved viewing spot, then start the visit without advancing the forecast clock.
+        var spot = w.ReservedSlot(1)!;
+        w.ObserveCargo(0, x: spot.X, z: spot.Z);
+        w.ObserveCargo(0, x: spot.X, z: spot.Z);
         var m = w.minds[1];
+        RequireDecision(m.Stage == "Perform", "Witness reached the reserved spot at the fountain");
         m.PerformUntil = 3;
         RequireDecision(!Projected(), "Projected finish is inside the equipped-only window");
         m.PerformUntil = 4;

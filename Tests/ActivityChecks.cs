@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using IsometricTownSimulation;
 using IsometricTownSimulation.Employment;
+using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
 using IsometricTownSimulation.Layouts;
 using IsometricTownSimulation.Venues;
@@ -16,6 +17,7 @@ public static class ActivityChecks
     {
         PostedHours();
         Reservations();
+        LandmarkVisits();
         MealAndReading();
         PausedPatio();
         AdultResponders();
@@ -54,6 +56,27 @@ public static class ActivityChecks
 
     private static AgentObservation At(int id, double x, double z, bool inside = false) =>
         new(id, x, z, true, false, inside, null, "standing");
+
+    private static void LandmarkVisits()
+    {
+        var world = NewWorld(12);
+        var people = Enumerable.Range(0, 12).Select(i => At(i, 0, 0)).ToArray();
+        world.Step(0, 0, 12, "clear", people.Length, people, []);
+        foreach (var site in new[] { "memorial", "fountain", "gazebo", "clock", "newsstand" })
+        {
+            var capacity = world.Site(site).Capacity;
+            var visitors = new List<Point>();
+            for (var i = 0; i < capacity; i++)
+            {
+                Check(world.RequestActivity(i, site, true), $"Visitor {i} could not reserve {site}");
+                if (world.ReservedSlot(i) is not { Viewing: true } spot)
+                    throw new InvalidOperationException($"Visitor {i} has no standing room at {site}");
+                var mark = new Point(spot.X, spot.Z);
+                Check(visitors.All(p => p.Distance(mark) >= 2 * SceneGeometry.WalkingRadius), $"Two visitors overlap at {site}");
+                visitors.Add(mark);
+            }
+        }
+    }
 
     private static void Reservations()
     {
@@ -137,8 +160,9 @@ public static class ActivityChecks
         {
             Check(world.RequestActivity(0, site, true), "Start a purchase or loan");
             var door = world.Affordances.Single(a => a.Id == site);
+            var counter = world.ReservedSlot(0);
             for (var i = 0; i < 120 && world.GetIntent(0).ActionProgress < 1; i++)
-                world.Step(1, ++time, 12, "clear", 1, [At(0, door.X, door.Z, door.Indoor)], []);
+                world.Step(1, ++time, 12, "clear", 1, [At(0, counter?.X ?? door.X, counter?.Z ?? door.Z, door.Indoor)], []);
             Check(world.GetIntent(0).CarriedItem == item, "Acquire the actual item at the shop");
             Check(world.RequestActivity(0, "bench-0", true), "Reserve a park seat");
             var bench = world.ReservedSlot(0)!;

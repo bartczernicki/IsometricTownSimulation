@@ -231,7 +231,7 @@ export function createHousing(world, { box, cylinder, sphere, beam, canvasTextur
         }
     }
 
-    function garden(plan, { tree, flowerBed, lamp, bench, rounded }) {
+    function garden(plan, { tree, flowerBed, bench, rounded }) {
         const green = new THREE.Group();
         const middle = plan.path[Math.floor(plan.path.length / 2)];
         green.position.z = middle.z;
@@ -265,8 +265,6 @@ export function createHousing(world, { box, cylinder, sphere, beam, canvasTextur
             flowerBed(green, side * 6.35, -side * 1.78, 2.7, 1.15);
             tree(green, side * 11.8, side * 2.67, 4.8);
             tree(green, side * 3.38, -side * 2.42, 4.18);
-            lamp(side * 12.18, middle.z - side * 1.45);
-            lamp(side * 1.66, middle.z + side * 2.57);
 
             // Short hedges shelter the benches while leaving both entrances
             // and the cross-town sidewalk unobstructed.

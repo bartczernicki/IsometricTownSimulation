@@ -95,6 +95,7 @@ internal sealed class Breakdowns(TownSimulation town)
     /// <returns><see langword="true"/> if every sample leaves room for the driver.</returns>
     internal bool InspectionClear(Car c, Point door, Point forward)
     {
+        if (!town.SceneGeometry.WalkingPathClear(door, door + forward * 1.86)) return false;
         for (var i = 0; i <= 6; i++)
         {
             var p = door + forward * (.31 * i);
@@ -201,7 +202,7 @@ internal sealed class Breakdowns(TownSimulation town)
             stop.Stage = car.Broken ? "walking to hood" : "returning";
             n.State = car.Broken ? "Walking to the engine" : "Returning to the driver’s seat";
             var next = n.Position + delta.Normalized * Math.Min(delta.Length, dt * n.Pace);
-            if (town.Society.NearbyCars(next, 6).Any(other => other != car && Society.InsideVehicle(next, other))) return;
+            if (!town.SceneGeometry.WalkingPathClear(n.Position, next) || town.Society.VehicleBlocksStep(n.Position, next, car)) return;
             n.Walking = true;
             n.Position = next;
             n.Yaw = Math.Atan2(delta.X, delta.Z);

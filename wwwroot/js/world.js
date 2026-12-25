@@ -266,22 +266,23 @@ export function createWorld(scene, layout) {
         statics.add(frame);
         const iron = material('#465953', { metalness: .55, roughness: .46 });
         box(frame, '#baa688', -.37, .25, 0, 1.88, .34, 6.8);
-        for (const z of [-3.18, 0, 3.18]) {
-            cylinder(frame, iron, -1.23, .83, z, .056, .88);
-            cylinder(frame, '#766755', -1.23, .46, z, .09, .08);
-            sphere(frame, '#b69b69', -1.23, 1.29, z, .076);
+        const railX = -rack.railOffset, end = rack.railHalfLength;
+        for (const z of [-end, 0, end]) {
+            cylinder(frame, iron, railX, .83, z, .056, .88);
+            cylinder(frame, '#766755', railX, .46, z, rack.postRadius, .08);
+            sphere(frame, '#b69b69', railX, 1.29, z, .076);
         }
         for (const y of [.71, 1.19])
-            beam(frame, iron, [-1.23, y, -3.18], [-1.23, y, 3.18], .045);
+            beam(frame, iron, [railX, y, -end], [railX, y, end], .045);
         for (const space of rack.spaces) {
             const z = (space.x - rack.x) * Math.sin(rack.yaw) + (space.z - rack.z) * Math.cos(rack.yaw);
             // Enamel wheel emblems distinguish an empty rack from a fence.
-            rounded(frame, '#345750', -1.22, .95, z, .06, .5, 1.22);
+            rounded(frame, '#345750', railX + .01, .95, z, .06, .5, 1.22);
             for (const wheel of [-.29, .29])
-                mesh(frame, 'torus', '#f0dba9', -1.175, .93, z + wheel, .15, .15, .15, Math.PI / 2);
+                mesh(frame, 'torus', '#f0dba9', railX + .055, .93, z + wheel, .15, .15, .15, Math.PI / 2);
             for (const [a,b] of [[[-.29,.93],[-.12,1.09]], [[-.12,1.09],[0,.93]], [[0,.93],[-.29,.93]],
                 [[-.12,1.09],[.21,1.09]], [[.21,1.09],[0,.93]], [[.29,.93],[.17,1.15]]])
-                beam(frame, '#f0dba9', [-1.175,a[1],z+a[0]], [-1.175,b[1],z+b[0]], .016);
+                beam(frame, '#f0dba9', [railX + .055,a[1],z+a[0]], [railX + .055,b[1],z+b[0]], .016);
         }
     }
 
@@ -426,7 +427,7 @@ export function createWorld(scene, layout) {
         const p = building(x, z, width, height, 8.5, rotation, color, name, subtitle);
         const front = 4.4;
         roofProps(p, width, 8.5, height);
-        door(p, width / 3, front);
+        door(p, height < 6 ? 3.067 : width / 3, front);
         const singleStory = height < 6;
         if (singleStory) {
             streetWindows(world.envelopes.get(p), awningColor, [[-2.56, 2.79], [.58, 2.79]]);
@@ -454,20 +455,25 @@ export function createWorld(scene, layout) {
     const barber = shop(-33.2, -10, 'Frank’s Barber', 'Frank returned from the Pacific last fall. A haircut is 35 cents; the conversation is always free.', '#a95e4c', '#436e71', Math.PI / 2, 9, 8.7, 'HAIRCUTS\n35¢');
     shop(-33.2, 0, 'Maplewood Pharmacy', 'A cherry phosphate at the soda counter, a prescription wrapped in brown paper. Dr. Ellis knows everyone by name.', '#ba8058', '#648169', Math.PI / 2, 9, 10.2, 'SODA\nFOUNTAIN');
     shop(-33.2, 10, 'Rose’s Bakery', 'Fresh peach pies cool in the window. Rose has been up since five, baking for the Saturday picnic.', '#b5634b', '#b54e46', Math.PI / 2, 9, 8.8, 'FRESH\nPEACH PIES');
-    shop(-10, -32, 'Harris Hardware', 'Nails by the pound, seed packets, and advice on anything that needs mending. A new shipment arrives on the afternoon train.', '#995d46', '#b48645', 0, 9.2, 5.36, 'GARDEN\nSEEDS');
+    shop(-10, -32, 'Harris Hardware', 'Nails by the pound, seed packets, and advice on anything that needs mending. A new shipment arrives on the afternoon train.', '#995d46', '#b48645', 0, 8.8, 5.36, 'GARDEN\nSEEDS');
     shop(0, -32, 'The Book Nook', 'Adventure stories and a quiet corner. The window still carries a handwritten WELCOME HOME for returning servicemen.', '#b98161', '#456f64', 0, 9.2, 5.58, 'WELCOME\nHOME');
-    shop(10, -32, 'Maplewood Post', 'Letters cross the country for three cents. Saturday’s delivery includes a postcard from a brother in California.', '#ad624c', '#6d8380', 0, 9.2, 5.36, 'LETTERS\n3¢');
+    shop(10, -32, 'Maplewood Post', 'Letters cross the country for three cents. Saturday’s delivery includes a postcard from a brother in California.', '#ad624c', '#6d8380', 0, 8.8, 5.36, 'LETTERS\n3¢');
+    // The same footprint sets the facade width and the walking clearance on each corner.
+    function cornerBuilding(id, height, ...details) {
+        const { x, z, halfWidth, halfDepth } = layout.cornerBuildings.find(wall => wall.id === id);
+        return building(x, z, halfWidth * 2, height, halfDepth * 2, 0, ...details);
+    }
     // Preserve place-6, the original lot and the sidewalk approach at (13, 37.1).
-    const police = building(9, 32, 12, 5.5, 8.5, 0, '#ad6f54', 'Maplewood Police Station',
+    const police = cornerBuilding('police', 5.5, '#ad6f54', 'Maplewood Police Station',
         'The desk faces Main Street. Behind the brass rail, the duty officer keeps the station log and looks after the four places in the holding cell.', 'POLICE STATION');
     const precinct = world.envelopes.get(police);
     door(police, 4, 4.4, palette.navy);
     precinct.glass = windowGlass();
-    glazedWall(police, 0, 4.25, 0, 12, 5.5, {
+    glazedWall(police, 0, 4.25, 0, precinct.w, 5.5, {
         paint: precinct.material, frame: '#ead8ae', rail: palette.navy, glass: precinct.glass, sill: .94, head: 3.12
-    }, [[-4.2, 2.16], [-1.41, 2.16], [1.38, 2.16]], precinct.openings);
-    roofProps(police, 12, 8.5, 5.5);
-    for (const x of [-5.66, 2.92, 5.11]) {
+    }, [[-3.97, 1.8], [-1.41, 2.16], [1.38, 2.16]], precinct.openings);
+    roofProps(police, precinct.w, 8.5, 5.5);
+    for (const x of [-5.1, 2.92, 5.11]) {
         box(police, '#d0b897', x, 1.73, 4.36, .38, 3.46, .3);
         for (const y of [.28, 3.24]) box(police, '#edd6aa', x, y, 4.385, .56, .38, .39);
     }
@@ -499,11 +505,11 @@ export function createWorld(scene, layout) {
     for (const y of [-.87, .87]) sphere(pole, '#d8dbca', 0, y, 0, .29, .17, .29);
 
     // Bijou's ornate frontage has a curved canopy, bulbs and a period-correct bill.
-    const theater = building(-33, 32, 16, 12.8, 10, 0, '#bc8e6b', 'The Bijou Theatre', 'Tonight: the Marx Brothers in A Night in Casablanca, released this very summer. Balcony 35¢. Matinee 20¢.');
-    roofProps(theater, 16, 10, 12.8);
+    const theater = cornerBuilding('theatre', 12.8, '#bc8e6b', 'The Bijou Theatre', 'Tonight: the Marx Brothers in A Night in Casablanca, released this very summer. Balcony 35¢. Matinee 20¢.');
+    roofProps(theater, world.envelopes.get(theater).w, 10, 12.8);
     for (const x of [-6.5, 6.5]) {
-        box(theater, '#e4c9a0', x, 6.4, 5.25, 1, 12.8, .6);
-        for (let y = 2; y < 12; y += 1.7) box(theater, '#cbad7e', x, y, 5.63, 1.3, .25, .3);
+        box(theater, '#e4c9a0', x, 6.4, 5.2, 1, 12.8, .54);
+        for (let y = 2; y < 12; y += 1.7) box(theater, '#cbad7e', x, y, 5.36, 1.3, .25, .3);
     }
     for (const x of [-3.5, 0, 3.5]) door(theater, x, 5.16, '#975240');
     shopWindows(world.envelopes.get(theater), false);
@@ -514,14 +520,14 @@ export function createWorld(scene, layout) {
     const neon = text(theater, 'B I J O U', 0, 10.4, 5.65, 9.5, 2.15, '#f7be79', '#9b5145', { glow: true, serif: true, size: 72 });
     world.animated.push({ type: 'neon', object: neon, material: neon.material });
     world.marquee = buildMarquee(theater, marquee, bill);
-    for (const x of [-6.5, 6.5]) text(theater, 'B\nI\nJ\nO\nU', x, 2.1, 5.82, 1.1, 2.9, '#f2d695', '#9b5346', { serif: true });
+    for (const x of [-6.5, 6.5]) text(theater, 'B\nI\nJ\nO\nU', x, 2.1, 5.48, 1.1, 2.9, '#f2d695', '#9b5346', { serif: true });
     for (let x = -5.5; x < 6; x += 1.6) box(theater, '#b37852', x, 7.6, 5.35, .35, 2.3, .3);
 
-    const diner = building(-7, 30.75, 16.5, 4.8, 6.5, 0, '#c7b998', 'Zofia’s Diner', 'A nickel jukebox plays softly while Zofia pours another coffee. The blue-plate special is meatloaf, potatoes, and peach cobbler.');
+    const diner = cornerBuilding('diner', 4.8, '#c7b998', 'Zofia’s Diner', 'A nickel jukebox plays softly while Zofia pours another coffee. The blue-plate special is meatloaf, potatoes, and peach cobbler.');
     const dinerMetal = material('#c3ccc1', { metalness: .65, roughness: .3 }), dinerShell = world.envelopes.get(diner);
     dinerShell.material = dinerMetal;
     for (const y of [.48, .7, 3.37, 4.1]) {
-        if (y < 3.2) { box(diner, '#5e8b88', -1.45, y, 3.36, 14.15, .115, .14); box(diner, '#5e8b88', 7.95, y, 3.36, 1.15, .115, .14); }
+        if (y < 3.2) { box(diner, '#5e8b88', -.9, y, 3.36, 13, .115, .14); box(diner, '#5e8b88', 7.32, y, 3.36, .16, .115, .14); }
         else box(diner, '#5e8b88', 0, y, 3.5, 17.05, .11, .14);
     }
     door(diner, 6.5, 3.55, '#467773');
@@ -534,12 +540,11 @@ export function createWorld(scene, layout) {
     for (const x of [-5, 3]) cylinder(diner, '#d4c59e', x, 5.7, 2.75, .05, 1.9);
     // Seats face across each table. Keep the through sidewalk at z=37.9 clear.
     rounded(statics, '#cab897', -9, .25, 35.65, 9.35, .34, 2.6);
-    for (const x of [-12, -9, -6]) {
-        const z = 35.65;
+    for (const { x, z, halfWidth: radius } of layout.cafeTables) {
         cylinder(statics, '#55716a', x, .46, z, .29, .07);
         cylinder(statics, '#55716a', x, .88, z, .065, .82);
-        cylinder(statics, '#b35343', x, 1.26, z, .5, .09);
-        cylinder(statics, palette.cream, x, 1.31, z, .485, .04);
+        cylinder(statics, '#b35343', x, 1.26, z, radius, .09);
+        cylinder(statics, palette.cream, x, 1.31, z, radius - .015, .04);
         box(statics, '#b35343', x, 1.41, z - .25, .15, .16, .095);
         box(statics, '#fffae9', x, 1.51, z - .25, .12, .055, .022);
         for (const side of [-1, 1]) bench(statics, x + side * .92, z, -side * Math.PI / 2, .84);
@@ -548,15 +553,15 @@ export function createWorld(scene, layout) {
     const gas = new THREE.Group(); gas.position.set(33, .45, 31); statics.add(gas); gas.updateWorldMatrix(true, false);
     const garage = buildGarage(world, gas, door, roofOutlet);
     const apronStart = gas.children.length;
-    for (const x of [-3.2, 3.2]) fuelPump(gas, x, 3.05);
+    for (const pump of layout.fuelPumps) fuelPump(gas, pump.x - gas.position.x, pump.z - gas.position.z, pump.halfWidth);
     // A single box around the shop and pumps would also cover the attendant
     // and the vehicle. Test their actual silhouettes inside the forecourt.
     const garageStory = world.register(gas, { name: 'Miller’s Service Station', kind: 'BUILDING', description: 'Eighteen cents a gallon, a clean windshield, and a patient mechanic. The bell over the driveway rings each time a motorist pulls in.', status: 'Full service · Gasoline 18¢', followable: false });
     garageStory.pickRadius = 15;
     garage.fixed = new Set(gas.children.slice(apronStart));
 
-    function fuelPump(p, x, z) {
-        cylinder(p, '#ad5a43', x, .6, z, .5, .4); rounded(p, '#b65442', x, 1.4, z, .85, 1.5, .8);
+    function fuelPump(p, x, z, radius) {
+        cylinder(p, '#ad5a43', x, .6, z, radius, .4); rounded(p, '#b65442', x, 1.4, z, .85, 1.5, .8);
         rounded(p, '#eee0b9', x, 2.55, z, 1.1, 1.25, .95);
         text(p, 'GALLONS', x, 2.75, z + .5, .95, .28, '#324f44', '#eee1bc', { border: false });
         const meter = text(p, '00.00', x, 2.34, z + .51, .9, .36, '#eee1bc', '#364d43', { meter: true, border: false });
@@ -630,7 +635,7 @@ export function createWorld(scene, layout) {
     const cottageColors = ['#ddd1a8', '#aabfa4', '#d7b094'];
     layout.cottages.forEach((site, i) => house(site, cottageColors[i]));
 
-    const station = building(-33, -33, 16, 5.4, 8.5, 0, '#ae7355', 'Maplewood Station', 'The 3:15 from Chicago brings mail, market crates, and someone coming home. Listen for the whistle at the crossing.', 'RAILWAY');
+    const station = cornerBuilding('station', 5.4, '#ae7355', 'Maplewood Station', 'The 3:15 from Chicago brings mail, market crates, and someone coming home. Listen for the whistle at the crossing.', 'RAILWAY');
     pitchedRoof(station, 17.5, 9.5, 5.4, '#55766b', .32);
     door(station, 0, 4.35);
     streetWindows(world.envelopes.get(station), '#436557',
@@ -638,12 +643,14 @@ export function createWorld(scene, layout) {
     text(station, 'M A P L E W O O D', 0, 4.7, 4.56, 13, .8, '#eee0b5', '#436557', { serif: true, size: 46 });
     const platformStart = station.children.length;
     box(station, '#cbb997', 0, .2, -14.5, 22, .4, 2.2);
-    for (const x of [-9, 9]) cylinder(station, '#7b8d77', x, 2.7, -14.1, .1, 5);
+    for (const { x, z } of layout.platformPosts)
+        cylinder(station, '#7b8d77', x - station.position.x, 2.7, z - station.position.z, .1, 5);
     box(station, '#526e61', 0, 5.3, -14.5, 23, .25, 2.9);
-    for (const side of [-1, 1]) {
-        bench(station, side * 6, -14.1, Math.PI, 3);
-        crate(station, side * 9.9, .4, -14.8);
-        crate(station, side * 9.9, .4, -13.9);
+    for (const { x, z, yaw } of layout.platformBenches)
+        bench(station, x - station.position.x, z - station.position.z, yaw);
+    for (const { x, z } of layout.platformCrates) {
+        crate(station, x - station.position.x, .4, z - station.position.z);
+        crate(station, x - station.position.x, 1.2, z - station.position.z);
     }
     for (const x of [-7.8, -2.6, 2.6, 7.8]) {
         cylinder(station, '#2f443e', x, 4.925, -13.81, .032, .6);
@@ -664,13 +671,17 @@ export function createWorld(scene, layout) {
     }
 
     // Central square: cobblestone promenades around the fountain and civic clock.
+    const square = Object.fromEntries(layout.squareFixtures.map(item => [item.id, item]));
+    const basin = square.fountain, tower = square.clock;
     rounded(statics, '#d5c4a2', 0, .2, 0, 30, .35, 30);
     for (let x = -14; x < 15; x += .8) for (let z = -14; z < 15; z += .8) {
-        if (Math.abs(x) < 2.3 || Math.abs(z) < 2.3 || Math.abs(x) > 12 || Math.abs(z) > 12) box(statics, choose(['#d9caa8', '#c6b695', '#e4d4b3']), x, .392, z, .73, .07, .73);
+        if (x > -3 && x < 2.3 || z > -3.6 && z < 2.3 || Math.abs(x) > 11.6 || Math.abs(z) > 11.6)
+            box(statics, choose(['#d9caa8', '#c6b695', '#e4d4b3']), x, .392, z, .73, .07, .73);
     }
-    for (const x of [-7.3, 7.3]) for (const z of [-7.3, 7.3]) rounded(statics, turf, x, .39, z, 9.8, .15, 9.8);
-    const fountain = new THREE.Group(); fountain.position.set(2, .45, 1.5); statics.add(fountain);
-    cylinder(fountain, '#c2bda2', 0, .24, 0, 3.5, .4);
+    for (const [x, width] of [[-7.3, 8.6], [7, 9.2]]) for (const [z, depth] of [[-7.6, 8], [7, 9.2]])
+        rounded(statics, turf, x, .39, z, width, .15, depth);
+    const fountain = new THREE.Group(); fountain.position.set(basin.x, .45, basin.z); statics.add(fountain);
+    cylinder(fountain, '#c2bda2', 0, .24, 0, basin.halfWidth, .4);
     cylinder(fountain, '#e6d3ab', 0, .53, 0, 3.2, .45);
     const waterMat = material('#67b4b1', { metalness: .45, roughness: .18, transparent: true, opacity: .85 });
     cylinder(fountain, waterMat, 0, .77, 0, 2.95, .06);
@@ -686,8 +697,8 @@ export function createWorld(scene, layout) {
     for (const r of [.8, 1.5, 2.2]) { const ring = mesh(fountain, 'torus', material('#c8e6d8', { transparent: true, opacity: .4 }), 0, .815, 0, r, r, .14); ring.rotation.x = Math.PI / 2; world.animated.push({ type: 'ripple', object: ring, phase: r }); }
     const fountainStory = world.register(fountain, { name: 'The Founders’ Fountain', kind: 'TOWN SQUARE', description: 'Built in 1906 by public subscription. On the hour a ring of jets rises around the bowl and a crown of water dances above the square.', status: 'Water flowing · Wishes welcome', followable: false }, [7, 4, 7]);
     world.fountain = createFountainDisplay(dynamic, fountain.position, fountainStory);
-    const clock = new THREE.Group(); clock.position.set(-7, .45, -6); statics.add(clock);
-    rounded(clock, '#c6b28b', 0, .3, 0, 4.8, .6, 4.8);
+    const clock = new THREE.Group(); clock.position.set(tower.x, .45, tower.z); statics.add(clock);
+    rounded(clock, '#c6b28b', 0, .3, 0, tower.halfWidth * 2, .6, tower.halfDepth * 2);
     box(clock, brick('#b37c59'), 0, 5.1, 0, 3.6, 9.8, 3.6);
     for (const y of [1, 6.3, 9.9, 12.5]) box(clock, '#e8d4aa', 0, y, 0, 4.2, .28, 4.2);
     box(clock, '#e8d1a2', 0, 11.3, 0, 4, 2.5, 4);
@@ -719,13 +730,16 @@ export function createWorld(scene, layout) {
     mesh(clock, 'cone', '#58735f', 0, 14.65, 0, 3.04, 3, 3.04, Math.PI / 4);
     cylinder(clock, '#c7b279', 0, 16.45, 0, .075, 1.2);
     world.register(clock, { name: 'Maplewood Clock Tower', kind: 'LANDMARK', description: 'The brass bell marks the hours. After the war, the town planted four young maples here in memory of those who did not return.', status: 'Keeping town time since 1872', followable: false }, [5, 17, 5]);
-    for (const [x, z, ry] of [[-6, 5, 0], [7, 6, 0], [7, -6, Math.PI], [-8, 10, 0], [10, 2, Math.PI / 2], [-10, 2, -Math.PI / 2]]) bench(statics, x, z, ry, 3);
-    // Keep the last approaches and the front edges of all six benches clear.
-    for (const [x, z] of [[-8, -10], [7.2, 10], [-9.9, 8.1], [4, -6], [3.5, 10], [-4.3, 10]]) flowerBed(statics, x, z, 3.3, 1.6);
-    for (const { x, z, height } of layout.squareTrees) tree(statics, x, z, height);
-    const gazebo = new THREE.Group(); gazebo.position.set(7.5, .45, -9.8); statics.add(gazebo);
-    cylinder(gazebo, '#d6c9a4', 0, .2, 0, 2.18, .4);
-    for (let a = 0; a < Math.PI * 2; a += Math.PI / 3) { const x = Math.cos(a) * 1.91, z = Math.sin(a) * 1.91; cylinder(gazebo, '#f0e2ba', x, 2.1, z, .075, 3.5); }
+    for (const { id, x, z, yaw } of layout.squareBenches)
+        bench(statics, x, z, yaw, 2 * Math.max(square[id].halfWidth, square[id].halfDepth));
+    // The walking footprint includes the raised border added by flowerBed.
+    for (const bed of layout.squareFixtures.filter(item => item.id.startsWith('square-bed-')))
+        flowerBed(statics, bed.x, bed.z, bed.halfWidth * 2 - .25, bed.halfDepth * 2 - .25);
+    for (const site of layout.squareTrees) streetTree(site);
+    const gazebo = new THREE.Group(); gazebo.position.set(layout.bandstand.x, .45, layout.bandstand.z); statics.add(gazebo);
+    cylinder(gazebo, '#d6c9a4', 0, .2, 0, layout.bandstandRadius, .4);
+    for (const post of layout.squareFixtures.filter(item => item.id.startsWith('gazebo-post-')))
+        cylinder(gazebo, '#f0e2ba', post.x - gazebo.position.x, 2.1, post.z - gazebo.position.z, post.halfWidth, 3.5);
     // Summer concert bunting along the six faces of the bandstand.
     const swags = ['#ae4d41', '#ffedce', '#38506b'];
     for (let face = 0; face < 6; face++) {
@@ -765,8 +779,11 @@ export function createWorld(scene, layout) {
         for (const y of [.75, 1.25]) box(g, '#efe4c4', 0, y, 0, length, .12, .08);
         for (let a = -length / 2; a <= length / 2; a += .45) { box(g, '#f3e8ca', a, .95, 0, .18, 1.3, .13); mesh(g, 'cone', '#f3e8ca', a, 1.64, 0, .13, .24, .13, Math.PI / 4); }
     }
-    function tree(p, x, z, height = 5, baseRadius = .9) {
-        cylinder(p, '#7b6a47', x, height * .33, z, height * .064, height * .66);
+    function streetTree({ x, z, height, trunkRadius }) {
+        tree(statics, x, z, height, .9, trunkRadius);
+    }
+    function tree(p, x, z, height = 5, baseRadius = .9, trunkRadius = height * .064) {
+        cylinder(p, '#7b6a47', x, height * .33, z, trunkRadius, height * .66);
         const spread = Math.min(.7, baseRadius - .09);
         for (let i = 0; i < 3; i++) beam(p, '#7b6a47', [x, height * .48, z], [x + (i - 1) * spread, height * .77, z + .4 * (i % 2)], .09);
         p.updateWorldMatrix(true, false);
@@ -784,7 +801,7 @@ export function createWorld(scene, layout) {
         for (const xx of [-.35, .35]) box(p, '#8e6e49', x + xx, y + .4, z + .43, .1, .8, .07);
     }
     function lamp(x, z) {
-        cylinder(statics, '#486554', x, .54, z, .27, .23);
+        cylinder(statics, '#486554', x, .54, z, layout.lampRadius, .23);
         cylinder(statics, '#496555', x, 2.7, z, .085, 4.8);
         cylinder(statics, '#637761', x, 5.14, z, .28, .2);
         sphere(statics, lampGlass, x, 5.55, z, .4, .53, .4);
@@ -792,30 +809,10 @@ export function createWorld(scene, layout) {
         for (const a of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) beam(statics, '#486554', [x + Math.cos(a) * .28, 5.15, z + Math.sin(a) * .28], [x + Math.cos(a) * .28, 5.94, z + Math.sin(a) * .28], .025);
         world.lamps.push({ x, z });
     }
-    // Lampposts belong on the building side of the pullouts. The two rows
-    // beside the square also need room for a turning truck's rear overhang.
-    for (const [x, z] of [
-        [-24, -35], [-26.45, -9], [-26.45, 8.4], [-24, 33],
-        [-15.4, -35], [-12.35, -10], [-12.35, 8], [-14.6, 35.7],
-        [15.4, -35], [12.35, -10], [12.35, 8], [15.7, 33],
-        [25.4, -38.8], [23.75, -6.5], [23.75, 6.5], [26.3, 31.96],
-        [-37, -27.7], [-6, -27.35], [10.7, -25.4], [39.8, -25.4],
-        [-37, 25.4], [2, 27.75], [15.1, 25.4], [40.42, 32.26]
-    ]) lamp(x, z);
-    // Keep the seeded order while planting on the verges between parking rows.
-    for (const x of [-42, -26, 26, 42]) for (const z of [-37, 37]) {
-        // Keep trunks and branches off the tow stand, the fuel pullouts
-        // and the wrecker's path east through both workshop bays.
-        const byLamp = x === 26 && z === -37, byExit = x === 42 && z === 37;
-        const vergeX = byLamp ? 27.84 : byExit ? 40.56 : x;
-        const vergeZ = Math.abs(x) === 26 ? Math.sign(z) * 38.8 : byExit ? 34.84 : z;
-        if (random() > .2) tree(statics, vergeX, vergeZ, between(4, 7));
-    }
-    for (const side of [-1, 1]) for (const z of [-40, -23, -17, 17, 23, 47])
-        tree(statics, side * (Math.abs(z) < 40 ? 54 : 52), z, between(4, 6));
+    for (const { x, z } of layout.streetLamps) lamp(x, z);
+    for (const site of layout.vergeTrees) streetTree(site);
     for (const x of [-40, -27, -6, 12, 32, 46]) tree(statics, x, -53, between(3.7, 5.5));
-    for (const { x, z } of layout.districtTrees)
-        tree(statics, x, z, between(3.7, 5.5));
+    for (const site of layout.districtTrees) streetTree(site);
     for (const { x: hydrantX, z } of layout.hydrants) {
         cylinder(statics, palette.red, hydrantX, .87, z, .2, .8); sphere(statics, palette.red, hydrantX, 1.35, z, .25, .17, .25);
         cylinder(statics, '#bd6550', hydrantX, 1, z, .14, .65, Math.PI / 2); box(statics, '#cdb290', hydrantX, 1.5, z, .12, .13, .12);
@@ -850,8 +847,9 @@ export function createWorld(scene, layout) {
     });
     const flagGeo = new THREE.PlaneGeometry(2.6, 1.35, 12, 4); const flagMesh = new THREE.Mesh(flagGeo, new THREE.MeshStandardMaterial({ map: flagTex, side: THREE.DoubleSide, roughness: .8 })); flagMesh.position.set(1.3, -.6, 0); flag.add(flagMesh); world.animated.push({ type: 'flag', object: flagMesh, phase: 0, base: flagGeo.attributes.position.array.slice() });
 
-    const newsstand = new THREE.Group(); newsstand.position.set(-12, .45, 25.4); statics.add(newsstand);
-    rounded(newsstand, '#5e7b64', 0, 1.2, 0, 3.5, 2.4, 1.8);
+    const kiosk = square.newsstand;
+    const newsstand = new THREE.Group(); newsstand.position.set(kiosk.x, .45, kiosk.z); statics.add(newsstand);
+    rounded(newsstand, '#5e7b64', 0, 1.2, 0, kiosk.halfWidth * 2, 2.4, (kiosk.halfDepth - .08) * 2);
     box(newsstand, '#416856', 0, 2.65, 0, 4.3, .25, 2.5);
     // Newspapers face the street as well as the narrow walk next to the diner.
     backOfSign(text(newsstand, 'DAILY NEWS', 0, 2.2, .94, 3.2, .58, '#eddbad', '#466957', { size: 48 }), -.94);
@@ -861,9 +859,9 @@ export function createWorld(scene, layout) {
         backOfSign(cover, -.97);
     }
     world.register(newsstand, { name: 'The Corner Newsstand', kind: 'BUILDING', description: 'EXTRA! The town’s youngest entrepreneur sells the Daily News, LIFE magazine, and a few highly embellished stories.', status: 'Daily News · 5¢', followable: false }, [4.3, 3, 2.5]);
-    for (const { x, z, facingX, facingZ } of layout.mailStops) {
+    for (const { boxX, boxZ, facingX, facingZ } of layout.mailStops) {
         const mailbox = new THREE.Group();
-        mailbox.position.set(x - .95 * facingX, .43, z - .95 * facingZ);
+        mailbox.position.set(boxX, .43, boxZ);
         mailbox.rotation.y = Math.atan2(facingX, facingZ);
         statics.add(mailbox);
         cylinder(mailbox, '#9a835d', 0, .55, 0, .055, 1.1);
@@ -883,7 +881,7 @@ export function createWorld(scene, layout) {
     }
     // Hopscotch chalk marks beside the residential pavement.
     for (let k = 0; k < 7; k++) {
-        const x = 25.4 + (k % 3 === 0 ? .4 : 0), z = 2 + k * .65;
+        const x = 25.1 - (k % 3 === 0 ? .28 : 0), z = 2 + k * .65;
         for (const dx of [-.27, .27]) box(statics, '#ede1bc', x + dx, .429, z, .025, .01, .58);
         for (const dz of [-.29, .29]) box(statics, '#ede1bc', x, .43, z + dz, .55, .01, .025);
         const chalk = text(statics, `${k + 1}`, x, .441, z, .33, .33, '#486146', '#d9c8a5', { size: 75, border: false }); chalk.rotation.x = -Math.PI / 2;
@@ -909,15 +907,15 @@ export function createWorld(scene, layout) {
             return building(x - facingX * leaf, z - (facingX ? 0 : facingZ * leaf), w, h, d,
                 facingX ? facingX * Math.PI / 2 : facingZ < 0 ? Math.PI : 0, color, name, description, kind, id);
         };
+        const playLayout = layout.playground;
         const school = frontage('school', 4.92, 13, 5.1, 9.5, '#a35f4d', 'Kamila Elementary School',
             'Sunlight falls across the desks of the summer class. At ten the children head to Iza’s Playground for recess.', 'SCHOOL');
         pitchedRoof(school, 13, 10.5, 5.1, '#526c62', .22);
         door(school, 0, 4.92, '#526b5d');
         classroomWindows(world.envelopes.get(school));
-        for (const x of [-1.08, 1.08]) {
-            cylinder(school, '#e5d7b7', x, 1.77, 5.46, .14, 3.54);
-            box(school, '#e5d7b7', x, 3.4, 5.46, .41, .24, .44);
-        }
+        // Wall brackets support the canopy above both files of pupils.
+        for (const x of [-1.08, 1.08])
+            beam(school, '#e5d7b7', [x, 2.54, 4.73], [x, 3.44, 5.8], .1);
         box(school, '#e5d7b7', 0, 3.55, 5.3, 3.12, .25, 1.4);
         box(school, '#825244', 0, 4.25, 5.22, 10.5, 1.11, .14);
         text(school, 'KAMILA ELEMENTARY SCHOOL', 0, 4.25, 5.3, 10.5, 1.11, '#f2dfb5', '#825244', { serif: true });
@@ -942,9 +940,10 @@ export function createWorld(scene, layout) {
         marketWindows(world.envelopes.get(market));
         awning(market, 13.2, 5.22, 3.7, '#597e65', .5);
         text(market, 'PARKER’S FRESH MARKET', 0, 4.33, 5.46, 12.5, .82, '#f4dfb4', '#446954', { serif: true });
-        for (const x of [-5.8, 5.8]) {
-            crate(market, x, .1, 6.4);
-            for (let k = 0; k < 8; k++) sphere(market, k % 2 ? '#de9e56' : '#a86148', x + (k % 4 - 1.5) * .18, 1, 6.4 + Math.floor(k / 4) * .2, .13);
+        for (const stall of playLayout.marketCrates) {
+            const x = stall.x - market.position.x, z = stall.z - market.position.z;
+            crate(market, x, .1, z);
+            for (let k = 0; k < 8; k++) sphere(market, k % 2 ? '#de9e56' : '#a86148', x + (k % 4 - 1.5) * .18, 1, z + Math.floor(k / 4) * .2, .13);
         }
         recordBounds('market', market);
         for (const [id, name, label, color, kind, description] of [
@@ -961,16 +960,21 @@ export function createWorld(scene, layout) {
         const playgroundSite = sites.get('hall');
         const playground = new THREE.Group();
         playground.position.set(playgroundSite.x, .43, playgroundSite.z + 4.25); statics.add(playground);
-        rounded(playground, '#b7bd8c', 0, .03, 0, 3.9, .06, 7.4);
-        for (const x of [-1.7, 1.7]) beam(playground, '#4d756a', [x, .1, -3.2], [x, 3.76, -3.2], .045);
-        box(playground, '#4d756a', 0, 3.31, -3.2, 3.7, .92, .13);
-        const playgroundSign = text(playground, 'IZA’S\nPLAYGROUND', 0, 3.31, -3.13, 3.7, .92, '#f7e7c2', '#4d756a', { serif: true });
-        backOfSign(playgroundSign, -3.27);
+        rounded(playground, '#b7bd8c', 0, .03, .1, 3.9, .06, 7.2);
+        const signZ = playLayout.gatePosts[0].z - playground.position.z;
+        for (const post of playLayout.gatePosts) {
+            const x = post.x - playground.position.x;
+            beam(playground, '#4d756a', [x, .1, signZ], [x, 3.76, signZ], post.halfWidth);
+        }
+        box(playground, '#4d756a', 0, 3.31, signZ, 3.7, .92, .13);
+        const playgroundSign = text(playground, 'IZA’S\nPLAYGROUND', 0, 3.31, signZ + .07, 3.7, .92, '#f7e7c2', '#4d756a', { serif: true });
+        backOfSign(playgroundSign, signZ - .07);
 
         const swingX = -.95, swingZ = -.7;
-        for (const x of [swingX - .65, swingX + .65]) {
-            for (const z of [swingZ - .55, swingZ + .55])
-                beam(playground, '#6d8171', [x, .1, z], [x, 2.45, swingZ], .055);
+        for (const support of playLayout.swingSupports) {
+            const x = support.x - playground.position.x, spread = support.halfDepth - support.halfWidth;
+            for (const z of [swingZ - spread, swingZ + spread])
+                beam(playground, '#6d8171', [x, .1, z], [x, 2.45, swingZ], support.halfWidth);
         }
         beam(playground, '#b86b51', [swingX - .74, 2.45, swingZ], [swingX + .74, 2.45, swingZ], .07);
         // Move both ropes and the plank about the same bearing as the rider.
@@ -991,25 +995,29 @@ export function createWorld(scene, layout) {
         world.animated.push({ type: 'swing', object: swing });
 
         const slideX = 1.05, bottom = -1.6, top = -.4, exit = .95;
-        for (const x of [slideX - .39, slideX + .39]) {
+        for (const rail of playLayout.slideRails) {
+            const x = rail.x - playground.position.x;
             beam(playground, '#a7634e', [x, .1, bottom], [x, 1.9, top], .045);
             beam(playground, '#a7634e', [x, .1, .35], [x, 1.9, top], .045);
-            beam(playground, '#d6a957', [x, 2, top], [x, .38, exit], .05);
+            beam(playground, '#d6a957', [x, 2, top], [x, .38, exit], rail.halfWidth);
             beam(playground, '#d6a957', [x, 1.9, top], [x, 2.25, top], .04);
             sphere(playground, '#a7634e', x, 2.25, top, .055);
         }
         for (let step = 1; step <= 5; step++) {
             const z = THREE.MathUtils.lerp(bottom, top, step / 5);
-            box(playground, '#d7bc84', slideX, .1 + step * .36, z, .78, .06, .16);
+            box(playground, '#d7bc84', slideX, .1 + step * .36, z, .86, .06, .16);
         }
-        const chute = box(playground, '#dbb764', slideX, 1.09, (top + exit) / 2, .76, .09, Math.hypot(1.62, exit - top));
+        const chute = box(playground, '#dbb764', slideX, 1.09, (top + exit) / 2, .84, .09, Math.hypot(1.62, exit - top));
         chute.rotation.x = Math.atan2(1.62, exit - top);
         world.playground.chute = {
             top: playground.position.y + 1.9, bottom: playground.position.y + .28,
             slope: chute.rotation.x
         };
-        rounded(playground, '#d3b58a', 0, .14, 2.65, 3.35, .28, 1.5);
-        rounded(playground, '#eed6a4', 0, .3, 2.65, 3.05, .06, 1.2);
+        // A low step along the open front leads to both digging places.
+        rounded(playground, '#d3b58a', 0, .07, 2.65, 3.35, .14, 1.5);
+        for (const x of [-1.6, 1.6]) box(playground, '#d3b58a', x, .21, 2.65, .15, .3, 1.5);
+        box(playground, '#d3b58a', 0, .21, 3.325, 3.05, .3, .15);
+        rounded(playground, '#eed6a4', 0, .23, 2.65, 3.05, .2, 1.2);
         cylinder(playground, '#b3563e', -1.26, .47, 2.76, .14, .27);
         cylinder(playground, '#ecc681', -1.26, .6, 2.76, .122, .02);
         for (const x of [-.2, .2]) cylinder(playground, '#dfba80', x, .43, 3, .14, .22);
@@ -1026,9 +1034,12 @@ export function createWorld(scene, layout) {
         recordBounds('playground', playground);
         // A separate patch east of the equipment keeps the gate and memorial walk clear.
         const yard = new THREE.Group();
-        yard.position.set(7.65 - playground.position.x, 0, 73.85 - playground.position.z);
+        const yardX = 7.65, yardZ = 73.85;
+        yard.position.set(yardX - playground.position.x, 0, yardZ - playground.position.z);
         playground.add(yard);
-        rounded(yard, '#93ab69', 3.92, .01, 2.15, 9.8, .02, 5.85);
+        const lawn = playLayout.lawn;
+        rounded(yard, '#93ab69', (lawn.minX + lawn.maxX) / 2 - yardX, .01, (lawn.minZ + lawn.maxZ) / 2 - yardZ,
+            lawn.maxX - lawn.minX, .02, lawn.maxZ - lawn.minZ);
         const slate = '#7d8176';
         rounded(yard, slate, 0, .026, 2.43, 1.55, .025, 4.65);
         const chalk = canvasTexture(320, 960, ctx => {
@@ -1053,13 +1064,17 @@ export function createWorld(scene, layout) {
         });
         chalk.anisotropy = 8;
         mesh(yard, 'plane', new THREE.MeshStandardMaterial({ map: chalk }), 0, .045, 2.43, 1.55, 4.65).rotation.x = -Math.PI / 2;
-        for (const x of [3.2, 7.9]) {
-            cylinder(yard, '#b9b377', x, .024, 2.4, .61, .014);
-            box(yard, '#ecd9b2', x, .035, 2.4, .16, .012, .52);
+        for (const mark of playLayout.catchX) {
+            const x = mark - yardX, z = playLayout.catchZ - yardZ;
+            cylinder(yard, '#b9b377', x, .024, z, .61, .014);
+            box(yard, '#ecd9b2', x, .035, z, .16, .012, .52);
         }
-        for (const x of [1.52, 3.55, 5.58, 7.61, 8.58])
-            box(yard, '#dbbd90', x, .41, 5.02, .11, .8, .11);
-        for (const height of [.27, .65]) box(yard, '#ebcea0', 5.05, height, 5.02, 7.17, .09, .06);
+        const rail = playLayout.fence, railX = rail.x - yardX, railZ = rail.z - yardZ;
+        for (const fraction of [-1, -1 / 3, 1 / 3, 1]) {
+            const x = railX + fraction * (rail.halfWidth - rail.halfDepth);
+            box(yard, '#dbbd90', x, .41, railZ, 2 * rail.halfDepth, .8, 2 * rail.halfDepth);
+        }
+        for (const height of [.27, .65]) box(yard, '#ebcea0', railX, height, railZ, 2 * rail.halfWidth, .09, .06);
         recordBounds('play-yard', yard);
         world.register(playground, { id: 'hall', name: 'Iza’s Playground', kind: 'PLAYGROUND',
             description: 'After school, children take turns on the swing and slide, dig in the sandbox and meet on the grass for catch and hopscotch.',
@@ -1085,26 +1100,26 @@ export function createWorld(scene, layout) {
             for (const s of [-1, 1]) flowerBox(p, s * (width / 2 - .94), .5, front + .14, 1.45);
             housing.dryingGreen(p, width, depth, fence);
         }
-        const memorial = sites.get('memorial'), edgeZ = layout.roadZ.at(-1);
+        // The visit point stays on the pavement, facing the memorial across the grass.
+        const memorial = playLayout.memorial, edgeZ = layout.roadZ.at(-1);
         const garden = new THREE.Group(); garden.position.set(memorial.x, .43, memorial.z); statics.add(garden);
-        rounded(garden, '#d8cba9', 0, .06, 0, 7, .13, 1.7);
-        for (const x of [-2.4, 2.4]) flowerBed(garden, x, 0, 1.5, 1.35);
-        rounded(garden, '#c8b28b', 0, .7, 0, 1.6, 1.4, .65);
-        const plaque = text(garden, '1941 – 1945', 0, .85, -.34, 1.4, .52, '#6f6853', '#d4c29c', { serif: true });
+        const width = 2 * memorial.halfWidth, depth = 2 * memorial.halfDepth;
+        rounded(garden, '#d8cba9', 0, .06, 0, width, .13, depth);
+        // Keep the roses on the plinth, clear of both sidewalks.
+        for (const side of [-1, 1]) for (let i = 0; i < 4; i++) for (const z of [-.18, 0, .18]) {
+            const x = side * (.93 + i * .2);
+            sphere(garden, '#547746', x, .26, z, .135, .17, .135);
+            sphere(garden, choose(['#b65252', '#cd675e', '#e9a2a4']), x, between(.38, .46), z, between(.07, .1));
+        }
+        rounded(garden, '#c8b28b', 0, .7, 0, 1.6, 1.4, .56);
+        const plaque = text(garden, '1941 – 1945', 0, .85, -.29, 1.4, .52, '#6f6853', '#d4c29c', { serif: true });
         plaque.rotation.y = Math.PI;
-        world.register(garden, { id: 'memorial', name: 'Victory Rose Garden', kind: 'GARDEN', description: 'A pocket garden by the school honors neighbors who did not return.', status: 'A place for reflection' }, [7, 1.6, 1.7]);
+        recordBounds('memorial', garden);
+        world.register(garden, { id: 'memorial', name: 'Victory Rose Garden', kind: 'GARDEN', description: 'A pocket garden by the school honors neighbors who did not return.', status: 'A place for reflection' }, [width, 1.4, depth]);
         for (const side of [-1, 1]) {
-            tree(statics, side * 84, 53, between(4, 6));
             tree(statics, side * 52, edgeZ + 7, between(4, 6));
         }
-        for (const x of [-14.6, 14.6]) lamp(x, 54);
-        // Stay beyond both the turning delivery truck and the balcony rail.
-        for (const side of [-1, 1]) {
-            lamp(side * 27.55, 57.3);
-            lamp(side * 27.05, 97.3);
-        }
-        for (const x of [-25.4, -16.75, 16.9, 25.4]) lamp(x, edgeZ + 6);
-        for (const x of [-40.65, 40.65]) {
+        for (const x of [-41.15, 41.15]) {
             const z = 59.4;
             cylinder(statics, '#91714d', x, 4.6, z, .14, 8.4); box(statics, '#b4976c', x, 8.7, z, 2.4, .17, .2);
             cylinder(statics, '#c7cdb3', x, 8.95, z, .09, .35);
@@ -1113,8 +1128,8 @@ export function createWorld(scene, layout) {
         }
         for (const x of [-40.7, -12, 12, 40.7])
             tree(statics, x, edgeZ + (Math.abs(x) === 12 ? 11.1 : 7), between(4, 5.5));
-        buildNightBlock(world, sites, { lamp, fence, tree, flowerBed, crate, door, brick, glassFor, doorLeafOffset });
-        if (outerX) buildOutskirts(world, { turf, brick, tree, bench, lamp, flowerBed, door });
+        buildNightBlock(world, sites, { fence, flowerBed, crate, door, brick, glassFor, doorLeafOffset });
+        if (outerX) buildOutskirts(world, { turf, brick, bench, flowerBed, door });
         // Continue the brass-edged base through the hills. Each tunnel is
         // deeper than a truck so a complete vehicle can enter out of sight.
         for (const { x, z } of layout.visitorGates ?? []) {
@@ -1150,7 +1165,7 @@ export function createWorld(scene, layout) {
             tree(statics, x, z - 5.7, 8.37);
             tree(statics, x - Math.sign(x) * 3.7, z + 6.2, 7.8);
         }
-        housing.garden(layout.garden, { tree, flowerBed, lamp, bench, rounded });
+        housing.garden(layout.garden, { tree, flowerBed, bench, rounded });
     }
     world.finishStatics = () => {
         for (const envelope of world.envelopes.values()) {

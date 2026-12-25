@@ -79,7 +79,7 @@ export function buildStreetLife(world, snapshot) {
 }
 
 // A pair of separate enamel light boxes, readable from the opposite curb.
-function walkLamps(base) {
+function walkLamps(base, site) {
     const lenses = [false, true].map(() => [false, true].map(walk => {
         const map = canvasTexture(160, 160, ctx => {
             ctx.fillStyle = '#090807';
@@ -95,18 +95,20 @@ function walkLamps(base) {
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
         const pole = new THREE.Group();
         base.add(pole);
-        pole.position.set(sx * 4.4, 0, sz * 4.4);
+        const offset = sx === sz ? site.walkPostOffset : site.signalPostOffset;
+        pole.position.set(sx * offset, 0, sz * offset);
         if (sx === sz) {
-            cylinder(pole, enamel, 0, 2.2, 0, .1, 3.65);
+            cylinder(pole, enamel, 0, 3.15, 0, .1, 5.55);
             cylinder(pole, enamel, 0, .85, 0, .18, .9);
-            sphere(pole, brass, 0, 4.04, 0, .15);
+            sphere(pole, brass, 0, 5.94, 0, .15);
         }
         for (let axis = 0; axis < 2; axis++) {
             const face = new THREE.Group();
             pole.add(face);
             face.rotation.y = axis ? -sx * Math.PI / 2 : sz > 0 ? Math.PI : 0;
             for (let i = 0; i < 2; i++) {
-                const y = 3.36 - i * .97;
+                // Keep the lower signal above both pedestrians and turning delivery trucks.
+                const y = 5.26 - i * .97;
                 rounded(face, '#d69721', 0, y, .33, .94, .96, .39);
                 rounded(face, '#221d15', 0, y, .535, .83, .86, .052);
                 mesh(face, 'plane', lenses[axis][i], 0, y, .565, .765, .8);
@@ -124,7 +126,7 @@ function buildSignal(statics, site, visor, paint) {
     for (const s of [-1, 1]) {
         // Inside the sidewalk corner, between the turning lane and the crosswalk.
         // Farther out, a delivery truck's tail swings across the post on departure.
-        const x = s * 4.4, z = -s * 4.4;
+        const x = s * site.signalPostOffset, z = -s * site.signalPostOffset;
         cylinder(base, enamel, x, 5.25, z, .105, 9.8);
         cylinder(base, enamel, x, 1.08, z, .25, 1.34);
         cylinder(base, brass, x, 1.78, z, .18, .14);
@@ -163,7 +165,7 @@ function buildSignal(statics, site, visor, paint) {
             panel.add(hood);
         });
     }
-    return { site, axes, walk: walkLamps(base) };
+    return { site, axes, walk: walkLamps(base, site) };
 }
 
 function drawSign(texture, open) {

@@ -205,6 +205,7 @@ internal static class SaturdayChecks
         MovingDay();
         AfternoonStart();
         RecessClockChanges();
+        RainDuringRecess();
         Console.WriteLine($"Saturday checks passed with {staff.Count} door visits.");
     }
 
@@ -243,6 +244,14 @@ internal static class SaturdayChecks
             var classmates = frame.Neighbors.Where(n => n.Activity == "recess" && !n.Inside).ToArray();
             foreach (var pupil in classmates)
             {
+                // Check the actual two-file walk and moving play poses. A quarter
+                // second can span a turn, so test the occupied point at each sample.
+                if (pupil.Z >= 60.9)
+                {
+                    var point = town.Resident(pupil.Id).Position;
+                    var blocked = town.SceneGeometry.BlockingFixture(point, point);
+                    Check(blocked is null, $"Pupil {pupil.Id} overlapped {blocked?.Id} during recess");
+                }
                 if (pupil.State == "crossing")
                 {
                     if (pupil.Z > previous.Neighbors[pupil.Id].Z) crossed.Add(pupil.Id);
@@ -323,8 +332,43 @@ internal static class SaturdayChecks
             samples++;
             Check(frame.Neighbors.Count(n => n.Activity == "band" &&
                 n.Interaction?.Id.StartsWith("day/gazebo/") == true) == 4, "Quartet late after a 3:30 PM start");
+            if (samples == 1)
+            {
+                var marks = day.Schedule.Duties.Values.Where(d => d.Kind is "band" or "audience").ToArray();
+                Check(marks.Length == 10, "The quartet and six standing listeners need concert positions");
+                foreach (var mark in marks)
+                {
+                    var approach = day.WalkPosition(day.WalkDetours.NearestWalkNode(mark.Target));
+                    Check(day.SceneGeometry.WalkingPathClear(approach, mark.Target),
+                        $"Blocked final approach for {mark.Kind} position {mark.Slot}");
+                }
+            }
         }
         Check(samples >= 1 / TownSimulation.TownHoursPerSecond - 1, "Afternoon clock did not cover the concert");
+    }
+
+    // Rain can send the front of the class back while others are still crossing.
+    private static void RainDuringRecess()
+    {
+        var town = TownSimulation.CreateGame(2046);
+        town.Configure("eventFrequency", 0);
+        town.Configure("time", 10);
+        town.Configure("people", 300);
+        town.Configure("traffic", 80);
+        town.Configure("dayCycle", false);
+        var frame = town.Advance(0);
+        var pupils = frame.Neighbors.Where(n => n.Activity == "recess").Select(n => n.Id).ToArray();
+        for (var tick = 1; tick <= 2400; tick++)
+        {
+            if (tick == 680)
+            {
+                Check(pupils.Length == 24 && pupils.Any(i => frame.Neighbors[i].Z > 70), "Class did not leave for recess");
+                town.Configure("weather", "rain");
+            }
+            frame = town.Advance(TownSimulation.FixedStep);
+            if (tick > 680 && pupils.All(i => frame.Neighbors[i] is { Activity: "pupil", Inside: true })) return;
+        }
+        throw new InvalidOperationException("Pupils stalled on their way back in the rain");
     }
 
     private static void RecessClockChanges()

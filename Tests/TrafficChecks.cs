@@ -42,6 +42,11 @@ public static class TrafficChecks
         new TownSimulation(1946, true).CheckCrosswalks();
         new TownSimulation(1946, true).CheckBlockedFuelDeparture();
         town.CheckSharedPaths();
+        new TownSimulation(1946, false).CheckWalkingPaths();
+        town.CheckWalkingPaths();
+        town.CheckPlaygroundGate();
+        new TownSimulation(1946, true).CheckParkedDetours();
+        new TownSimulation(1946, true).CheckBicycleRefuge();
         town.CheckDetourAtCrossing();
         new TownSimulation(1946, true).CheckCottagePaths();
         new TownSimulation(1946, true).CheckBicycleRacks();
@@ -202,6 +207,131 @@ namespace IsometricTownSimulation
                 throw new InvalidOperationException("Shared routes need independent remaining waypoints and diagnostics");
         }
 
+        internal void CheckWalkingPaths()
+        {
+            foreach (var node in walks)
+            {
+                if (node.Entrance && WalkDetours.NearestWalkNode(node.Position) != node.Id)
+                    throw new InvalidOperationException($"Cannot rejoin the network at door {node.Id}");
+                foreach (var end in node.Edges.Where(id => id > node.Id))
+                    if (!SceneGeometry.WalkingPathClear(node.Position, walks[end].Position))
+                        throw new InvalidOperationException($"Walking link {node.Id} to {end} crosses a fixture");
+            }
+            if (!Autonomous) return; // Only the larger town reserves activity slots and bicycle stands.
+            foreach (var slot in TownLayout.ActivitySlots.Values.SelectMany(slots => slots))
+            {
+                var aisle = walks[ActivityLocations.Approaches[slot.Id]].Position;
+                var target = new Point(slot.X, slot.Z);
+                if (!SceneGeometry.WalkingPathClear(aisle, target, slot) ||
+                    !SceneGeometry.WalkingPathClear(target, aisle, slot))
+                    throw new InvalidOperationException($"Blocked approach to {slot.Id}");
+                if (slot.SeatId != null && SceneGeometry.WalkingPositionClear(target))
+                    throw new InvalidOperationException($"Passersby can walk through {slot.Id}");
+            }
+            foreach (var (stand, node) in Bicycles.Approaches)
+                if (!SceneGeometry.WalkingPathClear(stand, walks[node].Position))
+                    throw new InvalidOperationException($"Blocked bicycle stand near {node}");
+
+            // Clear endpoints can still straddle a fountain or a narrow fence.
+            var left = new Point(-2, 1.5);
+            var right = new Point(6, 1.5);
+            if (!SceneGeometry.WalkingPositionClear(left) || !SceneGeometry.WalkingPositionClear(right) ||
+                SceneGeometry.WalkingPathClear(left, right) || SceneGeometry.WalkingPositionClear(new(5.7, 1.5)) ||
+                SceneGeometry.WalkingPathClear(new(12, 78), new(12, 79.5)) ||
+                !SceneGeometry.WalkingPathClear(new(4.4, 71.1), new(14.9, 71.1)))
+                throw new InvalidOperationException("Walker width or swept ground clearance is wrong");
+        }
+
+        // A disruption can leave a walker between the gatepost and the sidewalk.
+        internal void CheckPlaygroundGate()
+        {
+            var library = walks.Single(w => w.Position == new Point(-4.4, 71.1));
+            var walker = new Resident { Position = new(2.81, 71.921), Pace = 1, Path = new([library.Id]) };
+            walker.Node = WalkDetours.NearestWalkNode(walker.Position);
+            Society.RebuildSpatialIndex();
+            for (var i = 0; i < 250 && walker.Path.Count > 0; i++)
+            {
+                var from = walker.Position;
+                FollowWalkingPath(walker, FixedStep, true);
+                if (!SceneGeometry.WalkingPathClear(from, walker.Position))
+                    throw new InvalidOperationException("Walker clipped the playground gate");
+            }
+            if (walker.Position != library.Position) throw new InvalidOperationException("Walker stranded beside the gate");
+        }
+
+        // Each occupied bay can force a different turn into nearby street furniture.
+        // Walk the affected edges in both directions using the regular movement loop.
+        internal void CheckParkedDetours()
+        {
+            foreach (var car in cars) car.Pending = true;
+            var parked = cars[0];
+            parked.Pending = false;
+            parked.Parking = true;
+            foreach (var bay in Parking.Bays)
+            {
+                parked.Kind = bay.IsBicycle ? "bicycle" : "delivery";
+                parked.Position = bay.Position;
+                parked.Yaw = bay.Yaw;
+                parked.CurrentBay = bay.Id;
+                Society.RebuildSpatialIndex();
+                foreach (var node in walks)
+                foreach (var end in node.Edges)
+                {
+                    var target = walks[end].Position;
+                    if (IsCrosswalk(node.Id, end) || WalkDetours.WalkingBodyClear(node.Position, target, parked)) continue;
+                    var n = new Resident { Node = node.Id, Position = node.Position, Pace = 1, Path = new([end]) };
+                    for (var step = 0; n.Path.Count > 0 && step < 1400; step++)
+                    {
+                        var from = n.Position;
+                        FollowWalkingPath(n, FixedStep, true);
+                        if (!SceneGeometry.WalkingPathClear(from, n.Position) || Society.VehicleBlocksStep(from, n.Position))
+                            throw new InvalidOperationException($"Pedestrian clipped scenery or a vehicle at bay {bay.Id}");
+                    }
+                    if (n.Position != target)
+                        throw new InvalidOperationException($"Parked bay {bay.Id} blocks {node.Id} to {end}");
+                }
+            }
+        }
+
+        // A rider turning into the second space must not pin a walker against
+        // the first bicycle and keep the adjacent crossing reserved indefinitely.
+        internal void CheckBicycleRefuge()
+        {
+            var rack = Bicycles.Racks.Single(r => r.Name == "Maple Court");
+            var bay = Parking.Bays[rack.Spaces[1].Id];
+            var locked = cars[0];
+            var rider = cars[1];
+            foreach (var car in cars) car.Pending = car != rider && car != locked;
+            locked.Kind = rider.Kind = "bicycle";
+            locked.Position = Parking.Bays[rack.Spaces[0].Id].Position;
+            locked.Yaw = bay.Yaw;
+            rider.Trip = true;
+            rider.Status = "Yielding to a neighbor";
+            rider.Route = new Route();
+            rider.Route.Add(bay.Approach);
+            ParkingManager.AddParkingCurve(rider.Route, bay.Approach, bay.Position, bay.Direction, true, true);
+            rider.Distance = rider.Route.Length - .32;
+            (rider.Position, rider.Yaw, _) = rider.Route.At(rider.Distance);
+            Society.RebuildSpatialIndex();
+
+            var walker = new Resident { Position = new(-26.34, 79.98), Pace = 1 };
+            // A second pedestrian in the same pinch point must not prevent the first moving away.
+            neighbors[2].Position = walker.Position;
+            var turn = rider.Route.At(rider.Distance + .05);
+            if (!Courtesy.GiveDriverRoom(walker, FixedStep) || walker.CourtesyPoint is not { } refuge ||
+                !SceneGeometry.WalkingPathClear(walker.Position, refuge) || Society.VehicleBlocksStep(walker.Position, refuge) ||
+                Society.PointInsideVehicle(refuge, turn.Position, turn.Yaw, rider.Kind))
+                throw new InvalidOperationException("No safe refuge between a locked bicycle and a turning rider");
+
+            // Distance normalization treats this rounding remainder as zero.
+            walker.Position = refuge + new Point(.000002, 0);
+            walker.CourtesyUntil = elapsed;
+            rider.Pending = true;
+            Society.RebuildSpatialIndex();
+            Courtesy.GiveDriverRoom(walker, FixedStep);
+            if (walker.CourtesyPoint != null) throw new InvalidOperationException("Walker never left the refuge");
+        }
+
         internal void CheckWalkingClearance()
         {
             Society.RebuildSpatialIndex();
@@ -234,8 +364,12 @@ namespace IsometricTownSimulation
                     return Math.Abs(delta.X * hull.Forward.X + delta.Z * hull.Forward.Z) < hull.Length + .15 &&
                         Math.Abs(delta.X * hull.Side.X + delta.Z * hull.Side.Z) < hull.Width + .15;
                 });
-                if (Society.VehicleBlocksStep(origin, next, except) != expected)
-                    throw new InvalidOperationException($"Vehicle blocked-step query disagrees with full footprint scan at ({next.X}, {next.Z})");
+                if (Society.VehicleBlocksStep(next, next, except) != expected)
+                    throw new InvalidOperationException($"Vehicle position check disagrees with full footprint scan at ({next.X}, {next.Z})");
+                var blocked = cars.Take(traffic).Any(car => !car.Pending && car != except &&
+                    !WalkDetours.WalkingBodyClear(origin, next, car));
+                if (Society.VehicleBlocksStep(origin, next, except) != blocked)
+                    throw new InvalidOperationException($"Vehicle step check disagrees with full segment scan at ({next.X}, {next.Z})");
             }
         }
 
@@ -324,7 +458,10 @@ namespace IsometricTownSimulation
                         bay.Exit.Distance(streets[lane.To].Position + new Point(-lane.Direction.Z, lane.Direction.X) * ParkingManager.LaneOffset) < 4.4)
                         throw new InvalidOperationException($"Bay {bay.Id} would reverse into an intersection turn");
                     var stand = Society.VehicleDoorStand(new Car { Position = bay.Position, Yaw = bay.Yaw, CurrentBay = bay.Id });
-                    if (WalkDetours.CrossesRoad(stand, walks[WalkDetours.NearestWalkNode(stand)].Position))
+                    var join = walks[WalkDetours.NearestWalkNode(stand)].Position;
+                    if (!SceneGeometry.WalkingPathClear(stand, join))
+                        throw new InvalidOperationException($"A driver leaving bay {bay.Id} clips an obstacle");
+                    if (WalkDetours.CrossesRoad(stand, join))
                         throw new InvalidOperationException($"A driver leaving bay {bay.Id} would jaywalk");
                 }
                 if (Layout.SignalSites.Any(s => s.Node == lane.To))
@@ -535,6 +672,7 @@ namespace IsometricTownSimulation
             Configure("people", 300);
             Configure("traffic", 80);
             Configure("dayCycle", true);
+            var previous = new Point?[population];
             var foot = new double[population];
             var driver = new double[traffic];
             var longestFoot = 0d;
@@ -568,8 +706,16 @@ namespace IsometricTownSimulation
                 }
                 foreach (var n in snapshot.Neighbors)
                 {
+                    // Compare successive outdoor poses, excluding interior and vehicle transitions.
+                    var resident = neighbors[n.Id];
+                    var from = previous[n.Id];
+                    previous[n.Id] = n.Active && !n.Inside && n.VehicleId == null && resident.VisitStage.Length == 0
+                        ? resident.Position : null;
+                    if (!jumped && n.Walking && from is { } start && previous[n.Id] is { } end &&
+                        !SceneGeometry.WalkingPathClear(start, end, resident.Seat))
+                        throw new InvalidOperationException($"Walker {n.Id} crossed a fixture at {hour:F2}h ({n.State}) from ({start.X:F2}, {start.Z:F2}) to ({end.X:F2}, {end.Z:F2})");
                     crossed |= n.Active && n.Z >= frontage && n.State == "crossing";
-                    foot[n.Id] = n.State is "Waiting to cross" or "Waiting for a vehicle to clear" or "Waiting for a vehicle to clear the doorway"
+                    foot[n.Id] = n.State is "Waiting for a clear path" or "Waiting to cross" or "Waiting for a vehicle to clear" or "Waiting for a vehicle to clear the doorway"
                         ? foot[n.Id] + FixedStep : 0;
                     longestFoot = Math.Max(longestFoot, foot[n.Id]);
                     if (foot[n.Id] >= 180)

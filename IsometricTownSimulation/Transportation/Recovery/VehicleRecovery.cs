@@ -199,6 +199,7 @@ internal sealed class VehicleRecovery(TownSimulation town)
         var across = fromCenter.Dot(outward);
         var curb = n.Position + outward * (TownLayout.SidewalkOffset - across);
         if (town.Courtesy.OnRoad(n.Position) && across > 0 && !town.Courtesy.OnRoad(curb) &&
+            town.SceneGeometry.WalkingPathClear(n.Position, curb) &&
             WalkDetours.WalkingBodyClear(n.Position, curb, town.Society.NearbyCars(curb, 7)))
         {
             n.CourtesyPoint = curb;
@@ -352,7 +353,8 @@ internal sealed class VehicleRecovery(TownSimulation town)
     {
         var start = new Point(39, position.Z);
         route.Add(start);
-        Society.AddCurve(route, start, start + new Point(3.5, 0), new(45.35, position.Z + 1.3), new(45.35, position.Z + 4.5));
+        // Hold straight until the rear of the wrecker clears the workshop post.
+        Society.AddCurve(route, start, start + new Point(4.3, 0), new(45.35, position.Z + .85), new(45.35, position.Z + 4.5));
     }
 
     /// <summary>Identifies the last junction of a pickup or tow where clearance extends to the route end.</summary>

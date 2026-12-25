@@ -79,7 +79,9 @@ export function updateGarage(world, repairs) {
 // obstacles at car height. Keep both approaches flush with the roadway.
 export function buildGarage(world, shop, door, roofOutlet) {
     const glass = windowGlass();
-    const envelope = { p: shop, w: 12, h: 4.38, d: 8.2, bottom: -.02, centerZ: -2.4,
+    const back = world.layout.vehicleObstacles.find(w => w.id === 'garage-back');
+    const rear = back.minZ - shop.position.z;
+    const envelope = { p: shop, w: 12, h: 4.38, d: 1.7 - rear, bottom: -.02, centerZ: (rear + 1.7) / 2,
         openings: [], walls: [], glass };
     world.envelopes.set(shop, envelope);
     const yard = world.statics;
@@ -103,7 +105,7 @@ export function buildGarage(world, shop, door, roofOutlet) {
         for (const y of [.24, .661, .799]) box(shop, y < .3 ? teal : red,
             s * 3.43, y, 1.556, 5.11, y < .3 ? .51 : .069, .055);
         // The end posts sit entirely within the protected wall strips.
-        for (const [z, d] of [[-6.435,.13],[-3,.1],[.461,.122]]) {
+        for (const [z, d] of [[rear + .065,.13],[-3,.1],[.461,.122]]) {
             box(shop, teal, s * 5.899, 1.905, z, .202, 3.85, d);
             for (let k = 0; k < 4; k++) box(shop, gold, s * 5.995, .27 + k * .267, z, .01, .129, d - .013);
         }
@@ -116,12 +118,12 @@ export function buildGarage(world, shop, door, roofOutlet) {
             const sign = text(shop, 'BAY  ' + (id + 1), s * 6.014, 4, z - 31,
                 2.41, .415, ivory, teal, { serif: true });
             sign.rotation.y = s * half;
-            doors.push(shutter(world, shop, s, id ? -1.275 : -4.71, id ? 3.34 : 3.31, glass));
+            doors.push(shutter(world, shop, s, id ? -1.275 : -4.635, id ? 3.34 : 3.16, glass));
         }
         return { id, z, doors, open: 0 };
     }) };
     // Streamlined porcelain fascia, striped eaves and a louvered monitor.
-    box(shop, ivory, 0, 3.92, -6.44, 12, .93, .12);
+    box(shop, ivory, 0, 3.92, rear + .06, 12, .93, .12);
     rounded(shop, teal, 0, 4.32, -2.4, 12.49, .182, 8.64);
     rounded(shop, red, 0, 4.475, -2.4, 12.44, .14, 8.62);
     box(shop, '#697770', 0, 4.542, -2.4, 12.11, .066, 8.25);

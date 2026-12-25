@@ -279,6 +279,7 @@ public sealed partial class IntelligenceWorld
     /// <returns>Gesture used to determine the activity's timing and effects.</returns>
     private static string SlotActivity(Mind m, SemanticAffordance a, double elapsed, double hunger) => a.Id switch
     {
+        _ when m.Slot is { Viewing: true } => Gesture(m, a.Activity),
         "station-wait" => "waiting",
         "hall" => "talking",
         "play" => m.Slot!.Id.StartsWith("sandbox", StringComparison.Ordinal) ? "sandbox" : m.Slot.Id,

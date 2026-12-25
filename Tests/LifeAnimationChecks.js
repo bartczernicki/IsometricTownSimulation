@@ -322,7 +322,7 @@ function checkStreetClearance(world) {
     const v = (x,z) => new THREE.Vector2(x,z);
     for (const z of [26.3,29.7]) {
         const entry = new THREE.CubicBezierCurve(v(21.65,z+4.4),v(21.65,z+2),v(23,z),v(25.2,z));
-        const exit = new THREE.CubicBezierCurve(v(39,z),v(42.5,z),v(45.35,z+1.3),v(45.35,z+4.5));
+        const exit = new THREE.CubicBezierCurve(v(39,z),v(43.3,z),v(45.35,z+.85),v(45.35,z+4.5));
         for (let step = 0; step <= 40; step++) {
             clear(lot, 'workshop bay', 25.2 + 13.8*step/40, z, 1, 0, 2.58, 1.22);
             for (const curve of [entry,exit]) {
@@ -454,6 +454,7 @@ export async function runPickingChecks() {
 
 export async function runActivityPoseChecks() {
     const { scene, world, life, snapshot } = fixture();
+    const { catchX, catchZ } = world.layout.playground;
     world.finishStatics();
     const roots = world.dynamic.children.filter(object => object.isGroup);
     const batches = batchAnimatedModels(scene, roots);
@@ -489,8 +490,8 @@ export async function runActivityPoseChecks() {
         next.neighbors[17].carriedItem = 'bread';
         pose(18, 'bench-1-1', 'reading', 6, 5);
         next.neighbors[18].carriedItem = 'newspaper';
-        pose(19, 'catch-0', 'catch', 10.85, 76.25, Math.PI / 2);
-        pose(20, 'catch-1', 'catch', 15.55, 76.25, -Math.PI / 2);
+        pose(19, 'catch-0', 'catch', catchX[0], catchZ, Math.PI / 2);
+        pose(20, 'catch-1', 'catch', catchX[1], catchZ, -Math.PI / 2);
         pose(21, 'hopscotch-0', 'hopscotch', 7.65, 74.4);
         pose(22, 'hopscotch-1', 'hopscotch', 9.05, 73.85);
         pose(7, 'swing', 'swing', 3.45, 74.65);
@@ -540,7 +541,7 @@ export async function runActivityPoseChecks() {
     check(people[18].activityProp?.folds?.length === 2 && !people[18].carried.get('newspaper').visible,
         'Open newspaper replaces the folded copy');
     frame(.056);
-    check(world.catchBall.visible && world.catchBall.position.y > 2 && Math.abs(world.catchBall.position.x - 13.2) < .05,
+    check(world.catchBall.visible && world.catchBall.position.y > 2 && Math.abs(world.catchBall.position.x - (catchX[0] + catchX[1]) / 2) < .05,
         'One ball in flight between the two players');
     frame(3.48 / 24);
     check(people[5].torso.rotation.x > .3 && people[6].torso.rotation.x < 0, 'First adult lunges');

@@ -124,7 +124,8 @@ internal sealed class DailySchedule(TownSimulation town)
     internal void SkipWalkTo(Appointment d)
     {
         var n = town.Residents[d.Actor];
-        if (n.VehicleId.HasValue || n.Crossing || !WalkDetours.WalkingBodyClear(d.Target, d.Target, town.Cars.Where(c => !c.Pending))) return;
+        if (n.VehicleId.HasValue || n.Crossing || !town.SceneGeometry.WalkingPositionClear(d.Target) ||
+            !WalkDetours.WalkingBodyClear(d.Target, d.Target, town.Cars.Where(c => !c.Pending))) return;
         Homes.ResetJourney(n);
         n.VisitStage = "";
         n.Node = town.WalkDetours.NearestWalkNode(d.Target);

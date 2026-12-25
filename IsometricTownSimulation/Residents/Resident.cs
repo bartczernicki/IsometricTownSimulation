@@ -1,6 +1,7 @@
 using IsometricTownSimulation.Employment;
 using IsometricTownSimulation.Events.Scheduled;
 using IsometricTownSimulation.Geometry;
+using IsometricTownSimulation.Layouts;
 
 namespace IsometricTownSimulation.Residents;
 
@@ -34,6 +35,7 @@ internal sealed class Resident
     public int? VehicleId;
     public string Activity = "";
     public int Revision;
+    public TownLayout.ActivitySlot? Seat;
     public Point? CourtesyPoint;
     public double CourtesyUntil;
     public List<Point> Detour = [];

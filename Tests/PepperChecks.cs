@@ -86,7 +86,8 @@ public sealed partial class TownSimulation
         owner.Yaw = 0;
         owner.Walking = true;
         Pepper.Step();
-        Check(Pepper.Companion?.Scent == new Point(-25, -26), "Missed nearby hydrant");
+        var hydrant = Layout.Hydrants[0];
+        Check(Pepper.Companion?.Scent == new Point(hydrant.X, hydrant.Z), "Missed nearby hydrant");
         for (int i = 0; i < 100 && Pepper.Companion?.Action != "mark"; i++)
         {
             Check(Pepper.HoldForPepper(owner), "Owner left during sniff");

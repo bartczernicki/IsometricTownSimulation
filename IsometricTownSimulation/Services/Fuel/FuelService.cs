@@ -120,15 +120,17 @@ internal sealed class FuelService(TownSimulation town)
         if (!returningToGarage && (VehicleId < 0 || !StationOpen ||
             town.Cars[VehicleId].Position.Distance(pumpStand) > 24 || n.Position.Distance(counter) > 7.2)) return false;
         // Use the aisle behind the pumps. The east island blocks a diagonal approach.
-        var corner = new Point(pumpStand.X, counter.Z);
-        var target = returningToGarage ? (n.Position.Z > counter.Z + .04 ? corner : counter) :
-            Math.Abs(n.Position.X - pumpStand.X) > .04 ? corner : pumpStand;
+        var corner = new Point(pumpStand.X, 33.1);
+        var besidePump = Math.Abs(n.Position.X - pumpStand.X) <= .04;
+        var target = returningToGarage ? counter : pumpStand;
+        if (returningToGarage ? besidePump && n.Position.Z > corner.Z + .04 : !besidePump)
+            target = corner;
         var delta = target - n.Position;
         n.ActionProgress = 0;
         if (delta.Length > .04)
         {
             var next = n.Position + delta.Normalized * Math.Min(delta.Length, dt * n.Pace);
-            if (town.Society.NearbyCars(next, 6).Any(c => Society.InsideVehicle(next, c))) return false;
+            if (!town.SceneGeometry.WalkingPathClear(n.Position, next) || town.Society.VehicleBlocksStep(n.Position, next)) return false;
             n.Position = next;
             n.Yaw = Math.Atan2(delta.X, delta.Z);
             n.State = returningToGarage ? "Returning the nozzle" : "Walking to the pump";

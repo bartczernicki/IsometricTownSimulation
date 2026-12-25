@@ -7,6 +7,9 @@ namespace IsometricTownSimulation;
 
 public sealed partial class TownSimulation
 {
+    // The second participant stands 1.2 units east of the first. Keep both clear of the basin.
+    private static readonly Point FightWestOfFountain = new(-3.6, 4);
+
     internal void CheckPolice()
     {
         static void Check(bool ok, string message)
@@ -19,7 +22,8 @@ public sealed partial class TownSimulation
         Configure("time", 10);
         Configure("traffic", 8);
         Configure("people", 96);
-        Advance(0);
+        // Let residents commit to their first errands before choosing two free bystanders.
+        Advance(FixedStep);
         Check(wagon.CurrentBay == Police.BaseBay && wagon.OwnerId == 81, "The station must have one dedicated wagon");
         Check(PoliceDispatch.Officers.Count(Police.OnShift) == 2 && Police.OnShift(PoliceDispatch.DeskOfficer) && Police.OnShift(PoliceDispatch.BeatOfficer), "Day roster");
         // Start on the open path clear of the fountain and flower beds.
@@ -52,6 +56,7 @@ public sealed partial class TownSimulation
                 var position = new Point(spectator.X, spectator.Z);
                 var center = new Point(incident.X, incident.Z);
                 Check(position.Distance(center) is > 2.4 and < 3.2 && !Courtesy.OnRoad(position) &&
+                    SceneGeometry.WalkingPathClear(center, position) &&
                     spectator.Appearance?.Category != "child", "Unsafe spectator spot");
             }
             Check(call.Spectators.Count <= 8, "Overcrowded fight");
@@ -137,7 +142,7 @@ public sealed partial class TownSimulation
         while (elapsed < 90 && !(wagon.Trip && wagon.CurrentBay < 0)) Advance(.1);
         if (Police.Run is not { Incident: null, Stage: PoliceStage.Outward } || !wagon.Trip)
             throw new Exception("Missing moving closing patrol");
-        var pair = PrepareFighters(new(-1.2, 4));
+        var pair = PrepareFighters(FightWestOfFountain);
         var position = wagon.Position;
         Police.DispatchFight(pair[0].Id, pair[1].Id, PoliceDispatch.NightOfficer);
         if (Police.WaitingFight == null) throw new Exception($"Test pair ineligible: {pair[0].Id} {pair[0].State}, {pair[1].Id} {pair[1].State}");
@@ -186,12 +191,15 @@ public sealed partial class TownSimulation
         var pair = neighbors.Skip(from).Take(population - from).Where(n => Intelligence!.Residents[n.Id].Appearance!.Category != "child" &&
             Intelligence.CanAttend(n.Id) && !n.VehicleId.HasValue && !n.Crossing && !Schedule.Duties.ContainsKey(n.Id) &&
             n.State != "Waiting to cross" && n.CourtesyPoint == null && !Recovery.IsRecoveryDuty(n.Id)).Take(2).ToArray();
+        if (pair.Length != 2) throw new Exception("The police scene requires two available adults");
         for (int i = 0; i < pair.Length; i++)
         {
             var n = pair[i];
             Homes.ResetJourney(n);
             n.VisitStage = "";
             n.Position = first + new Point(i * 1.2, 0);
+            if (!SceneGeometry.WalkingPositionClear(n.Position))
+                throw new Exception($"Police scene starts inside an obstacle at {n.Position.X}, {n.Position.Z}");
             n.Node = WalkDetours.NearestWalkNode(n.Position);
         }
         Society.RebuildSpatialIndex();
@@ -206,7 +214,7 @@ public sealed partial class TownSimulation
         Configure("people", 75);
         Advance(0);
         var first = PrepareFighters(new(11.8, 37.9));
-        var second = PrepareFighters(new(-1.2, 4), first[1].Id + 1);
+        var second = PrepareFighters(FightWestOfFountain, first[1].Id + 1);
         Police.DispatchFight(first[0].Id, first[1].Id, PoliceDispatch.DeskOfficer);
         var conflict = Police.Run?.Incident ?? throw new Exception("Station fight missed");
         Advance(.2);
@@ -235,7 +243,7 @@ public sealed partial class TownSimulation
         Configure("time", 21);
         Advance(.05);
         if (Police.Run is not { Stage: PoliceStage.Dispatch, Incident: null }) throw new Exception("No closing patrol");
-        var pair = PrepareFighters(new(-1.2, 4));
+        var pair = PrepareFighters(FightWestOfFountain);
         Police.DispatchFight(pair[0].Id, pair[1].Id, PoliceDispatch.NightOfficer);
         Advance(.1);
         if (Police.Run is not { Incident.Kind: "fight", Officer: PoliceDispatch.NightOfficer } || Police.WaitingFight != null)

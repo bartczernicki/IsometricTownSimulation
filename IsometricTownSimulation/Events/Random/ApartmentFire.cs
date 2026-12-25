@@ -22,18 +22,18 @@ internal sealed class ApartmentFire(DistrictSite site, int building, int unit, d
     private double SidewalkX => Site.X + Site.FacingX * .45;
 
     /// <summary>
-    /// Places the first 24 evacuees along the front sidewalk and the remaining
-    /// residents around the corner beside the fire escape.
+    /// Assigns two rows of 24 places. Short courts have bicycle rails across
+    /// the frontage, so both rows use the open pavement around the corner.
     /// </summary>
     /// <param name="index">The resident's zero-based position in the evacuation order.</param>
     /// <returns>The resident's assigned waiting position on the pavement.</returns>
     internal Point AssemblyPoint(int index)
     {
+        if (Building <= 4)
+            return new(SidewalkX - Site.FacingX * .5 * (index % 24 + 1),
+                Site.Z - Site.Width / 2 - .47 - .6 * (index / 24));
         if (index < 24)
-        {
-            var center = Building <= 4 ? 77.8 : Site.Z;
-            return new(SidewalkX, center + (index - 11.5) * (Building >= 7 ? .45 : .54));
-        }
+            return new(SidewalkX, Site.Z + (index - 11.5) * (Building >= 7 ? .45 : .54));
         var side = Building is 5 or 6 ? 1 : -1;
         return new(SidewalkX - Site.FacingX * .5 * (index - 23), Site.Z + side * (Site.Width / 2 + .65));
     }
@@ -48,7 +48,7 @@ internal sealed class ApartmentFire(DistrictSite site, int building, int unit, d
     internal Point AssemblyWaypoint(Point from, Point spot)
     {
         if (Math.Abs(from.Z - spot.Z) < .001) return spot;
-        if ((from.X - SidewalkX) * Site.FacingX < -.001) return new(SidewalkX, from.Z);
+        if (Math.Abs(from.X - SidewalkX) > .001) return new(SidewalkX, from.Z);
         return new(SidewalkX, spot.Z);
     }
 }

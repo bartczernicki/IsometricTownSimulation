@@ -46,7 +46,7 @@ internal sealed class Moments(TownSimulation town)
             if (intent.Activity == "conversation" && intent.PartnerId is int other && other > id && other < town.Population &&
                 town.Brain.GetCurrentIntent(other).PartnerId == id)
                 items.Add(new($"chat/{id}/{other}/{intent.CommitmentUntil:R}", "chat", "A sidewalk conversation", 0, 0, Person: id, Partner: other));
-            if (intent.Activity == "recess" || town.Brain.ActiveSlot(id) is not { } slot) continue;
+            if (intent.Activity == "recess" || town.Brain.ActiveSlot(id) is not { Viewing: false } slot) continue;
             var kind = intent.Gesture;
             var title = kind switch
             {

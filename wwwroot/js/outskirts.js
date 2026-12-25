@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { box, rounded, text, cylinder, sphere } from './world.js';
 
 const stone = '#ebd9b3', iron = '#324e47', brass = '#ce9b4f', red = '#922f25';
-export function buildOutskirts(world, { turf, brick, tree, bench, lamp, flowerBed, door }) {
+export function buildOutskirts(world, { turf, brick, bench, flowerBed, door }) {
     const p = world.statics;
     for (const side of [-1, 1]) {
         const x = side * 71.6;
@@ -11,9 +11,6 @@ export function buildOutskirts(world, { turf, brick, tree, bench, lamp, flowerBe
         box(p, turf, x, .002, 57.5, 31.6, .14, 52.8);
         // A footpath behind the angled parking spaces keeps their outside corners on the model.
         box(p, '#d4bc91', side * 62, .14, 33.7, 19, .14, 1.9);
-        for (const a of [54, 74, 81]) tree(p, a * side, 35.4, 4 + a % 3);
-        lamp(72 * side, 60.1);
-        lamp(53 * side, 48.2);
     }
     // Keep floors, equipment and the people using them in place when a
     // visitor lifts the walls. Only the exterior goes into the moving shell.
@@ -173,12 +170,10 @@ export function buildOutskirts(world, { turf, brick, tree, bench, lamp, flowerBe
     text(p, 'DAILY NEWS   3¢', -73, 2.27, 78.64, 3.38, .54, stone, iron).rotation.y = Math.PI;
     for (let i = 0; i < 5; i++) box(p, i % 2 ? '#f6dbba' : '#a4bdba', -74.18 + .59 * i, 1.4, 78.62, .53, .82, .13);
     bench(p, -73, 75.3, Math.PI);
-    for (const [x,z] of [[54,51],[56,57],[65,51],[69,57],[70,52],[57,76],[76,79],[83,57],[83,48],[63,79]])
-        tree(p, x, z, 5 + (x % 4));
     for (const z of [54.5, 74]) {
         box(p, '#d4bc91', 62, .147, z, 19, .14, 1.55);
         bench(p, 62, z + 1.64, Math.PI);
-        flowerBed(p, 66.1, z - 1.41, 3.2, 1.02);
+        flowerBed(p, 66.1, z === 74 ? 76.1 : 53.09, 3.2, 1.02);
     }
     box(p, '#d4bc91', 60, .145, 54.5, 1.6, .13, 12);
     box(p, '#d4bc91', 60, .145, 72.4, 1.6, .13, 3.4);

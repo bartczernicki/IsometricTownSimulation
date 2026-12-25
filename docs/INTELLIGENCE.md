@@ -543,7 +543,7 @@ following coordinates are the positions residents use to approach each site.
 | fountain, clock | 5,4; -7,-9 | view/explore / 8,6 (meshes are 2,1.5 and -7,-6) |
 | gazebo, newsstand | 12,-9; -12,26.8 | socialize, read / 8,3 |
 | bench-0…5 | -6,5.75; 7,6.75; 7,-6.75; -8,10.75; 10.75,2; -10.75,2 | rest / 2 each |
-| mailbox-0…5 | 25.7,-7.05; 25.7,12.95; 25.7,-30.05; -8.2,-26.15; 12,38.75; -27.9,12.95 | postal delivery / 1 each |
+| mailbox-0…5 | 25.1,-7.35; 25.1,10.45; 25.1,-30.05; -8.2,-26.15; 12,37.9; -27.9,12.95 | postal delivery / 1 each |
 | school | 7.5,60.9 | Kamila Elementary School, indoor reading / 24 |
 | market | -7.5,60.9 | Parker’s Fresh Market, eat / 12 |
 | library | -4.4,71.1 | Carnegie Reading Room, read / 12 |

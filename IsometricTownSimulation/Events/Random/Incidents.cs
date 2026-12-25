@@ -183,7 +183,11 @@ internal sealed class Incidents
         var slide = Math.Clamp((age - flight) / .44, 0, 1);
         var distance = hit.Speed * .68 * (Math.Min(age, flight) + .22 * (2 * slide - slide * slide));
         var next = hit.From + hit.Direction * distance;
-        if (!town.Society.VehicleBlocksStep(n.Position, next, hit.Driver)) n.Position = next;
+        // The walker must still be able to finish the crossing after recovery.
+        // A sideways slide can leave a signal post between them and the curb.
+        if ((!n.Crossing || n.Path.Count == 0 || town.SceneGeometry.WalkingPathClear(next, town.WalkPosition(n.Path[0]))) &&
+            town.SceneGeometry.WalkingPathClear(n.Position, next) && !town.Society.VehicleBlocksStep(n.Position, next, hit.Driver))
+            n.Position = next;
         n.Walking = false;
         n.State = age < flight ? "Knocked down in the crosswalk" : age < flight + Fight.KnockoutDuration ?
             "Dazed after a collision" : "Getting back up";

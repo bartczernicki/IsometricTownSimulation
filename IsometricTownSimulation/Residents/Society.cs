@@ -91,6 +91,7 @@ internal sealed class Society(TownSimulation town)
         town.ActivityLocations.ConnectActivityPaths();
         town.Homes.SetUpHomes(intelligence);
         town.Parking.BuildParkingAndLanes();
+        town.SceneGeometry.IndexWalkingObstacles();
         town.Police.SetUpPolice();
         // InitialParkingTarget needs each owner's home before the first bay is chosen.
         foreach (var resident in intelligence.Residents)
@@ -568,6 +569,25 @@ internal sealed class Society(TownSimulation town)
             return;
         }
         if (town.Events.Breakdowns.TryMoveInspector(n, dt)) return;
+        // Stand up into the same aisle even when rain or a new duty cancels a reservation.
+        if (n.Seat is { } seat && (intelligence.ReservedSlot(n.Id) != seat ||
+            intent.DestinationX != seat.X || intent.DestinationZ != seat.Z || n.Path.Count > 0))
+        {
+            var aisle = new Point(seat.ApproachX, seat.ApproachZ);
+            var back = aisle - n.Position;
+            if (back.Length is > .01 and < 1.5 && n.VisitStage.Length == 0 && !n.VehicleId.HasValue)
+            {
+                var step = n.Position + back.Normalized * Math.Min(back.Length, dt * n.WalkingPace);
+                if (!town.SceneGeometry.WalkingPathClear(n.Position, step, seat) || VehicleBlocksStep(n.Position, step)) return;
+                n.Walking = true;
+                n.Position = step;
+                n.Yaw = Math.Atan2(back.X, back.Z);
+                n.State = "Leaving the seat";
+                n.GoalNode = -1;
+                return;
+            }
+            n.Seat = null;
+        }
         if (n.Crossing && n.Path.Count > 0) { town.FollowWalkingPath(n, dt, true); return; }
         if (n.VehicleId == PoliceDispatch.Wagon)
         {
@@ -603,7 +623,7 @@ internal sealed class Society(TownSimulation town)
             if (!vehicle.Trip && !vehicle.AwaitingBay && vehicle.Velocity < .1 && town.Elapsed > vehicle.StayUntil)
             {
                 var exit = VehicleDoorStand(vehicle);
-                if (VehicleBlocksStep(exit, exit, vehicle)) return;
+                if (!town.SceneGeometry.WalkingPositionClear(exit) || VehicleBlocksStep(exit, exit, vehicle)) return;
                 vehicle.Occupants.Remove(n.Id); n.VehicleId = null; n.Position = exit;
                 n.Node = town.WalkDetours.NearestWalkNode(exit);
                 n.GoalNode = -1; n.Path = ArraySegment<int>.Empty; n.State = "Leaving the vehicle";
@@ -621,7 +641,8 @@ internal sealed class Society(TownSimulation town)
         {
             if (car.Trip || car.Broken) { n.State = "Waiting for the vehicle"; return; }
             destination = VehicleDoorStand(car);
-            if (n.Position.Distance(destination) < (car.Kind == "bicycle" ? .35 : 1.1) && n.Path.Count == 0)
+            if (n.Position.Distance(destination) < (car.Kind == "bicycle" ? .35 : 1.1) && n.Path.Count == 0 &&
+                town.SceneGeometry.WalkingPathClear(n.Position, destination))
             {
                 n.State = car.Kind == "bicycle" ? "Unlocking the bicycle" : "Entering the vehicle";
                 if (car.Kind == "bicycle") n.Yaw = Math.Atan2(car.Position.X - n.Position.X, car.Position.Z - n.Position.Z);
@@ -652,8 +673,7 @@ internal sealed class Society(TownSimulation town)
                 n.State = town.Homes.DoorAction(n, n.Node, true); n.Walking = true;
                 n.Yaw = Math.Atan2(-door.Outward.X, -door.Outward.Z);
                 var entering = door.Position - door.Outward * (n.ActionProgress * 1.15);
-                if (NearbyCars(entering, 6).Any(c => InsideVehicle(entering, c) &&
-                    (VehicleClearance(entering, c) < 0 || VehicleClearance(entering, c) < VehicleClearance(n.Position, c))))
+                if (VehicleBlocksStep(n.Position, entering))
                 { n.Wait += dt; n.Walking = false; n.State = "Waiting for a vehicle to clear the doorway"; return; }
                 n.Position = entering;
                 if (n.Wait == 0) { n.Aisle = 0; n.VisitStage = "inside"; }
@@ -663,14 +683,17 @@ internal sealed class Society(TownSimulation town)
                 n.State = town.Homes.InsideStory(n, intent);
                 var leaving = n.Wait == 0 && (!intent.Inside || n.Position.Distance(destination) > 3);
                 if (!town.Interiors.WalkInterior(n, intent, leaving, dt) && leaving)
-                { n.VisitStage = "exiting"; n.Wait = 1.2; }
+                {
+                    if (n.Activity == "recess" && !town.Scheduled.Recess.DoorClear(n, door.Position)) return;
+                    n.VisitStage = "exiting"; n.Wait = 1.2;
+                }
             }
             else
             {
                 n.State = town.Homes.DoorAction(n, n.Node, false); n.Walking = true;
                 n.Yaw = Math.Atan2(door.Outward.X, door.Outward.Z);
                 var exiting = door.Position - door.Outward * ((1 - n.ActionProgress) * 1.15);
-                if (VehicleBlocksStep(exiting, exiting))
+                if (VehicleBlocksStep(n.Position, exiting))
                 { n.VisitStage = "retreating"; n.Walking = false; n.State = "Waiting for a vehicle to clear the doorway"; return; }
                 n.Position = exiting;
                 if (n.Wait == 0) { n.VisitStage = ""; n.Position = door.Position; n.GoalNode = -1; }
@@ -743,7 +766,7 @@ internal sealed class Society(TownSimulation town)
         }
         var goal = n.CachedGoalNode;
         // Finish a committed crossing before allowing cognition to change the physical route.
-        if (goal != n.GoalNode && !n.Crossing)
+        if (goal != n.GoalNode && !n.Crossing && n.Seat == null)
         {
             n.GoalNode = goal;
             if (n.Path.Count == 0) n.Node = town.WalkDetours.NearestWalkNode(n.Position);
@@ -760,8 +783,10 @@ internal sealed class Society(TownSimulation town)
         var next = n.Position + delta.Normalized * Math.Min(delta.Length, n.WalkingPace * dt);
         var tolerance = slot is not null || n.Id == FuelService.Mechanic ||
             intent.Activity is "nightpost" or "daypost" or "usher" or "moviegoer" or "opening" or "closing" or "leaving" or "recess" or "band" or "audience" or "garden" ? .01 : .25;
-        if (delta.Length > tolerance && !VehicleBlocksStep(next, next))
+        if (delta.Length > tolerance && town.SceneGeometry.WalkingPathClear(n.Position, next, slot) &&
+            !VehicleBlocksStep(n.Position, next))
         {
+            if (slot?.SeatId != null) n.Seat = slot;
             n.Walking = true; n.State = car is null ? "walking" : car.Kind == "bicycle" ? "Walking to the bicycle rack" : "Walking to the vehicle";
             n.Yaw = Math.Atan2(delta.X, delta.Z); n.Position = next;
         }
@@ -1236,28 +1261,34 @@ internal sealed class Society(TownSimulation town)
             AddCell(carCells, car.Position, car);
             if (car.Status == "Yielding to a neighbor") hasYieldingDriver = true;
         }
+        var evacuees = town.Events.Incidents.Fire.Current?.Evacuees;
         for (var i = 0; i < town.Population; i++)
         {
             var n = town.Residents[i];
-            if (!n.VehicleId.HasValue && n.VisitStage != "inside") AddCell(residentCells, n.Position, n);
+            if (n.VehicleId.HasValue || n.VisitStage == "inside") continue;
+            // A balcony can project over a parking space. Restore street clearance
+            // as soon as the resident descends below the first landing.
+            if (evacuees != null && evacuees.TryGetValue(i, out var person) &&
+                (person.Pose == "awaitingExit" || person.Height >= 3.9)) continue;
+            AddCell(residentCells, n.Position, n);
         }
     }
 
-    /// <summary>Checks a proposed walking position against vehicles in cells near the start of the step.</summary>
+    /// <summary>Checks the entire proposed step against vehicles along the segment.</summary>
     /// <param name="origin">Current pedestrian position used to select nearby cells.</param>
     /// <param name="next">Proposed world position to test against each vehicle footprint.</param>
     /// <param name="except">Optional vehicle to ignore, for example the one the pedestrian is leaving.</param>
-    /// <returns>True when another vehicle’s padded footprint contains the proposed position.</returns>
+    /// <returns>True when a vehicle blocks any part of the step.</returns>
     internal bool VehicleBlocksStep(Point origin, Point next, Car? except = null)
     {
-        var lastX = (int)Math.Floor((origin.X + 6) / CellSize);
-        var lastZ = (int)Math.Floor((origin.Z + 6) / CellSize);
-        var firstZ = (int)Math.Floor((origin.Z - 6) / CellSize);
-        for (var x = (int)Math.Floor((origin.X - 6) / CellSize); x <= lastX; x++)
+        var lastX = (int)Math.Floor((Math.Max(origin.X, next.X) + 6) / CellSize);
+        var lastZ = (int)Math.Floor((Math.Max(origin.Z, next.Z) + 6) / CellSize);
+        var firstZ = (int)Math.Floor((Math.Min(origin.Z, next.Z) - 6) / CellSize);
+        for (var x = (int)Math.Floor((Math.Min(origin.X, next.X) - 6) / CellSize); x <= lastX; x++)
             for (var z = firstZ; z <= lastZ; z++)
                 if (carCells.Get(x, z) is { } nearby)
                     foreach (var car in nearby)
-                        if (car != except && InsideVehicle(next, car)) return true;
+                        if (car != except && !WalkDetours.WalkingBodyClear(origin, next, car)) return true;
         return false;
     }
     private static void AddCell<T>(SpatialCells<T> cells, Point point, T value) =>

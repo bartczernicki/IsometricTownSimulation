@@ -240,6 +240,8 @@ try
         var source = File.ReadAllText(Path.Combine(Repo(), "Tests", name + ".js")).Replace("'/js/", "'" + url + "js/");
         if (await page.Locator(".control-panel.collapsed").CountAsync() > 0 && name != "ExperienceChecks")
             await page.Locator(".icon-button").ClickAsync();
+        // Keep a real pointerleave from cancelling the synthetic hover over the school.
+        if (name == "InteriorChecks") await page.Mouse.MoveAsync(-10, -10);
         var result = await page.EvaluateAsync<JsonElement>("""
             async source => {
                 const url = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
