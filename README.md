@@ -2,6 +2,8 @@
 
 A living, procedural miniature of Maplewood, USA, on August 17, 1946.
 
+Choose **Start with defaults** for a new morning or **Continue Maplewood** to reopen the original town for seed 1946. In **Set up town**, use **Town Year (Seed)** or **Random** to explore different residents, adjust their starting distributions and preview their choices. The story stays in 1946. [How setup, decision previews and saved towns work](docs/STARTUP-MENU.md).
+
 ## What's new
 
 **December 14, 2026**
@@ -196,7 +198,7 @@ A stroll is **Flexible**. Walking to school is **Important**. Residents protect 
 
 ### Saved memories
 
-Memories and decision histories are saved to this browser's **IndexedDB** by seed and site, approximately every 30 simulated seconds and when the tab becomes hidden. Returning to the tab resumes the town without advancing through time spent away. Reload restores cognition, elapsed time and the saved town hour. The town rebuilds temporary appointments and parks vehicles safely. Switching seeds from the controls keeps the hour you selected.
+Memories and decision histories are saved to this browser's **IndexedDB** approximately every 30 simulated seconds and when the tab becomes hidden. Returning to the tab resumes the town without advancing through time spent away. After a reload, choose **Continue Maplewood** or go to **Set up town → Saved towns** to restore a particular history, resident profile and town hour. The town rebuilds temporary appointments and parks vehicles safely. Switching seeds from the controls keeps the hour you selected.
 
 A failed write keeps the town open and offers **Retry save**. A failed read protects the original history from overwrites. If two tabs share a town, the older copy stops saving once the other tab has saved. Reload the older tab to pick up the new history. Changing seeds waits for a successful save and prepares the replacement town before switching. The camera stays in place. Older localStorage histories migrate after the database confirms the write.
 
@@ -366,6 +368,7 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 
 | Option | What it checks |
 | --- | --- |
+| `--setup` | Seed replay, distribution shapes, preview probabilities, first-frame equivalence and saved profile restoration |
 | `--intelligence` | Decisions, conversations, event sharing and retention, stories, inactive residents, persistence, train phases and fountain timing |
 | `--decision-lifecycle` | Decision types, continuing commitments, linked conversations, interruptions and restored history |
 | `--decision-journey` | [Mary and Arthur’s recorded histories](Tests/Fixtures/), replacement links, probability totals and deterministic replay with and without inspection |
@@ -408,6 +411,9 @@ The headless harness uses the .NET Playwright package and installed Chrome by de
 ```sh
 dotnet publish IsometricTownSimulation.csproj -c Release -o bin/town-publish
 dotnet run --file .github/scripts/PreparePages.cs -- "$PWD/bin/town-publish" /
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --setup
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --setup --mobile --local
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --storage TownStorageChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot ExperienceChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot OccupantChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --compact --local OccupantChecks

@@ -22,9 +22,19 @@ public static partial class LifeWorker
     /// <summary>Creates the worker’s town and resets snapshot history, timing totals, and call counts.</summary>
     /// <param name="seed">Seed for the town whose settings and memories can be applied before the first frame.</param>
     [JSExport]
-    public static void Initialize(int seed)
+    public static void Initialize(int seed) => Reset(TownSimulation.CreateGame(seed, worker: true));
+
+    /// <summary>Creates a worker town using the same setup as the local host.</summary>
+    /// <param name="json">Serialized <see cref="TownSetupOptions"/> from the startup menu or save.</param>
+    [JSExport]
+    public static void InitializeSetup(string json) =>
+        Reset(TownSimulation.CreateGame(TownSetupOptions.FromJson(json), worker: true));
+
+    /// <summary>Begins a new snapshot stream and resets the worker's performance counters.</summary>
+    /// <param name="town">Newly initialized town, before any memories are restored.</param>
+    private static void Reset(TownSimulation town)
     {
-        simulation = TownSimulation.CreateGame(seed, worker: true);
+        simulation = town;
         // Memories and configuration are applied before the first requested snapshot.
         snapshots = new WorkerSnapshots();
         helperMilliseconds = advanceMilliseconds = serializationMilliseconds = 0;

@@ -7,6 +7,12 @@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 
+@if (launch is null)
+{
+    <TownStart OnStart="StartTown" />
+    return;
+}
+
 <main class="museum @((exploring || placeNames || debugMode != "none" || selected is not null || eventsOpen || moment is not null) ? "exploring" : "") @((time < 6 || time >= 20.5) ? "night" : "")">
     <div id="town-canvas" aria-label="Interactive three-dimensional miniature town"></div>
     <div class="vignette"></div>
@@ -355,6 +361,11 @@
     private bool dayCycle = TownSimulation.StartDayCycle;
     private double time = TownSimulation.StartHour, speed = 1;
     private int traffic = 60, people = 240, seed = 1946;
+    private TownStart.Launch? launch;
+    private bool starting;
+    private DistributionProfile profile;
+    // Returning via the in-game seed field reopens the copy selected at startup.
+    private string? SlotFor(int value) => launch?.Options.Seed == value ? launch.Slot : null;
     private int workerCount = 1;
     private bool eventsOpen, inspectorOpen, narrow, refreshing, placeNames;
     private string loadingStage = "Starting the town engine…";
@@ -404,15 +415,22 @@
         StateHasChanged();
     }
 
-    /// <summary>
-    /// Starts the town on first render, restores the seed’s saved memories, and connects the renderer.
-    /// Falls back to the main thread if the background worker cannot be created.
-    /// </summary>
-    /// <param name="firstRender">Whether this is the first render of the component.</param>
+    /// <summary>Commits the menu selection so the next render creates the town canvas and controls.</summary>
+    /// <param name="choice">Validated generation settings and the history to open or create.</param>
+    private void StartTown(TownStart.Launch choice)
+    {
+        if (launch is not null) return;
+        launch = choice;
+        (seed, people, traffic, sociability, randomness, profile) = choice.Options;
+    }
+
+    /// <summary>Starts one simulation after the player chooses a town and its canvas has rendered.</summary>
+    /// <param name="firstRender">True for the opening menu, which does not need the simulation host.</param>
     /// <returns>A task that completes after startup and worker selection, or immediately on later renders.</returns>
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender) return;
+        if (launch is null || starting) return;
+        starting = true;
         try
         {
             helpModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/control-help.js");
@@ -420,15 +438,15 @@
             module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/town.js");
             quality = await module.InvokeAsync<string>("loadQuality");
             bubbles = await module.InvokeAsync<string>("loadBubbles");
-            try { simulation = await LifeHost.CreateWorkerAsync(module, seed); }
+            try { simulation = await LifeHost.CreateWorkerAsync(module, launch.Options); }
             catch (JSException ex)
             {
                 notice = "Background processing is unavailable. Maplewood is running in the main window.";
                 Console.WriteLine(ex);
-                simulation = LifeHost.Local(seed);
+                simulation = LifeHost.Local(launch.Options);
             }
             Loading("Restoring saved memories…", 2);
-            memoryWritable = await RestoreMemories(simulation, seed);
+            memoryWritable = !launch.Resume || await RestoreMemories(simulation, seed);
             reference = DotNetObjectReference.Create(this);
             stats = await module.InvokeAsync<TownStats>("initialize", "town-canvas", reference, simulation.Worker, quality, null, seed);
             lastSave = stats.Elapsed;
@@ -697,7 +715,11 @@
         {
             if (settingsTask is not null) await settingsTask;
             await module.InvokeVoidAsync("suspendSimulation");
-            var next = previous.IsWorker ? await LifeHost.CreateWorkerAsync(module, value) : LifeHost.Local(value);
+            var histories = await module.InvokeAsync<TownStart.SavedTown[]>("listTowns", value);
+            var saved = histories.FirstOrDefault(t => t.Slot == SlotFor(value));
+            var options = new TownSetupOptions(value, people, traffic, sociability, randomness,
+                saved?.Options().Profile ?? default);
+            var next = previous.IsWorker ? await LifeHost.CreateWorkerAsync(module, options) : LifeHost.Local(options);
             try
             {
                 Loading("Restoring saved memories…", 2);
@@ -710,6 +732,7 @@
                 lastSave = stats.Elapsed;
                 simulation = next;
                 seed = value;
+                profile = options.Profile;
                 simulationGeneration++;
                 clockRevision = 0;
                 draggingClock = false;
@@ -744,10 +767,10 @@
         if (module is null) return true;
         try
         {
-            if (target.IsWorker) await module.InvokeVoidAsync("restoreWorker", target.Worker, targetSeed);
+            if (target.IsWorker) await module.InvokeVoidAsync("restoreWorker", target.Worker, targetSeed, SlotFor(targetSeed));
             else
             {
-                var json = await module.InvokeAsync<string?>("loadMemory", targetSeed);
+                var json = await module.InvokeAsync<string?>("loadMemory", targetSeed, SlotFor(targetSeed));
                 if (!string.IsNullOrEmpty(json)) await target.ImportMemory(json);
             }
             return true;
@@ -778,8 +801,9 @@
             }
             var host = simulation;
             var at = stats.Elapsed;
-            if (host.IsWorker) await module.InvokeVoidAsync("saveWorker", host.Worker, seed);
-            else await module.InvokeVoidAsync("saveMemory", seed, await host.ExportMemory());
+            var optionsJson = new TownSetupOptions(seed, people, traffic, sociability, randomness, profile).ToJson();
+            if (host.IsWorker) await module.InvokeVoidAsync("saveWorker", host.Worker, seed, SlotFor(seed), optionsJson);
+            else await module.InvokeVoidAsync("saveMemory", seed, await host.ExportMemory(), SlotFor(seed), optionsJson);
             lastSave = at;
             if (notice == SaveWarning) notice = null;
             return true;

@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 
 if (args.Length == 0)
-    throw new ArgumentException("Supply published wwwroot followed by optional fixture names or --benchmark.");
+    throw new ArgumentException("Supply published wwwroot followed by optional fixture names, --setup or --benchmark.");
 static string Repo([System.Runtime.CompilerServices.CallerFilePath] string script = "") =>
     Path.GetFullPath(Path.Combine(Path.GetDirectoryName(script)!, "..", ".."));
 var root = Path.GetFullPath(args[0], Repo());
@@ -71,13 +71,128 @@ if (args.Contains("--one-worker"))
     await page.AddInitScriptAsync("window.__oneWorker = true");
 if (args.Contains("--local"))
     await page.AddInitScriptAsync("window.Worker=class { constructor(){throw new Error('Worker unavailable for test')} }");
+const string save = "() => window.__renderState().dotnet.invokeMethodAsync('SaveNow')";
+
+/// <summary>Starts a town from the menu and waits until its first frame is available.</summary>
+/// <param name="tab">Browser page showing the opening menu or setup.</param>
+/// <param name="button">Selector for the quick, fresh or saved launch action.</param>
+/// <returns>A task completing after startup, including any history restore.</returns>
+static async Task Launch(IPage tab, string button = "#start-default")
+{
+    await tab.Locator(button).ClickAsync();
+    await tab.WaitForFunctionAsync("() => window.maplewood?.diagnostics().ready || document.querySelector('.scene-error')", null, new() { Timeout = 30000 });
+    if (await tab.Locator(".scene-error").CountAsync() != 0)
+        throw new InvalidOperationException(await tab.Locator(".scene-error").InnerTextAsync());
+    await tab.Locator(".scene-loading").WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+}
+
+/// <summary>Exercises the preview, randomized setup and both saved histories in an isolated browser.</summary>
+/// <returns>A task that completes with the original custom town open.</returns>
+async Task CheckSetup()
+{
+    static void Check(bool ok, string message)
+    {
+        if (!ok) throw new InvalidOperationException(message);
+    }
+    var year = page.Locator("#town-year");
+    var people = page.Locator("#setup-people");
+    var shape = page.Locator("#setup-shape");
+    var counts = page.Locator(".startup .bin b");
+    var odds = page.Locator(".startup .odds b");
+    await page.Locator("#set-up-town").ClickAsync();
+    Check(await year.InputValueAsync() == "1946" && await year.GetAttributeAsync("min") == "1" &&
+        await year.GetAttributeAsync("max") == "1000000", "Town year defaults or range changed.");
+    await page.Locator("#setup-trait").SelectOptionAsync("Extraversion");
+    await shape.SelectOptionAsync("Uniform");
+    Check((await counts.AllTextContentsAsync()).SequenceEqual(["49", "42", "52", "55", "42"]) &&
+        await odds.Nth(2).TextContentAsync() == "40.1%", "Incorrect default preview.");
+    await shape.SelectOptionAsync("MostlyHigh");
+    Check((await counts.AllTextContentsAsync()).SequenceEqual(["25", "32", "29", "46", "108"]) &&
+        await odds.Nth(2).TextContentAsync() == "50.2%", "Extraversion did not update both charts.");
+    await year.FillAsync("1000001");
+    Check(await page.Locator("#start-town").IsDisabledAsync(), "Invalid seed allowed launch.");
+    await year.FillAsync("1946");
+    await people.FillAsync("0");
+    Check((await counts.AllTextContentsAsync()).All(count => count == "0") &&
+        (await odds.AllTextContentsAsync()).All(chance => chance == "—"), "Empty town reported activity odds.");
+    await people.FillAsync("123");
+    await page.Locator("#setup-traffic").FillAsync("0");
+    await page.Locator("#setup-social").PressAsync("End");
+    await page.Locator("#setup-random").PressAsync("End");
+    var roll = page.Locator("#roll-seed");
+    await roll.ClickAsync();
+    var seed = int.Parse(await year.InputValueAsync());
+    var sample = await counts.AllTextContentsAsync();
+    var chances = await odds.AllTextContentsAsync();
+    Check(seed is >= 1 and <= 1000000 and not 1946 && sample.Sum(int.Parse) == 123 &&
+        await shape.InputValueAsync() == "MostlyHigh", "Random changed the profile or returned an invalid seed.");
+    await roll.ClickAsync();
+    Check(int.Parse(await year.InputValueAsync()) != seed, "Consecutive rolls repeated the same seed.");
+    await year.FillAsync(seed.ToString());
+    await page.Locator("#menu-back").ClickAsync();
+    await page.Locator("#set-up-town").ClickAsync();
+    Check((await counts.AllTextContentsAsync()).SequenceEqual(sample) && (await odds.AllTextContentsAsync()).SequenceEqual(chances),
+        "Manual seed replay or returning to setup lost the draft.");
+    Check(page.Workers.Count == 0 && await page.EvaluateAsync<bool>("""
+        async () => !window.maplewood && !(await (await import('./js/town-storage.js')).listTowns()).length
+        """), "Preview started the simulation or wrote a town.");
+
+    async Task CheckLaunch(string button, int population)
+    {
+        await Launch(page, button);
+        Check(await page.EvaluateAsync<bool>("""
+            ({seed, population, local}) => {
+                const d = maplewood.diagnostics();
+                return __renderState().world.seed === seed && d.people === population &&
+                    d.ownerWorker !== local && !d.errors.length && (population !== 123 || d.vehicles === 0);
+            }
+            """, new { seed, population, local = args.Contains("--local") }), "Wrong town, density or execution mode.");
+    }
+    async Task SaveAndReopen()
+    {
+        await page.EvaluateAsync(save);
+        await page.ReloadAsync();
+        await page.Locator("#set-up-town").ClickAsync();
+    }
+    await CheckLaunch("#start-town", 123);
+    await SaveAndReopen();
+    await year.FillAsync(seed.ToString());
+    await page.Locator("#continue-town").WaitForAsync();
+    await people.FillAsync("124");
+    await CheckLaunch("#start-town", 124);
+    await SaveAndReopen();
+    var saved = page.Locator("#saved-town");
+    await saved.WaitForAsync();
+    Check(await saved.Locator("option:enabled").CountAsync() == 2, "Fresh launch replaced an existing town.");
+    Check(await page.EvaluateAsync<bool>("""
+        async seed => {
+            const { listTowns } = await import('./js/town-storage.js');
+            const towns = await listTowns(seed);
+            const original = JSON.parse(towns.find(t => t.slot === null).optionsJson);
+            return towns.length === 2 && original.profile.extraversion === 3 &&
+                original.sociability === 2 && original.randomness === 1;
+        }
+        """, seed), "Saved town lost the custom profile or decision settings.");
+    var copy = await saved.EvaluateAsync<string>("(el, seed) => [...el.options].find(o => o.value && o.value !== seed).value", seed.ToString());
+    await saved.SelectOptionAsync(copy);
+    await CheckLaunch("#continue-town", 124);
+    await SaveAndReopen();
+    await saved.SelectOptionAsync(seed.ToString());
+    await CheckLaunch("#continue-town", 123);
+    Console.WriteLine("Passed startup previews, random seed replay, separate saves and resume.");
+}
+
 try
 {
     await page.GotoAsync(url);
-    await page.WaitForFunctionAsync("() => window.maplewood?.diagnostics().ready || document.querySelector('.scene-error')", null, new() { Timeout = 30000 });
-    if (await page.Locator(".scene-error").CountAsync() != 0)
-        throw new InvalidOperationException(await page.Locator(".scene-error").InnerTextAsync());
-    await page.Locator(".scene-loading").WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+    if (args.Contains("--setup")) await CheckSetup();
+    // Other fixtures expect a default morning, even when combined with --setup.
+    if (!args.Contains("--setup") || args.Contains("--storage") || args.Contains("--benchmark") ||
+        args.Skip(1).Any(arg => !arg.StartsWith("--")))
+    {
+        if (args.Contains("--setup")) await page.ReloadAsync();
+        await Launch(page);
+    }
     Console.WriteLine("Ready after " + await page.EvaluateAsync<int>("Math.round(performance.now())") + " ms");
     if (journeyChecks && await page.EvaluateAsync<bool>("window.__renderState().ownerWorker") == args.Contains("--local"))
         throw new InvalidOperationException("Journey checks started in the wrong execution mode.");
@@ -145,7 +260,7 @@ try
         if (args.Contains("--local"))
             await other.AddInitScriptAsync("window.Worker=class { constructor(){throw new Error('Worker unavailable for test')} }");
         await other.GotoAsync(url);
-        await other.WaitForFunctionAsync("() => window.maplewood?.diagnostics().ready && !document.querySelector('.scene-loading')");
+        await Launch(other);
         if (await page.Locator("#time").CountAsync() == 0)
             await page.Locator(".icon-button").ClickAsync();
         await page.Locator("#time").WaitForAsync();
@@ -156,13 +271,12 @@ try
                 document.querySelector('.header-clock')?.textContent.includes('12:00 AM')
             """;
         await page.WaitForFunctionAsync(midnight, null, new() { Timeout = 10000 });
-        const string save = "() => window.__renderState().dotnet.invokeMethodAsync('SaveNow')";
         await page.EvaluateAsync(save);
         await other.EvaluateAsync(save);
         await other.GetByText("Another tab saved this town.", new() { Exact = false }).WaitForAsync(new() { Timeout = 5000 });
         if (await other.Locator("#blazor-error-ui").IsVisibleAsync()) throw new InvalidOperationException("Conflict raised a fatal error");
         await other.ReloadAsync();
-        await other.WaitForFunctionAsync("() => window.maplewood?.diagnostics().ready && !document.querySelector('.scene-loading')");
+        await Launch(other);
         // The saved hour is restored, then the default moving clock resumes.
         await other.WaitForFunctionAsync("""
             () => window.__renderState().snapshot.time < .25 &&

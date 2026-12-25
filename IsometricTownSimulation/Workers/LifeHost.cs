@@ -29,18 +29,37 @@ public sealed class LifeHost : IAsyncDisposable
     /// <returns>A host with an independent simulation and no background worker.</returns>
     public static LifeHost Local(int seed) => new(TownSimulation.CreateGame(seed), null);
 
+    /// <summary>Starts the configured town on the browser's main thread.</summary>
+    /// <param name="options">The same setup used for the resident preview or saved town.</param>
+    /// <returns>A local host ready to restore memories or render its first frame.</returns>
+    public static LifeHost Local(TownSetupOptions options) => new(TownSimulation.CreateGame(options), null);
+
     /// <summary>
     /// Creates and initializes the town in a browser worker, releasing the worker if initialization fails.
     /// </summary>
     /// <param name="module">JavaScript module exposing the worker factory.</param>
     /// <param name="seed">Seed used to initialize the worker’s town.</param>
     /// <returns>A task yielding the host once the worker is ready for simulation commands.</returns>
-    public static async Task<LifeHost> CreateWorkerAsync(IJSObjectReference module, int seed)
+    public static Task<LifeHost> CreateWorkerAsync(IJSObjectReference module, int seed) =>
+        StartWorkerAsync(module, seed);
+
+    /// <summary>Starts a browser worker with the selected population, distributions and decision controls.</summary>
+    /// <param name="module">JavaScript module exposing the worker factory.</param>
+    /// <param name="options">The same setup used for the resident preview or saved town.</param>
+    /// <returns>A task yielding a host ready to restore memories or render its first frame.</returns>
+    public static Task<LifeHost> CreateWorkerAsync(IJSObjectReference module, TownSetupOptions options) =>
+        StartWorkerAsync(module, options.ToJson());
+
+    /// <summary>Initializes a worker and releases its browser resources if startup fails.</summary>
+    /// <param name="module">JavaScript module exposing the worker factory.</param>
+    /// <param name="setup">An integer seed for a default town or serialized settings for a configured town.</param>
+    /// <returns>A task yielding the initialized worker host.</returns>
+    private static async Task<LifeHost> StartWorkerAsync(IJSObjectReference module, object setup)
     {
         var worker = await module.InvokeAsync<IJSObjectReference>("createLifeWorker");
         try
         {
-            await worker.InvokeVoidAsync("initialize", seed);
+            await worker.InvokeVoidAsync("initialize", setup);
             return new LifeHost(null, worker);
         }
         catch

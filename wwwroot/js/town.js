@@ -12,6 +12,7 @@ import { tuneWorkers } from './worker-tuning.js';
 import { WorkerSnapshots } from './worker-snapshots.js';
 import { createBubbles, loadBubbles } from './event-bubbles.js';
 export { loadQuality, loadBubbles };
+export { listTowns, saveMemory, loadMemory, restoreWorker, saveWorker } from './town-storage.js';
 import { createWorld, palette, pickStory } from './world.js';
 import { createFireflies } from './fireflies.js';
 import { createWind, gust } from './wind.js';
@@ -120,8 +121,8 @@ export async function createLifeWorker(isOwner = true) {
     const json = async (method, args) => JSON.parse(await call(method, args));
     let snapshots, latest, workloadRevision = 0;
     const client = {
-        initialize: async seed => {
-            await call('Initialize', [seed]);
+        initialize: async setup => {
+            await call(typeof setup === 'number' ? 'Initialize' : 'InitializeSetup', [setup]);
             snapshots = new WorkerSnapshots();
             latest = undefined;
             workloadRevision++;
@@ -965,70 +966,6 @@ function renderFrame(now) {
         }
     }
     if (!state.snapshot.paused || state.cinematic || state.viewTween) wake(state);
-}
-
-let memoryDatabase;
-// Keep version keys alongside numeric seed keys so old memory JSON remains readable.
-const memoryVersions = new Map();
-function openMemoryDatabase() {
-    memoryDatabase ??= new Promise((resolve, reject) => {
-        const request = indexedDB.open('maplewood-society', 1);
-        request.onupgradeneeded = () => request.result.createObjectStore('memories');
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => { memoryDatabase = null; reject(request.error); };
-        request.onblocked = () => { memoryDatabase = null; reject(new Error('Close another Maplewood tab to upgrade local memory storage.')); };
-    });
-    return memoryDatabase;
-}
-export async function saveMemory(seed, json) {
-    const database = await openMemoryDatabase();
-    await new Promise((resolve, reject) => {
-        const transaction = database.transaction('memories', 'readwrite');
-        const store = transaction.objectStore('memories');
-        const key = 'revision-' + seed, expected = memoryVersions.get(seed) ?? 0;
-        const version = store.get(key);
-        version.onsuccess = () => {
-            if ((version.result ?? 0) !== expected) {
-                reject(new Error('Another tab saved this town. Reload to use the newer history.'));
-                transaction.abort();
-                return;
-            }
-            try {
-                store.put(json, seed);
-                store.put(expected + 1, key);
-            } catch (error) {
-                reject(error);
-                transaction.abort();
-            }
-        };
-        transaction.oncomplete = () => { memoryVersions.set(seed, expected + 1); resolve(); };
-        transaction.onerror = () => reject(transaction.error);
-        transaction.onabort = () => reject(transaction.error ?? new Error('Memory storage was interrupted.'));
-    });
-}
-export async function loadMemory(seed) {
-    const database = await openMemoryDatabase();
-    const saved = await new Promise((resolve, reject) => {
-        const transaction = database.transaction('memories', 'readonly');
-        const store = transaction.objectStore('memories');
-        const request = store.get(seed), version = store.get('revision-' + seed);
-        transaction.oncomplete = () => {
-            memoryVersions.set(seed, version.result ?? 0);
-            resolve(request.result ?? null);
-        };
-        transaction.onabort = () => reject(transaction.error ?? new Error('Reading memories was interrupted.'));
-    });
-    if (saved !== null) return saved;
-    const key = `maplewood-society-v1-${seed}`, legacy = localStorage.getItem(key);
-    if (legacy !== null) { await saveMemory(seed, legacy); localStorage.removeItem(key); }
-    return legacy;
-}
-export async function restoreWorker(owner, seed) {
-    const json = await loadMemory(seed);
-    if (json) await owner.importMemory(json);
-}
-export async function saveWorker(owner, seed) {
-    await saveMemory(seed, await owner.exportMemory());
 }
 
 export async function suspendSimulation() {

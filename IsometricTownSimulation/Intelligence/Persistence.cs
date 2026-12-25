@@ -82,7 +82,7 @@ public sealed partial class IntelligenceWorld
             }
         data.Affordances?.RemoveAll(a => a?.Id == "general");
         // Validate against an isolated same-seed registry first. A bad import cannot partially mutate the live world.
-        var candidate = new IntelligenceWorld(seed, minds.Length, vehicleCapacity, expanded);
+        var candidate = new IntelligenceWorld(seed, minds.Length, vehicleCapacity, expanded, profile);
         candidate.ValidateMemory(data);
         candidate.RestoreMemory(data);
         RestoreMemory(data);

@@ -23,6 +23,7 @@ public sealed partial class IntelligenceWorld
     internal const double DefaultRandomness = .5;
 
     private readonly int seed;
+    private readonly DistributionProfile profile;
     private readonly bool expanded;
     private readonly int vehicleCapacity;
     private readonly SeededRandom random;
@@ -88,9 +89,12 @@ public sealed partial class IntelligenceWorld
     /// <param name="capacity">Number of resident identities to create, from 1 to 2,000.</param>
     /// <param name="vehicleCapacity">Number of vehicle IDs to track, from 0 to 2,000, capped at the resident count.</param>
     /// <param name="expanded">Whether to include neighborhood venues, town staff and the extended activity rules.</param>
-    /// <exception cref="ArgumentOutOfRangeException">A capacity falls outside its allowed range.</exception>
-    public IntelligenceWorld(int seed = 1946, int capacity = 300, int vehicleCapacity = 80, bool expanded = false)
+    /// <param name="profile">Initial trait and need distributions, uniform by default.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A capacity or distribution is invalid.</exception>
+    public IntelligenceWorld(int seed = 1946, int capacity = 300, int vehicleCapacity = 80, bool expanded = false,
+        DistributionProfile profile = default)
     {
+        profile.Validate();
         if (capacity is < 1 or > 2000) throw new ArgumentOutOfRangeException(nameof(capacity));
         if (vehicleCapacity < 0 || vehicleCapacity > 2000) throw new ArgumentOutOfRangeException(nameof(vehicleCapacity));
         vehicleCapacity = Math.Min(vehicleCapacity, capacity);
@@ -101,6 +105,7 @@ public sealed partial class IntelligenceWorld
         Affordances = affordances.AsReadOnly();
         Events = events.AsReadOnly();
         this.seed = seed;
+        this.profile = profile;
         this.expanded = expanded;
         this.vehicleCapacity = vehicleCapacity;
         knowledge = new(eventsById);
@@ -134,11 +139,10 @@ public sealed partial class IntelligenceWorld
                 "police" => byAffordance[expanded ? "market" : "hardware"],
                 _ => a
             }).ToArray();
+        Span<double> preferences = stackalloc double[ResidentGeneration.Activities.Length];
         for (var id = 0; id < capacity; id++)
         {
-            var rng = new SeededRandom(SeededRandom.Derive(seed, id));
-            var p = new Personality(rng.Next(), rng.Next(), rng.Next(), rng.Next(), rng.Next(),
-                rng.Next(), rng.Next(), rng.Next(), rng.Next(), rng.Next(), rng.Next());
+            var (p, needs, rng) = ResidentGeneration.Generate(seed, id, profile, preferences);
             var (building, unit) = AddressOf(id);
             var homeStand = byAffordance["home-" + building];
             var label = expanded && building < 3 ? "room" : "apartment";
@@ -164,13 +168,13 @@ public sealed partial class IntelligenceWorld
             residents.Add(identity);
             var mind = minds[id] = new(identity, rng)
             {
-                Needs = new(rng.Between(.12, .65), rng.Between(.1, .6), rng.Between(.1, .7), rng.Between(.15, .6), .05),
+                Needs = needs,
                 // The staff at Harris Hardware and Miller's carry their own work kits.
                 HasTools = expanded && (work.Id == byAffordance["hardware"].PlaceId || work.Id == byAffordance["gas"].PlaceId),
                 NextThink = id % 20 * .07
             };
-            foreach (var activity in new[] { "eat", "rest", "socialize", "read", "explore", "work", "deliver", "assist", "shelter" })
-                mind.Preferences[activity] = rng.Between(-.5, .5);
+            for (var i = 0; i < preferences.Length; i++)
+                mind.Preferences[ResidentGeneration.Activities[i]] = preferences[i];
             var shift = BuildRoutine(mind, workplace);
             var bed = Add($"bed-{id}", home.Name, homeStand.PlaceId, "rest", home.X, home.Z, 1,
                 expanded ? 60 + p.Habit * 100 : 35, 0, 24, true, id, "Own apartment", "sleep in own apartment");

@@ -127,6 +127,7 @@ if (args.Contains("--traffic"))
 }
 if (args.Contains("--service")) { ServiceChecks.Run(); return; }
 if (args.Contains("--intelligence")) { IntelligenceChecks.Run(); return; }
+if (args.Contains("--setup")) { TownSetupChecks.Run(); Console.WriteLine("PASS · town setup"); return; }
 if (args.Contains("--activities")) { ActivityChecks.Run(); return; }
 if (args.Contains("--allocation")) { ReplayChecks.Allocation(); return; }
 if (Array.IndexOf(args, "--engine") is var engine && engine >= 0)

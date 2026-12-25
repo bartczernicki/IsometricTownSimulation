@@ -63,11 +63,11 @@ internal sealed class Society(TownSimulation town)
     /// Connects decision making to town services, creates the walking and parking links,
     /// and places residents and their vehicles. Entrances must be in place before parking is allocated.
     /// </summary>
-    /// <param name="seed">Seed shared by visitor traffic and the resident decision model.</param>
-    internal void Initialize(int seed)
+    /// <param name="options">Town seed, resident distributions and initial decision controls.</param>
+    internal void Initialize(TownSetupOptions options)
     {
-        town.Visitors.Initialize(seed);
-        intelligence = new(seed, town.Residents.Count, town.Cars.Count, expanded: true)
+        town.Visitors.Initialize(options.Seed);
+        intelligence = new(options.Seed, town.Residents.Count, town.Cars.Count, expanded: true, profile: options.Profile)
         {
             FaultPriority = town.Events.Breakdowns.FaultPriority,
             QueueApproach = town.RoadTraffic.QueueApproach,
@@ -77,6 +77,8 @@ internal sealed class Society(TownSimulation town)
             NextObligation = town.Homes.NextObligation,
             Inspecting = id => town.Events.IsInspecting(id) || town.Recovery.IsRecoveryDuty(id) || town.Police.IsPoliceDuty(id)
         };
+        Configure("sociability", options.Sociability);
+        Configure("randomness", options.Randomness);
         observedPeople = new AgentSample[town.Residents.Count];
         observedVehicles = new VehicleSample[town.Cars.Count];
         // Curb exclusions must see every doorway before any bay is allocated.

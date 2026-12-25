@@ -1,0 +1,218 @@
+.startup {
+    --pine: #193e32;
+    --rust: #9b4226;
+    --line: #c9b58a;
+    --soft: #506258;
+    --parchment: #fbf5e6;
+    --paper: var(--parchment);
+    --photo: url("../main-street.webp");
+    position: absolute;
+    inset: 0;
+    overflow: auto;
+    background: var(--parchment);
+    color: var(--pine);
+    font: 16px/1.4 Arial, sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+.startup [hidden] { display: none !important }
+.startup .brand {
+    display: flex;
+    gap: 18px;
+    align-items: center;
+    padding: 10px clamp(16px, 4vw, 75px);
+    border-bottom: 1px solid var(--line);
+}
+.startup .seal {
+    color: var(--rust);
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border: 1.5px solid;
+    border-radius: 50%;
+    font: bold italic 23px Georgia, serif;
+}
+.startup .brand strong { font: bold 16px Georgia, serif; letter-spacing: .22em }
+.startup .brand em { margin-left: auto; font: italic 19px Georgia, serif; color: var(--rust) }
+.startup .scene {
+    position: relative;
+    background: linear-gradient(180deg, #fcf6e8 0, #fcf6e8dd 12%, transparent 39%, transparent 72%, #14291b50), var(--photo) center 54% / cover;
+    min-height: max(500px, calc(100dvh - 61px));
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+    gap: 190px;
+    padding: clamp(18px, 3vh, 40px) 18px 5vh;
+    text-align: center;
+}
+.startup h1, .startup h2, .startup h3 { margin: 0; font-family: Georgia, serif; color: var(--pine); line-height: 1.05; letter-spacing: -.04em }
+.startup h1 { font-size: clamp(40px, min(9.4vw, 14vh), 155px) }
+.startup h1 em { color: var(--rust); font-weight: normal }
+.startup .date { font: italic clamp(17px, 2vw, 28px) Georgia, serif; text-shadow: 0 0 12px #fffbef, 0 0 5px #fffbef }
+.startup .entry {
+    width: min(100%, 830px);
+    background: var(--parchment);
+    box-shadow: 0 6px 30px #19261848, inset 0 0 0 5px var(--parchment), inset 0 0 0 6px var(--line);
+    border: 1px solid #987743;
+    border-radius: 15px;
+    padding: 22px 28px 18px;
+}
+.startup .entry-actions { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; margin-bottom: 12px }
+.startup .entry .minor { color: var(--pine); font-size: clamp(14px, 1.4vw,18px) }
+.startup button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .55em;
+    background: var(--parchment);
+    border: 1.5px solid var(--pine);
+    border-radius: 6px;
+    padding: .5em 1.12em;
+    min-height: 44px;
+    color: var(--pine);
+    font: bold 18px Georgia, serif;
+}
+.startup button svg { width: 1em; height: 1em }
+.startup .entry button { font-size: clamp(19px, 2vw, 29px); padding: .58em .35em }
+.startup button:hover { background: #eee5ce }
+.startup button.primary { background: var(--pine); color: #fff9e9 }
+.startup button.primary:hover { background: #2d5847 }
+.startup button.back { padding-left: 0; border-color: transparent; background: transparent }
+.startup button.back:hover { text-decoration: underline }
+.startup .editor { margin: auto; max-width: 1380px; padding: 0 clamp(22px,5vw,74px) }
+.startup .banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: clamp(106px, 15vh, 168px);
+    background: linear-gradient(90deg, var(--parchment) 32%, transparent 56%), linear-gradient(0deg, var(--parchment), transparent 18%, transparent 85%, #fbf5e672), var(--photo) right 47% / 73% auto no-repeat;
+    margin-bottom: 5px;
+}
+.startup h2 { font-size: clamp(42px,5.1vw,76px) }
+.startup h3 { font-size: clamp(27px,2.7vw,42px); margin-top: 4px }
+.startup .inputs { display: grid; grid-template-columns: 1.45fr 1fr 1fr; align-items: start; gap: 30px; margin-bottom: 18px }
+.startup .field { display: grid; gap: 5px; font: bold 18px Georgia,serif; min-width: 0 }
+.startup .seed-input { display: flex; gap: 10px; margin-top: 5px }
+.startup .seed-input button { flex: none; white-space: nowrap; padding: 0 16px; font-size: 17px }
+.startup input, .startup select {
+    color: var(--pine);
+    font: 17px/1.25 Arial,sans-serif;
+    background: #fffbf1;
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    border: 1px solid #948969;
+    border-radius: 4px;
+    padding: 0 12px;
+    margin: 0;
+    accent-color: var(--pine);
+}
+.startup .help { margin-top: 7px; font: 14px/1.4 Arial,sans-serif; color: var(--soft) }
+.startup .minor { font: 15px/1.45 Arial, sans-serif; color: var(--soft) }
+.startup .ruled { border-top: 1px solid var(--line) }
+.startup .halves { display: grid; grid-template-columns: 1fr 1fr }
+.startup .halves .section { padding: clamp(18px, 2.8vh, 38px) 3vw clamp(18px, 2.8vh, 38px) 0; min-width: 0 }
+.startup .halves .section + .section { border-left: 1px solid var(--line); padding-left: 3vw; padding-right: 0 }
+.startup .index { text-transform: uppercase; font: bold italic 15px Georgia, serif; letter-spacing: .1em; color: var(--rust) }
+.startup .pickers { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 16px 0 }
+.startup .pickers .field { font: 14px Arial,sans-serif; color: var(--soft) }
+.startup .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px }
+.startup .bins { display: grid; grid-template-columns: repeat(5,1fr); gap: 5px; height: clamp(112px, 15vh, 188px); border-bottom: 1px solid var(--pine); margin-top: 6px }
+.startup .bin { display: flex; flex-direction: column; justify-content: end; align-items: center; gap: 4px; min-height: 0 }
+.startup .bin i { display: block; width: 100%; background: #255441; border-radius: 3px 3px 0 0 }
+.startup .ticks { display: flex; justify-content: space-between; margin: 4px 0 12px; color: var(--soft); font-size: 14px }
+.startup .odds { display: grid; grid-template-columns: auto minmax(0,1fr) 61px; align-items: center; gap: clamp(8px,1.35vh,16px) 18px; font-size: 17px; margin: 14px 0 18px }
+.startup .odds b, .startup .slider output { text-align: right }
+.startup .track { background: #e9dec5; height: 15px; border-radius: 2px }
+.startup .track i { display: block; height: 100%; background: #ae502e; border-radius: 2px }
+.startup .slider { display: grid; grid-template-columns: 114px 1fr 55px; gap: 16px; align-items: center }
+.startup input[type=range] {
+    background: linear-gradient(90deg, var(--pine) var(--filled), #d6ceb9 var(--filled)) center / 100% 6px no-repeat;
+    border: none;
+    height: 35px;
+    cursor: pointer;
+    padding: 0;
+}
+.startup input[type=range]::-webkit-slider-thumb { width: 18px; height: 18px; border: none; box-shadow: none }
+.startup input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: none; background: var(--pine) }
+.startup .note { margin-top: 12px }
+.startup .footer { padding: 16px 0 22px }
+.startup .footer .primary { font-size: 20px; padding: .63em 1.5em }
+.startup .saved {
+    display: grid;
+    grid-template-columns: auto minmax(0,1fr) auto;
+    gap: 12px;
+    align-items: center;
+    margin: 8px 0 18px;
+}
+.startup .saved label { font: bold 18px Georgia,serif }
+.startup .saved-note { margin: -10px 0 18px }
+.startup .warn { margin: 10px 0; color: #92351e; font-weight: 600 }
+.startup input:invalid { border-color: #92351e }
+.startup .footer .primary:disabled { opacity: .55 }
+@media (max-height: 865px) and (min-width: 821px) {
+    .startup .banner { height: 90px }
+    .startup h2 { font-size: 52px }
+    .startup h3 { font-size: 30px }
+    .startup .halves .section { padding-block: 16px }
+    .startup .inputs, .startup .pickers { margin-bottom: 10px }
+    .startup .odds { row-gap: 7px; margin: 10px 0 }
+    .startup .bins { height: 110px }
+    .startup .minor { font-size: 14px }
+    .startup .footer { padding-block: 12px }
+}
+@media (max-width: 970px) {
+    .startup .editor { padding-inline: 24px }
+    .startup .inputs { gap: 16px }
+    .startup .pickers { gap: 10px }
+    .startup .odds { column-gap: 10px }
+    .startup select { font-size: 16px; padding: 0 7px }
+}
+@media (max-width: 820px) {
+    .startup .halves { grid-template-columns: 1fr }
+    .startup .halves .section { padding: 22px 0 }
+    .startup .halves .section + .section { border: 0; border-top: 1px solid var(--line); padding-left: 0 }
+    .startup .inputs { grid-template-columns: 1.7fr 1fr 1fr }
+    .startup .brand { gap: 10px }
+    .startup .brand strong { font-size: 13px; letter-spacing: .16em }
+    .startup .brand em { font-size: 16px }
+    .startup .banner { height: 98px; background-size: auto, auto, 73% auto }
+    .startup h2 { font-size: 5.8vw }
+    .startup .slider { gap: 8px; grid-template-columns: 105px minmax(0,1fr) 45px }
+    .startup input[type=range] { height: 44px }
+    .startup .saved { grid-template-columns: 1fr auto; gap: 8px }
+    .startup .saved label { grid-column: 1/-1 }
+}
+@media (max-width: 650px) {
+    .startup .editor { padding-inline: 16px }
+    .startup .brand em { display: none }
+    .startup .brand strong { font-size: clamp(11px,3vw,14px) }
+    .startup .scene { padding: 32px 12px max(20px,env(safe-area-inset-bottom)); gap: 130px }
+    .startup .entry { padding: 18px }
+    .startup .entry-actions { grid-template-columns: 1fr; gap: 9px }
+    .startup h1 { font-size: 12.6vw }
+    .startup h2 { font-size: 9.4vw }
+    .startup .date { margin-top: 10px }
+    .startup .inputs { grid-template-columns: 1fr 1fr; gap: 14px }
+    .startup .inputs > div { grid-column: 1/-1 }
+    .startup .field { font-size: 16px }
+    .startup .banner {
+        background: linear-gradient(90deg,var(--parchment) 53%,transparent 80%), var(--photo) right 44% / 65% auto no-repeat;
+        height: 88px;
+    }
+    .startup .saved { grid-template-columns: minmax(0,1fr) }
+    .startup .footer { padding-bottom: max(20px,env(safe-area-inset-bottom)) }
+    .startup .footer .primary { font-size: 18px; padding-inline: 18px }
+    .startup .footer .minor { order: -1; width: 100% }
+}
+@media (max-width: 410px) {
+    .startup .pickers { grid-template-columns: 1fr }
+    .startup .seed-input button { padding-inline: 12px }
+}
+@media (max-height: 500px) and (min-width: 600px) {
+    .startup .scene { min-height: calc(100dvh - 61px); padding-block: 10px; gap: 55px }
+    .startup .entry { max-width: 640px; padding: 12px 18px }
+    .startup .entry-actions { grid-template-columns: 1.15fr 1fr; margin-bottom: 5px }
+    .startup h1 { font-size: 12vh }
+}

@@ -37,6 +37,7 @@ public static class IntelligenceChecks
     public static void Run()
     {
         assertions = 0;
+        TownSetupChecks.Run();
         MotivationChecks.Run();
         ActivityEvaluationChecks.Run();
         MemoryChecks.Run();

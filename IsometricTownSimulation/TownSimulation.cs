@@ -49,9 +49,27 @@ public sealed partial class TownSimulation
     /// <param name="worker">Whether the renderer may reuse debug overlays between worker frames.</param>
     /// <returns>A town with the day cycle enabled, ready for its first snapshot.</returns>
     /// <remarks>A saved hour or a seed switch can replace the opening time before the first snapshot.</remarks>
-    internal static TownSimulation CreateGame(int seed, bool worker = false)
+    internal static TownSimulation CreateGame(int seed, bool worker = false) =>
+        StartMorning(new TownSetupOptions(seed), worker);
+
+    /// <summary>Creates a fresh town from the population and settings shown in the startup preview.</summary>
+    /// <param name="options">Seed, active counts, resident distributions and behavior controls for this town.</param>
+    /// <param name="worker">Whether the renderer may reuse debug overlays between worker frames.</param>
+    /// <returns>A town with staggered household departures scheduled for the opening morning.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">A setup value falls outside the menu's allowed range.</exception>
+    internal static TownSimulation CreateGame(TownSetupOptions options, bool worker = false)
     {
-        var town = new TownSimulation(seed, true)
+        options.Validate();
+        return StartMorning(options, worker);
+    }
+
+    /// <summary>Starts the day cycle without seeking the clock, preserving the opening household routines.</summary>
+    /// <param name="options">Settings to apply before placing the residents and their vehicles.</param>
+    /// <param name="worker">Whether to throttle debug updates for worker snapshots.</param>
+    /// <returns>The initialized town before its first snapshot.</returns>
+    private static TownSimulation StartMorning(TownSetupOptions options, bool worker)
+    {
+        var town = new TownSimulation(options, autonomous: true)
         {
             hour = StartHour, dayCycle = StartDayCycle, ThrottleWorkerDebug = worker
         };
@@ -234,8 +252,14 @@ public sealed partial class TownSimulation
     /// False to use the original map with scripted routines and looping traffic.
     /// </param>
     /// <exception cref="InvalidOperationException">A stop cannot join its sidewalk block or a vehicle cannot be placed on the original map.</exception>
-    public TownSimulation(int seed = 1946, bool autonomous = false)
+    public TownSimulation(int seed = 1946, bool autonomous = false) : this(new TownSetupOptions(seed), autonomous) { }
+
+    /// <summary>Constructs the map and applies the active counts before assigning homes and parking.</summary>
+    /// <param name="options">The seed and, in autonomous mode, initial population and behavior settings.</param>
+    /// <param name="autonomous">Whether to generate the expanded district and resident decision model.</param>
+    private TownSimulation(TownSetupOptions options, bool autonomous)
     {
+        var seed = options.Seed;
         Events = new(this, seed);
         random = new(seed);
         Scheduled = new(this, seed);
@@ -269,7 +293,11 @@ public sealed partial class TownSimulation
 
         this.autonomous = autonomous;
         RoadZ = autonomous ? TownLayout.DistrictRows : TownLayout.OriginalRows;
-        if (autonomous) { traffic = lastTraffic = 60; population = lastPopulation = 240; }
+        if (autonomous)
+        {
+            traffic = lastTraffic = options.Traffic;
+            population = lastPopulation = options.People;
+        }
         for (var z = 0; z < RoadZ.Length; z++) for (var x = 0; x < 4; x++) streets.Add(new(streets.Count, new(RoadX[x], RoadZ[z])));
         for (var z = 0; z < RoadZ.Length; z++) for (var x = 0; x < 4; x++)
         {
@@ -428,7 +456,7 @@ public sealed partial class TownSimulation
             }
             foreach (var point in TownLayout.CottageRefuges)
                 AddCottageStop(new(walks.Count, point) { Outward = new(-1, 0) });
-            Society.Initialize(seed);
+            Society.Initialize(options);
         }
     }
 
