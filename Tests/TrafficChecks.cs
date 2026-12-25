@@ -15,12 +15,30 @@ public static class TrafficChecks
         if (!condition) throw new InvalidOperationException(message);
     }
 
+    private static void CheckParkingClearance()
+    {
+        var town = new TownSimulation(1946, true);
+        town.Configure("traffic", 2);
+        var car = town.Cars[0];
+        var bay = town.Parking.Bays[car.CurrentBay];
+        Check(!town.Parking.BlockedByAnotherVehicle(car, bay), "A vehicle does not block its own bay");
+
+        // Put another vehicle over the same footprint without changing the reservation.
+        var other = town.Cars[1];
+        other.Position = bay.Position;
+        other.Yaw = bay.Yaw;
+        Check(town.Parking.BlockedByAnotherVehicle(car, bay), "An overlapping vehicle blocks the bay");
+        other.Pending = true;
+        Check(!town.Parking.BlockedByAnotherVehicle(car, bay), "A pending vehicle has no footprint on the road");
+    }
+
     public static void Run()
     {
         var town = new TownSimulation(1946, true);
         var layout = town.Layout;
         TownSimulation.CheckRouteSamples();
         TownSimulation.CheckBodyProjections();
+        CheckParkingClearance();
         new TownSimulation(1946, true).CheckCrosswalks();
         new TownSimulation(1946, true).CheckBlockedFuelDeparture();
         town.CheckSharedPaths();

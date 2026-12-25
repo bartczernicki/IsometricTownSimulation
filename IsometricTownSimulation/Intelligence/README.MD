@@ -7,7 +7,7 @@ The [intelligence guide](../../docs/INTELLIGENCE.md) covers the algorithms and p
 
 ## Main classes
 
-- [IntelligenceWorld](IntelligenceWorld.cs) — Coordinates updates in resident order, manages shared reservations and produces each [AgentIntent](AgentIntent.cs).
+- [IntelligenceWorld](IntelligenceWorld.cs) — Coordinates updates in resident order, manages shared reservations and produces each [AgentIntent](AgentIntent.cs). Its `Decide` method checks emergencies and commitments before considering a new activity.
 - [Mind](IntelligenceWorld.Mind.cs) — Holds one resident’s state, seeded random stream and current plan.
 - [Decision queries](Decisions.cs) — `GetCurrentDecision` explains the active commitment. `GetDecisionHistory` returns the latest 16 decisions across all types, newest first.
 - [ChoiceEstimate](ChoiceEstimate.cs) — Gives the score, probability, distance and weighted contributions for one eligible activity.
@@ -19,7 +19,6 @@ The [intelligence guide](../../docs/INTELLIGENCE.md) covers the algorithms and p
 
 - [Perception](Perception/) — Indexes observations and counts nearby pedestrians.
 - [Motivation](Motivation/) — Updates needs, then adjusts emotions to the new levels.
-- [BehaviorTrees](BehaviorTrees/) — Gives urgent situations priority over routine choices.
 - [DecisionMaking](DecisionMaking/) — Scores activities, samples goals and durations, and tracks each commitment from its trigger to its outcome.
 - [Planning](Planning/) — Finds the steps needed to achieve the goal, including prerequisites.
 - [Social](Social/) — Evaluates conversation invitations and updates relationships.

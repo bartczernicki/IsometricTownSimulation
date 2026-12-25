@@ -39,8 +39,11 @@ internal static class TownSetupChecks
         }
 
         RandomSeed();
+        new TownSetupOptions(Seed: 1, People: 0, Traffic: 0).Validate();
+        new TownSetupOptions(Seed: 1_000_000, People: 300, Traffic: 80).Validate();
         foreach (var invalid in new[] { defaults with { Seed = 0 }, defaults with { Seed = 1_000_001 },
-            defaults with { People = -1 }, defaults with { Traffic = 81 }, defaults with { Randomness = double.NaN },
+            defaults with { People = -1 }, defaults with { People = 301 },
+            defaults with { Traffic = -1 }, defaults with { Traffic = 81 }, defaults with { Randomness = double.NaN },
             defaults with { Sociability = 2.1 }, defaults with { Profile = new() { Curiosity = (DistributionShape)42 } } })
         {
             try { invalid.Validate(); throw new Exception($"Accepted invalid setup {invalid}"); }

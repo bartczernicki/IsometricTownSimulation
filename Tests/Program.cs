@@ -206,6 +206,15 @@ Check(paused.Cars.SequenceEqual(previous.Cars), "Pause freezes vehicle poses");
 simulation.Configure("time", 23.0);
 var night = simulation.Advance(0);
 Check(night.Neighbors.Count(n => n.Active) == 26, "Night reduces pedestrian activity");
+// The last slice determines the snapshot even when the frame began at night.
+var sunrise = new TownSimulation();
+sunrise.Configure("dayCycle", true);
+sunrise.Configure("time", 5.5 - .2 * TownSimulation.TownHoursPerSecond);
+Check(sunrise.Advance(0).Neighbors.Count(n => n.Active) == 26, "Reduced population before 5:30");
+Check(sunrise.Advance(.2).Neighbors.Count(n => n.Active) == 56, "Daytime population starts at 5:30");
+sunrise.Configure("time", 21);
+Check(sunrise.Advance(0).Neighbors.Count(n => n.Active) == 56, "Evening includes exactly 9 PM");
+Check(sunrise.Advance(.1).Neighbors.Count(n => n.Active) == 26, "The first slice after 9 PM reduces the population");
 simulation.Configure("people", 0);
 simulation.Configure("traffic", 0);
 var empty = simulation.Advance(0);

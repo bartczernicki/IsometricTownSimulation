@@ -121,14 +121,14 @@ internal sealed class Incidents
         if (!localVan && c.Kind is not ("sedan" or "taxi")) return;
         if (c.Id < Visitors.FirstVisitor && c.Occupants.Count == 0 || c.CurrentBay >= 0 ||
             !town.SignalAllows(stop) || town.Maneuvers.JunctionBlocked(c, stop) || !town.HasExitRoom(c, stop)) return;
-        var forward = new Point(Math.Sin(c.Yaw), Math.Cos(c.Yaw));
+        var forward = Point.FromYaw(c.Yaw);
         foreach (var n in town.Society.NearbyResidents(c.Position, 8))
         {
             if (!n.Crossing || n.Node / 4 != stop.Node || n.ReturningToCurb || n.Path.Count == 0 ||
                 n.Id == Pepper.DogOwner || town.Schedule.HasDuty(n.Id) || town.Police.IsPoliceDuty(n.Id) || TownStaff.Roster.ContainsKey(n.Id) ||
                 town.Brain.Residents[n.Id].Appearance!.Category == "child") continue;
             var delta = n.Position - c.Position;
-            var gap = delta.X * forward.X + delta.Z * forward.Z - (localVan ? 2.21 : 2.25);
+            var gap = delta.Dot(forward) - (localVan ? 2.21 : 2.25);
             if (gap < 0 || gap > 4.5) continue;
             // Include cars that have slowed at the line. A mistaken restart
             // can reach the crosswalk even when the initial speed is zero.
@@ -137,7 +137,7 @@ internal sealed class Incidents
                 (Math.Sqrt(c.Velocity * c.Velocity + 2 * acceleration * gap) - c.Velocity) / acceleration);
             if (seconds > 1.75) continue;
             var next = delta + (town.WalkPosition(n.Path[0]) - n.Position).Normalized * (seconds * n.WalkingPace);
-            if (Math.Abs(next.X * forward.Z - next.Z * forward.X) > 1.08) continue;
+            if (Math.Abs(next.Cross(forward)) > 1.08) continue;
             lateCar = c;
             lateWalker = n;
             brakeAt = town.Elapsed + seconds + .35;
@@ -153,7 +153,7 @@ internal sealed class Incidents
     /// <param name="n">The pedestrian who receives the emergency recovery duty.</param>
     internal void StartImpact(Car c, Resident n)
     {
-        var direction = new Point(Math.Sin(c.Yaw), Math.Cos(c.Yaw));
+        var direction = Point.FromYaw(c.Yaw);
         Collision = new(n, c, n.Position, direction, c.Velocity, town.Elapsed);
         SceneEvent("accident", $"{n.Name} was struck in a crosswalk", n.Position, town.Elapsed);
         lateCar = null;

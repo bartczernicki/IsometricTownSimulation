@@ -11,8 +11,8 @@ public sealed partial class IntelligenceWorld
 {
     /// <summary>
     /// Projects one successful commitment and scores the next voluntary choice. The projection
-    /// holds knowledge, weather and other residents' reservations fixed. It never runs the
-    /// behavior tree, samples a duration, reserves a place or records a decision.
+    /// holds knowledge, weather and other residents' reservations fixed. It never calls
+    /// <see cref="Decide"/>, samples a duration, reserves a place or records a decision.
     /// </summary>
     /// <param name="m">Resident whose needs, position and schedule are projected.</param>
     /// <param name="current">Pending decision and progress, or <see langword="null"/> if there is no active plan.</param>

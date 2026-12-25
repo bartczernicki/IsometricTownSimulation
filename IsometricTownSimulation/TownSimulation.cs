@@ -202,6 +202,29 @@ public sealed partial class TownSimulation
     internal void AddWalkNode(Node node) => walks.Add(node);
     internal void ConnectWalks(int a, int b) => Connect(walks, a, b);
 
+    /// <summary>Finds the ends of the sidewalk block containing a doorway's approach.</summary>
+    /// <param name="approach">Point on the sidewalk before any adjustment for parked cars.</param>
+    /// <param name="vertical">True if the sidewalk runs along the Z axis.</param>
+    /// <param name="entrance">Building or entrance to identify if the layout is invalid.</param>
+    /// <returns>Two corner IDs, or the same ID twice when the approach lands on a corner.</returns>
+    internal (int Before, int After) FindSidewalkCorners(Point approach, bool vertical, string entrance)
+    {
+        // Only the original street corners define blocks. Doors added earlier must
+        // never become endpoints for a later entrance on the same sidewalk.
+        var pavement = walks.Take(StreetCornerCount).Where(n => vertical
+            ? Math.Abs(n.Position.X - approach.X) < .01 : Math.Abs(n.Position.Z - approach.Z) < .01).ToArray();
+        double Along(Node n) => vertical ? n.Position.Z : n.Position.X;
+        var coordinate = vertical ? approach.Z : approach.X;
+        var before = pavement.Where(n => Along(n) <= coordinate).MaxBy(Along);
+        var after = pavement.Where(n => Along(n) >= coordinate).MinBy(Along);
+
+        // Two different corners of one junction would put the entrance across a road.
+        if (before is null || after is null ||
+            before != after && (!before.Edges.Contains(after.Id) || before.Id / 4 == after.Id / 4))
+            throw new InvalidOperationException($"{entrance} must connect to its own sidewalk block.");
+        return (before.Id, after.Id);
+    }
+
     /// <summary>Reserves a junction for a vehicle, followed by a window for pedestrians to enter.</summary>
     /// <param name="node">Street node identifying the junction.</param>
     /// <param name="car">ID of the vehicle claiming the junction.</param>
@@ -362,16 +385,13 @@ public sealed partial class TownSimulation
         {
             if (!autonomous && p.X == 33) continue;
             var nearest = walks.Take(StreetCornerCount).MinBy(n => n.Position.Distance(p))!;
-            var approach = Math.Abs(outward.X) > .5 ? new Point(nearest.Position.X, p.Z) : new Point(p.X, nearest.Position.Z);
-            var approachId = walks.Count; walks.Add(new(approachId, approach));
             var vertical = Math.Abs(outward.X) > .5;
-            var pavement = walks.Take(StreetCornerCount).Where(n => vertical ? Math.Abs(n.Position.X - approach.X) < .01 : Math.Abs(n.Position.Z - approach.Z) < .01).ToArray();
-            double Coordinate(Node n) => vertical ? n.Position.Z : n.Position.X;
-            var coordinate = vertical ? approach.Z : approach.X;
-            var before = pavement.Where(n => Coordinate(n) <= coordinate).MaxBy(Coordinate);
-            var after = pavement.Where(n => Coordinate(n) >= coordinate).MinBy(Coordinate);
-            if (before is null || after is null || (before != after && (!before.Edges.Contains(after.Id) || before.Id / 4 == after.Id / 4))) throw new InvalidOperationException("A storefront entrance must join its own sidewalk block.");
-            Connect(walks, before.Id, approachId); if (after != before) Connect(walks, after.Id, approachId);
+            var approach = vertical ? new Point(nearest.Position.X, p.Z) : new Point(p.X, nearest.Position.Z);
+            var (before, after) = FindSidewalkCorners(approach, vertical, "A storefront entrance");
+            var approachId = walks.Count;
+            walks.Add(new(approachId, approach));
+            Connect(walks, before, approachId);
+            if (after != before) Connect(walks, after, approachId);
             walks.Add(new(walks.Count, p, true) { Outward = outward }); Connect(walks, approachId, walks.Count - 1);
         }
         // The square has its own garden paths, linked to all four sidewalk approaches.
@@ -406,7 +426,7 @@ public sealed partial class TownSimulation
             }
             mailboxNodes.Add(stop.Id);
         }
-        for (var i = 0; i < (autonomous ? Visitors.ResidentFleetSize : 24); i++)
+        for (var i = 0; i < (autonomous ? TownSetupOptions.MaxTraffic : 24); i++)
         {
             var car = new Car { Id = i, Node = random.Next(streets.Count), Cruise = 2.9 + random.NextDouble() * 1.7, NextPark = 35 + i * 9, Kind = i == 0 ? "taxi" : i == 1 ? "police" : i == 2 && !autonomous ? "fire" : i % 6 == 3 ? "delivery" : i % 7 == 5 ? "bicycle" : "sedan" };
             PlanCar(car);
@@ -422,7 +442,7 @@ public sealed partial class TownSimulation
             foreach (var stop in car.Route.Stops.Where(s => s.Distance < car.Distance + StopGap)) car.Passed.Add(stop.Node);
             cars.Add(car);
         }
-        for (var i = 0; i < (autonomous ? 300 : 72); i++)
+        for (var i = 0; i < (autonomous ? TownSetupOptions.MaxPeople : 72); i++)
         {
             var node = random.Next(StreetCornerCount);
             var neighbor = new Resident { Id = i, Name = $"{Names[i % Names.Length]} {Surnames[i / 7 % Surnames.Length]}", Role = i < Roles.Length ? Roles[i] : i % 15 == 0 ? "postal" : "walker", Node = node, Position = walks[node].Position, Pace = .65 + random.NextDouble() * .45, Phase = random.NextDouble() * 20, Female = i % 2 == 1, Wait = random.NextDouble() * 5 };
@@ -639,6 +659,10 @@ public sealed partial class TownSimulation
         hour = minutes / 60 % 24;
     }
 
+    /// <summary>Applies the original map's overnight reduction in pedestrian activity.</summary>
+    private int ActivePopulation() =>
+        hour < 5.5 || hour > 21 ? (int)Math.Ceiling(population * .45) : population;
+
     /// <summary>
     /// Advances the simulation and returns the current town snapshot.
     /// A paused town still produces a snapshot without advancing time.
@@ -652,7 +676,9 @@ public sealed partial class TownSimulation
     {
         if (autonomous) return Society.Advance(realSeconds);
         var dt = paused ? 0 : Math.Clamp(realSeconds, 0, .35) * speed;
-        var count = hour < 5.5 || hour > 21 ? (int)Math.Ceiling(population * .45) : population;
+        // A paused clock edit still changes the headcount. A running frame can
+        // cross the morning or evening boundary during any of its slices.
+        var count = ActivePopulation();
         PrepareActiveAgents(count);
         var steps = (int)Math.Ceiling(dt / .1);
         for (var step = 0; step < steps; step++)
@@ -660,15 +686,14 @@ public sealed partial class TownSimulation
             var slice = dt / steps;
             elapsed += slice;
             AdvanceClock(slice);
-            count = hour < 5.5 || hour > 21 ? (int)Math.Ceiling(population * .45) : population;
+            count = ActivePopulation();
             PrepareActiveAgents(count);
             foreach (var neighbor in neighbors.Take(count)) MoveNeighbor(neighbor, slice);
             foreach (var car in cars.Take(traffic).Where(c => !c.Pending)) MoveCar(car, slice, count);
         }
-        var activePeople = hour < 5.5 || hour > 21 ? (int)Math.Ceiling(population * .45) : population;
         return new(hour, elapsed, weather, paused, speed,
             cars.Select(c => new CarPose(c.Id, c.Kind, c.Position.X, c.Position.Z, c.Yaw, c.Velocity, c.Status, c.Id < traffic && !c.Pending, c.Turn)).ToArray(),
-            neighbors.Select(n => new ResidentPose(n.Id, n.Name, n.Role, n.Female, n.Position.X, n.Position.Z, n.Yaw, n.State, n.Phase, n.Id < activePeople, n.Walking, n.VisitStage == "inside", n.ActionProgress)).ToArray());
+            neighbors.Select(n => new ResidentPose(n.Id, n.Name, n.Role, n.Female, n.Position.X, n.Position.Z, n.Yaw, n.State, n.Phase, n.Id < count, n.Walking, n.VisitStage == "inside", n.ActionProgress)).ToArray());
     }
 
     /// <summary>
@@ -769,14 +794,14 @@ public sealed partial class TownSimulation
         }
         // The car's heading stays fixed through the following, merging and
         // braking checks. Compute it once here, before evaluating a future pose.
-        var forward = new Point(Math.Sin(car.Yaw), Math.Cos(car.Yaw));
+        var forward = Point.FromYaw(car.Yaw);
         foreach (var other in Society.NearbyCars(car.Position, 6))
         {
             if (other == car) continue;
             if (autonomous && car.ManeuverUntil > car.Distance) continue;
             var offset = other.Position - car.Position;
-            var ahead = offset.X * forward.X + offset.Z * forward.Z;
-            var lateral = Math.Abs(offset.X * forward.Z - offset.Z * forward.X);
+            var ahead = offset.Dot(forward);
+            var lateral = Math.Abs(offset.Cross(forward));
             if (ahead > 0 && ahead < 6 && lateral < 1.5 && Math.Cos(other.Yaw - car.Yaw) > .5)
             {
                 desired = Math.Min(desired, Math.Max(0, (ahead - Society.FollowingDistance(car, other)) * 1.8));
@@ -787,11 +812,11 @@ public sealed partial class TownSimulation
             foreach (var merging in Society.NearbyCars(car.Position, 16).Where(c => c != car && c.Trip && c.CurrentBay >= 0 && c.ManeuverUntil > c.Distance))
             {
                 var bay = Parking.Bays[merging.CurrentBay];
-                if (Math.Abs(forward.X * bay.Direction.X + forward.Z * bay.Direction.Z) < .95) continue;
+                if (Math.Abs(forward.Dot(bay.Direction)) < .95) continue;
                 var join = bay.Exit - car.Position;
                 var source = bay.Position - car.Position;
-                var ahead = source.X * forward.X + source.Z * forward.Z;
-                var lateral = Math.Abs(join.X * forward.Z - join.Z * forward.X);
+                var ahead = source.Dot(forward);
+                var lateral = Math.Abs(join.Cross(forward));
                 if (ahead > 6.5 && ahead < 16 && lateral < 4.5)
                 { desired = 0; car.Status = "Giving a merging driver room"; car.BlockedBy = merging.Id; }
             }
@@ -801,10 +826,10 @@ public sealed partial class TownSimulation
                 var source = Parking.Bays[car.CurrentBay].Position - passing.Position;
                 var direction = Parking.Bays[car.CurrentBay].Direction;
                 var passingDirection = passing.TargetBay >= 0 && passing.Route.Length - passing.Distance < 12
-                    ? Parking.Bays[passing.TargetBay].Direction : new Point(Math.Sin(passing.Yaw), Math.Cos(passing.Yaw));
-                if (Math.Abs(passingDirection.X * direction.X + passingDirection.Z * direction.Z) < .95) continue;
-                var ahead = source.X * passingDirection.X + source.Z * passingDirection.Z;
-                var side = Math.Abs(source.X * passingDirection.Z - source.Z * passingDirection.X);
+                    ? Parking.Bays[passing.TargetBay].Direction : Point.FromYaw(passing.Yaw);
+                if (Math.Abs(passingDirection.Dot(direction)) < .95) continue;
+                var ahead = source.Dot(passingDirection);
+                var side = Math.Abs(source.Cross(passingDirection));
                 var committed = passing.Route.Length - passing.Distance < 12 ||
                     passing.Passed.Any(id => passing.Position.Distance(streets[id].Position) < 9);
                 if (ahead > -5 && ahead < (committed ? 16 : 6.5) && side < 9)
@@ -814,8 +839,8 @@ public sealed partial class TownSimulation
         {
             if (autonomous && car.TargetBay >= 0 && car.Distance >= car.ParkingStart) continue;
             var offset = person.Position - car.Position;
-            var ahead = offset.X * forward.X + offset.Z * forward.Z;
-            var lateral = Math.Abs(offset.X * forward.Z - offset.Z * forward.X);
+            var ahead = offset.Dot(forward);
+            var lateral = Math.Abs(offset.Cross(forward));
             if (!Events.Incidents.DelayedBrake(car, person) && ahead > 0 && ahead < 5 && lateral < 1.3) { desired = 0; car.Status = "Yielding to a neighbor"; }
         }
         if (!autonomous && (car.Parking || (car.Kind == "sedan" && car.Id % 4 == 0 && elapsed > car.NextPark && node is null && streets.All(n => n.Position.Distance(car.Position) > 9))))
@@ -1075,19 +1100,20 @@ public sealed partial class TownSimulation
                 if (purposeful)
                 {
                     var hull = Society.VehicleHull(c.Position, c.Yaw, c.Kind); var hullOffset = hull.Center - n.Position;
-                    var hullAlong = hullOffset.X * direction.X + hullOffset.Z * direction.Z;
-                    var hullAcross = Math.Abs(hullOffset.X * direction.Z - hullOffset.Z * direction.X);
-                    var hullFacing = Math.Abs(hull.Forward.X * direction.X + hull.Forward.Z * direction.Z);
-                    var hullSide = Math.Abs(hull.Side.X * direction.X + hull.Side.Z * direction.Z);
+                    var hullAlong = hullOffset.Dot(direction);
+                    var hullAcross = Math.Abs(hullOffset.Cross(direction));
+                    var hullFacing = Math.Abs(hull.Forward.Dot(direction));
+                    var hullSide = Math.Abs(hull.Side.Dot(direction));
                     return hullAlong > -(hull.Length * hullFacing + hull.Width * hullSide + .2) &&
                         hullAlong < delta.Length + hull.Length * hullFacing + hull.Width * hullSide + .2 &&
                         hullAcross < hull.Length * hullSide + hull.Width * hullFacing + .2;
                 }
                 var offset = c.Position - n.Position;
-                var along = offset.X * direction.X + offset.Z * direction.Z;
-                var across = Math.Abs(offset.X * direction.Z - offset.Z * direction.X);
-                var facing = Math.Abs(Math.Sin(c.Yaw) * direction.X + Math.Cos(c.Yaw) * direction.Z);
-                var side = Math.Abs(Math.Sin(c.Yaw) * direction.Z - Math.Cos(c.Yaw) * direction.X);
+                var along = offset.Dot(direction);
+                var across = Math.Abs(offset.Cross(direction));
+                var forward = Point.FromYaw(c.Yaw);
+                var facing = Math.Abs(forward.Dot(direction));
+                var side = Math.Abs(forward.Cross(direction));
                 return along > -(2.3 * facing + 1.05 * side) && along < delta.Length + 2.3 * facing + 1.05 * side && across < 2.3 * side + 1.05 * facing + .2;
             });
             if (closeCar || occupied || carTurn || (longWaiter && !pedestrianTurn)) { n.State = "Waiting to cross"; return; }
@@ -1272,18 +1298,20 @@ public sealed partial class TownSimulation
             return Visitors.ActiveRoadUsers().Where(c => c != car).All(other =>
                 !Maneuvers.CorridorHits(car, car.Distance, car.Route.Length, other.Position, other.Yaw, other.Kind));
         var exit = car.Route.At((stop.ExitDistance ?? stop.Distance + 9) % car.Route.Length);
+        var forward = Point.FromYaw(exit.Yaw);
         return Society.NearbyCars(exit.Position, 7).Where(c => c != car).All(other => {
             var offset = other.Position - exit.Position;
-            var ahead = offset.X * Math.Sin(exit.Yaw) + offset.Z * Math.Cos(exit.Yaw);
-            var lateral = Math.Abs(offset.X * Math.Cos(exit.Yaw) - offset.Z * Math.Sin(exit.Yaw));
+            var ahead = offset.Dot(forward);
+            var lateral = Math.Abs(offset.Cross(forward));
             return ahead <= -4.5 || ahead >= 4.5 || lateral >= 1.8 || Math.Cos(other.Yaw - exit.Yaw) <= .5;
         });
     }
     private static bool InsideCar(Point point, Car car)
     {
         var offset = point - car.Position;
-        return Math.Abs(offset.X * Math.Sin(car.Yaw) + offset.Z * Math.Cos(car.Yaw)) < 2.5 &&
-            Math.Abs(offset.X * Math.Cos(car.Yaw) - offset.Z * Math.Sin(car.Yaw)) < 1.25;
+        var forward = Point.FromYaw(car.Yaw);
+        return Math.Abs(offset.Dot(forward)) < 2.5 &&
+            Math.Abs(offset.Cross(forward)) < 1.25;
     }
 
     /// <summary>

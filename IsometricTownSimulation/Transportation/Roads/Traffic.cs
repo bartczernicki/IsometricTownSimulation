@@ -42,13 +42,13 @@ internal sealed class Traffic(TownSimulation town)
     {
         var car = town.Cars[id];
         if (!Driving(car)) return null;
-        var forward = new Point(Math.Sin(car.Yaw), Math.Cos(car.Yaw));
+        var forward = Point.FromYaw(car.Yaw);
         foreach (var lane in town.Parking.Lanes)
         {
             var direction = lane.Direction;
-            if (forward.X * direction.X + forward.Z * direction.Z < .98) continue;
+            if (forward.Dot(direction) < .98) continue;
             var offset = car.Position - town.Streets[lane.From].Position;
-            var along = offset.X * direction.X + offset.Z * direction.Z;
+            var along = offset.Dot(direction);
             var across = offset.Z * direction.X - offset.X * direction.Z;
             if (along < 4.4 || along > lane.Length - 4.4 || Math.Abs(across - ParkingManager.LaneOffset) > .65) continue;
             // Each car must have waited through a full green. A partial green
@@ -69,13 +69,13 @@ internal sealed class Traffic(TownSimulation town)
     internal bool BlockedInTraffic(Car car)
     {
         if (car.Velocity >= .2 || !Driving(car)) return false;
-        var forward = new Point(Math.Sin(car.Yaw), Math.Cos(car.Yaw));
+        var forward = Point.FromYaw(car.Yaw);
         foreach (var other in town.Society.NearbyCars(car.Position, 6))
         {
             if (other == car || other.Parking || other.Velocity >= .2) continue;
             var offset = other.Position - car.Position;
-            var ahead = offset.X * forward.X + offset.Z * forward.Z;
-            var lateral = Math.Abs(offset.X * forward.Z - offset.Z * forward.X);
+            var ahead = offset.Dot(forward);
+            var lateral = Math.Abs(offset.Cross(forward));
             if (ahead is > 0 and < 6 && lateral < 1.6 && Math.Cos(other.Yaw - car.Yaw) > .5) return true;
         }
         return TownSimulation.UpcomingStop(car) is { } stop && !car.Passed.Contains(stop.Node) &&

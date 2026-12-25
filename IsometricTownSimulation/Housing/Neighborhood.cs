@@ -1,6 +1,5 @@
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Layouts;
-using IsometricTownSimulation.Transportation.Roads;
 
 namespace IsometricTownSimulation.Housing;
 
@@ -24,20 +23,14 @@ internal sealed class Neighborhood(TownSimulation town)
             var approach = vertical ? new Point(corner.Position.X,
                 Math.Clamp(position.Z, town.RoadRows[0] - TownLayout.SidewalkOffset, town.RoadRows[^1] + TownLayout.SidewalkOffset)) :
                 new Point(position.X, corner.Position.Z);
-            var pavement = town.Walks.Take(town.StreetCornerCount).Where(n => vertical
-                ? Math.Abs(n.Position.X - approach.X) < .01 : Math.Abs(n.Position.Z - approach.Z) < .01).ToArray();
-            double Coordinate(Node n) => vertical ? n.Position.Z : n.Position.X;
-            var coordinate = vertical ? approach.Z : approach.X;
-            var before = pavement.Where(n => Coordinate(n) <= coordinate).MaxBy(Coordinate);
-            var after = pavement.Where(n => Coordinate(n) >= coordinate).MinBy(Coordinate);
-            if (before is null || after is null || before != after && (!before.Edges.Contains(after.Id) || before.Id / 4 == after.Id / 4))
-                throw new InvalidOperationException($"{site.Id} must connect to its own sidewalk block.");
+            var (before, after) = town.FindSidewalkCorners(approach, vertical, site.Id);
             // The shorter courts face shallow parking bays. Keep their approach points
             // in the strip between the parked vehicle and the doorstep.
             if (vertical && before != after) approach -= outward * 1.15;
             var sharedDoorstep = position.Distance(approach) < .01;
             var approachId = town.Walks.Count; town.AddWalkNode(new(approachId, approach, sharedDoorstep) { Outward = outward });
-            town.ConnectWalks(before.Id, approachId); if (before != after) town.ConnectWalks(after.Id, approachId);
+            town.ConnectWalks(before, approachId);
+            if (before != after) town.ConnectWalks(after, approachId);
             if (!sharedDoorstep)
             {
                 town.AddWalkNode(new(town.Walks.Count, position, true) { Outward = outward });
@@ -46,31 +39,33 @@ internal sealed class Neighborhood(TownSimulation town)
         }
     }
 
-    private ApartmentPose[]? apartmentState;
+    private ApartmentPose?[]? apartmentState;
 
-    /// <summary>
-    /// Derives occupancy, sleeping, and lamp state from each resident’s location and current intent.
-    /// </summary>
+    /// <summary>Reads one room for the inspector or a snapshot using the resident's location and intent.</summary>
+    /// <param name="id">Resident ID, also the room's index in the snapshot.</param>
+    internal ApartmentPose Apartment(int id)
+    {
+        var brain = town.Brain;
+        apartmentState ??= new ApartmentPose?[brain.Residents.Count];
+        var room = apartmentState[id];
+        var resident = brain.Residents[id];
+        var person = town.Residents[id];
+        var occupied = id < town.Population && person.VisitStage == "inside" &&
+            town.Walks[person.Node].Position == new Point(resident.Home.X, resident.Home.Z);
+        var sleeping = occupied && brain.GetCurrentIntent(id) is { Gesture: "sleeping", ActionProgress: > .12 and < .94 };
+        if (room is not null && room.Occupied == occupied && room.Sleeping == sleeping) return room;
+
+        room = new(resident.HomePlaceId, resident.HomeUnit, occupied, sleeping, occupied && !sleeping, id);
+        apartmentState[id] = room;
+        return room;
+    }
+
+    /// <summary>Captures all rooms in resident ID order for the renderer.</summary>
     /// <returns>A new array for this snapshot. Unchanged rooms share their immutable poses with earlier frames.</returns>
     internal ApartmentPose[] Apartments()
     {
-        var brain = town.Brain;
-        apartmentState ??= brain.Residents
-            .Select(r => new ApartmentPose(r.HomePlaceId, r.HomeUnit, false, false, false, r.Id)).ToArray();
-        // The array belongs to this snapshot. The immutable poses can be shared until an occupant changes state.
-        var result = new ApartmentPose[apartmentState.Length];
-        for (var index = 0; index < apartmentState.Length; index++)
-        {
-            var room = apartmentState[index];
-            var r = brain.Residents[room.ResidentId];
-            var n = town.Residents[r.Id];
-            var occupied = n.Id < town.Population && n.VisitStage == "inside" &&
-                town.Walks[n.Node].Position == new Point(r.Home.X, r.Home.Z);
-            var sleeping = occupied && brain.GetCurrentIntent(r.Id) is { Gesture: "sleeping", ActionProgress: > .12 and < .94 };
-            if (room.Occupied != occupied || room.Sleeping != sleeping)
-                apartmentState[index] = room with { Occupied = occupied, Sleeping = sleeping, Lit = occupied && !sleeping };
-            result[index] = apartmentState[index];
-        }
+        var result = new ApartmentPose[town.Residents.Count];
+        for (var id = 0; id < result.Length; id++) result[id] = Apartment(id);
         return result;
     }
 }

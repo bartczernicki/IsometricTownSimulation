@@ -112,14 +112,14 @@
                 </select>
                 <div class="control-row density">
                     <label class="control-label" for="traffic">ON THE ROAD <span>@traffic vehicles</span></label>
-                    <ControlHelp Id="traffic" Title="On the road" Text="Choose up to 80 local vehicles. Visiting cars and supply trucks use the roads too. Set this to zero to turn off all road traffic." />
+                    <ControlHelp Id="traffic" Title="On the road" Text="@($"Choose up to {TownSetupOptions.MaxTraffic} local vehicles. Visiting cars and supply trucks use the roads too. Set this to zero to turn off all road traffic.")" />
                 </div>
-                <input id="traffic" type="range" min="0" max="80" step="1" value="@traffic" @oninput="ChangeTraffic" />
+                <input id="traffic" type="range" min="0" max="@TownSetupOptions.MaxTraffic" step="1" value="@traffic" @oninput="ChangeTraffic" />
                 <div class="control-row density">
                     <label class="control-label" for="people">AROUND TOWN <span>@people neighbors</span></label>
-                    <ControlHelp Id="people" Title="Around town" Text="Choose how many residents take part, from 0 to 300. More neighbors make the town livelier and require more processing." />
+                    <ControlHelp Id="people" Title="Around town" Text="@($"Choose how many residents take part, from 0 to {TownSetupOptions.MaxPeople}. More neighbors make the town livelier and require more processing.")" />
                 </div>
-                <input id="people" type="range" min="0" max="300" step="1" value="@people" @oninput="ChangePeople" />
+                <input id="people" type="range" min="0" max="@TownSetupOptions.MaxPeople" step="1" value="@people" @oninput="ChangePeople" />
                 <details class="society-controls">
                     <summary>THE ARTIFICIAL SOCIETY</summary>
                     <div class="control-row density">
@@ -141,7 +141,7 @@
                         <label class="control-label" for="seed">RANDOM SEED</label>
                         <ControlHelp Id="seed" Title="Random seed" Text="Choose a number that starts a reproducible society of residents and personalities. Each seed has its own saved memories; returning to a seed restores its history." />
                     </div>
-                    <input @key="seedControlVersion" id="seed" type="number" min="1" max="1000000" value="@seed" disabled="@switchingSeed" @onchange="ChangeSeed" />
+                    <input @key="seedControlVersion" id="seed" type="number" min="1" max="@TownSetupOptions.MaxSeed" value="@seed" disabled="@switchingSeed" @onchange="ChangeSeed" />
                     <div class="control-row density">
                         <label class="control-label" for="workers">LIFE WORKERS <span>@(changingWorkers ? "Testing…" : workerCount.ToString())</span></label>
                         <ControlHelp Id="workers" Title="Life workers" Text="One background worker runs the town. Extra workers count nearby residents while the browser animates them. The town starts with one worker and uses the fastest tested setup for this device. You can choose a count here." />
@@ -699,13 +699,17 @@
     /// Prepares a new town with its own saved memories and the current controls.
     /// Switches the renderer only after the old town’s history has been saved.
     /// </summary>
-    /// <param name="e">Seed control change containing an integer from 1 through 1,000,000.</param>
+    /// <param name="e">Seed control change containing an integer from 1 through <see cref="TownSetupOptions.MaxSeed"/>.</param>
     /// <returns>A task that completes after the switch is handled and any suspended simulation is resumed.</returns>
     private async Task ChangeSeed(ChangeEventArgs e)
     {
         if (visiting || switchingSeed || !ready || module is null || simulation is null) return;
-        if (!int.TryParse(e.Value?.ToString(), out var value) || value < 1 || value > 1000000)
-        { notice = "Choose a seed from 1 to 1,000,000."; seedControlVersion++; return; }
+        if (!int.TryParse(e.Value?.ToString(), out var value) || value is < 1 or > TownSetupOptions.MaxSeed)
+        {
+            notice = $"Choose a seed from 1 to {TownSetupOptions.MaxSeed:N0}.";
+            seedControlVersion++;
+            return;
+        }
         if (value == seed) return;
         snapshot?.Close();
         switchingSeed = true;

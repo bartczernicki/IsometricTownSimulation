@@ -72,7 +72,7 @@ internal sealed class Pepper(TownSimulation town)
             pepper = null;
             return;
         }
-        var forward = new Point(Math.Sin(owner.Yaw), Math.Cos(owner.Yaw));
+        var forward = Point.FromYaw(owner.Yaw);
         var side = new Point(forward.Z, -forward.X);
         if (pepper == null || pepper.Position.Distance(owner.Position) > 5)
         {

@@ -89,7 +89,7 @@ internal sealed class WalkDetours(TownSimulation town)
         foreach (var node in town.Walks)
         {
             var delta = node.Position - point;
-            var distance = delta.X * delta.X + delta.Z * delta.Z;
+            var distance = delta.LengthSquared;
             if (distance >= best || CrossesRoad(point, node.Position) || CutsThroughLot(point, node.Position)) continue;
             nearest = node.Id;
             best = distance;
@@ -191,7 +191,7 @@ internal sealed class WalkDetours(TownSimulation town)
             Point Local(Point p)
             {
                 var d = p - hull.Center;
-                return new(d.X * hull.Side.X + d.Z * hull.Side.Z, d.X * hull.Forward.X + d.Z * hull.Forward.Z);
+                return new(d.Dot(hull.Side), d.Dot(hull.Forward));
             }
             var start = Local(a); var end = Local(b);
             if (!SegmentRectangle(start, end, hull.Width + padding, hull.Length + padding)) continue;

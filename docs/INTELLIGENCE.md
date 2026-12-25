@@ -45,8 +45,8 @@ body, leg or footwear style does not consume cognition randomness. The C# snapsh
 supplies category, height, width and component indices; JavaScript composes and
 animates those parts without choosing activities.
 
-The reactive tree considers nearby food stops at 68% hunger when the resident
-can change plans. At 90% hunger or fatigue, an urgent need can take precedence.
+Residents who can change plans consider nearby food stops at 68% hunger.
+At 90% hunger or fatigue, an urgent need can take precedence.
 Residents must arrive, enter if required and finish the activity before receiving
 its benefits. Books, bread and groceries have
 bounded carrying lifetimes that persist with version-2 histories; missing fields
@@ -244,8 +244,8 @@ Postal residents work at the actual Maplewood Post. Their private shift is
 **work/sorting letters**; a separate delivery window encourages visits to real
 mailboxes. Sorting never emits a delivery gesture or mailbox completion.
 
-When the [behavior tree](../IsometricTownSimulation/Intelligence/BehaviorTrees/)
-reaches goal selection, `IntelligenceWorld` checks eligibility in stable site ID order.
+When a resident can choose a new activity, `IntelligenceWorld.Evaluate` checks
+known destinations in [stable site ID order](../IsometricTownSimulation/Intelligence/Memory/Discoveries.cs).
 [`ActivityEvaluation`](../IsometricTownSimulation/Intelligence/DecisionMaking/ActivityEvaluation.cs)
 scores each candidate. There is no fixed transition matrix.
 Each score reflects current needs, personality, preferences, schedule,
@@ -266,8 +266,8 @@ stream to pick a goal. Inspecting the probabilities or finding no candidates
 consumes no draws. Setting randomness to zero still leaves a positive
 temperature and allows variation in both choices and durations.
 
-The reactive selector tries each branch in priority order until one succeeds
-or reports that it is running. The sequence checks every prerequisite in order.
+[`IntelligenceWorld.Decide`](../IsometricTownSimulation/Intelligence/IntelligenceWorld.cs)
+checks these priorities in order and stops at the first one that applies.
 
 1. Respond to a nearby emergency.
 2. Honor a mutually accepted conversation.
@@ -430,7 +430,7 @@ The sampler uses the original full-precision score and arithmetic order.
 
 Every nonempty softmax draw creates one [decision trace](../IsometricTownSimulation/Intelligence/DecisionMaking/DecisionTrace.cs).
 `FreeChoice` begins with no goal. `Replanning` follows a decision to give up
-an existing goal during the same behavior tree evaluation. Looking at choices,
+an existing goal during the same decision cycle. Looking at choices,
 keeping a commitment, accepting an assignment or responding directly to an
 emergency produces no softmax draw.
 
@@ -472,7 +472,7 @@ equipped neighbor on foot within 18 units of a breakdown can volunteer for
 an available slot. The helper still needs to reach the roadside stand and
 finish the timed repair. Graph search skips the supply stop for equipped helpers.
 
-The executor retains the GOAP action index while BT leaves run. Navigation
+The executor tracks the current GOAP action across decision cycles. Navigation
 requires observed distance under 1.25 units **and** `Moving == false`.
 An already-authoritative `Inside` observation at the same indoor target also
 proves arrival, even when the last entry-animation frame still reports

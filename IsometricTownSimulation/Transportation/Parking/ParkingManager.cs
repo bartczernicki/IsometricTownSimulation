@@ -47,6 +47,25 @@ internal sealed class ParkingManager(TownSimulation town)
         (car.Id == VehicleRecovery.Wrecker) == (bay.Id == TowBase) && bay.IsBicycle == (car.Kind == "bicycle");
 
     /// <summary>
+    /// Checks physical clearance against the active resident fleet when planning a trip.
+    /// Callers handle bay eligibility and reservations separately.
+    /// </summary>
+    /// <param name="car">The vehicle seeking a space, excluded from the check.</param>
+    /// <param name="bay">The proposed parking position and heading.</param>
+    /// <returns>True if another vehicle overlaps the proposed footprint or violates its clearance margin.</returns>
+    internal bool BlockedByAnotherVehicle(Car car, ParkingBay bay)
+    {
+        for (var id = 0; id < town.Traffic; id++)
+        {
+            var other = town.Cars[id];
+            if (other == car || other.Pending) continue;
+            if (Society.VehicleFootprintsOverlap(bay.Position, bay.Yaw, other.Position, other.Yaw, car.Kind, other.Kind))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>
     /// Builds directed lanes and legal turns from the street network, fits parking bays
     /// around obstacles and walking routes, then adds the bicycle racks.
     /// </summary>
@@ -173,7 +192,7 @@ internal sealed class ParkingManager(TownSimulation town)
         var target = parkingBays[car.TargetBay];
         var stop = UpcomingStop(car);
         if (stop == null || Math.Abs(stop.Distance - car.Distance - StopGap) > .3) return;
-        var heading = new Point(Math.Sin(car.Yaw), Math.Cos(car.Yaw));
+        var heading = Point.FromYaw(car.Yaw);
         var inbound = lanes.FirstOrDefault(l => l.To == stop.Node && l.Direction.Distance(heading) < .01);
         if (inbound is null) return;
 
@@ -245,10 +264,10 @@ internal sealed class ParkingManager(TownSimulation town)
                 if (job.Stage > RecoveryStage.Hitching) continue;
                 var gap = job.Motor.Position - other.Position;
                 var dir = job.Lane.Direction;
-                var along = gap.X * dir.X + gap.Z * dir.Z;
+                var along = gap.Dot(dir);
                 if (along > 0 && along < job.Lane.Length &&
-                    Math.Abs(gap.X * dir.Z - gap.Z * dir.X) < 1 &&
-                    Math.Sin(other.Yaw) * dir.X + Math.Cos(other.Yaw) * dir.Z > .98) return true;
+                    Math.Abs(gap.Cross(dir)) < 1 &&
+                    Point.FromYaw(other.Yaw).Dot(dir) > .98) return true;
             }
             return false;
         }
@@ -271,8 +290,7 @@ internal sealed class ParkingManager(TownSimulation town)
             var path = bay.IsBicycle ? town.Recovery.ServicePath(inbound, lanes[bay.LaneId], blockedLane: target.LaneId) :
                 FindLanePath(inbound.Id, bay.LaneId);
             if (path is not { Count: >= 2 } || path.Contains(target.LaneId)) continue;
-            if (town.Cars.Take(town.Traffic).Any(c => c != car && !c.Pending &&
-                Society.VehicleFootprintsOverlap(bay.Position, bay.Yaw, c.Position, c.Yaw, car.Kind, c.Kind))) continue;
+            if (BlockedByAnotherVehicle(car, bay)) continue;
             target.CarId = -1;
             // Only the route changes. MoveCar still requires the signal,
             // crosswalk and exit to clear before admitting this turn.
@@ -288,9 +306,7 @@ internal sealed class ParkingManager(TownSimulation town)
     internal bool TryPlanFuelStop(Car car, Point destination)
     {
         if (car.Kind == "bicycle") return false;
-        var bay = parkingBays.Where(b => b.IsService && b.CarId < 0 &&
-            town.Cars.Take(town.Traffic).Where(c => c != car && !c.Pending).All(c =>
-                !Society.VehicleFootprintsOverlap(b.Position, b.Yaw, c.Position, c.Yaw, car.Kind, c.Kind)))
+        var bay = parkingBays.Where(b => b.IsService && b.CarId < 0 && !BlockedByAnotherVehicle(car, b))
             .MinBy(b => (b.Position.X < 33) == (car.Id % 2 == 0) ? 0 : 1);
         if (bay is null) return false;
         town.Society.PlanTrip(car, destination, bay);
@@ -376,11 +392,10 @@ internal sealed class ParkingManager(TownSimulation town)
             var delta = center - new Point((wall.MinX + wall.MaxX) * .5, (wall.MinZ + wall.MaxZ) * .5);
             bool Separated(Point axis)
             {
-                static double Dot(Point a, Point b) => a.X * b.X + a.Z * b.Z;
-                var radius = Math.Abs(Dot(travel, axis)) + Math.Abs(Dot(hull.Forward, axis)) * hull.Length +
-                    Math.Abs(Dot(hull.Side, axis)) * hull.Width + Math.Abs(axis.X) * (wall.MaxX - wall.MinX) * .5 +
+                var radius = Math.Abs(travel.Dot(axis)) + Math.Abs(hull.Forward.Dot(axis)) * hull.Length +
+                    Math.Abs(hull.Side.Dot(axis)) * hull.Width + Math.Abs(axis.X) * (wall.MaxX - wall.MinX) * .5 +
                     Math.Abs(axis.Z) * (wall.MaxZ - wall.MinZ) * .5;
-                return Math.Abs(Dot(delta, axis)) >= radius + .05;
+                return Math.Abs(delta.Dot(axis)) >= radius + .05;
             }
             if (!Separated(hull.Side) && !Separated(hull.Forward) && !Separated(new Point(-travel.Z, travel.X).Normalized)) return false;
         }
@@ -394,7 +409,7 @@ internal sealed class ParkingManager(TownSimulation town)
     private double LaneDistance(Lane lane, Point point)
     {
         var offset = point - town.Streets[lane.From].Position;
-        var t = Math.Clamp(offset.X * lane.Direction.X + offset.Z * lane.Direction.Z, 0, lane.Length);
+        var t = Math.Clamp(offset.Dot(lane.Direction), 0, lane.Length);
         return point.Distance(town.Streets[lane.From].Position + lane.Direction * t);
     }
 
@@ -436,7 +451,7 @@ internal sealed class ParkingManager(TownSimulation town)
                         if (!c.Pending && !c.Parking && c.Velocity < .2 && LaneDistance(next, c.Position) < 2) congestion++;
                     }
                 }
-                var turn = 1 - (lane.Direction.X * next.Direction.X + lane.Direction.Z * next.Direction.Z);
+                var turn = 1 - lane.Direction.Dot(next.Direction);
                 var cost = costs[current] + next.Length + turn * 2 + congestion * 6;
                 if (costs.TryGetValue(next.Id, out var known) && cost >= known) continue;
                 costs[next.Id] = cost; from[next.Id] = current;

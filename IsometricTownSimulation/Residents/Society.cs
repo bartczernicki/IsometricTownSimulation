@@ -92,6 +92,7 @@ internal sealed class Society(TownSimulation town)
         town.Homes.SetUpHomes(intelligence);
         town.Parking.BuildParkingAndLanes();
         town.Police.SetUpPolice();
+        // InitialParkingTarget needs each owner's home before the first bay is chosen.
         foreach (var resident in intelligence.Residents)
             if (resident.VehicleId is { } vehicle) town.Cars[vehicle].OwnerId = resident.Id;
         foreach (var car in town.Cars)
@@ -122,11 +123,10 @@ internal sealed class Society(TownSimulation town)
             if (town.Police.OnShift(n.Id)) town.Homes.ArriveDuringClockJump(n, town.Police.Door);
             if (resident.VehicleId is { } id)
             {
-                town.Cars[id].OwnerId = resident.Id;
-                town.Cars[id].Cruise = DriverPace(town.Cars[id]) * (2.8 + resident.Personality.RiskTolerance * 1.5 - resident.Personality.Conscientiousness * .2);
-                town.Cars[id].Parking = true;
-                town.Cars[id].Status = "Parked · waiting for its owner";
-                if (town.Cars[id].Kind == "bicycle") town.Cars[id].Status = town.Bicycles.BikeStatus(town.Cars[id]);
+                var car = town.Cars[id];
+                car.Cruise = DriverPace(car) * (2.8 + resident.Personality.RiskTolerance * 1.5 - resident.Personality.Conscientiousness * .2);
+                car.Parking = true;
+                car.Status = car.Kind == "bicycle" ? town.Bicycles.BikeStatus(car) : "Parked · waiting for its owner";
             }
         }
     }
@@ -140,101 +140,112 @@ internal sealed class Society(TownSimulation town)
     {
         if (intelligence is null) return null;
         var parts = id.Split('-');
-        if (parts.Length != 2 || !int.TryParse(parts[1], out var index)) return null;
-        var report = parts[0] switch
+        if (parts.Length != 2 || !int.TryParse(parts[1], out var index) || index < 0) return null;
+        return parts[0] switch
         {
-            "person" when index >= 0 && index < town.Residents.Count => !detailed && graph
-                ? intelligence.InspectGraph(index) : intelligence.Inspect(index, detailed),
-            "car" when index >= 0 && index < town.Cars.Count => intelligence.InspectVehicle(index, detailed),
+            "person" when index < town.Residents.Count => InspectResident(index, detailed, graph),
+            "car" when index < town.Cars.Count => InspectVehicle(index, detailed),
             _ => null
         };
-        if (report is not null && parts[0] == "person")
-        {
-            if (intelligence.Assigned(index)) report = town.Stories.PersonalStory(index, report);
-            if (town.Residents[index].Role == "walker" || town.Homes.Households[index].Phase != HomePhase.Away)
-                report = report with { HomeRoutine = town.Stories.HomeRoutine(index) };
-        }
-        if (report is not null && parts[0] == "person" && town.Events.IsInspecting(index))
-            report = report with { Behavior = "Roadside inspection", StoryReason = town.Residents[index].State };
-        if (report is not null && parts[0] == "person" && intelligence.Custody.TryGetValue(index, out var release))
+    }
+
+    /// <summary>Combines a resident's decisions with their current duties and home routine.</summary>
+    private InspectorReport InspectResident(int index, bool detailed, bool graph)
+    {
+        var brain = town.Brain;
+        var person = town.Residents[index];
+        // A full report already contains the decision history used by the graph.
+        var report = graph && !detailed ? brain.InspectGraph(index) : brain.Inspect(index, detailed);
+        if (brain.Assigned(index)) report = town.Stories.PersonalStory(index, report);
+        if (person.Role == "walker" || town.Homes.Households[index].Phase != HomePhase.Away)
+            report = report with { HomeRoutine = town.Stories.HomeRoutine(index) };
+
+        // Custody takes precedence over a duty or inspection still shown in the resident's plan.
+        if (town.Events.IsInspecting(index))
+            report = report with { Behavior = "Roadside inspection", StoryReason = person.State };
+        if (brain.Custody.TryGetValue(index, out var release))
         {
             var minutes = (int)Math.Ceiling(Math.Max(0, release - town.Elapsed) * TownHoursPerSecond * 60);
             report = report with { Behavior = "In the holding cell", Destination = "Maplewood Police Station",
                 StoryReason = $"Release in {minutes / 60}h {minutes % 60:00}m of town time." };
         }
-        else if (report is not null && parts[0] == "person" && town.Residents[index].Activity == "police")
-            report = report with { Behavior = town.Residents[index].Role == "officer" ? "On police duty" : "Police incident",
-                StoryReason = intelligence.GetCurrentIntent(index).Narrative };
-        if (report is not null && parts[0] == "car" && index == PoliceDispatch.Wagon)
-        {
-            var riders = town.Cars[index].Occupants.Select(id => new InspectorRow(
-                town.Residents[id].Role == "officer" ? "Officer" : "Passenger", town.Residents[id].Name)).ToArray();
-            report = new($"car-{index}", "Maplewood police wagon", "Maplewood Police Station", town.Cars[index].Status,
-                town.Cars[index].Status, [new("On board", riders)], StoryReason: town.Cars[index].Status);
-        }
-        if (report is not null && parts[0] == "car" && town.Events.Breakdowns.FindInspection(town.Cars[index].OwnerId) is { } owner)
-            report = report with { Behavior = owner.Car.Status, StoryReason = town.Residents[owner.Car.OwnerId].State };
-        if (report is not null && parts[0] == "car" && town.Cars[index].Kind == "bicycle")
-            report = town.Bicycles.BikeReport(town.Cars[index], report);
-        if (report is not null && parts[0] == "car" && (index == VehicleRecovery.Wrecker || town.Recovery.Repairs.ContainsKey(index)))
-            report = report with { Behavior = town.Cars[index].Status, StoryReason = index == VehicleRecovery.Wrecker
-                ? "On call for Miller’s Service Station." : town.Recovery.RepairTitle(town.Recovery.Repairs[index]) };
+        else if (person.Activity == "police")
+            report = report with { Behavior = person.Role == "officer" ? "On police duty" : "Police incident",
+                StoryReason = brain.GetCurrentIntent(index).Narrative };
         if (!detailed) return report;
-        if (parts[0] == "person" && report is not null)
+
+        var identity = brain.Residents[index];
+        var appearance = identity.Appearance!;
+        var item = brain.GetCarriedItem(index);
+        var room = town.Neighborhood.Apartment(index);
+        var details = new InspectorSection("Life in the neighborhood", [
+            new("Composed appearance", $"{appearance.Category}; height {appearance.Height:F2}, width {appearance.Width:F2}"),
+            new("Head / body / legs / footwear", $"{appearance.Head} / {appearance.Body} / {appearance.Legs} / {appearance.Footwear}"),
+            new("Carrying", item.Length == 0 ? "Empty hands" : item),
+            new("Home address", identity.Home.Name),
+            new("Room state", room.Sleeping ? "Home · asleep · lamp off" : room.Occupied ? "Home · awake · lamp on" : "Away · lamp off")
+        ]);
+        return report with { Sections = [.. report.Sections, details] };
+    }
+
+    /// <summary>Reports the owner or crew, adding live road and parking measurements only on request.</summary>
+    private InspectorReport InspectVehicle(int index, bool detailed)
+    {
+        var car = town.Cars[index];
+        InspectorReport report;
+        // The police wagon reports its passengers instead of a private owner's plans.
+        if (index == PoliceDispatch.Wagon)
         {
-            var resident = intelligence.Residents[index]; var intent = intelligence.GetIntent(index);
-            var room = town.Neighborhood.Apartments().FirstOrDefault(a => a.ResidentId == index);
-            report = report with { Sections = report.Sections.Append(new InspectorSection("Life in the neighborhood", new InspectorRow[]
-            {
-                new("Composed appearance", $"{resident.Appearance!.Category}; height {resident.Appearance.Height:F2}, width {resident.Appearance.Width:F2}"),
-                new("Head / body / legs / footwear", $"{resident.Appearance.Head} / {resident.Appearance.Body} / {resident.Appearance.Legs} / {resident.Appearance.Footwear}"),
-                new("Carrying", intent.CarriedItem.Length == 0 ? "Empty hands" : intent.CarriedItem),
-                new("Home address", resident.Home.Name),
-                new("Room state", room is null ? "Family home" : room.Sleeping ? "Home · asleep · lamp off" : room.Occupied ? "Home · awake · lamp on" : "Away · lamp off")
-            })).ToArray() };
+            var riders = car.Occupants.Select(id => new InspectorRow(
+                town.Residents[id].Role == "officer" ? "Officer" : "Passenger", town.Residents[id].Name)).ToArray();
+            report = new($"car-{index}", "Maplewood police wagon", "Maplewood Police Station", car.Status,
+                car.Status, [new("On board", riders)], StoryReason: car.Status);
         }
-        if (parts[0] == "car" && report is not null)
-        {
-            var c = town.Cars[index];
-            var blocker = c.BlockedBy < 0 ? null : town.Visitors.RoadUser(c.BlockedBy);
-            var upcoming = UpcomingStop(c);
-            var admission = upcoming is null ? "No upcoming junction" :
-                $"Exit room {town.HasExitRoom(c, upcoming)}; corridor conflict {town.Maneuvers.ManeuverBlocksJunction(c, upcoming)}; " +
-                (town.Reservations.TryGetValue(upcoming.Node, out var slot)
-                    ? $"holder {slot.Car}, occupied {town.OccupiesIntersection(slot.Car, upcoming.Node)}, vehicle until {slot.VehiclesUntil:F1}, foot until {slot.PedestriansUntil:F1}"
-                    : "No reservation");
-            report = report with { Sections = report.Sections.Concat(new[]
-            {
-                new InspectorSection("Live road and parking telemetry", new InspectorRow[]
-                {
-                    new("Owner identity", c.Id == PoliceDispatch.Wagon ? "Maplewood Police Department" : $"Resident {c.OwnerId}: {town.Residents[c.OwnerId].Name}"),
-                    new("Occupants", string.Join(", ", c.Occupants.Select(id => town.Residents[id].Name))),
-                    new("Pose / speed", $"{c.Position.X:F2}, {c.Position.Z:F2} / {c.Velocity:F2} world units/s"),
-                    new("Destination", $"{c.TripX:F1}, {c.TripZ:F1}; road node {c.DestinationNode}"),
-                    new("Route remaining", $"{Math.Max(0, c.Route.Length - c.Distance):F1} world units"),
-                    new("Clearance blocker", blocker is null || blocker.Pending ? "None" : $"Vehicle {c.BlockedBy}: {blocker.Kind} at {blocker.Position.X:F2}, {blocker.Position.Z:F2}, yaw {blocker.Yaw:F2}; this yaw {c.Yaw:F2}"),
-                    new("Parking reservations", $"Current bay {c.CurrentBay}, destination bay {c.TargetBay}; awaiting space: {c.AwaitingBay}"),
-                    new("Junction wait", $"{c.StopTime:F1} seconds; held: {string.Join(", ", c.Passed)}"),
-                    new("Junction admission", admission),
-                    new("Physical pedestrian clearance", string.Join("; ", NearbyResidents(c.Position, 7).Where(n =>
-                        PointInsideVehicle(n.Position, c.Route.At(Math.Min(c.Route.Length, c.Distance + .05)).Position,
-                            c.Route.At(Math.Min(c.Route.Length, c.Distance + .05)).Yaw, c.Kind))
-                        .Select(n => $"{n.Id} at {n.Position.X:F3},{n.Position.Z:F3}; crossing {n.Crossing}; {n.State}; path {string.Join(",", n.Path)}; courtesy " +
-                            (n.CourtesyPoint is { } refuge ? $"{refuge.X:F3},{refuge.Z:F3}" : "None")))),
-                    new("Exit lane neighbors", upcoming is null ? "" : string.Join("; ", NearbyCars(c.Route.At((upcoming.Distance + 9) % c.Route.Length).Position, 7)
-                        .Where(other => other != c).Select(other => $"{other.Id} at {other.Position.X:F2},{other.Position.Z:F2}, yaw {other.Yaw:F2}: {other.Status}; held {string.Join(",", other.Passed)}"))),
-                    new("Pedestrian hold", string.Join("; ", town.Residents.Take(town.Population).Where(n => n.Crossing &&
-                        c.Route.Stops.Any(s => s.Distance > c.Distance - 2 && s.Distance < c.Distance + 16 && n.Node / 4 == s.Node))
-                        .Select(n => $"{n.Id} at {n.Position.X:F2},{n.Position.Z:F2}: {n.State}, moving {n.Walking}; path {string.Join(",", n.Path)}; " +
-                            $"blocked by {string.Join(",", town.Cars.Take(town.Traffic).Where(other => !other.Pending && n.Path.Count > 0 &&
-                                InsideVehicle(n.Position + (town.Walks[n.Path[0]].Position - n.Position).Normalized * .05, other))
-                                .Select(other => $"{other.Id} at {other.Position.X:F2},{other.Position.Z:F2}"))}"))),
-                    new("Parking corridor", $"Progress {c.Distance:F2}; claimed {c.ManeuverStart:F2}–{c.ManeuverUntil:F2}; departure ends {c.DepartureEnd:F2}; parking begins {c.ParkingStart:F2}"),
-                    new("Driver dynamics", "Intelligent Driver Model; personality acceleration/headway; oldest-feasible intersection admission")
-                })
-            }).ToArray() };
-        }
-        return report;
+        else report = town.Brain.InspectVehicle(index, detailed);
+
+        if (town.Events.Breakdowns.FindInspection(car.OwnerId) is { } owner)
+            report = report with { Behavior = owner.Car.Status, StoryReason = town.Residents[owner.Car.OwnerId].State };
+        if (car.Kind == "bicycle") report = town.Bicycles.BikeReport(car, report);
+        if (index == VehicleRecovery.Wrecker)
+            report = report with { Behavior = car.Status, StoryReason = "On call for Miller’s Service Station." };
+        else if (town.Recovery.Repairs.TryGetValue(index, out var repair))
+            report = report with { Behavior = car.Status, StoryReason = town.Recovery.RepairTitle(repair) };
+        if (!detailed) return report;
+
+        var blocker = car.BlockedBy < 0 ? null : town.Visitors.RoadUser(car.BlockedBy);
+        var upcoming = UpcomingStop(car);
+        var admission = upcoming is null ? "No upcoming junction" :
+            $"Exit room {town.HasExitRoom(car, upcoming)}; corridor conflict {town.Maneuvers.ManeuverBlocksJunction(car, upcoming)}; " +
+            (town.Reservations.TryGetValue(upcoming.Node, out var slot)
+                ? $"holder {slot.Car}, occupied {town.OccupiesIntersection(slot.Car, upcoming.Node)}, vehicle until {slot.VehiclesUntil:F1}, foot until {slot.PedestriansUntil:F1}"
+                : "No reservation");
+        var nextPose = car.Route.At(car.Distance + .05);
+        var telemetry = new InspectorSection("Live road and parking telemetry", [
+            new("Owner identity", car.Id == PoliceDispatch.Wagon ? "Maplewood Police Department" : $"Resident {car.OwnerId}: {town.Residents[car.OwnerId].Name}"),
+            new("Occupants", string.Join(", ", car.Occupants.Select(id => town.Residents[id].Name))),
+            new("Pose / speed", $"{car.Position.X:F2}, {car.Position.Z:F2} / {car.Velocity:F2} world units/s"),
+            new("Destination", $"{car.TripX:F1}, {car.TripZ:F1}; road node {car.DestinationNode}"),
+            new("Route remaining", $"{Math.Max(0, car.Route.Length - car.Distance):F1} world units"),
+            new("Clearance blocker", blocker is null || blocker.Pending ? "None" : $"Vehicle {car.BlockedBy}: {blocker.Kind} at {blocker.Position.X:F2}, {blocker.Position.Z:F2}, yaw {blocker.Yaw:F2}; this yaw {car.Yaw:F2}"),
+            new("Parking reservations", $"Current bay {car.CurrentBay}, destination bay {car.TargetBay}; awaiting space: {car.AwaitingBay}"),
+            new("Junction wait", $"{car.StopTime:F1} seconds; held: {string.Join(", ", car.Passed)}"),
+            new("Junction admission", admission),
+            new("Physical pedestrian clearance", string.Join("; ", NearbyResidents(car.Position, 7).Where(n =>
+                PointInsideVehicle(n.Position, nextPose.Position, nextPose.Yaw, car.Kind))
+                .Select(n => $"{n.Id} at {n.Position.X:F3},{n.Position.Z:F3}; crossing {n.Crossing}; {n.State}; path {string.Join(",", n.Path)}; courtesy " +
+                    (n.CourtesyPoint is { } refuge ? $"{refuge.X:F3},{refuge.Z:F3}" : "None")))),
+            new("Exit lane neighbors", upcoming is null ? "" : string.Join("; ", NearbyCars(car.Route.At((upcoming.Distance + 9) % car.Route.Length).Position, 7)
+                .Where(other => other != car).Select(other => $"{other.Id} at {other.Position.X:F2},{other.Position.Z:F2}, yaw {other.Yaw:F2}: {other.Status}; held {string.Join(",", other.Passed)}"))),
+            new("Pedestrian hold", string.Join("; ", town.Residents.Take(town.Population).Where(n => n.Crossing &&
+                car.Route.Stops.Any(s => s.Distance > car.Distance - 2 && s.Distance < car.Distance + 16 && n.Node / 4 == s.Node))
+                .Select(n => $"{n.Id} at {n.Position.X:F2},{n.Position.Z:F2}: {n.State}, moving {n.Walking}; path {string.Join(",", n.Path)}; " +
+                    $"blocked by {string.Join(",", town.Cars.Take(town.Traffic).Where(other => !other.Pending && n.Path.Count > 0 &&
+                        InsideVehicle(n.Position + (town.Walks[n.Path[0]].Position - n.Position).Normalized * .05, other))
+                        .Select(other => $"{other.Id} at {other.Position.X:F2},{other.Position.Z:F2}"))}"))),
+            new("Parking corridor", $"Progress {car.Distance:F2}; claimed {car.ManeuverStart:F2}–{car.ManeuverUntil:F2}; departure ends {car.DepartureEnd:F2}; parking begins {car.ParkingStart:F2}"),
+            new("Driver dynamics", "Intelligent Driver Model; personality acceleration/headway; oldest-feasible intersection admission")
+        ]);
+        return report with { Sections = [.. report.Sections, telemetry] };
     }
 
     internal string ExportMemory() => intelligence?.ExportMemory() ?? "";
@@ -913,7 +924,8 @@ internal sealed class Society(TownSimulation town)
     {
         car.TripX = destination.X; car.TripZ = destination.Z;
         var bay = preferredBay ?? (car.Kind == "bicycle" ? town.Bicycles.NearestBikeSpace(car, destination) :
-            town.Parking.Bays.Where(b => town.Parking.CanUseBay(car, b) && b.CarId < 0 && town.Cars.Take(town.Traffic).Where(c => c != car && !c.Pending).All(c => !VehicleFootprintsOverlap(b.Position, b.Yaw, c.Position, c.Yaw, car.Kind, c.Kind)))
+            town.Parking.Bays.Where(b => town.Parking.CanUseBay(car, b) && b.CarId < 0 &&
+                !town.Parking.BlockedByAnotherVehicle(car, b))
                 .MinBy(b => b.Position.Distance(destination)));
         // Another rider can claim the last nearby slot between deciding and
         // boarding. Leave the bicycle at its original rail and walk this errand.
@@ -951,7 +963,7 @@ internal sealed class Society(TownSimulation town)
     internal void FollowLanes(Car car, IReadOnlyList<int> lanePath, ParkingBay? bay, ParkingBay? source,
         Action<Route, Point>? specialArrival = null, bool fromGarage = false)
     {
-        var heading = new Point(Math.Sin(car.Yaw), Math.Cos(car.Yaw));
+        var heading = Point.FromYaw(car.Yaw);
         if (bay is not null) bay.CarId = car.Id;
         car.TargetBay = bay?.Id ?? -1; car.AwaitingBay = false;
         car.AwaitingSince = -1;
@@ -1008,8 +1020,8 @@ internal sealed class Society(TownSimulation town)
     {
         var intersection = town.Streets[node].Position;
         var before = intersection + new Point(-incoming.Z, incoming.X) * ParkingManager.LaneOffset - incoming * 4.4;
-        var heading = new Point(Math.Sin(car.Yaw), Math.Cos(car.Yaw));
-        if (!first || (before - car.Position).X * heading.X + (before - car.Position).Z * heading.Z > 0) route.Add(before);
+        var heading = Point.FromYaw(car.Yaw);
+        if (!first || (before - car.Position).Dot(heading) > 0) route.Add(before);
         var stopDistance = route.Length + 4;
         var exit = intersection + new Point(-outgoing.Z, outgoing.X) * ParkingManager.LaneOffset + outgoing * 4.4;
         // The long truck needs a flat entry to clear parked cars beside
@@ -1017,7 +1029,7 @@ internal sealed class Society(TownSimulation town)
         // the rear axle keeps moving forward under tow.
         var handle = 4d;
         if (car.Id == VehicleRecovery.Wrecker && town.Recovery.Dispatch is { Stage: RecoveryStage.Towing } && incoming != outgoing)
-            handle = Math.Min(handle, 4.4 - ParkingManager.LaneOffset * (incoming.X * outgoing.Z - incoming.Z * outgoing.X));
+            handle = Math.Min(handle, 4.4 - ParkingManager.LaneOffset * incoming.Cross(outgoing));
         var c1 = before + incoming * handle; var c2 = exit - outgoing * handle;
         for (var k = 1; k <= 20; k++)
         {
@@ -1067,7 +1079,8 @@ internal sealed class Society(TownSimulation town)
     /// <returns>The footprint center, local axes, and half-extents in world units.</returns>
     internal static BodyHull VehicleHull(Point position, double yaw, string kind)
     {
-        var forward = new Point(Math.Sin(yaw), Math.Cos(yaw)); var side = new Point(forward.Z, -forward.X);
+        var forward = Point.FromYaw(yaw);
+        var side = new Point(forward.Z, -forward.X);
         var shift = kind == "delivery" ? -.33 : kind == "fire" ? -.22 : 0;
         return new(position + forward * shift, forward, side, HalfLength(kind), kind == "bicycle" ? .6 : 1.21);
     }
@@ -1088,8 +1101,8 @@ internal sealed class Society(TownSimulation town)
     internal static double VehicleClearance(Point point, in BodyHull hull)
     {
         var delta = point - hull.Center;
-        return Math.Max(Math.Abs(delta.X * hull.Forward.X + delta.Z * hull.Forward.Z) - hull.Length,
-            Math.Abs(delta.X * hull.Side.X + delta.Z * hull.Side.Z) - hull.Width);
+        return Math.Max(Math.Abs(delta.Dot(hull.Forward)) - hull.Length,
+            Math.Abs(delta.Dot(hull.Side)) - hull.Width);
     }
 
     /// <summary>
@@ -1115,8 +1128,8 @@ internal sealed class Society(TownSimulation town)
     internal static bool PointInsideVehicle(Point point, in BodyHull hull)
     {
         var delta = point - hull.Center;
-        return Math.Abs(delta.X * hull.Forward.X + delta.Z * hull.Forward.Z) < hull.Length + .15 &&
-            Math.Abs(delta.X * hull.Side.X + delta.Z * hull.Side.Z) < hull.Width + .15;
+        return Math.Abs(delta.Dot(hull.Forward)) < hull.Length + .15 &&
+            Math.Abs(delta.Dot(hull.Side)) < hull.Width + .15;
     }
 
     /// <summary>Tests whether two vehicle poses leave enough clearance for movement or parking.</summary>
@@ -1137,15 +1150,14 @@ internal sealed class Society(TownSimulation town)
     internal static bool VehicleFootprintsOverlap(in BodyHull hullA, in BodyHull hullB)
     {
         var delta = hullB.Center - hullA.Center;
-        static double Dot(Point p, Point q) => p.X * q.X + p.Z * q.Z;
         // Both bodies contribute two axes. Stack storage avoids a heap array
         // per pair while preserving the exact projection and clearance limits.
         ReadOnlySpan<Point> axes = stackalloc Point[] { hullA.Forward, hullA.Side, hullB.Forward, hullB.Side };
         foreach (var axis in axes)
         {
-            var extentA = hullA.Length * Math.Abs(Dot(hullA.Forward, axis)) + hullA.Width * Math.Abs(Dot(hullA.Side, axis));
-            var extentB = hullB.Length * Math.Abs(Dot(hullB.Forward, axis)) + hullB.Width * Math.Abs(Dot(hullB.Side, axis));
-            if (Math.Abs(Dot(delta, axis)) >= extentA + extentB + .05) return false;
+            var extentA = hullA.Length * Math.Abs(hullA.Forward.Dot(axis)) + hullA.Width * Math.Abs(hullA.Side.Dot(axis));
+            var extentB = hullB.Length * Math.Abs(hullB.Forward.Dot(axis)) + hullB.Width * Math.Abs(hullB.Side.Dot(axis));
+            if (Math.Abs(delta.Dot(axis)) >= extentA + extentB + .05) return false;
         }
         return true;
     }
@@ -1190,8 +1202,8 @@ internal sealed class Society(TownSimulation town)
         {
             if (other == car) continue;
             var offset = other.Position - car.Position;
-            var ahead = offset.X * forward.X + offset.Z * forward.Z;
-            var lateral = Math.Abs(offset.X * forward.Z - offset.Z * forward.X);
+            var ahead = offset.Dot(forward);
+            var lateral = Math.Abs(offset.Cross(forward));
             if (ahead <= 0 || lateral >= 1.6 || Math.Cos(other.Yaw - car.Yaw) < .5) continue;
             // A locked bicycle 3.8 m along this rail isn't leading the rider
             // into traffic. During an admitted pull-out the curved path and

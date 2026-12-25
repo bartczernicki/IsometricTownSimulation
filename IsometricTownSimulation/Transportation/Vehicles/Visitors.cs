@@ -18,8 +18,8 @@ internal sealed class Visitors(TownSimulation town)
     // Visitors have road identities but no home, resident owner, parking
     // allocation or cognitive vehicle record. Each slot can travel once at
     // a time. Its revision changes on re-entry, never while unloading.
-    internal const int ResidentFleetSize = 80, ThroughSlots = 2;
-    internal const int FirstVisitor = ResidentFleetSize;
+    internal const int ThroughSlots = 2;
+    internal const int FirstVisitor = TownSetupOptions.MaxTraffic;
     internal static int FirstEngine => FirstVisitor + ThroughSlots + TownLayout.LoadingStops.Length;
     private SeededRandom visitorRandom = null!;
     private double nextThroughTraffic;

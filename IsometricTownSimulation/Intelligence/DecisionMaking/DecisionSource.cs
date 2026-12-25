@@ -1,6 +1,6 @@
 namespace IsometricTownSimulation.Intelligence.DecisionMaking;
 
-/// <summary>Identifies why a resident reached the behavior tree's softmax selection step.</summary>
+/// <summary>Identifies why a resident sampled a new activity.</summary>
 public enum DecisionSource
 {
     /// <summary>The resident had no goal to protect when deliberation began.</summary>

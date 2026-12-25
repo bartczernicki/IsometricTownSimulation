@@ -387,7 +387,7 @@ internal sealed class PoliceDispatch(TownSimulation town)
         if (wagon.CurrentBay >= 0 || wagon.TargetBay < 0 || wagon.ManeuverUntil > wagon.Distance ||
             wagon.Passed.Count > 0 || UpcomingStop(wagon) is not { } next ||
             next.Distance - wagon.Distance < StopGap - .01) return;
-        var heading = new Point(Math.Sin(wagon.Yaw), Math.Cos(wagon.Yaw));
+        var heading = Point.FromYaw(wagon.Yaw);
         var inbound = town.Parking.Lanes.FirstOrDefault(l => l.To == next.Node && l.Direction.Distance(heading) < .01);
         var scene = new Point(run.Incident!.X, run.Incident.Z);
         if (inbound == null || ResponseBay(scene) is not { } target) return;
@@ -461,7 +461,7 @@ internal sealed class PoliceDispatch(TownSimulation town)
                     run.Begin(PoliceStage.Boarding);
                 break;
             case PoliceStage.Boarding:
-                var forward = new Point(Math.Sin(wagon.Yaw), Math.Cos(wagon.Yaw));
+                var forward = Point.FromYaw(wagon.Yaw);
                 var ready = true;
                 for (int i = 0; i <= run.People.Length; i++)
                 {

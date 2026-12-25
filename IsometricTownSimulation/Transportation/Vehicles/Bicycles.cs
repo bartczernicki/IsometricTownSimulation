@@ -1,7 +1,6 @@
 using IsometricTownSimulation.Geometry;
 using IsometricTownSimulation.Intelligence;
 using IsometricTownSimulation.Layouts;
-using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Transportation.Commuting;
 using IsometricTownSimulation.Transportation.Parking;
 using IsometricTownSimulation.Transportation.Roads;
@@ -179,8 +178,8 @@ internal sealed class Bicycles(TownSimulation town)
                 var bay = town.Parking.Bays[space.Id];
                 if (!town.Parking.CanUseBay(car, bay) || bay.CarId >= 0 || bay.Position.Distance(destination) > 40) continue;
                 var distance = WalkDistance(bay, destination, goal);
-                if (bay.Id != preferred && distance >= best || town.Cars.Take(town.Traffic).Any(c => c != car && !c.Pending &&
-                    Society.VehicleFootprintsOverlap(bay.Position, bay.Yaw, c.Position, c.Yaw, car.Kind, c.Kind))) continue;
+                if (bay.Id != preferred && distance >= best) continue;
+                if (town.Parking.BlockedByAnotherVehicle(car, bay)) continue;
                 if (bay.Id == preferred) return bay;
                 best = distance;
                 result = bay;

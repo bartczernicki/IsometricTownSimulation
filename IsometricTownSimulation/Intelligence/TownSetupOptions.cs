@@ -4,23 +4,30 @@ namespace IsometricTownSimulation.Intelligence;
 
 /// <summary>Describes the population and choice settings to use before the first town snapshot.</summary>
 /// <param name="Seed">Reproducible town identifier. The story always takes place in 1946.</param>
-/// <param name="People">Number of residents active at launch, from 0 to 300.</param>
-/// <param name="Traffic">Number of vehicles active at launch, from 0 to 80.</param>
+/// <param name="People">Number of residents active at launch, from 0 to <see cref="MaxPeople"/>.</param>
+/// <param name="Traffic">Number of vehicles active at launch, from 0 to <see cref="MaxTraffic"/>.</param>
 /// <param name="Sociability">Multiplier for social motivation, from 0 to 2.</param>
 /// <param name="Randomness">Choice temperature control, from 0 to 1.</param>
 /// <param name="Profile">Distributions used to generate each resident's initial traits and needs.</param>
 public sealed record TownSetupOptions(int Seed = 1946, int People = 240, int Traffic = 60,
     double Sociability = 1, double Randomness = IntelligenceWorld.DefaultRandomness, DistributionProfile Profile = default)
 {
+    /// <summary>Largest seed accepted by the setup form and the in-game seed control.</summary>
     public const int MaxSeed = 1_000_000;
+
+    /// <summary>Maximum number of active residents in the autonomous town.</summary>
+    public const int MaxPeople = 300;
+
+    /// <summary>Maximum number of local vehicles, excluding visitors and supply trucks.</summary>
+    public const int MaxTraffic = 80;
 
     /// <summary>Checks a setup before preview, launch or restoration.</summary>
     /// <exception cref="ArgumentOutOfRangeException">A setting is outside its supported range.</exception>
     public void Validate()
     {
         if (Seed is < 1 or > MaxSeed) throw new ArgumentOutOfRangeException(nameof(Seed));
-        if (People is < 0 or > 300) throw new ArgumentOutOfRangeException(nameof(People));
-        if (Traffic is < 0 or > 80) throw new ArgumentOutOfRangeException(nameof(Traffic));
+        if (People is < 0 or > MaxPeople) throw new ArgumentOutOfRangeException(nameof(People));
+        if (Traffic is < 0 or > MaxTraffic) throw new ArgumentOutOfRangeException(nameof(Traffic));
         if (!double.IsFinite(Sociability) || Sociability is < 0 or > 2)
             throw new ArgumentOutOfRangeException(nameof(Sociability));
         if (!double.IsFinite(Randomness) || Randomness is < 0 or > 1)
@@ -30,7 +37,7 @@ public sealed record TownSetupOptions(int Seed = 1946, int People = 240, int Tra
 
     /// <summary>Generates a new town identifier independently of the simulation's random streams.</summary>
     /// <param name="previousSeed">Current value in the setup form, excluded from this roll.</param>
-    /// <returns>An integer from 1 through 1,000,000 to reuse unchanged at launch.</returns>
+    /// <returns>An integer from 1 through <see cref="MaxSeed"/> to reuse unchanged at launch.</returns>
     public static int RandomSeed(int previousSeed) =>
         RandomSeed(previousSeed, Random.Shared, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 

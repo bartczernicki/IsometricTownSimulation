@@ -26,7 +26,8 @@ public static class IntelligenceChecks
         JsonSerializer.Deserialize<WorldMemory>(w.ExportMemory(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
     private static string Durable(IntelligenceWorld w) => JsonSerializer.Serialize(Snapshot(w).Residents.Select(r =>
         new { r.Id, r.RandomState, r.Needs, r.Emotion, r.Memories, r.Relationships, r.Information, r.Preferences }));
-    private static string Leaf(IntelligenceWorld w, int id) => w.Inspect(id).Sections.First(s => s.Title == "Hierarchical BT and GOAP").Rows.First(r => r.Label == "Leaf").Value;
+    private static string PlanStage(IntelligenceWorld w, int id) => w.Inspect(id).Sections
+        .First(s => s.Title == "Priorities and plan").Rows.First(r => r.Label == "Plan stage").Value;
     private static IntelligenceWorld New(int seed = 1946, int capacity = 12, int vehicles = 0)
     {
         var w = new IntelligenceWorld(seed, capacity, vehicles);
@@ -73,7 +74,7 @@ public static class IntelligenceChecks
         FountainTransitions();
         RoadsideRepairStand();
         ScaleAndLod();
-        Console.WriteLine($"PASS · cognitive society · {assertions} assertions · deterministic replay, seven needs, GOAP/BT, transport, mutual social memory, persistence, 300/80 scale");
+        Console.WriteLine($"PASS · cognitive society · {assertions} assertions · deterministic replay, seven needs, GOAP, transport, mutual social memory, persistence, 300/80 scale");
     }
 
     private static void ObservationActivity()
@@ -524,7 +525,7 @@ public static class IntelligenceChecks
         w.Step(1, 1, 12, "clear", 1, [At(0, hardware.X, hardware.Z)], []);
         Check(w.RequestActivity(0, "respond-" + incident.Id, true), "repair plan begins at the actual hardware doorway");
         w.Step(.05, 1.05, 12, "clear", 1, [new(0, hardware.X, hardware.Z - 1.15, true, true, true, null, "Entering the shop")], []);
-        Check(w.GetIntent(0).Inside && !w.GetIntent(0).Travelling && Leaf(w, 0) == "Acquire",
+        Check(w.GetIntent(0).Inside && !w.GetIntent(0).Travelling && PlanStage(w, 0) == "Acquire",
             "authoritative indoor arrival is not reversed by the entry animation's lingering Moving flag");
         for (var t = 1.1; t <= 15 && !Snapshot(w).Residents[0].HasTools; t += .1)
             w.Step(.1, t, 12, "clear", 1, [new(0, hardware.X, hardware.Z - 1.15, true, false, true, null, "Inside the shop")], []);
@@ -697,10 +698,11 @@ public static class IntelligenceChecks
         for (var t = 11; t <= 90 && !e.Resolved; t++)
         {
             var intent = w.GetIntent(0);
-            seen.Add(Leaf(w, 0));
+            seen.Add(PlanStage(w, 0));
             w.Step(1, t, 12, "clear", 2, [At(0, intent.DestinationX, intent.DestinationZ, intent.Inside), At(1, 55, 55)], []);
         }
-        Check(Snapshot(w).Residents[0].HasTools && seen.Contains("Acquire") && seen.Contains("Perform"), "observed arrival progresses real acquire/perform BT leaves");
+        Check(Snapshot(w).Residents[0].HasTools && seen.Contains("Acquire") && seen.Contains("Perform"),
+            "observed arrival advances the plan through acquisition and performance");
         Check(e.Resolved && e.Resolution.Contains("GOAP"), "physical multistep assistance resolves breakdown with reported mechanism");
         Check(!w.Affordances.First(a => a.Id == "respond-" + e.Id).Reservations.Any(r => r.ResidentId == 0), "completion releases reservation");
         Check(w.RequestActivity(0, "barber", true) && w.RequestActivity(1, "barber", true), "two compatible residents reserve two barber chairs");
@@ -751,15 +753,15 @@ public static class IntelligenceChecks
         var intent = w.GetIntent(owner);
         Check(intent.WantsVehicle && intent.DestinationX == -28.05 && intent.DestinationZ == -13, "walk-to-car retains final destination and observable vehicle desire");
         for (var t = 1; t <= 5; t++) w.Step(1, t, 12, "clear", 2, [At(owner, 30, -28), At(other, 0, 0)], [Car(33, -28, true)]);
-        Check(Leaf(w, owner) == "Board vehicle", "boarding waits for physical occupant transition, not time");
+        Check(PlanStage(w, owner) == "Board vehicle", "boarding waits for physical occupant transition, not time");
         w.Step(1, 6, 12, "clear", 2, [At(owner, 33, -28, false, 0), At(other, 0, 0)], [Car(33, -28, true)]);
-        Check(Leaf(w, owner) == "Drive / park" && w.GetIntent(owner).WantsVehicle, "observed boarding advances to driving");
+        Check(PlanStage(w, owner) == "Drive / park" && w.GetIntent(owner).WantsVehicle, "observed boarding advances to driving");
         w.Step(1, 7, 12, "clear", 2, [At(owner, -23, -13, false, 0), At(other, 0, 0)], [Car(-23, -13, false)]);
         Check(w.GetIntent(owner).WantsVehicle, "unparked vehicle cannot complete travel");
         w.Step(1, 8, 12, "clear", 2, [At(owner, -23, -13, false, 0), At(other, 0, 0)], [Car(-23, -13, true)]);
-        Check(Leaf(w, owner) == "Exit vehicle" && !w.GetIntent(owner).WantsVehicle, "physical parked state requests exiting");
+        Check(PlanStage(w, owner) == "Exit vehicle" && !w.GetIntent(owner).WantsVehicle, "physical parked state requests exiting");
         w.Step(1, 9, 12, "clear", 2, [At(owner, -23, -13), At(other, 0, 0)], [Car(-23, -13, true)]);
-        Check(Leaf(w, owner) == "Walk last leg" && !w.GetIntent(owner).WantsVehicle, "observed exit walks final leg without reboarding");
+        Check(PlanStage(w, owner) == "Walk last leg" && !w.GetIntent(owner).WantsVehicle, "observed exit walks final leg without reboarding");
         w.Step(1, 10, 12, "clear", 2, [At(owner, -28.05, -13), At(other, 0, 0)], [Car(-23, -13, true)]);
         Check(w.GetIntent(owner).Inside, "physical arrival requests entry to interior activity");
         Check(w.InspectVehicle(0).Sections.Any(s => s.Title == "Transport intent"), "vehicle inspector has owner and physical routing state");
@@ -767,13 +769,13 @@ public static class IntelligenceChecks
         distant.Step(0, 0, 12, "clear", 2, [At(owner, 30, -28), At(other, 0, 0)], [Car(33, -28, true)]);
         Check(distant.RequestActivity(owner, "barber", true), "distant-parking test starts an owner trip");
         distant.Step(1, 1, 12, "clear", 2, [At(owner, 33, -28, false, 0), At(other, 0, 0)], [Car(33, -28, true)]);
-        Check(Leaf(distant, owner) == "Drive / park", "newly boarded parked car is not mistaken for completed parking");
+        Check(PlanStage(distant, owner) == "Drive / park", "newly boarded parked car is not mistaken for completed parking");
         distant.Step(1, 2, 12, "clear", 2, [At(owner, 33, 35, false, 0), At(other, 0, 0)], [Car(33, 35, false)]);
         distant.Step(1, 3, 12, "clear", 2, [At(owner, 33, 35, false, 0), At(other, 0, 0)], [Car(33, 35, true)]);
-        Check(Leaf(distant, owner) == "Exit vehicle" && !distant.GetIntent(owner).WantsVehicle,
+        Check(PlanStage(distant, owner) == "Exit vehicle" && !distant.GetIntent(owner).WantsVehicle,
             "completed parking beyond 35 units from the goal still requests exit");
         distant.Step(1, 4, 12, "clear", 2, [At(owner, 33, 35), At(other, 0, 0)], [Car(33, 35, true)]);
-        Check(Leaf(distant, owner) == "Walk last leg" && !distant.GetIntent(owner).WantsVehicle &&
+        Check(PlanStage(distant, owner) == "Walk last leg" && !distant.GetIntent(owner).WantsVehicle &&
             distant.GetIntent(owner).DestinationX == -28.05, "distant parked bay continues final walk without reboarding");
         var authoritative = New(capacity: 2, vehicles: 1);
         authoritative.Step(0, 0, 12, "clear", 2, [At(owner, 30, -28), At(other, 0, 0)], [Car(33, -28, true)]);
@@ -781,7 +783,7 @@ public static class IntelligenceChecks
         authoritative.Step(1, 1, 12, "clear", 2, [At(owner, 33, -28, false, 0), At(other, 0, 0)], [Car(33, -28, true)]);
         authoritative.Step(1, 2, 12, "clear", 2, [At(owner, 33, 35, false, 0), At(other, 0, 0)], [Car(33, 35, false)]);
         authoritative.Step(1, 3, 12, "clear", 2, [At(owner, 33, 35), At(other, 0, 0)], [Car(33, 35, true)]);
-        Check(Leaf(authoritative, owner) == "Walk last leg" && !authoritative.GetIntent(owner).WantsVehicle,
+        Check(PlanStage(authoritative, owner) == "Walk last leg" && !authoritative.GetIntent(owner).WantsVehicle,
             "authoritative occupant-to-null transition suppresses reboarding even without a preceding Exit intent");
     }
 

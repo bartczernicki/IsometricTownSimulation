@@ -83,11 +83,11 @@
                     <div id="year-help" class="help">The seed changes the town. The story stays in 1946.</div>
                 </div>
                 <label class="field">Neighbors
-                    <input id="setup-people" type="number" required min="0" max="300" step="1" inputmode="numeric"
+                    <input id="setup-people" type="number" required min="0" max="@TownSetupOptions.MaxPeople" step="1" inputmode="numeric"
                            @bind="peopleText" @bind:event="oninput" @bind:after="UpdatePreview" />
                 </label>
                 <label class="field">Vehicles
-                    <input id="setup-traffic" type="number" required min="0" max="80" step="1" inputmode="numeric"
+                    <input id="setup-traffic" type="number" required min="0" max="@TownSetupOptions.MaxTraffic" step="1" inputmode="numeric"
                            @bind="trafficText" @bind:event="oninput" @bind:after="UpdatePreview" />
                 </label>
             </div>

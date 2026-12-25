@@ -80,7 +80,7 @@ internal sealed class SceneGeometry(TownSimulation town)
     {
         var d = to - from;
         var c = center - from;
-        var t = (c.X * d.X + c.Z * d.Z) / Math.Max(.0001, d.X * d.X + d.Z * d.Z);
+        var t = c.Dot(d) / Math.Max(.0001, d.LengthSquared);
         return center.Distance(from + d * Math.Clamp(t, 0, 1));
     }
 }

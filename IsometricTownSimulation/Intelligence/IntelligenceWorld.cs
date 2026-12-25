@@ -1,6 +1,5 @@
 using System.Globalization;
 using IsometricTownSimulation.Employment;
-using IsometricTownSimulation.Intelligence.BehaviorTrees;
 using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Intelligence.Memory;
 using IsometricTownSimulation.Intelligence.Motivation;
@@ -43,7 +42,6 @@ public sealed partial class IntelligenceWorld
     private readonly List<int> decayIds = [];
     private readonly KnowledgeSharing knowledge;
     private readonly Mind[] minds;
-    private readonly BehaviorNode<CognitionContext> cognitionTree;
     private double now;
     private double hour = 15.5;
     private double randomness = DefaultRandomness;
@@ -84,15 +82,15 @@ public sealed partial class IntelligenceWorld
         affordances.Sum(a => a.Slots.Count), minds.Sum(m => m.Memory.Entries.Count), minds.Sum(m => m.Relationships.Count),
         minds.Sum(m => m.Memory.Information.Count), EventSummary.Active);
 
-    /// <summary>Creates the town's destinations, residents, daily routines and decision tree.</summary>
+    /// <summary>Creates the town's destinations, residents and daily routines.</summary>
     /// <param name="seed">Seed for the town and each resident's independent random stream.</param>
     /// <param name="capacity">Number of resident identities to create, from 1 to 2,000.</param>
     /// <param name="vehicleCapacity">Number of vehicle IDs to track, from 0 to 2,000, capped at the resident count.</param>
     /// <param name="expanded">Whether to include neighborhood venues, town staff and the extended activity rules.</param>
     /// <param name="profile">Initial trait and need distributions, uniform by default.</param>
     /// <exception cref="ArgumentOutOfRangeException">A capacity or distribution is invalid.</exception>
-    public IntelligenceWorld(int seed = 1946, int capacity = 300, int vehicleCapacity = 80, bool expanded = false,
-        DistributionProfile profile = default)
+    public IntelligenceWorld(int seed = 1946, int capacity = TownSetupOptions.MaxPeople,
+        int vehicleCapacity = TownSetupOptions.MaxTraffic, bool expanded = false, DistributionProfile profile = default)
     {
         profile.Validate();
         if (capacity is < 1 or > 2000) throw new ArgumentOutOfRangeException(nameof(capacity));
@@ -191,18 +189,6 @@ public sealed partial class IntelligenceWorld
             }
             mind.Intent = Idle(mind, null);
         }
-        // The first running branch wins. An emergency can preempt a commitment,
-        // but an ordinary errand is scored only after existing duties are checked.
-        cognitionTree = new ReactiveSelector<CognitionContext>("Society reactive root",
-            new BehaviorLeaf<CognitionContext>("Emergency assistance", c => TryEmergency(c.Mind, c.Observation) ? BehaviorStatus.Running : BehaviorStatus.Failure),
-            new BehaviorLeaf<CognitionContext>("Reciprocal social commitment", c => c.Mind.Partner is not null ? BehaviorStatus.Running : BehaviorStatus.Failure),
-            new BehaviorLeaf<CognitionContext>("Nearby food or urgent rest", c => TryNearbyRelief(c.Mind, c.Observation) ? BehaviorStatus.Running : BehaviorStatus.Failure),
-            new ReactiveSequence<CognitionContext>("Committed GOAP sequence",
-                new BehaviorLeaf<CognitionContext>("Has goal", c => c.Mind.Goal is not null ? BehaviorStatus.Success : BehaviorStatus.Failure),
-                new BehaviorLeaf<CognitionContext>("Protect or reconsider", ProtectGoal)),
-            new BehaviorLeaf<CognitionContext>("Mutual invitation", c => TrySocial(c.Mind, c.Observation) ? BehaviorStatus.Running : BehaviorStatus.Failure),
-            new BehaviorLeaf<CognitionContext>("Softmax goal and GOAP", Choose),
-            new BehaviorLeaf<CognitionContext>("Idle fallback", c => { c.Mind.Intent = Idle(c.Mind, c.Observation); return BehaviorStatus.Success; }));
     }
 
     /// <summary>Adjusts how residents choose activities, approach neighbors or encounter events.</summary>
@@ -346,33 +332,22 @@ public sealed partial class IntelligenceWorld
                 SetInactive(mind, present ? observation : null);
                 continue;
             }
-            if (Inspecting?.Invoke(mind.Identity.Id) == true)
+            var inspecting = Inspecting?.Invoke(id) == true;
+            if (inspecting || mind.OnDuty)
             {
-                // A physical controller owns the assignment. Officers and
-                // passengers can still hear town news while on duty.
-                if (now >= mind.NextThink)
-                {
-                    mind.NextThink = now + 1;
-                    Perceive(mind, observation);
-                    Decay(mind);
-                }
+                // Everyone hears town news, but an inspection keeps the controller
+                // in charge even if the resident's usual duty allows a response.
+                if (now < mind.NextThink) continue;
+                mind.NextThink = now + 1;
+                Perceive(mind, observation);
+                Decay(mind);
+                if (!inspecting && !observation.Inside && id != TownStaff.Publican &&
+                    mind.Intent.Activity is not ("nightwalk" or "pupil" or "recess" or "band" or "police" or "custody" or "daypost" or "shopkeeper"))
+                    TryEmergency(mind, observation);
                 continue;
             }
-            if (mind.OnDuty)
-            {
-                if (now >= mind.NextThink)
-                {
-                    mind.NextThink = now + 1;
-                    Perceive(mind, observation);
-                    Decay(mind);
-                    if (mind.Intent.Activity is not ("nightwalk" or "pupil" or "recess" or "band" or "police" or "custody" or "daypost" or "shopkeeper") &&
-                        mind.Identity.Id != TownStaff.Publican &&
-                        !observation.Inside) TryEmergency(mind, observation);
-                }
-                continue;
-            }
-            var onDuty = expanded && mind.Identity.Role == "mechanic" && byAffordance["shift-2"].Available;
-            if (onDuty && mind.Goal?.Id != "shift-2")
+            var mechanicOnShift = expanded && mind.Identity.Role == "mechanic" && byAffordance["shift-2"].Available;
+            if (mechanicOnShift && mind.Goal?.Id != "shift-2")
             {
                 Interrupt(mind, "Opening the service station.", false);
                 var shift = byAffordance["shift-2"];
@@ -384,12 +359,13 @@ public sealed partial class IntelligenceWorld
             if (now < mind.NextThink) continue;
             cognitiveUpdates++;
             ObserveProgress(mind, observation);
-            var lod = focus is { } camera && Distance(camera.X, camera.Z, observation.X, observation.Z) > 65 ? 5 :
-                focus is { } nearby && Distance(nearby.X, nearby.Z, observation.X, observation.Z) > 35 ? 2.5 : 0;
-            mind.NextThink = now + Math.Max(lod, observation.Inside ? 3.5 : observation.VehicleId is not null ? 2.5 : .8 + mind.Identity.Id % 7 * .1);
+            var cameraDistance = focus is { } camera ? Distance(camera.X, camera.Z, observation.X, observation.Z) : 0;
+            var minimumInterval = cameraDistance > 65 ? 5 : cameraDistance > 35 ? 2.5 : 0;
+            var interval = observation.Inside ? 3.5 : observation.VehicleId is not null ? 2.5 : .8 + id % 7 * .1;
+            mind.NextThink = now + Math.Max(minimumInterval, interval);
             Perceive(mind, observation);
             Decay(mind);
-            if (!onDuty) cognitionTree.Tick(new(mind, observation, mind.Goal is not null));
+            if (!mechanicOnShift) Decide(mind, observation);
         }
         if (expanded) UpdatePlayRounds();
         foreach (var a in affordances)
@@ -780,8 +756,9 @@ public sealed partial class IntelligenceWorld
                  new("Executable effects", currentAffordance.Effects)]),
             new("Preferences and schedule", [.. m.Preferences.Select(kv => new InspectorRow(kv.Key, F(kv.Value))),
                 .. m.Schedule.Select(s => new InspectorRow(s.Activity, $"{s.StartHour:0.#}–{s.EndHour:0.#}; importance {s.Importance:0.##}"))]),
-            new("Hierarchical BT and GOAP", [new("Root", "Reactive selector: emergency > reciprocal social > committed sequence > utility > idle"),
-                new("Leaf", m.Stage), new("Goal", m.Goal?.Id ?? "None"), new("Commitment until", F(m.CommitmentUntil)),
+            new("Priorities and plan", [
+                new("Decision order", "Emergency → ongoing conversation → food or rest → current goal → invitation → new activity → idle"),
+                new("Plan stage", m.Stage), new("Goal", m.Goal?.Id ?? "None"), new("Commitment until", F(m.CommitmentUntil)),
                 new("Tools", m.HasTools.ToString()), .. m.Plan.Select((a, i) => new InspectorRow($"{(i == m.PlanIndex ? "▶" : "·")} {a.Name}",
                     $"{a.AffordanceId}; requires {a.Preconditions}; effects {a.Effects}"))]),
             new("Relationships", m.Relationships.Values.OrderByDescending(r => r.Affinity).Select(r =>
@@ -1230,6 +1207,20 @@ public sealed partial class IntelligenceWorld
         (a.EventId is null || m.Memory.Information.ContainsKey(a.EventId)) &&
         (a.Slots.Count < a.Capacity || a.Slots.Exists(m.OwnsSlot));
 
+    /// <summary>Checks the resident's priorities in order and stops at the first one that applies.</summary>
+    private void Decide(Mind mind, AgentSample observation)
+    {
+        // ProtectGoal can release a goal before TryChoose records the replacement.
+        var hadGoal = mind.Goal is not null;
+        if (TryEmergency(mind, observation)) return;
+        if (mind.Partner is not null) return;
+        if (TryNearbyRelief(mind, observation)) return;
+        if (mind.Goal is not null && ProtectGoal(mind, observation)) return;
+        if (TrySocial(mind, observation)) return;
+        if (TryChoose(mind, observation, hadGoal)) return;
+        mind.Intent = Idle(mind, observation);
+    }
+
     /// <summary>
     /// Keeps a commitment or a trip nearing completion from being displaced by
     /// routine alternatives. Urgent needs and emergencies are checked first.
@@ -1238,28 +1229,28 @@ public sealed partial class IntelligenceWorld
     /// A flexible trip gets protection in its last ten town minutes only while
     /// the resident is making progress. A stalled approach can still be reconsidered.
     /// </remarks>
-    /// <param name="context">Resident and observation used to assess progress and score alternatives.</param>
-    /// <returns>Running to keep the goal, or failure to let the tree choose again.</returns>
-    private BehaviorStatus ProtectGoal(CognitionContext context)
+    /// <param name="m">Resident with a current goal.</param>
+    /// <param name="observation">Physical state used to assess progress and score alternatives.</param>
+    /// <returns>True to keep the goal, or false after releasing it to choose again.</returns>
+    private bool ProtectGoal(Mind m, AgentSample observation)
     {
-        var m = context.Mind;
         if (now < m.CommitmentUntil || expanded && m.Goal?.Activity == "assist" ||
             m.Stage is "Ready" or "Perform")
-            return BehaviorStatus.Running;
+            return true;
 
         var priority = m.Decisions.Priority;
-        var progressing = MakingProgress(m, context.Observation);
+        var progressing = MakingProgress(m, observation);
         if (CommitmentPolicy.ProtectsProgress(priority, m.Slot is not null, progressing) ||
             priority == DecisionPriority.Flexible && progressing && RemainingTravel(m) is <= 10)
-            return BehaviorStatus.Running;
-        m.Choices = Evaluate(m, context.Observation, out _);
+            return true;
+        m.Choices = Evaluate(m, observation, out _);
         if (!ActivitySelection.ShouldReplan(m.Choices, m.Goal!.Id))
         {
             m.Decisions.Reconsidered = true;
-            return BehaviorStatus.Running;
+            return true;
         }
         Interrupt(m, "Commitment elapsed and a materially stronger need warrants replanning.", true, DecisionOutcome.Abandoned);
-        return BehaviorStatus.Failure;
+        return false;
     }
 
     /// <summary>
@@ -1294,21 +1285,24 @@ public sealed partial class IntelligenceWorld
     /// Samples an activity using the resident's random stream and distinguishes
     /// a free choice from replanning after an earlier goal.
     /// </summary>
-    /// <param name="context">Resident, current observation and whether a goal existed before this decision cycle.</param>
-    /// <returns>Running if a goal started, or failure to allow the idle fallback.</returns>
-    private BehaviorStatus Choose(CognitionContext context)
+    /// <param name="m">Resident making the choice.</param>
+    /// <param name="observation">Physical state used to score the available activities.</param>
+    /// <param name="hadGoal">Whether the resident had a goal at the start of this decision cycle.</param>
+    /// <returns>True if the resident started a goal.</returns>
+    private bool TryChoose(Mind m, AgentSample observation, bool hadGoal)
     {
-        var m = context.Mind;
-        if (AwaitingDispute(m.Identity.Id)) return BehaviorStatus.Failure;
-        m.Choices = Evaluate(m, context.Observation, out var temperature);
+        if (AwaitingDispute(m.Identity.Id)) return false;
+        // ProtectGoal scored the old destination while it was reserved. After release
+        // it must pass the same travel and response checks as every other option.
+        m.Choices = Evaluate(m, observation, out var temperature);
         if (ActivitySelection.Sample(m.Choices, m.Random) is not { } sample)
         {
             m.Reason = "No discovered, open, compatible, unreserved affordance.";
-            return BehaviorStatus.Failure;
+            return false;
         }
-        var source = context.HadGoal ? DecisionSource.Replanning : DecisionSource.FreeChoice;
+        var source = hadGoal ? DecisionSource.Replanning : DecisionSource.FreeChoice;
         StartDecision(m, sample, temperature, source);
-        return m.Goal is not null ? BehaviorStatus.Running : BehaviorStatus.Failure;
+        return m.Goal is not null;
     }
 
     /// <summary>

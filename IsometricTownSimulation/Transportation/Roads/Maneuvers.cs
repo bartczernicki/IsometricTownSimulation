@@ -111,7 +111,7 @@ internal sealed class Maneuvers(TownSimulation town)
             car.StopTime += FixedStep;
             if (!town.SignalAllows(first) ||
                 TownLayout.HasStopSign(first.Node, first.EastWest) && car.StopTime < PostedStopSeconds) return false;
-            end = car.Route.Stops.Count == 1 ? car.Route.Length : Math.Min(car.Route.Length, first.ExitDistance ?? first.Distance + 9);
+            end = car.Route.Stops.Count == 1 ? car.Route.Length : JunctionEnd(car, first);
             var hasSlot = town.Reservations.TryGetValue(first.Node, out var slot);
             var occupied = JunctionBlocked(car, first);
             var pedestrianTurn = hasSlot && slot.VehiclesUntil <= town.Elapsed && !occupied && slot.PedestriansUntil > town.Elapsed;
@@ -203,7 +203,6 @@ internal sealed class Maneuvers(TownSimulation town)
     private static bool SweepsOverlap(BodyHull hullA, Point travelA, BodyHull hullB, Point travelB)
     {
         var separation = hullB.Center + travelB * .5 - hullA.Center - travelA * .5;
-        static double Dot(Point p, Point q) => p.X * q.X + p.Z * q.Z;
         // Sweeps also need axes perpendicular to both paths. Keep all six
         // on the stack and skip the zero axis of a stationary vehicle.
         ReadOnlySpan<Point> axes = stackalloc Point[] { hullA.Forward, hullA.Side, hullB.Forward, hullB.Side,
@@ -211,11 +210,11 @@ internal sealed class Maneuvers(TownSimulation town)
         foreach (var axis in axes)
         {
             if (axis.Length < .001) continue;
-            var extentA = hullA.Length * Math.Abs(Dot(hullA.Forward, axis)) + hullA.Width * Math.Abs(Dot(hullA.Side, axis)) +
-                Math.Abs(Dot(travelA, axis)) * .5;
-            var extentB = hullB.Length * Math.Abs(Dot(hullB.Forward, axis)) + hullB.Width * Math.Abs(Dot(hullB.Side, axis)) +
-                Math.Abs(Dot(travelB, axis)) * .5;
-            if (Math.Abs(Dot(separation, axis)) >= extentA + extentB + .05) return false;
+            var extentA = hullA.Length * Math.Abs(hullA.Forward.Dot(axis)) + hullA.Width * Math.Abs(hullA.Side.Dot(axis)) +
+                Math.Abs(travelA.Dot(axis)) * .5;
+            var extentB = hullB.Length * Math.Abs(hullB.Forward.Dot(axis)) + hullB.Width * Math.Abs(hullB.Side.Dot(axis)) +
+                Math.Abs(travelB.Dot(axis)) * .5;
+            if (Math.Abs(separation.Dot(axis)) >= extentA + extentB + .05) return false;
         }
         return true;
     }
@@ -230,7 +229,7 @@ internal sealed class Maneuvers(TownSimulation town)
     internal bool ManeuverBlocksJunction(Car car, Stop stop)
     {
         var end = (car.TargetBay >= 0 || town.Recovery.SpecialArrival(car, stop)) && ReferenceEquals(car.Route.Stops[^1], stop)
-            ? car.Route.Length : Math.Min(car.Route.Length, stop.ExitDistance ?? stop.Distance + 9);
+            ? car.Route.Length : JunctionEnd(car, stop);
         foreach (var other in town.Cars.Take(town.Traffic).Where(c => c != car && !c.Pending && c.Trip && c.ManeuverUntil > c.Distance))
             if (CorridorsOverlap(car, car.Distance, end, other, other.Distance, other.ManeuverUntil)) return true;
         return false;

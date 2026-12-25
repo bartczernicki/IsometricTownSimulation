@@ -22,6 +22,8 @@ export async function runMomentChecks() {
     ui('.weather button:last-child').click();
     await panel(false);
     await until(weather, 'No live rain bubble');
+    check(weather().querySelector('i').textContent === '☂' && weather().querySelector('span').textContent === 'Rain',
+        'Rain bubble label or symbol changed');
     const { life } = state;
     check(life.puddles.visible && life.spray.visible && life.ripples.visible && life.spray.count > 100,
         'Storm missing runoff, pools or ripples');
@@ -81,13 +83,15 @@ export async function runMomentChecks() {
     state.bubbles.draw(30000);
     state.bubbles.draw(39500);
     state.snapshot.speed = .5;
-    state.snapshot.moments = [...state.snapshot.moments, sample('late', 'reading', x, z)];
+    state.snapshot.moments = [...state.snapshot.moments, sample('late', 'unknown', x, z)];
     state.bubbles.draw(40000);
     state.bubbles.draw(44999);
     check(ui(bubble + '.edge'), 'Bubble expired early');
     state.bubbles.draw(45000);
     check(!ui(bubble + '.edge') && !ui('.moment-choices') && ui(bubble)?.dataset.id === 'late',
         'Expired members stayed visible or hid the late arrival');
+    check(ui(bubble).querySelector('i').textContent === '✦' && ui(bubble).querySelector('span').textContent === 'Event',
+        'An unfamiliar moment should use the default bubble');
     check(state.snapshot.moments.some(m => m.id === 'event-test'), 'Expiry removed a live event');
     state.bubbles.draw(55000);
     check(!ui(bubble), 'Late arrival never expired');

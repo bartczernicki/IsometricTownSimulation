@@ -196,7 +196,7 @@ internal sealed class VehicleRecovery(TownSimulation town)
         // stalled car. Step onto this lane's sidewalk before routing on foot.
         var outward = new Point(-job.Lane.Direction.Z, job.Lane.Direction.X);
         var fromCenter = n.Position - town.Streets[job.Lane.From].Position;
-        var across = fromCenter.X * outward.X + fromCenter.Z * outward.Z;
+        var across = fromCenter.Dot(outward);
         var curb = n.Position + outward * (TownLayout.SidewalkOffset - across);
         if (town.Courtesy.OnRoad(n.Position) && across > 0 && !town.Courtesy.OnRoad(curb) &&
             WalkDetours.WalkingBodyClear(n.Position, curb, town.Society.NearbyCars(curb, 7)))

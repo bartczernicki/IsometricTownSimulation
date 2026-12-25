@@ -26,7 +26,7 @@ internal sealed partial class Route
         // A parking curve can supply a heading opposite to its travel.
         var delta = samples.Count == 0 ? default : point - samples[^1].Point;
         Length += delta.Length;
-        var reversing = yaw.HasValue && delta.X * Math.Sin(yaw.Value) + delta.Z * Math.Cos(yaw.Value) < 0;
+        var reversing = yaw.HasValue && delta.Dot(Point.FromYaw(yaw.Value)) < 0;
         samples.Add(new(point, Length, delta, yaw ?? Math.Atan2(delta.X, delta.Z), reversing));
     }
 

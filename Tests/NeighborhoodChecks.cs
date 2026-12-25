@@ -25,6 +25,13 @@ public static class NeighborhoodChecks
         var addresses = initial.Apartments!;
         Check(addresses.Length == 300 && addresses.Select(a => a.ResidentId).Distinct().Count() == 300 &&
             addresses.Select(a => (a.PlaceId, a.Unit)).Distinct().Count() == 300, "One window per resident");
+        Check(addresses.All(room => town.Neighborhood.Apartment(room.ResidentId) == room),
+            "The inspector and renderer agree on every resident's room");
+        Check(town.Inspect("person-17")!.Sections.Any(s => s.Title == "Life in the neighborhood") &&
+            town.Inspect("person-17", detailed: false)!.Sections.All(s => s.Title != "Life in the neighborhood"),
+            "Only detailed resident reports include room details");
+        Check(town.Inspect("person-300") is null && town.Inspect("car-80") is null && town.Inspect("person--1") is null,
+            "Unknown residents and nonresident vehicles do not get inspection reports");
         for (int i = 0; i < 9; i++)
         {
             var units = addresses.Where(a => a.PlaceId == $"home-{i}").Select(a => a.Unit).Order();

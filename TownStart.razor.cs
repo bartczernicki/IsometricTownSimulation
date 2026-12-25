@@ -148,11 +148,11 @@ public partial class TownStart
     private void UpdatePreview()
     {
         if (!int.TryParse(seedText, out var seed) || seed is < 1 or > TownSetupOptions.MaxSeed)
-            validation = "Enter a whole town seed from 1 to 1,000,000.";
-        else if (!int.TryParse(peopleText, out var people) || people is < 0 or > 300)
-            validation = "Enter a whole number of neighbors from 0 to 300.";
-        else if (!int.TryParse(trafficText, out var traffic) || traffic is < 0 or > 80)
-            validation = "Enter a whole number of vehicles from 0 to 80.";
+            validation = $"Enter a whole town seed from 1 to {TownSetupOptions.MaxSeed:N0}.";
+        else if (!int.TryParse(peopleText, out var people) || people is < 0 or > TownSetupOptions.MaxPeople)
+            validation = $"Enter a whole number of neighbors from 0 to {TownSetupOptions.MaxPeople}.";
+        else if (!int.TryParse(trafficText, out var traffic) || traffic is < 0 or > TownSetupOptions.MaxTraffic)
+            validation = $"Enter a whole number of vehicles from 0 to {TownSetupOptions.MaxTraffic}.";
         else
         {
             validation = null;

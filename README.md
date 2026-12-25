@@ -4,30 +4,7 @@ A living, procedural miniature of Maplewood, USA, on August 17, 1946.
 
 Choose **Start with defaults** for a new morning or **Continue Maplewood** to reopen the original town for seed 1946. In **Set up town**, use **Town Year (Seed)** or **Random** to explore different residents, adjust their starting distributions and preview their choices. The story stays in 1946. [How setup, decision previews and saved towns work](docs/STARTUP-MENU.md).
 
-## What's new
-
-**December 14, 2026**
-
-- A new town starts at **6 AM** with **Let the day unfold** on. Most neighbors are getting ready at home while the earliest commuters board their cars or unlock their bikes. At 1×, one second advances the clock by one town minute. A full day takes 24 minutes.
-- Look through the windows of Parker’s Fresh Market, Maplewood Station and the three single-story storefronts at Harris Hardware, The Book Nook and Maplewood Post.
-- The market and diner owners start getting ready at 5 AM. The hardware owner starts at 6 AM. The owner of Ott’s Bar arrives for setup at 4 PM, opens at 5 PM and cleans up from 2 to 3:30 AM after the guests leave.
-- Find Alice Bennett sorting letters at Maplewood Post from 9 to 10 AM. Follow her to the three cottages and the mailboxes outside the six apartment buildings. At 4 PM she heads home.
-- The fountain puts on an eight-second water display at the top of each hour.
-
-**December 13, 2026**
-
-- The North End extends the town by a block. Visit Ott’s Bar, the Daily News press room, Maple Court’s vegetable plots and the Elm Court wash yard.
-- Hover over a shop to see inside, or select **Take a closer look** to stay and watch. Visit a furnished apartment from a window or the directory.
-- The bulletin puts live events first. Set the clock from the Saturday schedule, then visit a scene when its participants arrive.
-- The **Aa** button adds readable place names that stay the same size as you zoom.
-
-- Auto graphics adjusts effects to the device. The simulation runs locally and stops while the tab is hidden.
-- Town Events shows active incidents and recent outcomes. Visit a scene from the bulletin, or select a resident for a live story.
-- The camera dock, keyboard shortcuts and touch controls work while the town is paused.
-- Zofia’s Diner serves lunch at noon and dinner at 6 PM. Watch the patio fill up on a clear day.
-- Town Controls have circled help icons explaining every setting, including Life Workers.
-- Look through the windows of the three cottages and the one-story Kamila Elementary School to see the furnished rooms.
-- After dark, look for headlights on cars in traffic. Parked cars stay dark.
+[Run the town](#run) · [Explore Maplewood](#explore) · [Follow the simulation logic](#simulation-logic) · [Run checks](#checks)
 
 ## Run
 
@@ -202,7 +179,67 @@ Memories and decision histories are saved to this browser's **IndexedDB** approx
 
 A failed write keeps the town open and offers **Retry save**. A failed read protects the original history from overwrites. If two tabs share a town, the older copy stops saving once the other tab has saved. Reload the older tab to pick up the new history. Changing seeds waits for a successful save and prepares the replacement town before switching. The camera stays in place. Older localStorage histories migrate after the database confirms the write.
 
-See [the cognition architecture and algorithms](docs/INTELLIGENCE.md) for the data model, utility scoring, behavior tree, planning, social dynamics and persistence contract.
+See [the cognition architecture and algorithms](docs/INTELLIGENCE.md) for the data model, utility scoring, decision priorities, planning, social dynamics and persistence contract.
+
+## Simulation logic
+
+A town starts in [`App.StartTown`](App.razor). Once the canvas exists, `OnAfterRenderAsync` starts the [host](IsometricTownSimulation/Workers/LifeHost.cs). Both the worker and local host use [`TownSimulation.CreateGame`](IsometricTownSimulation/TownSimulation.cs) to build the map. [`Society.Initialize`](IsometricTownSimulation/Residents/Society.cs) connects entrances, assigns homes and links each vehicle to its owner before choosing parking. A saved town restores its memories before the first frame.
+
+### From one frame to the next
+
+The interactive town runs in 0.05-second steps. The local host and a single worker call `TownSimulation.Advance`, which delegates to `Society.Advance`. With extra workers, [`LifeWorker.Advance`](IsometricTownSimulation/Workers/LifeWorker.cs) calls `Society.AdvancePacked`. Both paths use the same step methods below.
+
+```mermaid
+flowchart TD
+    prepare["PrepareSocietyAdvance<br/>Accumulate time"] --> due{"Step due?"}
+    due -->|Yes| beginStep["BeginSocietyStep<br/>Clock and positions"]
+    beginStep --> finish["FinishSocietyStep<br/>Decisions and motion"]
+    finish --> due
+    due -->|No| snapshot["SocietySnapshot<br/>Collect the frame"]
+    snapshot --> render["WorkerSnapshots.Encode<br/>Send to the renderer"]
+```
+
+Each step starts with one set of positions for everyone. Extra workers can count nearby residents from those positions before [`Society.FinishSocietyStep`](IsometricTownSimulation/Residents/Society.cs) runs the following operations in order.
+
+1. `Fuel.Update` processes the pumps. `IntelligenceWorld.StepSamples` passes observations to `UpdateMinds`, which counts neighbors locally if needed, updates needs and runs decisions that are due.
+2. `Recovery.UpdateWorkshop` and `Schedule.Update` run before deliveries, police, gatherings and incidents.
+3. `MoveResident` calls `StepResident` for each active resident. After `Pepper.Step`, `RebuildSpatialIndex` gives drivers the updated pedestrian positions.
+4. `Breakdowns.Update` runs before each local vehicle takes its turn through `MoveRecovery` or `MoveOwnedVehicle`. `Visitors.Step` moves visiting traffic last.
+
+When no whole step remains, `SocietySnapshot` collects the frame. A paused frame can still reflect edits to the clock or population. [`WorkerSnapshots.Encode`](IsometricTownSimulation/Workers/WorkerSnapshots.cs) encodes a full first frame followed by incremental updates.
+
+### How a resident chooses
+
+[`IntelligenceWorld.UpdateMinds`](IsometricTownSimulation/Intelligence/IntelligenceWorld.cs) updates needs even for inactive residents. Residents on duty or under a service controller can still hear news. For residents free to choose, `Decide` checks these priorities in order and stops as soon as one applies.
+
+| Order | Check in `Decide` | Result |
+| --- | --- | --- |
+| 1 | `TryEmergency` | Respond to an eligible emergency. |
+| 2 | `mind.Partner` | Keep an accepted conversation. |
+| 3 | `TryNearbyRelief` | Look for nearby food or urgent rest. |
+| 4 | `ProtectGoal` | Keep the current plan if it still merits protection. |
+| 5 | `TrySocial` | Try to start a conversation. |
+| 6 | `TryChoose` | Score eligible activities, draw one and plan the trip. |
+| 7 | `Idle` | Wait until the next decision. |
+
+During replanning, `Evaluate` can run twice. `ProtectGoal` compares alternatives while the resident still holds a reservation. After release, `TryChoose` scores the options again because the old destination must now pass the same travel and response checks as the others.
+
+### Where to change a calculation
+
+| Rule | Method or data to reuse | What stays with the caller |
+| --- | --- | --- |
+| Setup limits | [`TownSetupOptions.MaxSeed`, `MaxPeople` and `MaxTraffic`](IsometricTownSimulation/Intelligence/TownSetupOptions.cs) | Setup and in-game controls display the limits. `Validate` checks the settings. |
+| Original map headcount | [`TownSimulation.ActivePopulation`](IsometricTownSimulation/TownSimulation.cs) | The original map checks again after each clock slice. The interactive town uses household schedules at night. |
+| Entrance placement | [`TownSimulation.FindSidewalkCorners`](IsometricTownSimulation/TownSimulation.cs) | Stores and apartments share a block lookup. [Apartment entrances](IsometricTownSimulation/Housing/Neighborhood.cs) adjust for shallow parking bays. |
+| Decision timing | [`IntelligenceWorld.UpdateMinds`](IsometricTownSimulation/Intelligence/IntelligenceWorld.cs) | Camera distance sets a minimum interval. Duties and physical assignments determine who can respond. |
+| Activity scores and chances | [`ActivityEvaluation.Estimate`](IsometricTownSimulation/Intelligence/DecisionMaking/ActivityEvaluation.cs) and [`ActivitySelection.AssignProbabilities`](IsometricTownSimulation/Intelligence/DecisionMaking/ActivitySelection.cs) | `Evaluate` filters destinations. `TryChoose` calls `ActivitySelection.Sample` once for the draw. The inspector reads recorded choices. |
+| Directions and distances | [`Point.FromYaw`, `Dot` and `Cross`](IsometricTownSimulation/Geometry/Point.cs) | Movement and collision checks choose their own clearance margins. |
+| Junction clearance | [`Maneuvers.JunctionEnd`](IsometricTownSimulation/Transportation/Roads/Maneuvers.cs) | Parking and recovery can extend the check to the end of the route. |
+| Parking space overlap | [`ParkingManager.BlockedByAnotherVehicle`](IsometricTownSimulation/Transportation/Parking/ParkingManager.cs) | Trip planners check reservations, bay type and walking distance separately. Initial placement checks only vehicles already placed. |
+| Resident and vehicle reports | [`Society.Inspect`](IsometricTownSimulation/Residents/Society.cs) | `InspectResident` reads one [room](IsometricTownSimulation/Housing/Neighborhood.cs). `InspectVehicle` adds road details only for a full report. |
+| Event bubble text and icon | [`bubbles` in event-bubbles.js](wwwroot/js/event-bubbles.js) | `draw` picks the entry for the visible event or uses the default pair. |
+
+When changing a shared rule, run the relevant [checks](#checks) and compare `--replay` output before and after. For a cleanup that preserves behavior, all eight snapshot and memory hashes should match.
 
 ## Implementation
 
@@ -214,7 +251,7 @@ Every C# namespace under `IsometricTownSimulation/` matches its folder. To find 
 | --- | --- |
 | [Residents](IsometricTownSimulation/Residents/) | `Society` connects resident decisions to movement. `Courtesy` handles stepping aside for drivers and `Stories` supplies personal accounts. `Resident` and `ResidentPose` hold state and snapshot data. |
 | [Animals](IsometricTownSimulation/Animals/) | `Pepper` controls the dog's walks and scent stops. [`DogCompanion`](IsometricTownSimulation/Animals/DogCompanion.cs) holds the dog's state. `DogPose` and `StrayPose` describe the animals in snapshots. |
-| [Intelligence](IsometricTownSimulation/Intelligence/README.MD) | Coordinates perception, motivation, behavior trees, [activity decisions](IsometricTownSimulation/Intelligence/DecisionMaking/), planning, social interactions and memory. |
+| [Intelligence](IsometricTownSimulation/Intelligence/README.MD) | Coordinates perception, motivation, [activity decisions](IsometricTownSimulation/Intelligence/DecisionMaking/), planning, social interactions and memory. |
 | [Activities](IsometricTownSimulation/Activities/) | `ActivityLocations` connects paths to activity sites, `DailySchedule` assigns appointments and `NightWalks` guides guests home. |
 | [Venues](IsometricTownSimulation/Venues/) | `VenueVisits` handles bookings and seating. `Interiors` handles movement inside shops. |
 | [Events](IsometricTownSimulation/Events/) | `EventCoordinator` connects incidents to the town. `Moments` lets the viewer find and visit live scenes. |

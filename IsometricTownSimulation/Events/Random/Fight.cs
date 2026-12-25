@@ -225,7 +225,7 @@ internal sealed class Fight(TownSimulation town)
             SceneGeometry.SceneClearance(n.Position, target, center) >= Math.Min(1.85, offset.Length) - .001) return false;
         var forward = (target - n.Position).Normalized;
         var side = new Point(-forward.Z, forward.X);
-        if (side.X * offset.X + side.Z * offset.Z < 0) side *= -1;
+        if (side.Dot(offset) < 0) side *= -1;
         for (var i = 0; i < 2 && target.Distance(center) > 1.85; i++, side *= -1)
         {
             var via = center + side * 2.35;

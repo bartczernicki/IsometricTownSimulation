@@ -10,26 +10,51 @@ export function loadBubbles() {
     return 'events';
 }
 
-const labels = {
-    produce: 'Produce', provisions: 'Supplies', liquor: 'Delivery',
-    rain: 'Rain', breakdown: 'Breakdown', congestion: 'Traffic', emergency: 'Help',
-    gathering: 'Gathering', train: 'Train', chat: 'Chat', reading: 'Reading', talking: 'Chat',
-    eating: 'Meal', drinking: 'Coffee', slide: 'Slide', sandbox: 'Sand', swing: 'Swing',
-    dinner: 'Dinner', recess: 'Recess', fight: 'Fight', arrest: 'Patrol',
-    schoolrun: 'School', lunch: 'Lunch', concert: 'Band', dismissal: 'Dismissal',
-    fire: 'Fire', accident: 'Accident', studio: 'Dance class', garden: 'Garden', balcony: 'Balcony', nightowl: 'Ott’s Bar', edition: 'Press', strays: 'Strays', bijou: 'Bijou',
-    opening: 'Opening', closing: 'Closing', barclose: 'Last call', escort: 'Walk', serving: 'Service',
-    catch: 'Catch', hopscotch: 'Hopscotch', fuel: 'Fuel', stagger: 'Unsteady'
-};
-const symbols = {
-    produce: '▤', provisions: '▤', liquor: '▤',
-    rain: '☂', breakdown: '⚙', congestion: '≡', emergency: '!', gathering: '✦', train: '◷',
-    chat: '“', talking: '“', reading: '▤', eating: '♨', drinking: '☕', fuel: '◆',
-    schoolrun: '▤', lunch: '♨', concert: '♫', dismissal: '⚑',
-    dinner: '♨', recess: '☀', fight: '!', arrest: '★',
-    fire: '♨', accident: '!', studio: '♫', garden: '❧', balcony: '☕', nightowl: '♫', edition: '▤', strays: '☾', bijou: '★',
-    opening: '☀', closing: '☾', barclose: '☾', escort: '⚑', serving: '♨', stagger: '∿',
-    catch: '●', hopscotch: '⚄', slide: '↘', sandbox: '⚑', swing: '♢'
+const defaultBubble = { label: 'Event', symbol: '✦' };
+const bubbles = {
+    produce: { label: 'Produce', symbol: '▤' },
+    provisions: { label: 'Supplies', symbol: '▤' },
+    liquor: { label: 'Delivery', symbol: '▤' },
+    rain: { label: 'Rain', symbol: '☂' },
+    breakdown: { label: 'Breakdown', symbol: '⚙' },
+    congestion: { label: 'Traffic', symbol: '≡' },
+    emergency: { label: 'Help', symbol: '!' },
+    gathering: { label: 'Gathering', symbol: '✦' },
+    train: { label: 'Train', symbol: '◷' },
+    chat: { label: 'Chat', symbol: '“' },
+    reading: { label: 'Reading', symbol: '▤' },
+    talking: { label: 'Chat', symbol: '“' },
+    eating: { label: 'Meal', symbol: '♨' },
+    drinking: { label: 'Coffee', symbol: '☕' },
+    slide: { label: 'Slide', symbol: '↘' },
+    sandbox: { label: 'Sand', symbol: '⚑' },
+    swing: { label: 'Swing', symbol: '♢' },
+    dinner: { label: 'Dinner', symbol: '♨' },
+    recess: { label: 'Recess', symbol: '☀' },
+    fight: { label: 'Fight', symbol: '!' },
+    arrest: { label: 'Patrol', symbol: '★' },
+    schoolrun: { label: 'School', symbol: '▤' },
+    lunch: { label: 'Lunch', symbol: '♨' },
+    concert: { label: 'Band', symbol: '♫' },
+    dismissal: { label: 'Dismissal', symbol: '⚑' },
+    fire: { label: 'Fire', symbol: '♨' },
+    accident: { label: 'Accident', symbol: '!' },
+    studio: { label: 'Dance class', symbol: '♫' },
+    garden: { label: 'Garden', symbol: '❧' },
+    balcony: { label: 'Balcony', symbol: '☕' },
+    nightowl: { label: 'Ott’s Bar', symbol: '♫' },
+    edition: { label: 'Press', symbol: '▤' },
+    strays: { label: 'Strays', symbol: '☾' },
+    bijou: { label: 'Bijou', symbol: '★' },
+    opening: { label: 'Opening', symbol: '☀' },
+    closing: { label: 'Closing', symbol: '☾' },
+    barclose: { label: 'Last call', symbol: '☾' },
+    escort: { label: 'Walk', symbol: '⚑' },
+    serving: { label: 'Service', symbol: '♨' },
+    catch: { label: 'Catch', symbol: '●' },
+    hopscotch: { label: 'Hopscotch', symbol: '⚄' },
+    fuel: { label: 'Fuel', symbol: '◆' },
+    stagger: { label: 'Unsteady', symbol: '∿' }
 };
 const { clamp } = MathUtils;
 const incident = m => m.id.startsWith('event-');
@@ -301,8 +326,9 @@ export function createBubbles(state, reportError, visitPlace) {
                 el.classList.toggle('edge', edge);
                 el.title = items.length > 1 ? items.length + ' live moments' : item.title;
                 el.setAttribute('aria-label', items.length > 1 ? 'Choose from ' + el.title : 'Visit and pause · ' + item.title);
-                el.children[0].textContent = symbols[item.kind] || '✦';
-                el.children[1].textContent = labels[item.kind] || 'Event';
+                const bubble = bubbles[item.kind] ?? defaultBubble;
+                el.children[0].textContent = bubble.symbol;
+                el.children[1].textContent = bubble.label;
                 el.children[2].textContent = items.length > 1 ? '+' + (items.length - 1) : '';
             }
             if (edge) el.lastChild.style.transform = 'rotate(' + angle.toFixed(2) + 'rad)';
