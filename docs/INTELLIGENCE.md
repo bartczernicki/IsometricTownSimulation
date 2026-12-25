@@ -15,7 +15,7 @@ intent. This is a procedural cognitive model, not a claim of human consciousness
 physical simulation. [`Residents.Society`](../IsometricTownSimulation/Residents/Society.cs)
 passes observations to `IntelligenceWorld` and turns the resulting intents
 into physical actions. Each feature lives in the folder matching its namespace.
-The [source guide](../README.md#implementation) maps these classes to their roles.
+The [source guide](SIMULATION.md#implementation) maps these classes to their roles.
 
 ### Connected district and embodied residents
 
@@ -1169,7 +1169,7 @@ at a fixed hour, paused time changes and recovery from a density change.
 `--workers` checks serial and parallel parity, owner fallback, packet sizes,
 precision and overlay reuse. `--allocation` measures 1,000 physical steps.
 `--replay` hashes snapshots and saved cognition for both seeds. See the
-[browser harness](../README.md#browser) for desktop and touch runs, worker
+[browser harness](TESTING.md#browser) for desktop and touch runs, worker
 transport, interaction fixtures and performance comparisons.
 
 ### Physical host, rendering boundary and model limits
