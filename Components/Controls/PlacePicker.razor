@@ -1,0 +1,42 @@
+<label class="places-control" data-tip="Visit a place">
+    <span aria-hidden="true">More Places ▾</span>
+    <select @key="revision" @onchange="Choose" aria-label="More Places">
+        <option value="" disabled selected>More Places</option>
+        <optgroup label="The North End">
+            <option value="northend">The whole block</option>
+            <option value="tavern">Ott’s Bar</option>
+            <option value="press">Maplewood Daily News</option>
+            <option value="home-3">Maple Court</option>
+            <option value="home-4">Elm Court</option>
+            <option value="allotment">Victory garden</option>
+            <option value="wash-yard">Elm Court wash yard</option>
+        </optgroup>
+        <optgroup label="Around town">
+            <option value="firehouse">Maplewood Fire Department</option>
+            <option value="studio">Maplewood Dance Studio</option>
+            <option value="square">Town square</option>
+            <option value="mainstreet">Main Street</option>
+            <option value="place-6">Maplewood Police Station</option>
+            <option value="place-8">Zofia’s Diner</option>
+            <option value="place-7">The Bijou Theatre</option>
+            <option value="station">Railway station</option>
+            <option value="district">School and playground</option>
+            <option value="school">Kamila Elementary</option>
+            <option value="place-10">The Anderson home</option>
+        </optgroup>
+    </select>
+</label>
+
+@code {
+    [Parameter, EditorRequired] public EventCallback<string> OnChoose { get; set; }
+    private int revision;
+
+    private Task Choose(ChangeEventArgs args)
+    {
+        if (args.Value is not string place || place == "") return Task.CompletedTask;
+
+        // Reset to the placeholder so choosing the same destination again fires a change.
+        revision++;
+        return OnChoose.InvokeAsync(place);
+    }
+}

@@ -2,10 +2,14 @@
 @using IsometricTownSimulation.Intelligence.DecisionMaking
 
 @{
+    // Compact reports keep the story current while the inspector is closed.
+    if (Report.Sections.Count == 0) return;
+
     var current = Report.CurrentDecision;
     var history = Report.DecisionHistory ?? [];
-    var legacy = Report.Sections.FirstOrDefault(s => s.Title == "Remembered decisions")?.Rows
+    var legacy = Report.Sections.FirstOrDefault(s => s.Title == HistoryTitle)?.Rows
         .Where(row => row.Trace is null).ToArray() ?? [];
+    var isResident = Report.Id.StartsWith("person-", StringComparison.Ordinal);
 }
 @if (current is not null)
 {
@@ -19,7 +23,7 @@ else
     </details>
 }
 <details class="inspector-section decision-history">
-    <summary>Remembered decisions</summary>
+    <summary>@HistoryTitle</summary>
     @foreach (var decision in history)
     {
         if (decision.DecisionId == current?.DecisionId) continue;
@@ -35,6 +39,44 @@ else
     }
 </details>
 
+@foreach (var section in Report.Sections)
+{
+    if (section.Title == HistoryTitle) continue;
+    var preview = section.Title == InspectorSection.LiveChoices;
+    // Residents have a journey forecast. Vehicle cards still need the owner's choices here.
+    if (preview && isResident) continue;
+
+    <details class="inspector-section @(preview ? "decision-preview" : null)" open="@(section.Title.Contains("Needs"))">
+        <summary>@section.Title</summary>
+        @if (!preview)
+        {
+            <InspectorRows Rows="section.Rows" />
+        }
+        else if (section.Rows.Count == 0)
+        {
+            <p class="decision-reason">No places are available right now.</p>
+        }
+        else
+        {
+            <p class="decision-reason">Where they might go if they were free to choose right now.</p>
+            <InspectorRows Rows="section.Rows.Take(LiveChoiceLimit)" />
+            @if (section.Rows.Count > LiveChoiceLimit)
+            {
+                var more = section.Rows.Skip(LiveChoiceLimit);
+                var count = section.Rows.Count - LiveChoiceLimit;
+                var combinedChance = InspectorRow.Chance(more.Sum(row => row.Fraction ?? 0));
+                <details class="more-choices">
+                    <summary>@count more @(count == 1 ? "choice" : "choices") · @combinedChance total</summary>
+                    <InspectorRows Rows="more" />
+                </details>
+            }
+        }
+    </details>
+}
+
 @code {
     [Parameter, EditorRequired] public InspectorReport Report { get; set; } = default!;
+
+    private const string HistoryTitle = "Remembered decisions";
+    private const int LiveChoiceLimit = 5;
 }

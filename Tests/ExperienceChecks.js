@@ -202,20 +202,44 @@ export async function runExperienceChecks() {
     const rows = visibleChoices();
     const bars = preview.querySelectorAll('.journey-bar i');
     const percent = value => (value * 100).toFixed(2) + '%';
+    const chanceLabel = value => value > 0 && value < .00005 ? '<0.01%' :
+        value >= .99995 && value < 1 ? '>99.99%' : percent(value);
     const near = (css, value) => Math.abs(parseFloat(css) / 100 - value) < .00001;
     check(rows.length === choices.length && bars.length === choices.length, 'Missing choices or chance bars');
     choices.forEach(({ affordanceId, displayName, probability }, i) => {
         const chance = rows[i].querySelector('b').textContent.trim();
-        const expected = probability > 0 && probability < .00005 ? '<0.01%' :
-            probability >= .99995 && probability < 1 ? '>99.99%' : percent(probability);
         check(rows[i].dataset.option === affordanceId && rows[i].querySelector('span').textContent.includes(displayName) &&
-            chance === expected && near(bars[i].style.width, probability), 'Missing destination, probability or matching bar');
+            chance === chanceLabel(probability) && near(bars[i].style.width, probability), 'Missing destination, probability or matching bar');
         check(!i || choices[i - 1].probability >= probability, 'Forecast should be sorted by likelihood');
     });
     check(preview.scrollWidth <= preview.clientWidth + 1, 'Forecast overflows the story card');
     check(ui('.journey-mini .journey-step').dataset.step === String(previewOwner.decisionId), 'Forecast replaced the active decision');
     key('Escape');
     await until(() => !ui('.story-card'), 'Escape left the preview open');
+
+    // A car shows its owner's live choices even though resident cards use the journey forecast.
+    let vehicle, live;
+    for (const car of state().snapshot.cars) {
+        if (!car.active || car.kind !== 'sedan') continue;
+        vehicle = await maplewood.intelligence('car-' + car.id);
+        live = vehicle.sections.find(s => s.title === 'Live choices')?.rows;
+        if (live?.length > 5) break;
+    }
+    check(live?.length > 5, 'No active sedan with more than five choices');
+    maplewood.select(vehicle.id);
+    await until(() => ui('.intelligence-inspector'), 'Missing vehicle inspector');
+    ui('.intelligence-inspector > summary').click();
+    await until(() => ui('.decision-preview'), 'Vehicle inspector lost the owner’s live choices');
+    const titles = [...document.querySelectorAll('.inspector-section > summary')];
+    check(titles.filter(s => s.textContent === 'Remembered decisions').length === 1, 'Expected one decision history');
+    const extra = ui('.decision-preview .more-choices');
+    const total = live.slice(5).reduce((sum, row) => sum + row.fraction, 0);
+    check(document.querySelectorAll('.decision-preview > .inspector-row').length === 5 && extra && !extra.open &&
+        extra.querySelectorAll('.inspector-row').length === live.length - 5 &&
+        extra.querySelector('summary').textContent === `${live.length - 5} more ${live.length === 6 ? 'choice' : 'choices'} · ${chanceLabel(total)} total`,
+        'Incorrect vehicle choice preview, overflow count or combined probability');
+    key('Escape');
+    await until(() => !ui('.story-card'), 'Escape left the vehicle inspector open');
 
     maplewood.select('person-' + trace.residentId);
     await until(() => ui('.intelligence-inspector'), 'Missing inspector for resident with a decision');

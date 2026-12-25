@@ -24,6 +24,7 @@ export async function runPlaceNameChecks() {
     }
     const visit = async value => {
         const select = ui('.places-control select');
+        if (select.value !== '') throw new Error('More Places did not reset to its placeholder');
         select.value = value;
         select.dispatchEvent(new Event('change', {bubbles:true}));
         await until(() => select !== ui('.places-control select') && !state.viewTween, 'Place selection');
@@ -42,6 +43,12 @@ export async function runPlaceNameChecks() {
     const overview = verify('overview');
     await visit('northend');
     const north = verify('North End');
+    // Repeating the same destination should restore its camera view after a manual zoom.
+    const northZoom = state.camera.zoom;
+    ui('.view-dock [aria-label="Zoom in"]').click();
+    await until(() => state.camera.zoom > northZoom, 'Unable to zoom in on the North End');
+    await visit('northend');
+    await until(() => Math.abs(state.camera.zoom - northZoom) < .001, 'Repeated place selection did not restore the view');
     await visit('tavern');
     const owl = ui('.moment-bubble[data-kind=nightowl]:not([hidden])');
     if (!owl || owl.items.length !== 1 || owl.classList.contains('edge'))

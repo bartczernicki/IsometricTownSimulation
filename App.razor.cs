@@ -16,7 +16,6 @@ namespace IsometricTownSimulation;
 /// <summary>Starts the town and coordinates controls, selections, saved memories and renderer updates.</summary>
 public partial class App : IAsyncDisposable
 {
-    private const int LiveChoiceLimit = 5;
     private IJSObjectReference? module;
     private IJSObjectReference? helpModule, helpController;
     private ElementReference controlPanel;
@@ -50,7 +49,6 @@ public partial class App : IAsyncDisposable
     private string bubbles = "events";
     private MomentVisit? moment;
     private bool visiting;
-    private int placeRevision;
     private static readonly (double Hour, string Label, string Hint)[] ClockStops =
     [
         (0, "12 AM", "Midnight at Ott’s Bar and wash yard"),
@@ -511,12 +509,11 @@ public partial class App : IAsyncDisposable
         await Apply("paused", paused);
     }
     private async Task ToggleCinematic() { cinematic = !cinematic; following = false; await View("cinematic", cinematic); }
-    private async Task ChoosePlace(ChangeEventArgs args)
+
+    private async Task ChoosePlace(string place)
     {
-        if (args.Value is not string place || place == "") return;
-        placeRevision++;
         await CloseMoment();
-        if (eventsOpen) eventsOpen = false;
+        eventsOpen = false;
         if (narrow) panelOpen = false;
         if (place is "square" or "mainstreet" or "station" or "district" or "northend")
         {
@@ -525,6 +522,7 @@ public partial class App : IAsyncDisposable
         }
         else await RelatedStory(place);
     }
+
     private async Task Camera(string view) { following = false; cinematic = false; await View("view", view); }
     private async Task ZoomIn() => await View("zoom", 1.25);
     private async Task ZoomOut() => await View("zoom", 0.8);
