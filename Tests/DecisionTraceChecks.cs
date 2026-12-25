@@ -169,7 +169,7 @@ public sealed partial class IntelligenceWorld
         winner.Remove("distance");
         winner.Remove("utilityBreakdown");
         restored.ImportMemory(legacy.ToJsonString());
-        var rows = restored.Inspect(0).Sections.Single(s => s.Title == "Remembered decisions").Rows;
+        var rows = restored.Inspect(0).Sections.Single(s => s.Title == InspectorSection.RememberedDecisions).Rows;
         IntelligenceChecks.Check(restored.GetDecisionTraces(0).Count == 0 && rows.Single().Trace is null && rows[0].Value.Contains("Softmax"),
             "Legacy histories retain their summary without inventing a draw or scores");
     }

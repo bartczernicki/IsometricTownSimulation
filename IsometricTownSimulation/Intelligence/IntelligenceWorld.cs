@@ -764,7 +764,7 @@ public sealed partial class IntelligenceWorld
             new("Relationships", m.Relationships.Values.OrderByDescending(r => r.Affinity).Select(r =>
                 new InspectorRow(residents[r.OtherId].Name, $"trust {r.Trust:F2}; affinity {r.Affinity:F2}; meetings {r.Conversations}", r.Trust)).ToArray()),
             new("Memory", m.Memory.Entries.AsEnumerable().Reverse().Select(e => new InspectorRow($"{e.At:F1} · {e.Kind}", e.Text, e.Salience)).ToArray()),
-            new("Remembered decisions", m.Memory.Entries.AsEnumerable().Reverse().Where(e => e.Decision is not null)
+            new(InspectorSection.RememberedDecisions, m.Memory.Entries.AsEnumerable().Reverse().Where(e => e.Decision is not null)
                 .Select(e => DecisionRow(residentId, e, history)).ToArray()),
             new("Information", m.Memory.Information.Values.Select(i => new InspectorRow(i.EventId,
                 $"source {i.SourceId?.ToString() ?? "witness"}; confidence {i.Confidence:F2}; learned {i.Learned:F1}", i.Confidence)).ToArray()),

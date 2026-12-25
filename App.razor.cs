@@ -16,66 +16,67 @@ namespace IsometricTownSimulation;
 /// <summary>Starts the town and coordinates controls, selections, saved memories and renderer updates.</summary>
 public partial class App : IAsyncDisposable
 {
+    // -----------------------------------------------------------------------------
+    // Application state
+    // -----------------------------------------------------------------------------
+
     private IJSObjectReference? module;
     private IJSObjectReference? helpModule, helpController;
     private ElementReference controlPanel;
     private DotNetObjectReference<App>? reference;
-    private bool ready, panelOpen = true, paused, cinematic, following, exploring, panelToggled, switchingSeed, changingWorkers;
-    private bool dayCycle = TownSimulation.StartDayCycle;
-    private double time = TownSimulation.StartHour, speed = 1;
-    private int traffic = 60, people = 240, seed = 1946;
+    private LifeHost? simulation;
+    private TownStats stats = new();
+
     private TownStart.Launch? launch;
-    private bool starting;
-    private DistributionProfile profile;
-    // Returning via the in-game seed field reopens the copy selected at startup.
-    private string? SlotFor(int value) => launch?.Options.Seed == value ? launch.Slot : null;
-    private int workerCount = 1;
-    private bool eventsOpen, inspectorOpen, narrow, refreshing, placeNames;
+    private bool starting, ready, switchingSeed;
     private string loadingStage = "Starting the town engine…";
     private int loadingStep = 1;
-    private SocietyIncident[] incidents = [];
-    private static string Aria(bool value) => value ? "true" : "false";
+    private int seed = 1946;
     private int seedControlVersion;
     private int simulationGeneration;
-    private bool draggingClock;
-    private int clockRevision;
+    private DistributionProfile profile;
+    private string? error;
+    private string? notice;
+
     private readonly Dictionary<string, object> pendingSettings = new();
     private Task? settingsTask;
     private readonly SemaphoreSlim saveLock = new(1, 1);
     private bool memoryWritable = true;
-    private double randomness = IntelligenceWorld.DefaultRandomness, sociability = 1, eventFrequency = 1, lastSave;
+    private double lastSave;
+    private DateTime retryAfter;
+
+    private bool panelOpen = true, panelToggled, narrow, eventsOpen;
+    private SocietyIncident[] incidents = [];
+    private MomentVisit? moment;
+    private bool visiting, startingFire;
+
+    private bool dayCycle = TownSimulation.StartDayCycle;
+    private double time = TownSimulation.StartHour, speed = 1;
+    private bool paused, draggingClock;
+    private int clockRevision;
+    private string weather = TownSimulation.StartWeather;
+    private int traffic = 60, people = 240;
+    private double randomness = IntelligenceWorld.DefaultRandomness, sociability = 1, eventFrequency = 1;
+
     private string debugMode = "none";
     private string quality = "auto";
     private string bubbles = "events";
-    private MomentVisit? moment;
-    private bool visiting;
-    private static readonly (double Hour, string Label, string Hint)[] ClockStops =
-    [
-        (0, "12 AM", "Midnight at Ott’s Bar and wash yard"),
-        (5, "5 AM", "The first edition"),
-        (12, "Noon", "Lunch at Zofia’s"),
-        (16, "4 PM", "The bandstand and school dismissal"),
-        (20, "8 PM", "Evening on the balconies")
-    ];
-    private string weather = TownSimulation.StartWeather;
+    private int workerCount = 1;
+    private bool changingWorkers;
     private string computeStatus = "Checking GPU compute…";
-    private string? error;
+
+    private bool cinematic, following, exploring, placeNames;
     private TownStory? selected;
     private InspectorReport? inspector;
     private ChoiceSnapshot? snapshot;
-    private string? notice;
-    private TownStats stats = new();
-    private LifeHost? simulation;
-    private static string Number(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
-    private string TimeLabel => DateTime.Today.AddHours(time % 24).ToString("h:mm tt", CultureInfo.InvariantCulture);
-    private string Period => time < 6 || time >= 21 ? "A quiet night" : time < 11 ? "Good morning" : time < 17 ? "Afternoon glow" : time < 20 ? "The golden hour" : "Evening lights";
+    private bool inspectorOpen, refreshing;
 
-    [JSInvokable] public void Loading(string stage, int step)
-    {
-        loadingStage = stage;
-        loadingStep = step;
-        StateHasChanged();
-    }
+    private static string Aria(bool value) => value ? "true" : "false";
+    private static string Number(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+
+    // -----------------------------------------------------------------------------
+    // Startup and initialization
+    // -----------------------------------------------------------------------------
 
     /// <summary>Commits the menu selection so the next render creates the town canvas and controls.</summary>
     /// <param name="choice">Validated generation settings and the history to open or create.</param>
@@ -84,6 +85,13 @@ public partial class App : IAsyncDisposable
         if (launch is not null) return;
         launch = choice;
         (seed, people, traffic, sociability, randomness, profile) = choice.Options;
+    }
+
+    [JSInvokable] public void Loading(string stage, int step)
+    {
+        loadingStage = stage;
+        loadingStep = step;
+        StateHasChanged();
     }
 
     /// <summary>Starts one simulation after the player chooses a town and its canvas has rendered.</summary>
@@ -127,6 +135,10 @@ public partial class App : IAsyncDisposable
         catch (JSException ex) { error = ex.Message; StateHasChanged(); }
     }
 
+    // -----------------------------------------------------------------------------
+    // Settings management
+    // -----------------------------------------------------------------------------
+
     /// <summary>
     /// Keeps the latest pending value for each control and shares one task across a burst of slider changes.
     /// </summary>
@@ -168,6 +180,7 @@ public partial class App : IAsyncDisposable
         if (simulation is null || module is null || !ready || switchingSeed) return;
         try
         {
+            // Finish earlier slider edits before applying this control change.
             if (settingsTask is not null) await settingsTask;
             await simulation.Configure(key, value);
             await module.InvokeVoidAsync("settingsChanged");
@@ -181,6 +194,10 @@ public partial class App : IAsyncDisposable
         try { await module.InvokeVoidAsync("configure", key, value); }
         catch (JSException ex) { notice = ex.Message; }
     }
+
+    // -----------------------------------------------------------------------------
+    // Panels and town events
+    // -----------------------------------------------------------------------------
 
     private async Task TogglePanel()
     {
@@ -209,33 +226,6 @@ public partial class App : IAsyncDisposable
     }
 
     private Task VisitEvent(SocietyIncident incident) => VisitMoment(incident.Id, simulationGeneration);
-
-    private bool startingFire;
-    private string FireStatus => startingFire ? "Dispatching crews…" : stats.FireStatus;
-    private async Task StartApartmentFire(string buildingId)
-    {
-        if (startingFire || visiting || !ready || switchingSeed || simulation is not { } host || module is null) return;
-        startingFire = true;
-        try
-        {
-            if (settingsTask is not null) await settingsTask;
-            if (switchingSeed || host != simulation) return;
-            var started = await host.StartApartmentFire(buildingId);
-            if (switchingSeed || host != simulation) return;
-            await module.InvokeVoidAsync("settingsChanged");
-            if (!started)
-            {
-                notice = "The fire department is still on a call.";
-                return;
-            }
-            eventsOpen = inspectorOpen = cinematic = false;
-            if (narrow) panelOpen = false;
-            if (selected is not null) await ClearSelection();
-            await Camera(buildingId);
-        }
-        catch (JSException ex) { notice = ex.Message; }
-        finally { startingFire = false; }
-    }
 
     /// <summary>
     /// Pauses at a live scene or refreshes the bulletin if it has ended.
@@ -283,11 +273,48 @@ public partial class App : IAsyncDisposable
         await View("endMoment", true);
     }
 
-    private async Task ChangeBubbles(ChangeEventArgs e)
+    private string FireStatus => startingFire ? "Dispatching crews…" : stats.FireStatus;
+
+    private async Task StartApartmentFire(string buildingId)
     {
-        if (e.Value is string value && value is "off" or "all" or "events")
-            await View("bubbles", bubbles = value);
+        if (startingFire || visiting || !ready || switchingSeed || simulation is not { } host || module is null) return;
+        startingFire = true;
+        try
+        {
+            if (settingsTask is not null) await settingsTask;
+            if (switchingSeed || host != simulation) return;
+            var started = await host.StartApartmentFire(buildingId);
+            if (switchingSeed || host != simulation) return;
+            await module.InvokeVoidAsync("settingsChanged");
+            if (!started)
+            {
+                notice = "The fire department is still on a call.";
+                return;
+            }
+            eventsOpen = inspectorOpen = cinematic = false;
+            if (narrow) panelOpen = false;
+            if (selected is not null) await ClearSelection();
+            await Camera(buildingId);
+        }
+        catch (JSException ex) { notice = ex.Message; }
+        finally { startingFire = false; }
     }
+
+    // -----------------------------------------------------------------------------
+    // Clock and simulation controls
+    // -----------------------------------------------------------------------------
+
+    private static readonly (double Hour, string Label, string Hint)[] ClockStops =
+    [
+        (0, "12 AM", "Midnight at Ott’s Bar and wash yard"),
+        (5, "5 AM", "The first edition"),
+        (12, "Noon", "Lunch at Zofia’s"),
+        (16, "4 PM", "The bandstand and school dismissal"),
+        (20, "8 PM", "Evening on the balconies")
+    ];
+
+    private string TimeLabel => DateTime.Today.AddHours(time % 24).ToString("h:mm tt", CultureInfo.InvariantCulture);
+    private string Period => time < 6 || time >= 21 ? "A quiet night" : time < 11 ? "Good morning" : time < 17 ? "Afternoon glow" : time < 20 ? "The golden hour" : "Evening lights";
 
     private void EndClockDrag() => draggingClock = false;
 
@@ -297,6 +324,7 @@ public partial class App : IAsyncDisposable
         return double.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var value)
             ? ChangeClock(value, false) : Task.CompletedTask;
     }
+
     private Task SetClock(double value) => ChangeClock(value, true);
     private Task SetScene(DailyScene scene) =>
         ChangeClock(scene.Start, hold: false, closingScene: scene.Kind == TownSimulation.BarClosing);
@@ -322,8 +350,28 @@ public partial class App : IAsyncDisposable
         if (moment is not null) await CloseMoment();
         await setting;
     }
+
+    private async Task SetWeather(string value)
+    {
+        weather = value;
+        if (value != "rain" && moment?.Kind == "rain" || value == "rain" && moment?.Kind is "concert" or "garden" or "recess" or "balcony") await CloseMoment();
+        await Apply(value == "clear" ? "clearWeather" : "weather", weather);
+    }
+
+    private async Task SetSpeed(double value) { speed = value; await Apply("speed", speed); }
+    private async Task ToggleDayCycle() { dayCycle = !dayCycle; await Apply("dayCycle", dayCycle); }
+
+    private async Task TogglePause()
+    {
+        if (visiting) return;
+        paused = !paused;
+        if (!paused) await CloseMoment();
+        await Apply("paused", paused);
+    }
+
     private Task ChangeTraffic(ChangeEventArgs e) => int.TryParse(e.Value?.ToString(), out var value) ? QueueSetting("traffic", traffic = value) : Task.CompletedTask;
     private Task ChangePeople(ChangeEventArgs e) => int.TryParse(e.Value?.ToString(), out var value) ? QueueSetting("people", people = value) : Task.CompletedTask;
+
     private async Task ChangeSociety(ChangeEventArgs e, string key)
     {
         if (!double.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var value)) return;
@@ -332,13 +380,26 @@ public partial class App : IAsyncDisposable
         if (key == "eventFrequency") eventFrequency = value;
         await QueueSetting(key, value);
     }
+
+    // -----------------------------------------------------------------------------
+    // Display and workers
+    // -----------------------------------------------------------------------------
+
+    private async Task ChangeBubbles(ChangeEventArgs e)
+    {
+        if (e.Value is string value && value is "off" or "all" or "events")
+            await View("bubbles", bubbles = value);
+    }
+
     private Task ChangeDebug(ChangeEventArgs e) => SetLens(e.Value?.ToString() ?? "none");
+
     private async Task SetLens(string mode)
     {
         debugMode = mode;
         if (narrow && mode != "none") panelOpen = false;
         await Apply("debug", mode);
     }
+
     private async Task ChangeQuality(ChangeEventArgs e)
     {
         var value = e.Value?.ToString();
@@ -346,6 +407,7 @@ public partial class App : IAsyncDisposable
         try { await module.InvokeVoidAsync("configure", "quality", value); quality = value; }
         catch (JSException ex) { notice = ex.Message; }
     }
+
     private async Task ChangeWorkers(ChangeEventArgs e)
     {
         if (changingWorkers || module is null || simulation?.IsWorker != true) return;
@@ -356,6 +418,15 @@ public partial class App : IAsyncDisposable
         catch (JSException ex) { notice = $"The worker count was not changed: {ex.Message}"; Console.WriteLine(notice); }
         finally { changingWorkers = false; }
     }
+
+    // -----------------------------------------------------------------------------
+    // Saved towns and seed changes
+    // -----------------------------------------------------------------------------
+
+    private const string SaveWarning = "Memories could not be saved. Your town is still open. Check available browser storage and retry.";
+
+    // Returning via the in-game seed field reopens the copy selected at startup.
+    private string? SlotFor(int value) => launch?.Options.Seed == value ? launch.Slot : null;
 
     /// <summary>
     /// Prepares a new town with its own saved memories and the current controls.
@@ -392,6 +463,7 @@ public partial class App : IAsyncDisposable
                 if (!await RestoreMemories(next, value)) return;
                 foreach (var pair in new (string Key, object Value)[] { ("time", time), ("speed", speed), ("paused", paused), ("dayCycle", dayCycle), ("traffic", traffic), ("people", people), ("weather", weather), ("randomness", randomness), ("sociability", sociability), ("eventFrequency", eventFrequency), ("debug", debugMode) })
                     await next.Configure(pair.Key, pair.Value);
+                // If the final save fails, the renderer can still resume the previous town.
                 if (!await SaveMemories(true)) return;
                 var localSnapshot = next.IsWorker ? null : next.AdvanceLocalRenderer(0);
                 stats = await module.InvokeAsync<TownStats>("resetSimulation", next.Worker, localSnapshot, value);
@@ -487,27 +559,16 @@ public partial class App : IAsyncDisposable
         }
         finally { saveLock.Release(); }
     }
-    private const string SaveWarning = "Memories could not be saved. Your town is still open. Check available browser storage and retry.";
+
     [JSInvokable] public async Task SaveNow()
     {
         if (ready && !switchingSeed) { await SaveMemories(); await InvokeAsync(StateHasChanged); }
     }
 
-    private async Task SetWeather(string value)
-    {
-        weather = value;
-        if (value != "rain" && moment?.Kind == "rain" || value == "rain" && moment?.Kind is "concert" or "garden" or "recess" or "balcony") await CloseMoment();
-        await Apply(value == "clear" ? "clearWeather" : "weather", weather);
-    }
-    private async Task SetSpeed(double value) { speed = value; await Apply("speed", speed); }
-    private async Task ToggleDayCycle() { dayCycle = !dayCycle; await Apply("dayCycle", dayCycle); }
-    private async Task TogglePause()
-    {
-        if (visiting) return;
-        paused = !paused;
-        if (!paused) await CloseMoment();
-        await Apply("paused", paused);
-    }
+    // -----------------------------------------------------------------------------
+    // Camera and navigation
+    // -----------------------------------------------------------------------------
+
     private async Task ToggleCinematic() { cinematic = !cinematic; following = false; await View("cinematic", cinematic); }
 
     private async Task ChoosePlace(string place)
@@ -526,11 +587,18 @@ public partial class App : IAsyncDisposable
     private async Task Camera(string view) { following = false; cinematic = false; await View("view", view); }
     private async Task ZoomIn() => await View("zoom", 1.25);
     private async Task ZoomOut() => await View("zoom", 0.8);
+
     private async Task FindWindow(int id) { following = cinematic = false; await View("window", id); }
     private async Task VisitApartment(int id) { following = cinematic = false; await View("apartment", id); }
-    private async Task RelatedStory(string id) { following = cinematic = false; await View("story", id); }
+
     private async Task VisitSelected() { if (selected is not null) await View("visit", selected.Id); }
     private async Task FollowSelected() { following = !following; cinematic = false; await View("follow", following ? selected?.Id ?? "" : ""); }
+
+    // -----------------------------------------------------------------------------
+    // Stories and inspection
+    // -----------------------------------------------------------------------------
+
+    private async Task RelatedStory(string id) { following = cinematic = false; await View("story", id); }
     private async Task ClearSelection() { selected = null; inspector = null; following = false; await View("follow", ""); await View("clearSelection", true); }
 
     [JSInvokable] public async Task ShowStory(TownStory story)
@@ -543,20 +611,28 @@ public partial class App : IAsyncDisposable
         await RefreshStory();
         StateHasChanged();
     }
+
     private async Task ToggleInspector()
     {
         inspectorOpen = !inspectorOpen;
         await RefreshStory();
     }
+
     private async Task RefreshStory()
     {
         if (selected is not { } story || simulation is not { } host ||
             !(story.Id.StartsWith("car-") || story.Id.StartsWith("person-"))) return;
         var detailed = inspectorOpen;
         var report = await host.Inspect(story.Id, detailed, graph: story.Id.StartsWith("person-"));
+        // The user may have switched towns, selected another story or closed the inspector.
         if (ReferenceEquals(host, simulation) && ReferenceEquals(story, selected) && detailed == inspectorOpen)
             inspector = report;
     }
+
+    // -----------------------------------------------------------------------------
+    // JavaScript callbacks
+    // -----------------------------------------------------------------------------
+
     [JSInvokable] public async Task<InspectorReport?> GetIntelligence(string id) => simulation is null ? null : await simulation.Inspect(id);
     [JSInvokable] public async Task<SocietyIncident[]> GetIncidents() => simulation is null ? [] : await simulation.GetIncidents();
     [JSInvokable] public async Task SetSimulationFocus(double x, double z) { if (simulation is not null) await simulation.SetFocus(x, z); }
@@ -604,7 +680,7 @@ public partial class App : IAsyncDisposable
         }
         finally { refreshing = false; StateHasChanged(); }
     }
-    private DateTime retryAfter;
+
     [JSInvokable] public async Task Shortcut(string key)
     {
         if (!ready || switchingSeed) return;
@@ -623,11 +699,14 @@ public partial class App : IAsyncDisposable
         }
         StateHasChanged();
     }
+
     [JSInvokable] public void CameraChanged() { cinematic = false; following = false; StateHasChanged(); }
     [JSInvokable] public void SetExploring(bool value) { exploring = value; StateHasChanged(); }
     [JSInvokable] public void SetNarrowScreen(bool value) { narrow = value; if (!panelToggled || value && (eventsOpen || selected is not null)) panelOpen = !value; StateHasChanged(); }
+
     [JSInvokable] public async Task<Snapshot> Advance(double delta) => await (simulation ?? throw new InvalidOperationException("Life engine is not initialized.")).Advance(delta);
     [JSInvokable] public string AdvanceLocalRenderer(double delta) => (simulation ?? throw new InvalidOperationException("Life engine is not initialized.")).AdvanceLocalRenderer(delta);
+
     [JSInvokable]
     public double? FountainDisplayDuration(double? previousTime, double previousElapsed,
         double time, double elapsed, bool clockChanged) =>
@@ -636,6 +715,10 @@ public partial class App : IAsyncDisposable
     [JSInvokable] public void ReportFailure(string message) { error = message; StateHasChanged(); }
     [JSInvokable] public void WorkerFailure(string message) { workerCount = 1; notice = message; Console.WriteLine(message); StateHasChanged(); }
     [JSInvokable] public void ComputeStatus(string status) { computeStatus = status; StateHasChanged(); }
+
+    // -----------------------------------------------------------------------------
+    // Data structures
+    // -----------------------------------------------------------------------------
 
     public sealed class TownStory
     {
@@ -649,6 +732,7 @@ public partial class App : IAsyncDisposable
         public bool Followable { get; set; }
         public AddressBook.Directory? Directory { get; set; }
     }
+
     public sealed class TownStats
     {
         public AddressBook.Directory? Directory { get; set; }
@@ -668,6 +752,11 @@ public partial class App : IAsyncDisposable
         public string EmptyLens { get; set; } = "";
         public string Visitors { get; set; } = "";
     }
+
+    // -----------------------------------------------------------------------------
+    // Cleanup
+    // -----------------------------------------------------------------------------
+
     public async ValueTask DisposeAsync()
     {
         if (helpModule is not null)

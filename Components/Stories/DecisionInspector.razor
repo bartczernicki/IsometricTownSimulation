@@ -7,7 +7,7 @@
 
     var current = Report.CurrentDecision;
     var history = Report.DecisionHistory ?? [];
-    var legacy = Report.Sections.FirstOrDefault(s => s.Title == HistoryTitle)?.Rows
+    var legacy = Report.Sections.FirstOrDefault(s => s.Title == InspectorSection.RememberedDecisions)?.Rows
         .Where(row => row.Trace is null).ToArray() ?? [];
     var isResident = Report.Id.StartsWith("person-", StringComparison.Ordinal);
 }
@@ -23,7 +23,7 @@ else
     </details>
 }
 <details class="inspector-section decision-history">
-    <summary>@HistoryTitle</summary>
+    <summary>@InspectorSection.RememberedDecisions</summary>
     @foreach (var decision in history)
     {
         if (decision.DecisionId == current?.DecisionId) continue;
@@ -41,7 +41,7 @@ else
 
 @foreach (var section in Report.Sections)
 {
-    if (section.Title == HistoryTitle) continue;
+    if (section.Title == InspectorSection.RememberedDecisions) continue;
     var preview = section.Title == InspectorSection.LiveChoices;
     // Residents have a journey forecast. Vehicle cards still need the owner's choices here.
     if (preview && isResident) continue;
@@ -77,6 +77,5 @@ else
 @code {
     [Parameter, EditorRequired] public InspectorReport Report { get; set; } = default!;
 
-    private const string HistoryTitle = "Remembered decisions";
     private const int LiveChoiceLimit = 5;
 }
