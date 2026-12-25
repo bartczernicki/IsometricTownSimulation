@@ -3,7 +3,7 @@ using IsometricTownSimulation.Intelligence;
 using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
 
-namespace IsometricTownSimulation;
+namespace IsometricTownSimulation.Components.Startup;
 
 /// <summary>Edits a reproducible draft without creating a simulation, loading memories or advancing time.</summary>
 public partial class TownStart
