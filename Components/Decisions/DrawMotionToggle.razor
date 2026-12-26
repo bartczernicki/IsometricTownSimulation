@@ -1,0 +1,11 @@
+<button type="button" class="draw-motion-toggle" aria-label="@($"{(Paused ? "Play" : "Pause")} {Description}")"
+        @onclick="() => PausedChanged.InvokeAsync(!Paused)">
+    <DockIcon Name="@(Paused ? "play" : "pause")" />
+    <span>@(Paused ? "Play animation" : "Pause animation")</span>
+</button>
+
+@code {
+    [Parameter] public bool Paused { get; set; }
+    [Parameter] public EventCallback<bool> PausedChanged { get; set; }
+    [Parameter] public string Description { get; set; } = "draw animation";
+}

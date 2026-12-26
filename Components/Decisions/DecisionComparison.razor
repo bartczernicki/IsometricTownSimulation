@@ -14,21 +14,7 @@
     var total = DecisionMath.TotalWeight(Trace);
     var temperature = Setting(Trace.Temperature);
 }
-<section class="decision-stage">
-    <div class="decision-term">
-        <h4>1 · Gather Eligible Activities (@ResidentName)</h4>
-        @Help("Eligible activities")
-    </div>
-    <p>@Record.Trigger.Explanation</p>
-    @if (Trace.DecisionSource == DecisionSource.Replanning)
-    {
-        <p>After a commitment expires, the resident can reconsider if another option scores over 1.4 points higher or the original choice is missing. The simulation checks availability again before the new draw.</p>
-    }
-    <div class="decision-formula">
-        <b>Eligible = known AND open AND available AND requirements met AND trip feasible</b>
-        <div>@Trace.CandidateCount @(Trace.CandidateCount == 1 ? "activity passed" : "activities passed") all the checks.</div>
-    </div>
-</section>
+<EligibilityStage Record="Record" Scope="@Scope" />
 <section class="decision-stage">
     <div class="decision-term">
         <h4>2 · Calculate Utility (@JourneyGraph.Plan(Record))</h4>
@@ -167,17 +153,12 @@
     <div class="decision-term">
         <h4>5 · Perform Random Draw (From all Calculated Probabilities)</h4>
         @Help("Random draw")
-        <button type="button" class="draw-motion-toggle" aria-label="@(drawPaused ? "Play draw animation" : "Pause draw animation")"
-                @onclick="() => drawPaused = !drawPaused">
-            <DockIcon Name="@(drawPaused ? "play" : "pause")" />
-            <span>@(drawPaused ? "Play animation" : "Pause animation")</span>
-        </button>
+        <DrawMotionToggle @bind-Paused="drawPaused" />
     </div>
     <DecisionDraw Trace="Trace" Highest="highest" Total="total" />
 </section>
 
 @code {
-    [CascadingParameter(Name = "DecisionResidentName")] public string ResidentName { get; set; } = "";
     [Parameter, EditorRequired] public DecisionRecord Record { get; set; } = default!;
     [Parameter, EditorRequired] public string Scope { get; set; } = "";
     [Parameter] public string? ComparisonId { get; set; }

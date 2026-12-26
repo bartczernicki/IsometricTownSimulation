@@ -248,7 +248,7 @@ summary { cursor: pointer; }
 .story-card[inert] { opacity: 1; }
 .museum .control-panel:has(.decision-return) { z-index: 9; background: #fbf8ee; }
 .control-panel .decision-return { color: #175e45; font: bold 13px Arial, sans-serif; }
-.control-panel:has(.decision-return) #randomness:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.control-panel:has(.decision-return) .society-controls input[type=range]:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
 .control-panel .randomness-note { margin-top: 4px; color: var(--quiet); font: 13px/1.4 Arial, sans-serif; }
 .panel-heading {
     position: sticky;
@@ -489,7 +489,7 @@ summary { cursor: pointer; }
     font: bold 12px Arial, sans-serif;
 }
 .draw-motion-toggle:is(:hover, :focus-visible) { background: #e4eee3; }
-@container (max-width: 325px) {
+@container (max-width: 400px) {
     .draw-motion-toggle span { display: none; }
 }
 @container (max-width: 250px) {
@@ -497,8 +497,8 @@ summary { cursor: pointer; }
 }
 @media (prefers-reduced-motion: no-preference) {
     .draw-motion-toggle { display: inline-flex; }
-    .draw-playing .decision-scale { --draw-cycle: 5.5s; }
-    .draw-playing .draw-pointer {
+    .draw-playing { --draw-cycle: 5.5s; }
+    .draw-playing :is(.draw-pointer, .eligibility-marker) {
         --landing: calc(100cqi * var(--draw));
         animation: draw-sweep var(--draw-cycle) ease-in-out infinite;
     }
@@ -586,7 +586,7 @@ summary { cursor: pointer; }
 .decision-term { display: flex; flex-wrap: wrap; align-items: center; }
 .decision-term:has(> h4) {
     display: grid;
-    grid-template-columns: minmax(0, max-content) max-content 1fr;
+    grid-template-columns: minmax(0, max-content) max-content minmax(max-content, 1fr);
 }
 .decision-formula {
     padding: 10px;

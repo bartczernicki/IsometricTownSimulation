@@ -6,6 +6,7 @@ using IsometricTownSimulation.Components.Stories;
 using IsometricTownSimulation.Events;
 using IsometricTownSimulation.Events.Scheduled;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Snapshots;
 using IsometricTownSimulation.Workers;
 using Microsoft.AspNetCore.Components;
@@ -46,8 +47,9 @@ public partial class App : IAsyncDisposable
     private DateTime retryAfter;
 
     private bool panelOpen = true, panelToggled, narrow, eventsOpen;
-    private bool configuringRandomness, randomnessFocused;
-    private bool ControlsVisible => panelOpen || configuringRandomness;
+    private string? decisionSetting, focusedDecisionSetting;
+    private bool ConfiguringDecision => decisionSetting is not null;
+    private bool ControlsVisible => panelOpen || ConfiguringDecision;
     private SocietyIncident[] incidents = [];
     private MomentVisit? moment;
     private bool visiting, startingFire;
@@ -59,6 +61,7 @@ public partial class App : IAsyncDisposable
     private string weather = TownSimulation.StartWeather;
     private int traffic = 60, people = 240;
     private double randomness = IntelligenceWorld.DefaultRandomness, sociability = 1, eventFrequency = 1;
+    private double baseRecall = IntelligenceWorld.DefaultBaseRecall, travelVariation = IntelligenceWorld.DefaultTravelVariation;
 
     private string debugMode = "none";
     private string quality = "auto";
@@ -86,7 +89,7 @@ public partial class App : IAsyncDisposable
     {
         if (launch is not null) return;
         launch = choice;
-        (seed, people, traffic, sociability, randomness, profile) = choice.Options;
+        (seed, people, traffic, sociability, randomness, profile, baseRecall, travelVariation) = choice.Options;
     }
 
     [JSInvokable] public void Loading(string stage, int step)
@@ -101,10 +104,15 @@ public partial class App : IAsyncDisposable
     /// <returns>A task that completes after any pending focus change or startup work.</returns>
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (randomnessFocused != configuringRandomness && helpController is not null)
+        if (focusedDecisionSetting != decisionSetting && helpController is not null)
         {
-            randomnessFocused = configuringRandomness;
-            await helpController.InvokeVoidAsync(configuringRandomness ? "focusRandomness" : "returnToDecision");
+            focusedDecisionSetting = decisionSetting;
+            try
+            {
+                if (decisionSetting is null) await helpController.InvokeVoidAsync("returnToDecision");
+                else await helpController.InvokeVoidAsync("focusDecisionSetting", decisionSetting);
+            }
+            catch (JSException ex) { notice = ex.Message; }
         }
         if (launch is null || starting) return;
         starting = true;
@@ -208,12 +216,16 @@ public partial class App : IAsyncDisposable
 
     // Opening the menu normally clears the story on phones. This shortcut needs
     // to keep the decision mounted and leave the previous panel state intact.
-    private void OpenRandomness() => configuringRandomness = true;
-    private void ReturnToDecision() => configuringRandomness = false;
+    private void OpenRandomness() => OpenDecisionSetting("randomness");
+    private void OpenDecisionSetting(string key) => decisionSetting = key;
+    private void ReturnToDecision() => decisionSetting = null;
+
+    private Task<EligibilityTrace?> LoadEligibility(int residentId, long decisionId) =>
+        simulation?.Eligibility(residentId, decisionId) ?? Task.FromResult<EligibilityTrace?>(null);
 
     private async Task TogglePanel()
     {
-        if (configuringRandomness) { ReturnToDecision(); return; }
+        if (ConfiguringDecision) { ReturnToDecision(); return; }
         panelToggled = true;
         panelOpen = !panelOpen;
         if (panelOpen && narrow)
@@ -389,6 +401,8 @@ public partial class App : IAsyncDisposable
     {
         if (!double.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var value)) return;
         if (key == "randomness") randomness = value;
+        if (key == "baseRecall") baseRecall = value;
+        if (key == "travelVariation") travelVariation = value;
         if (key == "sociability") sociability = value;
         if (key == "eventFrequency") eventFrequency = value;
         await QueueSetting(key, value);
@@ -468,13 +482,17 @@ public partial class App : IAsyncDisposable
             var histories = await module.InvokeAsync<TownStart.SavedTown[]>("listTowns", value);
             var saved = histories.FirstOrDefault(t => t.Slot == SlotFor(value));
             var options = new TownSetupOptions(value, people, traffic, sociability, randomness,
-                saved?.Options().Profile ?? default);
+                saved?.Options().Profile ?? default, baseRecall, travelVariation);
             var next = previous.IsWorker ? await LifeHost.CreateWorkerAsync(module, options) : LifeHost.Local(options);
             try
             {
                 Loading("Restoring saved memories…", 2);
                 if (!await RestoreMemories(next, value)) return;
-                foreach (var pair in new (string Key, object Value)[] { ("time", time), ("speed", speed), ("paused", paused), ("dayCycle", dayCycle), ("traffic", traffic), ("people", people), ("weather", weather), ("randomness", randomness), ("sociability", sociability), ("eventFrequency", eventFrequency), ("debug", debugMode) })
+                foreach (var pair in new (string Key, object Value)[] {
+                    ("time", time), ("speed", speed), ("paused", paused), ("dayCycle", dayCycle),
+                    ("traffic", traffic), ("people", people), ("weather", weather), ("randomness", randomness),
+                    ("baseRecall", baseRecall), ("travelVariation", travelVariation),
+                    ("sociability", sociability), ("eventFrequency", eventFrequency), ("debug", debugMode) })
                     await next.Configure(pair.Key, pair.Value);
                 // If the final save fails, the renderer can still resume the previous town.
                 if (!await SaveMemories(true)) return;
@@ -488,7 +506,7 @@ public partial class App : IAsyncDisposable
                 clockRevision = 0;
                 draggingClock = false;
                 memoryWritable = true;
-                configuringRandomness = false;
+                ReturnToDecision();
                 selected = null; inspector = null; moment = null; incidents = [];
                 following = cinematic = eventsOpen = false;
                 notice = null;
@@ -545,6 +563,8 @@ public partial class App : IAsyncDisposable
         await saveLock.WaitAsync();
         try
         {
+            // A save immediately after a slider edit must capture the same values in the town and its setup.
+            if (settingsTask is not null) await settingsTask;
             if (switchingSeed && !seedSwitch || module is null || simulation is null) return false;
             if (!memoryWritable)
             {
@@ -553,7 +573,8 @@ public partial class App : IAsyncDisposable
             }
             var host = simulation;
             var at = stats.Elapsed;
-            var optionsJson = new TownSetupOptions(seed, people, traffic, sociability, randomness, profile).ToJson();
+            var optionsJson = new TownSetupOptions(seed, people, traffic, sociability, randomness, profile,
+                baseRecall, travelVariation).ToJson();
             if (host.IsWorker) await module.InvokeVoidAsync("saveWorker", host.Worker, seed, SlotFor(seed), optionsJson);
             else await module.InvokeVoidAsync("saveMemory", seed, await host.ExportMemory(), SlotFor(seed), optionsJson);
             lastSave = at;
@@ -678,7 +699,7 @@ public partial class App : IAsyncDisposable
             // Worker replies can arrive after a newer edit has already moved
             // the thumb. Only accept a frame that includes our latest edit.
             if (dayCycle && !draggingClock && value.ClockRevision == clockRevision) time = value.Time;
-            if (story is not null && !configuringRandomness)
+            if (story is not null && !ConfiguringDecision)
             {
                 if (snapshot?.IsOpen == true) await snapshot.RefreshLive();
                 else await RefreshStory();
@@ -704,7 +725,7 @@ public partial class App : IAsyncDisposable
             case "+": await ZoomIn(); break;
             case "-": await ZoomOut(); break;
             case "Escape":
-                if (configuringRandomness) ReturnToDecision();
+                if (ConfiguringDecision) ReturnToDecision();
                 else if (snapshot?.IsOpen == true) await snapshot.Collapse();
                 else if (moment is not null) await CloseMoment();
                 else if (eventsOpen) eventsOpen = false;

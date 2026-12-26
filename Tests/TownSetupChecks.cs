@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using IsometricTownSimulation;
 using IsometricTownSimulation.Intelligence;
 using IsometricTownSimulation.Snapshots;
@@ -8,6 +9,12 @@ internal static class TownSetupChecks
     internal static void Run()
     {
         var defaults = new TownSetupOptions();
+        var legacy = JsonNode.Parse(defaults.ToJson())!.AsObject();
+        legacy.Remove("baseRecall");
+        legacy.Remove("travelVariation");
+        IntelligenceChecks.Check(defaults is { BaseRecall: .8, TravelVariation: .2 } &&
+            TownSetupOptions.FromJson(legacy.ToJsonString()) == defaults,
+            "Older town settings load with the same recall and travel variation as a new town");
         var original = TownSetupPreview.Create(defaults, TownTrait.Extraversion);
         IntelligenceChecks.Check(original.Counts.SequenceEqual([49, 42, 52, 55, 42]) &&
             original.Percentages.SequenceEqual([13.4, 12.2, 40.1, 17.4, 16.9]), "Original seed and choices");
@@ -39,17 +46,45 @@ internal static class TownSetupChecks
         }
 
         RandomSeed();
-        new TownSetupOptions(Seed: 1, People: 0, Traffic: 0).Validate();
-        new TownSetupOptions(Seed: 1_000_000, People: 300, Traffic: 80).Validate();
+        new TownSetupOptions(Seed: 1, People: 0, Traffic: 0, BaseRecall: 0, TravelVariation: 0).Validate();
+        new TownSetupOptions(Seed: 1_000_000, People: 300, Traffic: 80, BaseRecall: 1, TravelVariation: .5).Validate();
         foreach (var invalid in new[] { defaults with { Seed = 0 }, defaults with { Seed = 1_000_001 },
             defaults with { People = -1 }, defaults with { People = 301 },
             defaults with { Traffic = -1 }, defaults with { Traffic = 81 }, defaults with { Randomness = double.NaN },
+            defaults with { BaseRecall = double.NaN }, defaults with { BaseRecall = -.01 }, defaults with { BaseRecall = 1.01 },
+            defaults with { TravelVariation = double.NaN }, defaults with { TravelVariation = -.01 }, defaults with { TravelVariation = .51 },
             defaults with { Sociability = 2.1 }, defaults with { Profile = new() { Curiosity = (DistributionShape)42 } } })
         {
             try { invalid.Validate(); throw new Exception($"Accepted invalid setup {invalid}"); }
             catch (ArgumentOutOfRangeException) { }
         }
+        EligibilitySettings();
         LaunchAndRestore(defaults, high);
+    }
+
+    private static void EligibilitySettings()
+    {
+        var world = new IntelligenceWorld(capacity: 1, vehicleCapacity: 0);
+        world.Configure("baseRecall", .45);
+        world.Configure("travelVariation", .35);
+        var saved = world.ExportMemory();
+        var restored = new IntelligenceWorld(capacity: 1, vehicleCapacity: 0);
+        restored.ImportMemory(saved);
+        var snapshot = JsonNode.Parse(restored.ExportMemory())!.AsObject();
+        IntelligenceChecks.Check(snapshot["baseRecall"]!.GetValue<double>() == .45 &&
+            snapshot["travelVariation"]!.GetValue<double>() == .35, "Standalone memories retain both eligibility settings");
+        snapshot.Remove("baseRecall");
+        snapshot.Remove("travelVariation");
+        restored.ImportMemory(snapshot.ToJsonString());
+        IntelligenceChecks.Check(JsonSerializer.Deserialize(restored.ExportMemory(), IntelligenceJsonContext.Default.WorldMemory)
+            is { BaseRecall: .8, TravelVariation: .2 }, "Older memories load the default eligibility settings");
+        foreach (var (key, value) in new[] { ("baseRecall", 1.01), ("travelVariation", -.01) })
+        {
+            snapshot[key] = value;
+            try { restored.ImportMemory(snapshot.ToJsonString()); throw new Exception($"Accepted invalid saved {key}"); }
+            catch (InvalidDataException) { }
+            snapshot.Remove(key);
+        }
     }
 
     private static void RandomSeed()
@@ -81,6 +116,7 @@ internal static class TownSetupChecks
             quick.ExportMemory() == unchanged.ExportMemory(), "Untouched setup matches the default first frame");
 
         var custom = high with { People = 123, Traffic = 37, Randomness = .75, Sociability = 1.6,
+            BaseRecall = .65, TravelVariation = .4,
             Profile = high.Profile.With(TownTrait.Hunger, DistributionShape.MostlyLow) };
         var wire = TownSetupOptions.FromJson(custom.ToJson());
         IntelligenceChecks.Check(wire == custom && wire.Profile.CustomCount == 2, "Worker setup round trip retains all distributions");
@@ -91,6 +127,8 @@ internal static class TownSetupChecks
             "Launched population matches the preview");
         var start = JsonSerializer.Deserialize(town.ExportMemory(), IntelligenceJsonContext.Default.WorldMemory)!;
         var unchangedStart = JsonSerializer.Deserialize(quick.ExportMemory(), IntelligenceJsonContext.Default.WorldMemory)!;
+        IntelligenceChecks.Check(start is { BaseRecall: .65, TravelVariation: .4 } &&
+            unchangedStart is { BaseRecall: .8, TravelVariation: .2 }, "A new town uses its own eligibility controls");
         IntelligenceChecks.Check(start.Residents.Take(custom.People).Average(r => r.Needs.Hunger) ==
             TownSetupPreview.Create(custom, TownTrait.Hunger).Mean, "Starting needs match the preview");
         IntelligenceChecks.Check(start.Residents.Zip(unchangedStart.Residents).All(pair =>
@@ -103,6 +141,13 @@ internal static class TownSetupChecks
         var saved = JsonSerializer.Deserialize(resumed.ExportMemory(), IntelligenceJsonContext.Default.WorldMemory)!;
         IntelligenceChecks.Check(resumed.Brain.Residents.Select(r => r.Personality).SequenceEqual(town.Brain.Residents.Select(r => r.Personality)) &&
             saved.Randomness == custom.Randomness && saved.Sociability == custom.Sociability &&
+            saved.BaseRecall == custom.BaseRecall && saved.TravelVariation == custom.TravelVariation &&
             saved.Elapsed == town.Brain.Elapsed && saved.Elapsed > 0, "Restore keeps the profile and elapsed time");
+        resumed.Configure("baseRecall", 1);
+        resumed.Configure("travelVariation", 0);
+        resumed.ImportMemory(town.ExportMemory());
+        IntelligenceChecks.Check(JsonSerializer.Deserialize(resumed.ExportMemory(), IntelligenceJsonContext.Default.WorldMemory)
+            is { BaseRecall: 1, TravelVariation: 0, Randomness: .75 },
+            "Active eligibility controls survive a memory load independently of behavioral randomness");
     }
 }

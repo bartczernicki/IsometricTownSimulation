@@ -1,0 +1,83 @@
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+
+<section class="decision-stage eligibility-stage @(drawPaused ? null : "draw-playing")">
+    <div class="decision-term">
+        <h4>1 · Gather Eligible Activities (@ResidentName)</h4>
+        <DecisionHelp Record="Record" Scope="@Scope" Topic="Eligible activities" />
+        @if (hasDraws)
+        {
+            <DrawMotionToggle @bind-Paused="drawPaused" Description="recall and travel time animations" />
+        }
+    </div>
+    @if (Record.DecisionType != DecisionType.EligibilityWait || evidence is null)
+    {
+        <p>@Record.Trigger.Explanation</p>
+    }
+    @if (Record.ProbabilisticTrace?.DecisionSource == DecisionSource.Replanning)
+    {
+        <p>After a commitment expires, the resident can reconsider if another option scores over 1.4 points higher or the original choice is missing. The simulation checks availability again before the new draw.</p>
+    }
+    @if (evidence is not null)
+    {
+        <EligibilityResults @key="evidence" Evidence="evidence" ChosenId="@(Record.ProbabilisticTrace?.SelectedAffordanceId)" />
+    }
+    else if (loading)
+    {
+        <p role="status">Loading the recorded eligibility checks…</p>
+    }
+    else
+    {
+        @if (Record.ProbabilisticTrace is { } trace)
+        {
+            <div class="decision-formula">
+                @if (!Record.HasEligibility)
+                {
+                    <b>Eligible = known AND open AND available AND requirements met AND trip feasible</b>
+                }
+                <div>@trace.CandidateCount @(trace.CandidateCount == 1 ? "activity passed" : "activities passed") all the checks.</div>
+            </div>
+        }
+        <p class="decision-context">@(Record.HasEligibility
+            ? "The eligibility details for this decision are unavailable."
+            : "This earlier decision did not record individual eligibility checks.")</p>
+    }
+</section>
+
+@code {
+    [CascadingParameter(Name = "DecisionResidentName")] public string ResidentName { get; set; } = "";
+    [CascadingParameter(Name = "LoadEligibility")] public Func<int, long, Task<EligibilityTrace?>>? LoadEligibility { get; set; }
+    [Parameter, EditorRequired] public DecisionRecord Record { get; set; } = default!;
+    [Parameter, EditorRequired] public string Scope { get; set; } = "";
+
+    private (int Resident, long Decision, bool HasEligibility)? requested;
+    private EligibilityTrace? evidence;
+    private bool loading, hasDraws, drawPaused;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Live updates refresh the commitment and outcome, but these checks never change.
+        var key = (Record.ResidentId, Record.DecisionId, Record.HasEligibility);
+        if (requested == key) return;
+        requested = key;
+        evidence = null;
+        hasDraws = false;
+        loading = false;
+        if (!Record.HasEligibility || LoadEligibility is null) return;
+        loading = true;
+        try
+        {
+            var result = await LoadEligibility(Record.ResidentId, Record.DecisionId);
+            if (requested != key) return;
+            evidence = result;
+            hasDraws = result?.Options.Any(o => o.RecallDraw.HasValue || o.Sample.HasValue) == true;
+        }
+        catch (Exception ex) when (ex is JSException or ObjectDisposedException or OperationCanceledException)
+        {
+            // The worker may have shut down. Keep the recorded scores and show the fallback.
+        }
+        finally
+        {
+            if (requested == key) loading = false;
+        }
+    }
+}

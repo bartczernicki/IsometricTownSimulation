@@ -1,0 +1,141 @@
+/* Step 1 shares the Step 5 replay, with a local coordinate system for each chart. */
+.eligibility-stage {
+    --pass: #226449;
+    --miss: #788483;
+    --point: #93400e;
+    overflow-wrap: anywhere;
+}
+.eligibility-summary dl {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    border-top: 1px solid var(--rule);
+    padding-top: 9px;
+    margin: 9px 0 0;
+    line-height: 1.25;
+}
+.eligibility-summary dl div { display: flex; flex-direction: column-reverse; justify-content: end; }
+.eligibility-summary dt { font-size: 12px; }
+.eligibility-summary dd { margin: 0 0 3px; color: var(--pass); font: bold 20px/1.1 Georgia, serif; }
+.eligibility-settings {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 14px;
+    font-size: 13px;
+}
+.eligibility-settings > span { color: var(--quiet); }
+.eligibility-settings button.configure-eligibility {
+    background: none;
+    border: none;
+    padding: 4px 0;
+    min-height: var(--touch);
+    color: var(--pass);
+    font: bold 13px/1.4 Arial, sans-serif;
+    text-align: left;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.eligibility-settings .configure-eligibility:hover { color: var(--accent); }
+.eligibility-stage h5 { margin: 6px 0 9px; font: bold 16px/1.35 Georgia, serif; }
+.eligibility-stage h6 { margin: 0; font: bold 14px/1.35 Arial, sans-serif; }
+.eligibility-stage h6 span { color: var(--quiet); font-size: 13px; font-weight: normal; }
+.eligibility-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.eligibility-charts > div, .eligibility-wait {
+    background: #fffef8;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    padding: 12px;
+}
+.eligibility-charts p:last-child, .eligibility-wait p:last-child { margin-bottom: 0; }
+.eligibility-wait h5 { color: var(--point); margin-top: 0; }
+.eligibility-math {
+    border-top: 1px solid var(--rule);
+    padding-top: 8px;
+    margin-top: 10px;
+    font-variant-numeric: tabular-nums;
+}
+.eligibility-math div { margin-top: 4px; }
+.eligibility-plot { padding: 40px 3px 0; }
+.eligibility-bar, .eligibility-curve {
+    position: relative;
+    container-type: inline-size;
+    height: 60px;
+    border-bottom: 1px solid var(--quiet);
+}
+.eligibility-plot .draw-label {
+    top: -34px;
+    width: 124px;
+    left: clamp(62px, 100% * var(--draw), 100% - 62px);
+    font: bold 12px/24px Arial, sans-serif;
+    background: var(--point);
+}
+.eligibility-bar {
+    background: linear-gradient(to right, var(--pass) var(--threshold), var(--miss) var(--threshold));
+    border-radius: 4px;
+}
+.eligibility-curve svg { width: 100%; height: 100%; display: block; }
+.eligibility-curve .eligibility-mean, .eligibility-curve .eligibility-limit, .eligibility-marker {
+    position: absolute;
+    inset-block: 0;
+    transform: translateX(-50%);
+    border-left: 2px dashed var(--ink);
+    filter: drop-shadow(1px 0 #fff);
+}
+.eligibility-curve .eligibility-limit { border-left: 1px solid var(--ink); }
+.eligibility-stage .eligibility-marker {
+    left: calc(100% * var(--draw));
+    border-left: 0;
+    width: 3px;
+    background: var(--point);
+    box-shadow: 0 0 0 1px #fff;
+    filter: none;
+}
+.eligibility-marker::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: -10px;
+    transform: translateX(-50%);
+    border: 7px solid transparent;
+    border-top: 9px solid var(--point);
+    filter: drop-shadow(0 1px #fff);
+}
+.eligibility-axis, .eligibility-legend {
+    margin-top: 5px;
+    display: flex;
+    justify-content: space-between;
+    color: var(--quiet);
+    font: 12px/1.4 Arial, sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+.eligibility-legend { flex-wrap: wrap; justify-content: start; gap: 4px 12px; color: var(--ink); }
+.eligibility-legend > * { display: flex; gap: 5px; align-items: center; }
+.eligibility-legend > *::before { content: ""; width: 10px; height: 10px; background: var(--pass); border-radius: 2px; }
+.eligibility-legend .eligibility-miss::before { background: var(--miss); }
+.eligibility-legend .eligibility-average::before { background: none; width: 0; border-left: 2px dashed var(--ink); border-radius: 0; }
+.eligibility-others { margin-top: 8px; }
+.eligibility-others summary {
+    padding: 9px 0;
+    font: bold 13px/1.5 Arial, sans-serif;
+    min-height: var(--touch);
+    color: var(--pass);
+}
+.eligibility-option { border-top: 1px solid var(--rule); }
+.eligibility-option > summary { display: grid; grid-template-columns: auto 1fr minmax(0, 34%); gap: 0 8px; color: var(--ink); }
+.eligibility-option > summary::-webkit-details-marker { display: none; }
+.eligibility-option > summary::before { content: "▸"; color: var(--pass); }
+.eligibility-option[open] > summary::before { content: "▾"; }
+.eligibility-option > summary b { color: var(--quiet); text-align: right; font-weight: normal; }
+.eligibility-option[data-result="None"] > summary b { color: var(--pass); font-weight: bold; }
+.eligibility-option:is([data-result="Overlooked"], [data-result="TooLate"]) > summary b { color: var(--point); }
+.eligibility-option[open] { padding-bottom: 10px; }
+@container (max-width: 610px) {
+    .eligibility-charts { grid-template-columns: minmax(0, 1fr); }
+    .eligibility-summary dl { grid-template-columns: repeat(2, 1fr); }
+    .eligibility-settings > span { flex-basis: 100%; }
+}
+@container (max-width: 370px) {
+    .eligibility-option > summary { grid-template-columns: auto 1fr; }
+    .eligibility-option > summary b { grid-column: 2; text-align: left; }
+}

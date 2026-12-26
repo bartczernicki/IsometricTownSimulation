@@ -173,6 +173,13 @@ internal static class DecisionValidation
             d.Trigger.StartHour is < 0 or > 24 || d.Trigger.EndHour is < 0 or > 24 ||
             d.Trigger.Eligibility?.Length > 4096 || d.Trigger.EventId?.Length > 4096) return false;
         if ((d.DecisionType == DecisionType.SocialDecision) != (d.SocialEvidence is not null)) return false;
+        if (d.DecisionType == DecisionType.EligibilityWait)
+            return d.HasEligibility && !d.IsDuty && d.Priority == DecisionPriority.Flexible &&
+                d.Activity == "wait" && d.DestinationId is null && d.Destination is null &&
+                d.Trigger is { Rule: "No activity passed", StartHour: null, EndHour: null, EventId: null, Eligibility: null } &&
+                d.Outcome == DecisionOutcome.Completed && d.OutcomeTime == d.SimulationTime &&
+                d.OutcomeReason == d.Trigger.Explanation;
+        if (d.HasEligibility) return false;
         if (d.SocialEvidence is { } s &&
             (d.IsDuty || s.PartnerId < 0 || s.PartnerId >= world.Capacity || s.PartnerId == resident.Id ||
              s.PartnerName is not { Length: > 0 and <= 4096 } || s.InteractionId <= 0 ||

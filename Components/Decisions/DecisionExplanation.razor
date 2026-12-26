@@ -63,7 +63,7 @@ else
         }
     </text>;
     private RenderFragment Evidence() => @<div class="decision-body">
-        @if (Record.Priority is not null || Record.Commitment is not null)
+        @if (Record.DecisionType != DecisionType.EligibilityWait && (Record.Priority is not null || Record.Commitment is not null))
         {
             <div class="decision-term">
                 Commitment
@@ -89,6 +89,10 @@ else
         @if (Record.ProbabilisticTrace is not null)
         {
             <DecisionComparison Record="Record" Scope="@Scope" ComparisonId="@ComparisonId" OnCompare="OnCompare" />
+        }
+        else if (Record.DecisionType == DecisionType.EligibilityWait)
+        {
+            <EligibilityStage Record="Record" Scope="@Scope" />
         }
         else
         {
@@ -148,7 +152,7 @@ else
                 <p class="decision-interruption">Earlier decision unavailable.</p>
             }
         }
-        @if (Record.OutcomeTime is { } time)
+        @if (Record.DecisionType != DecisionType.EligibilityWait && Record.OutcomeTime is { } time)
         {
             <p><strong>@Record.Outcome at @time.ToString("F1") s.</strong> @Record.OutcomeReason</p>
         }
@@ -160,6 +164,7 @@ else
     internal static string Label(DecisionType type) => type switch
     {
         DecisionType.ProbabilisticChoice => "Probabilistic choice",
+        DecisionType.EligibilityWait => "Waiting",
         DecisionType.ScheduledObligation => "Scheduled obligation",
         DecisionType.ReactiveDecision => "Reactive decision",
         DecisionType.SocialDecision => "Social decision",

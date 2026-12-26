@@ -1,0 +1,66 @@
+@using System.Globalization
+@using System.Text
+@using static IsometricTownSimulation.Components.Decisions.EligibilityDraws
+
+@{
+    // Show the central part of the distribution, extending either end for a rare recorded draw.
+    var low = Math.Min(Sample * .95, Mean * Math.Exp(-3.25 * Sigma - Sigma * Sigma / 2));
+    var high = Math.Max(Sample * 1.05, Mean * Math.Exp(3.25 * Sigma - Sigma * Sigma / 2));
+    double Fraction(double t) => (t - low) / (high - low);
+    string Position(double t) => Fraction(t).ToString("0.####%", CultureInfo.InvariantCulture);
+    var curve = Density(low, high);
+    var description = $"Travel time distribution with mean {Minutes(Mean)} and sampled time {Minutes(Sample)}."
+        + (Limit is { } limit ? $" Travel limit {Minutes(limit)}." : "");
+}
+<div class="eligibility-plot" role="img" aria-label="@description">
+    <div class="eligibility-curve" style="--draw:@Fraction(Sample).ToString(CultureInfo.InvariantCulture)">
+        <svg viewBox="0 0 400 100" preserveAspectRatio="none" aria-hidden="true">
+            <path d="@curve" fill="var(--pass)" />
+            @if (Limit is { } cutoff && cutoff < high)
+            {
+                <path d="@curve" fill="var(--miss)" style="clip-path:inset(0 0 0 @Position(cutoff))" />
+            }
+        </svg>
+        @if (Limit is { } boundary && boundary < high)
+        {
+            <i class="eligibility-limit" style="left:@Position(boundary)"></i>
+        }
+        <i class="eligibility-mean" style="left:@Position(Mean)"></i>
+        <b class="draw-label">Draw @Minutes(Sample)</b>
+        <i class="eligibility-marker"></i>
+    </div>
+    <div class="eligibility-axis"><span>@Minutes(low)</span><span>@Minutes(high)</span></div>
+</div>
+<div class="eligibility-legend">
+    <span class="eligibility-average">Mean @Minutes(Mean)</span>
+    @if (Limit is { } end && end < high)
+    {
+        <span class="eligibility-pass">Fits</span>
+        <span class="eligibility-miss">Too late</span>
+    }
+    else if (Limit is not null)
+    {
+        <span class="eligibility-pass">Limit beyond chart</span>
+    }
+</div>
+
+@code {
+    [Parameter] public double Mean { get; set; }
+    [Parameter] public double Sigma { get; set; }
+    [Parameter] public double Sample { get; set; }
+    [Parameter] public double? Limit { get; set; }
+
+    private string Density(double low, double high)
+    {
+        // Lognormal density relative to its peak. The log of the mode is ln(mean) − 1.5σ².
+        var path = new StringBuilder("M0 100");
+        for (var x = 0; x <= 400; x += 4)
+        {
+            var time = low + (high - low) * x / 400;
+            var offset = Math.Log(time / Mean) / Sigma + 1.5 * Sigma;
+            var height = 100 * Math.Exp(-.5 * offset * offset);
+            path.Append(CultureInfo.InvariantCulture, $" L{x} {100 - height:F2}");
+        }
+        return path.Append(" L400 100 Z").ToString();
+    }
+}

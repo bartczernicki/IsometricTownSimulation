@@ -4,6 +4,16 @@ namespace IsometricTownSimulation.Intelligence;
 
 public sealed partial class IntelligenceWorld
 {
+    /// <summary>Read retained Step 1 evidence without evaluating choices or changing random streams.</summary>
+    public EligibilityTrace? GetEligibility(int residentId, long decisionId)
+    {
+        var m = GetMind(residentId);
+        foreach (var entry in m.Memory.SampledDecisions())
+            if (entry.Decision!.Evidence is { } evidence && evidence.DecisionId == decisionId)
+                return evidence.Eligibility;
+        return m.Decisions.History.EligibilityFor(decisionId);
+    }
+
     /// <summary>Combines the original decision evidence with the resident's current commitment.</summary>
     /// <param name="residentId">ID of the resident whose active plan to inspect.</param>
     /// <returns>The pending decision with current progress, or <see langword="null"/> if none is pending.</returns>
@@ -50,7 +60,11 @@ public sealed partial class IntelligenceWorld
         return new(trace.DecisionId, id, entry.At, DecisionType.ProbabilisticChoice, winner.Activity,
             winner.AffordanceId, winner.DisplayName, new("Softmax selection", explanation, EventId: entry.EventId),
             trace, null, entry.Decision!.Evidence!.InterruptedDecisionId, trace.Outcome, trace.OutcomeTime, trace.OutcomeReason)
-            { Priority = entry.Decision.Evidence.Priority };
+            {
+                Priority = entry.Decision.Evidence.Priority,
+                Eligibility = entry.Decision.Evidence.Eligibility,
+                HasEligibility = entry.Decision.Evidence.HasEligibility
+            };
     }
 
     /// <summary>

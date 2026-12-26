@@ -9,8 +9,11 @@ namespace IsometricTownSimulation.Intelligence;
 /// <param name="Sociability">Multiplier for social motivation, from 0 to 2.</param>
 /// <param name="Randomness">Choice temperature control, from 0 to 1.</param>
 /// <param name="Profile">Distributions used to generate each resident's initial traits and needs.</param>
+/// <param name="BaseRecall">Baseline probability of recalling a known activity, from 0 to 1.</param>
+/// <param name="TravelVariation">Travel-time standard deviation divided by the usual duration, from 0 to 0.5.</param>
 public sealed record TownSetupOptions(int Seed = 1946, int People = 240, int Traffic = 60,
-    double Sociability = 1, double Randomness = IntelligenceWorld.DefaultRandomness, DistributionProfile Profile = default)
+    double Sociability = 1, double Randomness = IntelligenceWorld.DefaultRandomness, DistributionProfile Profile = default,
+    double BaseRecall = IntelligenceWorld.DefaultBaseRecall, double TravelVariation = IntelligenceWorld.DefaultTravelVariation)
 {
     /// <summary>Largest seed accepted by the setup form and the in-game seed control.</summary>
     public const int MaxSeed = 1_000_000;
@@ -32,6 +35,10 @@ public sealed record TownSetupOptions(int Seed = 1946, int People = 240, int Tra
             throw new ArgumentOutOfRangeException(nameof(Sociability));
         if (!double.IsFinite(Randomness) || Randomness is < 0 or > 1)
             throw new ArgumentOutOfRangeException(nameof(Randomness));
+        if (!double.IsFinite(BaseRecall) || BaseRecall is < 0 or > 1)
+            throw new ArgumentOutOfRangeException(nameof(BaseRecall));
+        if (!double.IsFinite(TravelVariation) || TravelVariation is < 0 or > .5)
+            throw new ArgumentOutOfRangeException(nameof(TravelVariation));
         Profile.Validate();
     }
 

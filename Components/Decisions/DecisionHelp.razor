@@ -9,17 +9,33 @@
         <p>Residents give new plans time to work. Once that time expires, a flexible trip can change if another eligible option scores more than 1.4 points higher or the current option is missing.</p>
         <p>Progress protects important plans. Urgent needs and emergencies can take priority.</p>
     }
+    else if (Topic == "Eligible activities")
+    {
+        <p>The town checks whether the destination is open, has room for the resident and can be reached in time.</p>
+        <p>Some activities also have special requirements. For example, only postal workers can deliver mail.</p>
+        @if (Record.HasEligibility)
+        {
+            <p>Only flexible activities that pass the hard rules face uncertainty. A protected activity, such as work or an urgently needed meal, skips both draws.</p>
+            <p><b>Recall</b> has two outcomes. A random number from 0% up to 100% decides whether the activity comes to mind. The town sets the baseline and each remembered visit closes one eighth of the gap to 100%. Within 18 distance units, recall is automatic.</p>
+            <p><b>Travel time</b> starts with the usual trip time based on distance and walking or driving speed. A lognormal distribution keeps the time positive and allows occasional long delays. Higher parts of the curve show more likely times.</p>
+            <p>The travel limit leaves time for the activity and any onward journey to an obligation. The draw changes the trip estimate. The resident’s walking speed stays the same.</p>
+            <p>Each pointer lands on the recorded draw. Pause the animation to hold both results in place. Changing a town setting only affects future decisions.</p>
+        }
+        @if (Record.ProbabilisticTrace is { } choice)
+        {
+            <p><b>@choice.CandidateCount @(choice.CandidateCount == 1 ? "activity" : "activities")</b> passed these checks and received a utility score in Step 2. Step 5 uses a separate draw to select one activity.</p>
+        }
+        else
+        {
+            <p>No activity passed, so the resident waits until the next decision cycle. There is no utility score or final draw.</p>
+        }
+    }
     else if (Record.ProbabilisticTrace is { } trace)
     {
         var chosen = trace.SelectedCandidate;
         var name = chosen.DisplayName ?? chosen.AffordanceId;
         @switch (Topic)
         {
-            case "Eligible activities":
-                <p>The town checks whether the destination is open, has room for the resident and can be reached in time.</p>
-                <p>Some activities also have special requirements. For example, only postal workers can deliver mail.</p>
-                <p><b>@trace.CandidateCount @(trace.CandidateCount == 1 ? "activity" : "activities")</b> passed these checks and received a utility score in Step 2.</p>
-                break;
             case "Utility":
                 <b>@UtilityFormula(Record)</b>
                 <p>Hunger can add points to a meal. A long trip subtracts points. Adding all the signed contributions gives the score, which can be negative. Even a negative score can win.</p>
@@ -28,6 +44,10 @@
             case "Travel cost":
                 <p>The base cost is straight-line distance × (0.013 + 0.012 × (1 − patience)). A patient resident loses fewer points per unit of distance.</p>
                 <p>On a moving clock, flexible trips also cost 0.03 points per estimated minute beyond 25. Some destinations add a penalty for holding a spot during a long walk.</p>
+                @if (Record.HasEligibility)
+                {
+                    <p>For an activity with a travel-time draw, the estimate comes from Step 1.</p>
+                }
                 @if (chosen.Distance is double distance && chosen.UtilityBreakdown is { } factors)
                 {
                     <b>@Points(distance, 1) units · @Points(factors.TravelCost) points</b>

@@ -1,5 +1,6 @@
 using IsometricTownSimulation.Events;
 using IsometricTownSimulation.Intelligence;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Snapshots;
 using Microsoft.JSInterop;
 
@@ -98,6 +99,11 @@ public sealed class LifeHost : IAsyncDisposable
         if (worker is null) local!.Configure(key, value);
         else await worker.InvokeVoidAsync("configure", key, value);
     }
+
+    /// <summary>Loads the original eligibility checks only for the decision being inspected.</summary>
+    public async Task<EligibilityTrace?> Eligibility(int residentId, long decisionId) =>
+        worker is null ? local!.Brain.GetEligibility(residentId, decisionId)
+            : await worker.InvokeAsync<EligibilityTrace?>("eligibility", residentId, decisionId);
 
     /// <summary>Requests a report for a selected resident or vehicle.</summary>
     /// <param name="id">Entity ID such as <c>person-12</c> or <c>car-3</c>.</param>

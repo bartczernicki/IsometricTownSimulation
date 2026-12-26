@@ -89,7 +89,7 @@ Required public members:
 | `IReadOnlyList<TownEvent> Events` | Bounded active and recently resolved incidents. |
 | `IntelligenceMetrics Metrics` | Active observed residents, owners, cognition/planner/perception counters, conversations, reservations, bounded histories and incidents. |
 | `double Elapsed` | Restored simulation clock; synchronize the physical host's clock on import. |
-| `void Configure(string key, double value)` | `randomness`, `sociability`, `eventFrequency`, finite values clamped to 0–3; unknown keys throw. |
+| `void Configure(string key, double value)` | `baseRecall` accepts 0–1 and `travelVariation` accepts 0–0.5. `randomness`, `sociability` and `eventFrequency` accept 0–3. Values are clamped. Unknown keys and nonfinite inputs throw. |
 | `void Step(double dt, double elapsed, double hour, string weather, int population, IReadOnlyList<AgentObservation> agents, IReadOnlyList<VehicleObservation> vehicles)` | `dt` 0–60 seconds, monotonic elapsed, finite hour. Host normally uses its fixed simulation timestep. |
 | `AgentIntent GetIntent(int id)` | Current physical request, not an asserted physical outcome. |
 | `InspectorReport Inspect(int residentId, bool detailed = true)` | Resident story, with optional decision history, forecast, personality, needs, plans, relationships and memories. |
@@ -105,6 +105,7 @@ IReadOnlyList<ScheduleEntry> GetSchedule(int id);
 IReadOnlyList<ChoiceEstimate> EvaluateChoices(int residentId);
 DecisionRecord? GetCurrentDecision(int residentId);
 IReadOnlyList<DecisionRecord> GetDecisionHistory(int residentId);
+EligibilityTrace? GetEligibility(int residentId, long decisionId);
 IReadOnlyList<DecisionTrace> GetDecisionTraces(int residentId);
 bool RequestActivity(int residentId, string affordanceId, bool urgent = false);
 bool OfferConversation(int initiatorId, int recipientId);
@@ -172,6 +173,8 @@ sections. The compact resident card calls
 `town.Inspect("person-0", detailed: false, graph: true)`. This adds the latest
 two records, only the winning candidate from each draw, and the same forecast
 as the expanded graph. Use `detailed: true` to compare recorded alternatives.
+When `HasEligibility` is true, the inspector requests the original Step 1 details
+separately from the worker. Ongoing refreshes leave those results in place.
 
 Related types include `Needs(Hunger, Fatigue, Social, Stimulation, Safety,
 WorkObligation = .2, Comfort = .2)`, `Emotion(Valence, Arousal, Stress)`,
@@ -247,8 +250,35 @@ mailboxes. Sorting never emits a delivery gesture or mailbox completion.
 When a resident considers an activity, `IntelligenceWorld.ScoreActivities` checks
 known destinations in [stable site ID order](../IsometricTownSimulation/Intelligence/Memory/Discoveries.cs).
 [`ActivityEvaluation`](../IsometricTownSimulation/Intelligence/DecisionMaking/ActivityEvaluation.cs)
-scores each candidate. `ProtectGoal` compares those scores directly.
-`Evaluate` adds probabilities and explanations for a new choice or an inspection.
+scores the candidates that survive Step 1. A preliminary commitment check
+and a live preview use typical travel times and assume full recall.
+Only an actual free choice or replan runs the following two checks.
+
+1. **Recall** follows a Bernoulli distribution. For a known activity beyond
+   18 units, `p = baseline + (1 − baseline) × familiarity`. The default baseline
+   is 0.80. Familiarity is remembered visits divided by eight, capped at one.
+   Four visits raise recall to 90%. A uniform draw below `p` passes. Nearby
+   activities come to mind automatically. A certain outcome needs no draw.
+2. **Travel time** follows a lognormal distribution. The usual estimate `m`
+   is the mean. Variation `v` is the standard deviation divided by that mean,
+   initially 0.20. With a standard normal draw `Z`, `σ = √ln(1 + v²)` and
+   `t = m × exp(σ × Z − σ² / 2)`. Both the usual trip and the sampled trip
+   must fit after reserving the activity duration and any required buffers
+   or onward journey. Zero variation uses the usual time. A zero-length
+   trip or a world without a travel estimator needs no draw.
+
+The [sampler](../IsometricTownSimulation/Intelligence/DecisionMaking/EligibilitySampler.cs)
+keys each draw by town seed, resident, decision ID, destination and condition.
+Important activities such as work, assistance or an urgently needed meal skip
+both draws. Hard rules still apply. The moving clock uses the sampled outbound
+estimate in the time penalty. Holding the clock retains the elapsed goal limit
+and distance costs. Walking and driving speeds stay unchanged.
+
+If every activity that passed the hard rules drops out, the resident waits
+until the next normal cycle. This records an `EligibilityWait` with no utility
+scores or final draw. When no activity passes even the hard rules, the resident
+remains idle without adding a decision.
+
 Each score reflects current needs, personality, preferences, schedule,
 travel distance, weather and familiarity. Work and delivery account for
 `WorkObligation`, while shelter and rest account for `Comfort`. Completing an
@@ -379,8 +409,9 @@ destination, time and needs at completion. For example, a walk to the diner
 includes travel time and a meal’s effect on hunger. Once eating begins, the
 estimate uses the actual remaining duration. Before arrival it uses the activity
 baseline scaled by patience, with the same duration limits as execution.
-It reuses eligibility, utility scoring and softmax, holding current knowledge,
-weather and other residents’ reservations fixed. Train timing continues on
+It applies the hard rules, utility scoring and softmax, holding current knowledge,
+weather and other residents’ reservations fixed. The forecast assumes full recall
+and typical trip times. Train timing continues on
 elapsed time even when the town clock is held.
 
 `DecisionForecast.DecisionId` identifies the live commitment. `Candidates`
@@ -424,7 +455,7 @@ Changing **Compare with** in Step 2 only changes the side-by-side comparison.
 
 | Step | Calculation |
 | --- | --- |
-| 1 · Gather Eligible Activities (resident name) | The resident knows the activity, it is open and available, the resident meets its requirements and the trip is feasible. |
+| 1 · Gather Eligible Activities (resident name) | Eligible = passes hard rules AND comes to mind AND fits the available travel time. Protected activities need only the hard rules. |
 | 2 · Calculate Utility (activity name) | Utility (activity name) = sum of all positive and negative points. |
 | 3 · Calculate Temperature (Town Configuration) | Temperature = 0.12 + (0.75 × Behavioral randomness). |
 | 4 · Calculate Probability (activity name) | Weight (activity name) = exp((utility − highest utility) ÷ temperature). Total weight = sum of weights for all eligible options. Probability (activity name) = weight ÷ total weight. |
@@ -448,6 +479,7 @@ softmax draw or start because the schedule requires it.
 | Decision type | Evidence |
 | --- | --- |
 | `ProbabilisticChoice` | `ProbabilisticTrace` holds the scored alternatives, draw and winning interval. |
+| `EligibilityWait` | Step 1 records why every remaining option dropped out. This decision completes immediately. |
 | `ScheduledObligation` | The trigger identifies the obligation and its scheduled hours when available. |
 | `ReactiveDecision` | A change in conditions prompted a response, such as moving indoors in the rain. |
 | `SocialDecision` | `SocialEvidence` links both partners and preserves the two invitation draws. |
@@ -455,7 +487,7 @@ softmax draw or start because the schedule requires it.
 | `EmergencyOverride` | The trigger identifies the emergency and any eligibility conditions. |
 
 `ContinuedCommitment` appears in `Commitment.Type`. Keeping a plan or refreshing
-a duty preserves its original type and decision ID. Each decision starts
+a duty preserves its original type and decision ID. Each commitment starts
 **Pending** and records its final time and reason when **Completed**,
 **Interrupted** or **Abandoned**. A replacement can link to the displaced
 decision through `InterruptedDecisionId`. IDs are unique across the town and
@@ -466,10 +498,11 @@ alternative. Use **Compare with** to change the second column.
 
 Step 4 calculates each probability. Step 5 lays the options out from highest
 to lowest probability, starting at 0%. Match the numbers and colors on the bar
-to the table below it. The arrow replays the same recorded draw every
-5.5 seconds. Replays consume no randomness. **Pause animation** holds the
-arrow on the result. With reduced motion enabled, the arrow stays there
-automatically.
+to the table below it. The Step 5 arrow and the Step 1 recall and travel
+pointers replay their recorded draws every 5.5 seconds. Replays consume
+no randomness. **Pause animation** in Step 1 holds both pointers on their
+results. Step 5 has a separate control. With reduced motion enabled, all
+pointers stay on their results automatically.
 
 For example, the first three options in a decision might have these ranges.
 
@@ -998,7 +1031,15 @@ observations replay deterministically.
 Each resident keeps up to 64 episodes, including at most 16 sampled decisions
 with 12 candidates each. An active draw survives even if newer episodes push
 it out of memory. A separate history holds up to 16 rule-based and social
-decisions so they never displace experiences that affect future choices.
+decisions and waits so they never displace experiences that affect future choices.
+
+[EligibilityArchive](../IsometricTownSimulation/Intelligence/Memory/EligibilityArchive.cs)
+stores each decision’s settings, destination labels, first failed rule and
+full-precision draw values separately from the scored candidates. A saved
+resident can therefore explain more than 12 activities in Step 1. Earlier
+histories without these checks show only what was recorded. Large snapshots
+pack the resident array as individually bounded gzip blocks in `packedResidents`
+to keep the version 2 JSON within the 32-million-character limit.
 
 Each resident keeps up to 32 relationships and 32 information beliefs. The town
 allows 16 simultaneous incidents and retains 48. Episodes decay on a 600-second
@@ -1219,8 +1260,8 @@ abandoned plans. Compare both rates and counts when tuning commitment rules.
 
 `--decision-capacity` fills all 64 episode slots for each of 300 residents,
 including 16 sampled decisions with 12 candidates each. It adds 16 scheduled
-and social decisions per resident, then checks that all 9,600 decisions and
-57,600 utility breakdowns survive a save and reload within the 32-million-character
+decisions, conversations and waits per resident, then checks that all 9,600
+decisions, 57,600 utility breakdowns and 330,000 Step 1 results survive a save and reload within the 32-million-character
 limit. It also verifies the order of the latest 16 decisions across both histories.
 
 `--station` runs seeds 1946 and 2046 for 1,200 simulated seconds each at a

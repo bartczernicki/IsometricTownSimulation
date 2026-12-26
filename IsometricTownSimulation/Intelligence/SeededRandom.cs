@@ -17,10 +17,18 @@ internal sealed class SeededRandom(ulong seed)
     public static ulong Derive(int seed, int stream)
     {
         var z = unchecked((ulong)(long)seed + (ulong)(stream + 1) * 0x9E3779B97F4A7C15UL);
+        return Mix(z);
+    }
+
+    internal static ulong Mix(ulong z)
+    {
         z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
         z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
         return z ^ (z >> 31);
     }
+
+    internal static double Uniform(ulong key) => (Mix(key) >> 11) * (1.0 / 9007199254740992.0);
+
     public ulong State { get; set; } = seed;
 
     /// <summary>Advances the stream once and converts its high 53 output bits into a uniform draw.</summary>
@@ -28,10 +36,7 @@ internal sealed class SeededRandom(ulong seed)
     public double Next()
     {
         State += 0x9E3779B97F4A7C15UL;
-        var z = State;
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
-        return ((z ^ (z >> 31)) >> 11) * (1.0 / 9007199254740992.0);
+        return Uniform(State);
     }
     public double Between(double low, double high) => low + Next() * (high - low);
 }

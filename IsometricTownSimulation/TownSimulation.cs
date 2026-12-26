@@ -660,7 +660,7 @@ public sealed partial class TownSimulation
                 Intelligence?.SetWeather(weather);
                 Schedule.RequestRefresh();
                 break;
-            case "randomness" or "sociability" or "eventFrequency":
+            case "randomness" or "baseRecall" or "travelVariation" or "sociability" or "eventFrequency":
                 Society.Configure(key, Convert.ToDouble(value));
                 break;
             case "debug": debugMode = Convert.ToString(value) ?? "none"; break;

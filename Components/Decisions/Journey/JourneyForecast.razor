@@ -29,7 +29,13 @@
             </details>
         }
     }
-    <div class="forecast-note">@Forecast.Explanation</div>
+    <div class="forecast-note">
+        @Forecast.Explanation
+        @if (Forecast.Candidates.Count > 0)
+        {
+            <span>These estimates assume every listed activity comes to mind and each trip takes its usual time.</span>
+        }
+    </div>
 </section>
 
 @code {

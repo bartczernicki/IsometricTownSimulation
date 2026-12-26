@@ -157,6 +157,9 @@ export async function runExperienceChecks() {
     key('Escape');
     await until(() => !ui('.story-card') && !maplewood.diagnostics().follow, 'Escape left stale selection');
 
+    // Residents start thinking on staggered intervals. Fast local rendering can
+    // finish the interactions above before a single sedan owner has had a turn.
+    await until(() => state().snapshot.elapsed >= 2, 'First resident decision cycle');
     // Keep the selected decisions stable across the API calls and DOM checks.
     key(' ');
     await until(() => state().snapshot.paused, 'Could not pause for inspection');
@@ -259,6 +262,9 @@ export async function runExperienceChecks() {
     const comparison = 'table[aria-label="Utility contributions at decision time"]';
     await until(() => decision()?.open && decision().querySelector(comparison), 'The decision did not expand');
     const box = decision();
+    await until(() => box.querySelector('.eligibility-winner'), 'Inspector did not load the recorded Step 1 results');
+    check(Number(box.querySelector('.eligibility-summary dl div:last-child dd')?.textContent) === trace.candidateCount,
+        'Inspector eligibility count differs from the selected decision');
     const residentName = state().snapshot.neighbors[trace.residentId].name;
     check(box.querySelector('.decision-stage h4')?.innerText === `1 · Gather Eligible Activities (${residentName})` &&
         box.querySelector('.decision-stage > .decision-conditional')?.innerText.includes('The vertical bar | means given'),

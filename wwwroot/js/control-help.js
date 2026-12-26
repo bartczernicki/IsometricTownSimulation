@@ -70,7 +70,7 @@ export function initialize(panel) {
     // Capture the source before Blazor makes the story inert. A link inside
     // help returns to its info button because that popup will be closed.
     document.addEventListener('click', event => {
-        const link = event.target.closest('.configure-randomness');
+        const link = event.target.closest('.configure-randomness, .configure-eligibility');
         if (!link) return;
         decisionOrigin = {
             button: active?.popup.contains(link) ? active.button : link,
@@ -80,8 +80,9 @@ export function initialize(panel) {
         dismiss();
     }, { ...options, capture: true });
 
-    function focusRandomness() {
-        const slider = panel.querySelector('#randomness');
+    function focusDecisionSetting(key) {
+        const slider = panel.querySelector('#' + key);
+        if (!slider) return;
         slider.closest('details').open = true;
         slider.focus({ preventScroll: true });
         slider.scrollIntoView({ block: 'center' });
@@ -149,5 +150,5 @@ export function initialize(panel) {
         else dismiss();
     }, { ...options, capture: true });
     window.addEventListener('resize', () => dismiss(), options);
-    return { focusRandomness, returnToDecision, dispose() { dismiss(); listeners.abort(); } };
+    return { focusDecisionSetting, returnToDecision, dispose() { dismiss(); listeners.abort(); } };
 }

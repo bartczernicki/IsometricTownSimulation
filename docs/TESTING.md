@@ -17,6 +17,7 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 | Option | What it checks |
 | --- | --- |
 | `--setup` | Seed replay, distribution shapes, preview probabilities, first-frame equivalence and saved profile restoration |
+| `--eligibility` | Recall and travel distributions, filtering, waits, retries, travel costs and read-only evidence |
 | `--intelligence` | Decisions, conversations, event sharing and retention, stories, inactive residents, persistence, train phases and fountain timing |
 | `--decision-lifecycle` | Decision types, continuing commitments, linked conversations, interruptions and restored history |
 | `--decision-journey` | [Mary and Arthur’s recorded histories](../Tests/Fixtures/), replacement links, probability totals and deterministic replay with and without inspection |
@@ -24,7 +25,7 @@ dotnet run --project Tests/TownChecks.csproj -c Release -- --intelligence
 | `--cargo` | Fallen cargo frequency, tool availability, response timing, backup volunteers, forecasts and saved calls |
 | `--forecast` | Estimates after eating, scheduled hours, train timing, compact and expanded reports, and unchanged random draws |
 | `--decision-days` | One day per seed from 1946 through 1950, reporting outcomes by priority and activity. Append a seed to run just that day. |
-| `--decision-capacity` | Save and reload 9,600 decisions with 57,600 individual utility breakdowns under the existing size limit |
+| `--decision-capacity` | Save and reload 9,600 decisions with 57,600 individual utility breakdowns and 330,000 Step 1 results under the existing size limit |
 | `--station` | Platform opportunities, selections and physical attendance across 20 train stops with two seeds |
 | `--activities` | Hours, rain, exclusive seat and equipment use, physical arrivals, meals and save restoration |
 | `--traffic` | Cottage gates and sidewalks, morning commutes, parking at work, return trips, vehicle clearance, signals, prolonged waits, bicycle racks, detours and interrupted rides |
@@ -66,6 +67,10 @@ dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot E
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot OccupantChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --compact --local OccupantChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot JourneyGraphChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot EligibilityBrowserChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --compact EligibilityBrowserChecks
+dotnet run --project Tests/TownChecks.csproj -c Release -- --decision-capacity --memory-output Tests/bin/eligibility-capacity.json
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot EligibilityCapacityChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --compact JourneyGraphChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --local JourneyGraphChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --compact --local JourneyGraphChecks
@@ -104,6 +109,7 @@ dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot M
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot StaticPaletteChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot LetteringChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot PerformanceChecks
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --uncapped --benchmark --one-worker PerformanceChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --benchmark --gpu --tune
 ```
 
@@ -120,5 +126,7 @@ Pass fixture names from `Tests/` without the `.js` extension. The harness opens 
 `FrameCosts` measures five seconds of ordinary rendering after a 2.5-second warmup with one and four workers. Use `--one-worker` to isolate the renderer. The fixture records actual WebGL array-buffer updates, animation and batching time, and the 95th and 99th percentile frame gaps. Heap growth sums positive changes in Chrome's main-page heap samples. Drops can indicate garbage collection. Neither figure measures total JavaScript allocations or worker memory.
 
 `--benchmark` measures rendering, frame gaps and simulation pace after warmup. It reports simulation and serialization time per step when worker metrics are available for the same workload. `--gpu` permits WebGPU, and `--tune` enables automatic worker selection. Leave both off for repeatable comparisons with `PerformanceChecks`, which varies density, speed and worker count.
+
+The focused `--benchmark --one-worker PerformanceChecks` run starts with the default 1× workload. It then measures 300 residents and 80 cars at 4× with the story closed and again with a sampled decision open. Compare medians of alternating runs on the same machine. Reported JavaScript heap size excludes GPU and worker memory.
 
 To repeat the AOT comparison, publish twice with separate `--artifacts-path` and `-o` directories. Pass `-p:RunAOTCompilation=false` only for the interpreted version. Prepare both with `PreparePages.cs` and the same base path. Run `--uncapped --benchmark` three times per version, then run `--uncapped --mobile --benchmark` and `--uncapped PerformanceChecks` once each. The `--uncapped` flag asks Chrome to disable the frame rate limit and vertical sync.

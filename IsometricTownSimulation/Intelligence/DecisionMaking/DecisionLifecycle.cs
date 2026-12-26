@@ -43,9 +43,20 @@ internal sealed class DecisionLifecycle(int residentId, MemoryRetention memory)
     /// <param name="reason">Explanation recorded with the selection.</param>
     /// <param name="eventId">ID of the incident behind the choice, if any.</param>
     /// <param name="priority">Protection against later interruptions, determined at acceptance.</param>
+    /// <param name="eligibility">Recorded conditions before scoring, when available.</param>
     internal void BeginSample(double now, long id, DecisionSource source, double temperature,
-        SampledChoice sample, List<ChoiceEstimate> choices, string reason, string? eventId, DecisionPriority priority) =>
-        memory.RememberDecision(now, id, source, temperature, sample, choices, reason, eventId, BeginCommitment(now), priority);
+        SampledChoice sample, List<ChoiceEstimate> choices, string reason, string? eventId, DecisionPriority priority,
+        EligibilityTrace? eligibility = null) =>
+        memory.RememberDecision(now, id, source, temperature, sample, choices, reason, eventId, BeginCommitment(now), priority, eligibility);
+
+    /// <summary>Record the failed attempt without starting a goal or consuming a selection draw.</summary>
+    internal void Wait(double now, long id, string reason, EligibilityTrace eligibility)
+    {
+        History.Add(new(id, residentId, now, DecisionType.EligibilityWait, "wait", null, null,
+            new("No activity passed", reason), InterruptedDecisionId: BeginCommitment(now),
+            Outcome: DecisionOutcome.Completed, OutcomeTime: now, OutcomeReason: reason)
+            { Priority = DecisionPriority.Flexible, HasEligibility = true, Eligibility = eligibility });
+    }
 
     /// <summary>Starts a rule-based decision and links it to any plan displaced at this instant.</summary>
     /// <param name="now">Current elapsed simulation time in seconds.</param>

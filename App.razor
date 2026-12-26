@@ -1,4 +1,5 @@
 @using IsometricTownSimulation.Intelligence
+@using IsometricTownSimulation.Intelligence.DecisionMaking
 @inject IJSRuntime JS
 
 @if (launch is null)
@@ -40,12 +41,12 @@
         <section class="scene-error" role="alert"><h2>The miniature needs attention</h2><p>@error</p><a href="./">Reload</a></section>
     }
 
-    @if (configuringRandomness)
+    @if (ConfiguringDecision)
     {
         <div class="decision-settings-shade" @onclick="ReturnToDecision"></div>
     }
     <aside inert="@(!ready || switchingSeed)" @ref="controlPanel" class="control-panel @(ControlsVisible ? "" : "collapsed")" aria-label="Town controls">
-        @if (configuringRandomness)
+        @if (ConfiguringDecision)
         {
             <button type="button" class="panel-heading decision-return" @onclick="ReturnToDecision">← Back to decision</button>
         }
@@ -132,7 +133,17 @@
                         <ControlHelp Id="randomness" Title="Behavioral randomness" Text="Lower values make residents favor their strongest needs more consistently. Higher values make their choices less predictable." />
                     </div>
                     <input id="randomness" type="range" min="0" max="1" step=".05" value="@Number(randomness)" @oninput='e => ChangeSociety(e, "randomness")' />
-                    @if (configuringRandomness)
+                    <div class="control-row density">
+                        <label class="control-label" for="baseRecall">RECALL PROBABILITY <span>@($"{baseRecall:0%}")</span></label>
+                        <ControlHelp Id="baseRecall" Title="Recall probability" Text="This is the starting probability that a known activity comes to mind. Familiarity raises it. Nearby activities always come to mind. At 100%, residents recall every known option." />
+                    </div>
+                    <input id="baseRecall" type="range" min="0" max="1" step=".05" value="@Number(baseRecall)" aria-valuetext="@($"{baseRecall:0%}")" @oninput='e => ChangeSociety(e, "baseRecall")' />
+                    <div class="control-row density">
+                        <label class="control-label" for="travelVariation">TRAVEL-TIME VARIATION <span>@($"{travelVariation:0%}")</span></label>
+                        <ControlHelp Id="travelVariation" Title="Travel-time variation" Text="Set how much trip estimates vary. At 20%, a 30-minute trip has a standard deviation of 6 minutes. A slower estimate can rule out a trip. At 0%, residents use the usual travel time." />
+                    </div>
+                    <input id="travelVariation" type="range" min="0" max=".5" step=".05" value="@Number(travelVariation)" aria-valuetext="@($"{travelVariation:0%}")" @oninput='e => ChangeSociety(e, "travelVariation")' />
+                    @if (ConfiguringDecision)
                     {
                         <div class="randomness-note">Changes apply to future decisions. Recorded decisions stay the same.</div>
                     }
@@ -175,8 +186,10 @@
     @if (selected is not null)
     {
         <CascadingValue Name="ConfigureRandomness" Value="@EventCallback.Factory.Create(this, OpenRandomness)" IsFixed="true">
+        <CascadingValue Name="ConfigureEligibility" Value="@(EventCallback.Factory.Create<string>(this, OpenDecisionSetting))" IsFixed="true">
+        <CascadingValue Name="LoadEligibility" Value="@((Func<int, long, Task<EligibilityTrace?>>)LoadEligibility)" IsFixed="true">
         <CascadingValue Name="DecisionResidentName" Value="@(selected.Directory?.OwnerName ?? selected.Name)">
-        <section @key="selected.Id" class="story-card" aria-label="Maplewood story" inert="@configuringRandomness">
+        <section @key="selected.Id" class="story-card" aria-label="Maplewood story" inert="@ConfiguringDecision">
             <button class="story-close" @onclick="ClearSelection" aria-label="Close town story">×</button>
             <span class="eyebrow">@selected.Kind · MAPLEWOOD STORIES</span>
             <h2>@selected.Name</h2>
@@ -249,6 +262,8 @@
                 </details>
             }
         </section>
+        </CascadingValue>
+        </CascadingValue>
         </CascadingValue>
         </CascadingValue>
     }

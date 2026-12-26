@@ -6,6 +6,7 @@ Activity probabilities change with a resident’s needs and surroundings. There 
 
 ## Main classes
 
+- [EligibilitySampler](EligibilitySampler.cs) checks recall and travel time for flexible activities. [EligibilityTrace](EligibilityTrace.cs) preserves the settings, hard rule failures and draws behind Step 1.
 - [ActivityEvaluation](ActivityEvaluation.cs) — Combines needs, schedule, travel distance, weather and past visits into an estimate for each eligible destination. Nearby residents favor station benches in the 45 seconds before a train arrives. During a stop they consider how much time they would have left after walking to the platform.
 - [DecisionPolicy](DecisionPolicy.cs) — Calculates base utility, converts scores to probabilities with softmax and estimates social acceptance.
 - [UtilityContributions](UtilityContributions.cs) — Records each signed term as the scorer evaluates it. [UtilityBreakdown](UtilityBreakdown.cs) groups those points by factor for comparison.

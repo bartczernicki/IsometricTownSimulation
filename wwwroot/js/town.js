@@ -135,6 +135,7 @@ export async function createLifeWorker(isOwner = true) {
         metrics: async () => ({ ...await json('Metrics', []), decodeMilliseconds: snapshots.decodeMilliseconds,
             workloadRevision, activeWorkers: helperWorkers.length + 1, elapsed: latest?.elapsed,
             speed: latest?.speed, paused: latest?.paused }),
+        eligibility: (residentId, decisionId) => json('Eligibility', [residentId, decisionId]),
         inspect: (id, detailed = true, graph = false) => json('Inspect', [id, detailed, graph]),
         incidents: () => json('Incidents', []),
         startApartmentFire: id => call('StartApartmentFire', [id]),

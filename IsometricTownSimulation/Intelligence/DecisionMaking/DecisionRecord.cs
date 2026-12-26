@@ -16,6 +16,13 @@ public sealed record DecisionRecord(long DecisionId, [property: JsonRequired] in
     double? OutcomeTime = null, string? OutcomeReason = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CommitmentStatus? Commitment = null)
 {
+    // Requested separately when the user expands an individual decision.
+    [JsonIgnore]
+    public EligibilityTrace? Eligibility { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HasEligibility { get; init; }
+
     /// <summary>Priority at the start of the plan. Older histories can lack this evidence.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DecisionPriority? Priority { get; init; }

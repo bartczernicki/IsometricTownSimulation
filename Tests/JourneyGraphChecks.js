@@ -214,7 +214,7 @@ export async function runJourneyGraphChecks() {
         try {
             for (const a of animations) a.pause();
             if (testMotion && matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                check(!animations.length && !el('.journey-detail .draw-motion-toggle')?.checkVisibility(),
+                check(!animations.length && !scale.closest('.decision-stage').querySelector('.draw-motion-toggle')?.checkVisibility(),
                     'Reduced motion should show a static draw without playback controls');
             } else if (testMotion) {
                 check(animations.length && animations.every((a,i) => saved[i].running && a.effect.getTiming().iterations === Infinity),
@@ -627,7 +627,7 @@ export async function runJourneyGraphChecks() {
             'Step 5 must show how both endpoints are calculated without opening help');
         checkDraw(ranked, true);
         if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-            const toggle = '.journey-detail .draw-motion-toggle';
+            const toggle = '.journey-detail .decision-stage:has(.decision-scale) .draw-motion-toggle';
             const moving = () => el('.journey-detail .draw-pointer').getAnimations().length > 0;
             await activate(toggle);
             await until(() => !moving(), 'Pausing the replay should stop the pointer');

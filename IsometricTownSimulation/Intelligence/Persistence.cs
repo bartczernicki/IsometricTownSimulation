@@ -24,6 +24,7 @@ public sealed partial class IntelligenceWorld
             RandomState = random.State, EventSequence = eventSequence, DecisionSequence = decisionSequence,
             Hour = hour, PreviousHour = previousHour,
             Weather = weather, Randomness = randomness, Sociability = sociability, EventFrequency = eventFrequency,
+            BaseRecall = baseRecall, TravelVariation = travelVariation,
             TrainUntil = trainUntil, ConversationCount = conversationCount, Stopped = new(stopped), CascadeCooldown = new(cascadeCooldown),
             Custody = new(Custody),
             // Saturday appointments are rebuilt from the clock. A playground
@@ -47,7 +48,7 @@ public sealed partial class IntelligenceWorld
                 CarriedItem = m.CarriedItem, CarryUntil = m.CarryUntil
             }).ToList()
         };
-        return JsonSerializer.Serialize(data, IntelligenceJsonContext.Default.WorldMemory);
+        return MemorySnapshot.Serialize(data);
     }
 
     /// <summary>
@@ -58,13 +59,14 @@ public sealed partial class IntelligenceWorld
     /// <exception cref="InvalidDataException">The input is empty, exceeds 32 million characters, is malformed or fails snapshot validation.</exception>
     public void ImportMemory(string json)
     {
-        if (string.IsNullOrWhiteSpace(json) || json.Length > 32_000_000)
+        if (string.IsNullOrWhiteSpace(json) || json.Length > MemorySnapshot.CharacterLimit)
             throw new InvalidDataException("Memory JSON is empty or exceeds thirty-two million characters.");
         WorldMemory data;
         try
         {
             data = JsonSerializer.Deserialize(json, IntelligenceJsonContext.Default.WorldMemory) ??
                 throw new InvalidDataException("Memory JSON must contain an object.");
+            MemorySnapshot.UnpackResidents(data, minds.Length);
         }
         catch (JsonException e) { throw new InvalidDataException("Malformed or unsupported memory JSON.", e); }
         // Earlier v2 towns knew the general store. Keep their histories, but
@@ -108,6 +110,8 @@ public sealed partial class IntelligenceWorld
             d.Hour >= 0 && d.Hour < 24 && d.PreviousHour >= -1 && d.PreviousHour < 24 &&
             double.IsFinite(d.Hour) && double.IsFinite(d.PreviousHour), "Invalid world clock or counters.");
         Require(Text(d.Weather) && double.IsFinite(d.Randomness) && d.Randomness is >= 0 and <= 3 &&
+            double.IsFinite(d.BaseRecall) && d.BaseRecall is >= 0 and <= 1 &&
+            double.IsFinite(d.TravelVariation) && d.TravelVariation is >= 0 and <= .5 &&
             double.IsFinite(d.Sociability) && d.Sociability is >= 0 and <= 3 &&
             double.IsFinite(d.EventFrequency) && d.EventFrequency is >= 0 and <= 3, "Invalid saved configuration.");
         Require(d.Residents is not null && d.Residents.Count == minds.Length && d.Residents.All(r => r is not null) &&
@@ -146,6 +150,7 @@ public sealed partial class IntelligenceWorld
                 (m.Decision is null || m.Kind == "decision" && DecisionValidation.IsValid(m, r.GoalId, d, decisionIds))) &&
                 DecisionValidation.HistoryValid(r, d, decisionIds) &&
                 r.Memories.Count(m => m.Kind == "decision") <= MemoryRetention.DecisionLimit, "Invalid episodic/decision memory.");
+            EligibilityArchive.Restore(r, byAffordance, d.EventSequence);
             Require(r.Relationships is not null && r.Relationships.Count <= RelationshipDynamics.Capacity &&
                 r.Relationships.All(v => v is not null) &&
                 r.Relationships.Select(v => v.OtherId).Distinct().Count() == r.Relationships.Count &&
@@ -238,6 +243,8 @@ public sealed partial class IntelligenceWorld
         hour = d.Hour;
         previousHour = d.PreviousHour;
         randomness = d.Randomness;
+        baseRecall = d.BaseRecall;
+        travelVariation = d.TravelVariation;
         sociability = d.Sociability;
         eventFrequency = d.EventFrequency;
         trainUntil = d.TrainUntil;

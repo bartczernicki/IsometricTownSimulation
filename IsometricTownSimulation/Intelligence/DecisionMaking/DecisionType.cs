@@ -12,5 +12,6 @@ public enum DecisionType
     SocialDecision,
     AssignedActivity,
     ContinuedCommitment,
-    EmergencyOverride
+    EmergencyOverride,
+    EligibilityWait
 }

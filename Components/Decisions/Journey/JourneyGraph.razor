@@ -57,7 +57,7 @@
                                     @if (step.Trigger.Rule != DecisionExplanation.Title(step)) { <b>Rule · @step.Trigger.Rule</b> }
                                     <span>@step.Trigger.Explanation</span>
                                     @if (step.Trigger.Eligibility is { } eligibility) { <span>Requirement · @eligibility</span> }
-                                    <b>No activity draw</b>
+                                    <b>@(step.DecisionType == DecisionType.EligibilityWait ? "No final draw" : "No activity draw")</b>
                                 }
                             </span>
                         }
@@ -153,7 +153,7 @@
         <div class="journey-end" data-outcome="@last.Outcome">
             <span aria-hidden="true">@(last.Outcome == DecisionOutcome.Completed ? "✓" : "•")</span>
             <div>
-                <b>@Status(last)@(last.OutcomeTime is { } time ? $" · {Minutes(time - last.SimulationTime)} on the final plan" : "")</b>
+                <b>@Status(last)@(last.DecisionType != DecisionType.EligibilityWait && last.OutcomeTime is { } time ? $" · {Minutes(time - last.SimulationTime)} on the final plan" : "")</b>
                 @if (last.Outcome == DecisionOutcome.Completed && last.Destination is not null &&
                     last.DecisionType is DecisionType.ProbabilisticChoice or DecisionType.ReactiveDecision)
                 {
@@ -199,8 +199,8 @@
         @Bar(rival.Probability)
     </text>;
 
-    internal static string Status(DecisionRecord step) =>
-        step.Outcome == DecisionOutcome.Pending ? "In progress" : step.Outcome.ToString();
+    internal static string Status(DecisionRecord step) => step.DecisionType == DecisionType.EligibilityWait
+        ? "Waited" : step.Outcome == DecisionOutcome.Pending ? "In progress" : step.Outcome.ToString();
     internal static string Plan(DecisionRecord step) => step.Destination is { Length: > 0 } place
         ? $"{ActionAt(step.Activity)} {place}" : DecisionExplanation.Title(step);
     // One elapsed simulation second corresponds to one town minute.

@@ -20,6 +20,8 @@ public sealed partial class IntelligenceWorld
 {
     /// <summary>Initial choice randomness shared by standalone worlds, hosted towns and the control panel.</summary>
     internal const double DefaultRandomness = .5;
+    internal const double DefaultBaseRecall = .8;
+    internal const double DefaultTravelVariation = .2;
 
     private readonly int seed;
     private readonly DistributionProfile profile;
@@ -45,6 +47,8 @@ public sealed partial class IntelligenceWorld
     private double now;
     private double hour = 15.5;
     private double randomness = DefaultRandomness;
+    private double baseRecall = DefaultBaseRecall;
+    private double travelVariation = DefaultTravelVariation;
     private double sociability = 1;
     private double eventFrequency = 1;
     private string weather = "clear";
@@ -192,8 +196,8 @@ public sealed partial class IntelligenceWorld
     }
 
     /// <summary>Adjusts how residents choose activities, approach neighbors or encounter events.</summary>
-    /// <param name="key">The setting name, one of <c>randomness</c>, <c>sociability</c> or <c>eventFrequency</c>.</param>
-    /// <param name="value">Finite setting value, clamped to the range 0 through 3.</param>
+    /// <param name="key">Behavior setting to adjust.</param>
+    /// <param name="value">Finite setting value, clamped to the selected control’s range.</param>
     /// <exception cref="ArgumentException">The setting name is unknown.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The value is nonfinite.</exception>
     public void Configure(string key, double value)
@@ -201,10 +205,12 @@ public sealed partial class IntelligenceWorld
         if (!double.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
         switch (key)
         {
+            case "baseRecall": baseRecall = Math.Clamp(value, 0, 1); break;
+            case "travelVariation": travelVariation = Math.Clamp(value, 0, .5); break;
             case "randomness": randomness = Math.Clamp(value, 0, 3); break;
             case "sociability": sociability = Math.Clamp(value, 0, 3); break;
             case "eventFrequency": eventFrequency = Math.Clamp(value, 0, 3); break;
-            default: throw new ArgumentException("Supported settings: randomness, sociability, eventFrequency.", nameof(key));
+            default: throw new ArgumentException("Supported settings: randomness, baseRecall, travelVariation, sociability, eventFrequency.", nameof(key));
         }
     }
 
@@ -455,7 +461,7 @@ public sealed partial class IntelligenceWorld
 
     /// <summary>
     /// Scores known destinations from the observed position, falling back to home when the resident is
-    /// absent. No choice is sampled.
+    /// absent. Assumes full recall and typical travel times. No choice is sampled.
     /// </summary>
     /// <param name="residentId">ID of the resident whose needs, memories and schedule affect the scores.</param>
     /// <returns>Eligible choices and their probabilities in discovery order.</returns>
@@ -1194,26 +1200,35 @@ public sealed partial class IntelligenceWorld
     /// <param name="m">Resident considering or renewing the goal.</param>
     /// <param name="a">Destination to check against current conditions.</param>
     /// <returns>True if the activity is available and compatible with this resident.</returns>
-    private bool Eligible(Mind m, SemanticAffordance a) => a.Available &&
-        ScheduleEntry.InHours(hour, a.Opens, a.Closes) && (a.Id != "platform" || AtPlatform) &&
-        Compatible(m, a, m.HasTools || byAffordance["hardware"].Available);
+    private bool Eligible(Mind m, SemanticAffordance a) => HardFailure(m, a) == EligibilityFailure.None;
 
-    /// <summary>
-    /// Checks ownership, occupation, age, incident knowledge, tools and reservation capacity.
-    /// </summary>
-    /// <param name="m">Resident whose qualifications and reservations to inspect.</param>
-    /// <param name="a">Destination whose entry rules apply.</param>
-    /// <param name="canGetTools">Whether tools are already held or can be collected for assistance.</param>
-    /// <returns>True if the resident meets the requirements and can retain or claim a place.</returns>
+    private EligibilityFailure HardFailure(Mind m, SemanticAffordance a)
+    {
+        // Available already folds in hours and train presence. Report the specific cause first.
+        if (!ScheduleEntry.InHours(hour, a.Opens, a.Closes)) return EligibilityFailure.Closed;
+        if (a.Id == "platform" && !AtPlatform) return EligibilityFailure.TrainAbsent;
+        if (!a.Available) return EligibilityFailure.Unavailable;
+        return CompatibilityFailure(m, a, m.HasTools || byAffordance["hardware"].Available);
+    }
+
     private bool Compatible(Mind m, SemanticAffordance a, bool canGetTools) =>
-        !(expanded && a.Activity == "work" && m.Identity.Role == "officer") &&
-        (a.ResidentId is null || a.ResidentId == m.Identity.Id) &&
-        (a.PlaceId != "school" || TeachingStationFree(m, a)) &&
-        (a.Id is not ("play" or "catch" or "hopscotch") || m.Identity.Appearance?.Category == "child") &&
-        (a.Activity != "deliver" || m.Identity.Role == "postal") &&
-        (a.Activity != "assist" || (!expanded || m.Identity.Appearance?.Category != "child") && canGetTools) &&
-        (a.EventId is null || m.Memory.Information.ContainsKey(a.EventId)) &&
-        (a.Slots.Count < a.Capacity || a.Slots.Exists(m.OwnsSlot));
+        CompatibilityFailure(m, a, canGetTools) == EligibilityFailure.None;
+
+    private EligibilityFailure CompatibilityFailure(Mind m, SemanticAffordance a, bool canGetTools)
+    {
+        if (expanded && a.Activity == "work" && m.Identity.Role == "officer") return EligibilityFailure.Occupation;
+        if (a.ResidentId is not null && a.ResidentId != m.Identity.Id) return EligibilityFailure.WrongResident;
+        if (a.PlaceId == "school" && !TeachingStationFree(m, a)) return EligibilityFailure.Full;
+        if (a.Id is "play" or "catch" or "hopscotch" && m.Identity.Appearance?.Category != "child") return EligibilityFailure.Age;
+        if (a.Activity == "deliver" && m.Identity.Role != "postal") return EligibilityFailure.Occupation;
+        if (a.Activity == "assist")
+        {
+            if (expanded && m.Identity.Appearance?.Category == "child") return EligibilityFailure.Age;
+            if (!canGetTools) return EligibilityFailure.Tools;
+        }
+        if (a.EventId is not null && !m.Memory.Information.ContainsKey(a.EventId)) return EligibilityFailure.Incident;
+        return a.Slots.Count < a.Capacity || a.Slots.Exists(m.OwnsSlot) ? EligibilityFailure.None : EligibilityFailure.Full;
+    }
 
     /// <summary>Checks the resident's priorities in order and stops at the first one that applies.</summary>
     private void Decide(Mind mind, AgentSample observation)
@@ -1279,8 +1294,13 @@ public sealed partial class IntelligenceWorld
     }
 
     /// <summary>Scores discovered activities in stable order. The next evaluation reuses this buffer.</summary>
-    private ReadOnlySpan<ActivityScore> ScoreActivities(Mind m, AgentSample o)
+    private ReadOnlySpan<ActivityScore> ScoreActivities(Mind m, AgentSample o, EligibilityOption[]? checks = null)
     {
+        // Only a real attempt supplies a destination for the draws. Forecasts, previews
+        // and the preliminary commitment check keep using typical travel times.
+        var sampler = checks is null ? default :
+            new EligibilitySampler(seed, m.Identity.Id, decisionSequence + 1, baseRecall, travelVariation);
+        var index = 0;
         var scores = activitySelection.ScoreBuffer(m.Memory.Discovered.Count);
         var count = 0;
         var evaluation = new ActivityEvaluation(m.Identity.Personality, m.Needs, m.Schedule, m.Memory,
@@ -1288,11 +1308,41 @@ public sealed partial class IntelligenceWorld
             carrying: m.CarryUntil > now);
         foreach (var id in m.Memory.Discovered.Ordered)
         {
-            if (!byAffordance.TryGetValue(id, out var a) || !Eligible(m, a)) continue;
+            if (!byAffordance.TryGetValue(id, out var a))
+            {
+                if (checks is not null) checks[index++] = new(id, id, "unknown", EligibilityFailure.Unavailable);
+                continue;
+            }
+            var failure = HardFailure(m, a);
+            if (failure != EligibilityFailure.None)
+            {
+                if (checks is not null) checks[index++] = new(id, a.Name, a.Activity, failure);
+                continue;
+            }
             var distance = Distance(o.X, o.Z, a.X, a.Z);
-            if (a != m.Goal && (!Feasible(m, a, distance) || !CanJoinResponse(a, o, now, hour, m.HasTools))) continue;
+            var trip = a == m.Goal ? default : TravelBudget(m, a, distance, hour);
+            if (!trip.Fits) failure = EligibilityFailure.Infeasible;
+            else if (a != m.Goal && !CanJoinResponse(a, o, now, hour, m.HasTools)) failure = EligibilityFailure.Response;
+            if (failure != EligibilityFailure.None)
+            {
+                if (checks is not null) checks[index++] = new(id, a.Name, a.Activity, failure,
+                    Mean: trip.Mean, Limit: trip.Limit, Constraint: trip.Constraint);
+                continue;
+            }
+            var travel = trip.Mean ?? CalendarTravel(m, distance);
+            var familiarity = m.Memory.Familiarity(id);
+            if (checks is not null)
+            {
+                var priority = CommitmentPolicy.Classify(DecisionType.ProbabilisticChoice, a.Activity, id, in m.Needs);
+                var option = sampler.Check(new(id, a.Name, a.Activity,
+                    Protected: priority != DecisionPriority.Flexible, Nearby: distance <= 18, Familiarity: familiarity,
+                    Mean: trip.Mean, Limit: trip.Limit, Constraint: trip.Constraint));
+                checks[index++] = option;
+                if (!option.Passed) continue;
+                travel = option.Sample ?? travel;
+            }
             scores[count++] = evaluation.Estimate(a, distance, m.Preferences.GetValueOrDefault(a.Activity),
-                CalendarTravel(m, distance));
+                ClockAdvances ? travel : 0, familiarity);
         }
         return scores[..count];
     }
@@ -1310,14 +1360,23 @@ public sealed partial class IntelligenceWorld
         if (AwaitingDispute(m.Identity.Id)) return false;
         // ProtectGoal scored the old destination while it was reserved. After release
         // it must pass the same travel and response checks as every other option.
-        m.Choices = Evaluate(m, observation, out var temperature);
+        var checks = new EligibilityOption[m.Memory.Discovered.Count];
+        var temperature = ActivitySelection.Temperature(randomness);
+        m.Choices = activitySelection.AssignProbabilities(ScoreActivities(m, observation, checks), temperature);
+        if (m.Choices.Count == 0 && !Array.Exists(checks, static c => c.HardPassed))
+        {
+            m.Reason = "No known activity passed the hard rules.";
+            return false;
+        }
+        var eligibility = new EligibilityTrace(baseRecall, travelVariation, ClockAdvances, Array.AsReadOnly(checks));
         if (ActivitySelection.Sample(m.Choices, m.Random) is not { } sample)
         {
-            m.Reason = "No discovered, open, compatible, unreserved affordance.";
+            m.Reason = "No activity came to mind and fit the available time. Waiting until the next decision cycle.";
+            m.Decisions.Wait(now, ++decisionSequence, m.Reason, eligibility);
             return false;
         }
         var source = hadGoal ? DecisionSource.Replanning : DecisionSource.FreeChoice;
-        StartDecision(m, sample, temperature, source);
+        StartDecision(m, sample, temperature, source, eligibility);
         return m.Goal is not null;
     }
 
@@ -1329,13 +1388,15 @@ public sealed partial class IntelligenceWorld
     /// <param name="sample">Chosen destination, random draw and winning probability interval.</param>
     /// <param name="temperature">Softmax temperature used to compute the recorded probabilities.</param>
     /// <param name="source">Whether the draw was a free choice or a reconsideration.</param>
-    private void StartDecision(Mind m, SampledChoice sample, double temperature, DecisionSource source)
+    /// <param name="eligibility">Results of the checks that produced the candidate list.</param>
+    private void StartDecision(Mind m, SampledChoice sample, double temperature, DecisionSource source,
+        EligibilityTrace? eligibility = null)
     {
         var choice = sample.Choice;
         var site = byAffordance[choice.AffordanceId];
         var reason = $"Softmax selected {choice.Activity} (utility {choice.Utility:F2}, probability {choice.Probability:0.00%}); needs, traits, schedule and travel cost contributed.";
         m.Decisions.BeginSample(now, ++decisionSequence, source, temperature, sample, m.Choices, reason, site.EventId,
-            CommitmentPolicy.Classify(DecisionType.ProbabilisticChoice, site.Activity, site.Id, in m.Needs));
+            CommitmentPolicy.Classify(DecisionType.ProbabilisticChoice, site.Activity, site.Id, in m.Needs), eligibility);
         if (!StartGoal(m, site, reason, DecisionType.ProbabilisticChoice, null))
             m.Decisions.End(now, DecisionOutcome.Abandoned, "The selected activity could not be started.");
     }

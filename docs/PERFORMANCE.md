@@ -4,6 +4,49 @@
 
 These measurements come from several stages of development. Compare runs within each section, where the hardware, workload and build settings are described together.
 
+## Activity recall and travel time
+
+The target was at most 5% more simulation time per step relative to `3f3668a`.
+All measured medians stayed inside that limit. Each comparison used the same
+settings and seed for both versions. Residents can take different routes after
+the change, so these runs measure the net effect of the new behavior and its
+recorded evidence.
+
+| Workload | Baseline ms/step | With eligibility ms/step | Change | Frame gap p95 before → after | Actual speed before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native, 300 residents and 80 vehicles | 0.8686 | 0.8289 | −4.6% | — | — |
+| Chrome, 240 residents and 60 vehicles, 1× | 0.5700 | 0.5725 | +0.4% | 10.5 → 10.6 ms | 1.00× → 1.00× |
+| Chrome, 300 residents and 80 vehicles, 4× | 0.426 | 0.421 | −1.2% | 8.9 → 8.7 ms | 3.93× → 3.95× |
+| Same 4× town with a sampled decision open | 0.441 | 0.445 | +0.9% | 8.7 → 8.8 ms | 4.03× → 3.97× |
+
+The native .NET 11 Release check used five interleaved `--engine` runs per version.
+Seed 2046 started at 2 PM with random events off. Each measured 2,000 steps of
+50 ms after warmup, including a snapshot on every step. Median managed allocation
+on the simulation thread went from 118,919 to 118,095 bytes per step.
+The separate `--allocation` run leaves events enabled and samples 1,000 steps.
+At 300 residents and 80 vehicles it allocated 113.51 MB before and 113.61 MB
+after (+0.09%). Differences were below 1% at all four tested densities.
+
+The [browser benchmark](TESTING.md#benchmarks) used three interleaved runs per
+version on an Apple M5 Max, uncapped Chrome, WebGL, Release AOT, one worker and
+a 1280 × 800 viewport. The default town ran for 10 seconds after a three-second
+warmup on Auto tier 0. Each 4× window used Efficient quality, a half-second
+warmup and 3.5 seconds of sampling. Median FPS went from 113.8 to 110.1 at 1×,
+133.5 to 137.2 at 4× and 133.0 to 139.9 with the decision open. Differences
+this small can vary from run to run.
+
+At 4× the median reported JavaScript heap went from 165.7 to 158.6 MiB with
+the story closed and from 164.4 to 173.0 MiB with a decision open. These
+snapshots exclude worker and GPU memory and depend on garbage collection.
+The inspector requests Step 1 evidence once per selected decision.
+
+A separate capacity test filled 9,600 decisions with 57,600 scored candidates
+and 330,000 eligibility results. The native save used 18,757,043 characters.
+Chrome loaded it in 926 ms, inspected a decision and exported it in 1,111 ms,
+then reloaded the 18,771,292-character result with the same recorded draws.
+This deliberately full history exercises compression. Save and load times are
+separate from simulation step timings.
+
 ## North End checks
 
 The North End groups static objects with different paint colors into shared draw calls by area. A check against all 10,764 source meshes verified their geometry, transforms, colors and shadow flags. The expanded scene went from 466 static batches to 252. At 1280 × 800 on an RTX 4090, the expanded view used 2,321 draw calls before grouping and 1,674 afterwards. Three uncapped Chrome samples per version measured 56.6–57.0 FPS before grouping and 58.8–66.4 FPS afterwards (medians of 57.0 and 65.4 FPS). Both versions used Auto tier 0 with 4× multisampling, 240 residents, 60 cars and one worker. The 390 × 844 touch viewport averaged 30 FPS at the normal headless frame cap. These short desktop samples do not measure physical phone performance.

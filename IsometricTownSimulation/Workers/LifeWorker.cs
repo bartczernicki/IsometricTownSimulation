@@ -123,6 +123,12 @@ public static partial class LifeWorker
         return JsonSerializer.Serialize(counts, WorkerJsonContext.Default.Int32Array);
     }
 
+    /// <summary>Returns Step 1 details separately from routine inspector updates.</summary>
+    [JSExport]
+    public static string Eligibility(int residentId, double decisionId) =>
+        Current.Brain.GetEligibility(residentId, checked((long)decisionId)) is { } trace
+            ? JsonSerializer.Serialize(trace, WorkerJsonContext.Default.EligibilityTrace) : "null";
+
     /// <summary>Serializes a resident or vehicle inspection for the browser.</summary>
     /// <param name="id">Entity identifier such as <c>person-12</c> or <c>car-3</c>.</param>
     /// <param name="detailed">Whether to include full inspector sections.</param>

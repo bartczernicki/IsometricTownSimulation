@@ -120,25 +120,38 @@ public sealed partial class IntelligenceWorld
     /// <param name="distance">Straight-line distance to the destination in world units.</param>
     /// <param name="atHour">Current or projected town time in fractional hours.</param>
     /// <returns>True if no applicable travel, closing or scheduling constraint rules out the visit.</returns>
-    private bool Feasible(Mind m, SemanticAffordance a, double distance, double atHour)
+    private bool Feasible(Mind m, SemanticAffordance a, double distance, double atHour) =>
+        TravelBudget(m, a, distance, atHour).Fits;
+
+    private readonly record struct TripBudget(double? Mean, double? Limit, TravelLimit Constraint)
     {
-        if (Travel is null || a.Activity == "assist") return true;
+        public bool Fits => Mean is null || Mean <= Limit;
+    }
+
+    // Reserve visit duration and onward travel first. Both gates use this same outbound budget.
+    private TripBudget TravelBudget(Mind m, SemanticAffordance a, double distance, double atHour)
+    {
+        if (Travel is null || a.Activity == "assist") return default;
         var r = m.Identity;
         var travel = Travel.Estimate(r.Id, distance, r.VehicleId);
-        var finish = travel + ActivityDuration.Estimate(a.Duration, r.Personality.Patience);
-        // The execution guard covers the entire visit, including time spent at the venue.
-        if (finish + TravelTimeEstimator.ArrivalBuffer > GoalTimeLimit) return false;
-        if (!ClockAdvances) return true;
+        var duration = ActivityDuration.Estimate(a.Duration, r.Personality.Patience);
+        var limit = GoalTimeLimit - TravelTimeEstimator.ArrivalBuffer - duration;
+        var constraint = TravelLimit.Goal;
+        if (!ClockAdvances || travel > limit) return new(travel, limit, constraint);
         if (a.Opens != 0 || a.Closes != 24)
         {
-            var remaining = (a.Closes - atHour + 24) % 24 / TownSimulation.TownHoursPerSecond;
-            if (finish > remaining) return false;
+            var remaining = (a.Closes - atHour + 24) % 24 / TownSimulation.TownHoursPerSecond - duration;
+            if (remaining < limit) (limit, constraint) = (remaining, TravelLimit.Closing);
         }
-        if (a.Activity is "work" or "deliver" || a.ResidentId == r.Id && a.Activity == "rest") return true;
-        if (NextObligation?.Invoke(r.Id, atHour) is not { } due) return true;
-        var target = due.Name == "Return home" ? r.Home : r.Workplace;
-        var onward = Distance(a.X, a.Z, target.X, target.Z);
-        var reserve = due.Name == "Return home" ? onward / 1.5 : Travel.Estimate(r.Id, onward, r.VehicleId);
-        return finish + reserve + TravelTimeEstimator.ArrivalBuffer <= due.InSeconds;
+        if (travel <= limit && a.Activity is not ("work" or "deliver") &&
+            !(a.ResidentId == r.Id && a.Activity == "rest") && NextObligation?.Invoke(r.Id, atHour) is { } due)
+        {
+            var target = due.Name == "Return home" ? r.Home : r.Workplace;
+            var onward = Distance(a.X, a.Z, target.X, target.Z);
+            var reserve = due.Name == "Return home" ? onward / 1.5 : Travel.Estimate(r.Id, onward, r.VehicleId);
+            var remaining = due.InSeconds - reserve - TravelTimeEstimator.ArrivalBuffer - duration;
+            if (remaining < limit) (limit, constraint) = (remaining, TravelLimit.Obligation);
+        }
+        return new(travel, limit, constraint);
     }
 }

@@ -13,6 +13,14 @@ export async function runControlHelpChecks() {
     const popup = document.getElementById('help-workers');
     const escape = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     try {
+        for (const [id, max] of [['baseRecall', 1], ['travelVariation', .5]]) {
+            const slider = society.querySelector('#' + id);
+            check(slider?.type === 'range' && +slider.min === 0 && +slider.max === max && +slider.step === .05,
+                'Missing or invalid eligibility control ' + id);
+            const displayed = Math.round(slider.valueAsNumber * 100) + '%';
+            check(slider.labels[0].textContent.includes(displayed) && slider.getAttribute('aria-valuetext') === displayed,
+                'Eligibility control should show a percentage for ' + id);
+        }
         check([...panel.querySelectorAll('input,select')].every(input => document.getElementById(`help-${input.id}`)),
             'A setting is missing its help');
         check(['cycle', 'weather', 'speed'].every(id => document.getElementById(`help-${id}`)),

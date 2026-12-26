@@ -50,6 +50,7 @@ public static class IntelligenceChecks
         ChoiceCaching();
         ActivityDecisions();
         IntelligenceWorld.CheckDecisionTraces();
+        IntelligenceWorld.CheckEligibility();
         EventCaching();
         GeneratedIntentReuse();
         InactiveResidentsAndViews();
@@ -384,6 +385,7 @@ public static class IntelligenceChecks
         legacy.Residents[0].Discovered.Add(legacyResponse);
         legacy.Residents[0].GoalId = legacyResponse;
         // Earlier v2 towns had no sampling evidence associated with this goal.
+        legacy.Residents[0].Eligibility = null;
         legacy.Residents[0].Memories = legacy.Residents[0].Memories.Select(m => m.Decision is { } decision
             ? m with { Decision = decision with { Evidence = null } } : m).ToList();
         legacy.Residents[0].Plan.Clear();

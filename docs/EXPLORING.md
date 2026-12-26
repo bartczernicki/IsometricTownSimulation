@@ -127,6 +127,12 @@ Choose **Expand** or **Why this choice?** to see up to 16 recorded decisions. Th
 
 Select a decision to see its explanation below the row. The graph holds your place while the town runs. Choose **Back to live** to follow the newest decision and its forecast again.
 
+In **1 · Gather Eligible Activities**, follow the counts from known activities to those that reached scoring. The winner’s charts mark what the resident remembered and how long they expected the trip to take. Open **Other activities** to see why each alternative passed or dropped out. A closed shop fails immediately. An open shop might slip the resident’s mind or take too long to reach.
+
+The pointers in Step 1 replay the recorded draws every 5.5 seconds. Choose **Pause animation** beside the heading to hold both pointers on their results. Step 5 has its own playback control. With reduced motion enabled, the pointers stay on their results.
+
+Select either percentage in Step 1 to change **Recall probability** or **Travel-time variation** under **The Artificial Society**. The defaults are 80% and 20%. Choose 100% recall and 0% variation to use only the hard rules and usual trip times. Earlier decisions keep their original values.
+
 A stroll is **Flexible**. Walking to school is **Important**. Residents protect important trips while making progress and allow time for upcoming deadlines. **Critical** plans include evacuation and emergency assistance. See the [intelligence guide](INTELLIGENCE.md#reading-a-decision-trace) for how to read the original probabilities, draws and reasons for changing plans.
 
 ## Saved memories

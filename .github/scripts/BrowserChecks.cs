@@ -22,7 +22,11 @@ builder.Logging.ClearProviders();
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 var app = builder.Build();
 if (prefix != "/") app.UsePathBase(prefix.TrimEnd('/'));
-var journeyChecks = args.Contains("JourneyGraphChecks");
+var journeyChecks = args.Contains("JourneyGraphChecks") || args.Contains("EligibilityBrowserChecks") ||
+    args.Contains("EligibilityCapacityChecks");
+if (args.Contains("EligibilityCapacityChecks"))
+    app.MapGet("/fixtures/eligibility-capacity.json", () =>
+        Results.File(Path.Combine(Repo(), "Tests", "bin", "eligibility-capacity.json"), "application/json"));
 if (journeyChecks)
 {
     foreach (var name in new[] { "MaryHarris", "ArthurClark" })
@@ -156,32 +160,49 @@ async Task CheckSetup()
         await page.ReloadAsync();
         await page.Locator("#set-up-town").ClickAsync();
     }
+    async Task CheckEligibilityControls(string recall, string variation)
+    {
+        if (await page.Locator(".control-panel.collapsed").CountAsync() > 0)
+            await page.Locator(".icon-button").ClickAsync();
+        await page.Locator(".society-controls > summary").ClickAsync();
+        Check(await page.Locator("#baseRecall").InputValueAsync() == recall &&
+            await page.Locator("#travelVariation").InputValueAsync() == variation,
+            "Town controls lost recall probability or travel-time variation.");
+    }
     await CheckLaunch("#start-town", 123);
+    await CheckEligibilityControls("0.8", "0.2");
+    await page.Locator("#baseRecall").PressAsync("Home");
+    await page.Locator("#travelVariation").PressAsync("End");
     await SaveAndReopen();
     await year.FillAsync(seed.ToString());
     await page.Locator("#continue-town").WaitForAsync();
     await people.FillAsync("124");
     await CheckLaunch("#start-town", 124);
+    await CheckEligibilityControls("0.8", "0.2");
     await SaveAndReopen();
     var saved = page.Locator("#saved-town");
     await saved.WaitForAsync();
     Check(await saved.Locator("option:enabled").CountAsync() == 2, "Fresh launch replaced an existing town.");
     Check(await page.EvaluateAsync<bool>("""
         async seed => {
-            const { listTowns } = await import('./js/town-storage.js');
+            const { listTowns, loadMemory } = await import('./js/town-storage.js');
             const towns = await listTowns(seed);
             const original = JSON.parse(towns.find(t => t.slot === null).optionsJson);
+            const memory = JSON.parse(await loadMemory(seed));
             return towns.length === 2 && original.profile.extraversion === 3 &&
-                original.sociability === 2 && original.randomness === 1;
+                original.sociability === 2 && original.randomness === 1 &&
+                [original, memory].every(town => town.baseRecall === 0 && town.travelVariation === .5);
         }
         """, seed), "Saved town lost the custom profile or decision settings.");
     var copy = await saved.EvaluateAsync<string>("(el, seed) => [...el.options].find(o => o.value && o.value !== seed).value", seed.ToString());
     await saved.SelectOptionAsync(copy);
     await CheckLaunch("#continue-town", 124);
+    await CheckEligibilityControls("0.8", "0.2");
     await SaveAndReopen();
     await saved.SelectOptionAsync(seed.ToString());
     await CheckLaunch("#continue-town", 123);
-    Console.WriteLine("Passed startup previews, random seed replay, separate saves and resume.");
+    await CheckEligibilityControls("0", "0.5");
+    Console.WriteLine("Passed startup previews, random seed replay, independent eligibility settings, separate saves and resume.");
 }
 
 try

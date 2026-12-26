@@ -86,9 +86,10 @@ internal sealed class MemoryRetention
     /// <param name="eventId">ID of the incident behind the choice, if any.</param>
     /// <param name="interruptedId">ID of the displaced decision, if any.</param>
     /// <param name="priority">Protection against later interruptions, determined at acceptance.</param>
+    /// <param name="eligibility">Recorded conditions before scoring, when available.</param>
     internal void RememberDecision(double now, long id, DecisionSource source, double temperature,
         SampledChoice sample, List<ChoiceEstimate> choices, string reason, string? eventId, long? interruptedId = null,
-        DecisionPriority? priority = null)
+        DecisionPriority? priority = null, EligibilityTrace? eligibility = null)
     {
         var choice = sample.Choice;
         var candidates = new ChoiceEstimate[Math.Min(choices.Count, CandidateLimit)];
@@ -110,7 +111,7 @@ internal sealed class MemoryRetention
             {
                 Evidence = new(id, source, choices.Count, temperature, sample.RandomDraw,
                     sample.IntervalStart, sample.IntervalEnd, other, InterruptedDecisionId: interruptedId, Priority: priority)
-                    { DrawRank = sample.DrawRank }
+                    { DrawRank = sample.DrawRank, HasEligibility = eligibility is not null, Eligibility = eligibility }
             });
         tracked = entries[^1].Episode;
     }

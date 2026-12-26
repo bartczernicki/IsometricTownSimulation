@@ -31,6 +31,8 @@ internal sealed class DecisionHistory
             records[^1] = record with { Outcome = outcome, OutcomeTime = now, OutcomeReason = reason };
     }
 
+    internal EligibilityTrace? EligibilityFor(long id) => records.FirstOrDefault(d => d.DecisionId == id)?.Eligibility;
+
     internal List<DecisionRecord>? Save() => records.Count == 0 ? null : [.. records];
 
     internal void Load(List<DecisionRecord>? saved)

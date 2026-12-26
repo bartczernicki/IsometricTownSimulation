@@ -105,6 +105,27 @@ export async function runPerformanceChecks() {
         set('debug', 'none');
         set('eventFrequency', 0);
         const rows = [];
+        // Focused paired run for the decision inspector. Both windows use the same
+        // one-worker, maximum-density town. Keep the first sampled decision pinned.
+        if (window.__oneWorker) {
+            await workers(1);
+            set('people', 300);
+            set('traffic', 80);
+            await until(() => maplewood.diagnostics().people === 300, 'dense town');
+            rows.push(await sample(1, 300, 80, 4));
+            maplewood.select('person-6');
+            await until(() => find('.journey-expand'), 'resident story');
+            find('.journey-expand').click();
+            await until(() => find('.journey-detail'), 'decision history');
+            const choice = find('.journey-node:has(.journey-calculation) .journey-step');
+            check(choice, 'No sampled decision for the inspector');
+            choice.click();
+            await until(() => find('.journey-detail .decision-scale'), 'recorded decision');
+            if (find('#baseRecall')) await until(() => find('.eligibility-summary'), 'Step 1 evidence');
+            rows.push(await sample(1, 300, 80, 4));
+            check(find('.journey-detail .decision-scale'), 'Lost the recorded decision');
+            return { rows, evidence: !!find('.eligibility-summary') };
+        }
         for (const count of [1, 2, 4]) {
             await workers(count);
             // End the single-worker sweep at the default density, then hold it fixed.

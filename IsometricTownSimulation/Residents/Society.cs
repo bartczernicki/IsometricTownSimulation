@@ -29,6 +29,7 @@ internal sealed class Society(TownSimulation town)
     private IntelligenceWorld? intelligence;
     private double motionRemainder;
     private double cognitiveRandomness = IntelligenceWorld.DefaultRandomness, cognitiveSociability = 1, cognitiveEvents = 1;
+    private double baseRecall = IntelligenceWorld.DefaultBaseRecall, travelVariation = IntelligenceWorld.DefaultTravelVariation;
     private readonly SpatialCells<Car> carCells = new();
     private bool hasYieldingDriver;
     private readonly SpatialCells<Resident> residentCells = new();
@@ -46,13 +47,15 @@ internal sealed class Society(TownSimulation town)
     internal bool HasYieldingDriver => hasYieldingDriver;
 
     /// <summary>Keeps the town’s behavior settings in sync with the decision model across memory loads.</summary>
-    /// <param name="key">Name of the randomness, sociability, or event frequency control.</param>
+    /// <param name="key">Name of the decision, sociability, or event frequency control.</param>
     /// <param name="setting">Numeric control value to retain and forward to the decision model.</param>
     internal void Configure(string key, double setting)
     {
         switch (key)
         {
             case "randomness": cognitiveRandomness = setting; break;
+            case "baseRecall": baseRecall = setting; break;
+            case "travelVariation": travelVariation = setting; break;
             case "sociability": cognitiveSociability = setting; break;
             case "eventFrequency": cognitiveEvents = setting; break;
         }
@@ -79,6 +82,8 @@ internal sealed class Society(TownSimulation town)
         };
         Configure("sociability", options.Sociability);
         Configure("randomness", options.Randomness);
+        Configure("baseRecall", options.BaseRecall);
+        Configure("travelVariation", options.TravelVariation);
         observedPeople = new AgentSample[town.Residents.Count];
         observedVehicles = new VehicleSample[town.Cars.Count];
         // Curb exclusions must see every doorway before any bay is allocated.
@@ -293,6 +298,8 @@ internal sealed class Society(TownSimulation town)
         town.Homes.ResetClock();
         town.Configure("time", intelligence.Hour);
         intelligence.Configure("randomness", cognitiveRandomness);
+        intelligence.Configure("baseRecall", baseRecall);
+        intelligence.Configure("travelVariation", travelVariation);
         intelligence.Configure("sociability", cognitiveSociability);
         intelligence.Configure("eventFrequency", cognitiveEvents);
     }

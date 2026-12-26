@@ -14,6 +14,7 @@ namespace IsometricTownSimulation.Workers;
 [JsonSerializable(typeof(int[]))]
 [JsonSerializable(typeof(LifeWorkerMetrics))]
 [JsonSerializable(typeof(InspectorReport))]
+[JsonSerializable(typeof(Intelligence.DecisionMaking.EligibilityTrace))]
 [JsonSerializable(typeof(SocietyIncident[]))]
 [JsonSerializable(typeof(MomentVisit))]
 internal partial class WorkerJsonContext : JsonSerializerContext;

@@ -155,8 +155,10 @@ public sealed partial class IntelligenceWorld
         // Recreate an older save. The clock preceded the fountain in ID order, although
         // the stored candidates were already ranked with the fountain first.
         var ordinal = JsonNode.Parse(saved)!;
+        ordinal["residents"]![0]!.AsObject().Remove("eligibility");
         var oldDecision = ordinal["residents"]![0]!["memories"]![0]!["decision"]!;
         var oldEvidence = oldDecision["evidence"]!.AsObject();
+        oldEvidence.Remove("hasEligibility");
         oldEvidence.Remove("drawRank");
         oldEvidence["intervalStart"] = .25;
         oldEvidence["randomDraw"] = .5;
@@ -211,6 +213,7 @@ public sealed partial class IntelligenceWorld
 
         var legacy = JsonNode.Parse(saved)!.AsObject();
         legacy.Remove("decisionSequence");
+        legacy["residents"]![0]!.AsObject().Remove("eligibility");
         var summary = legacy["residents"]![0]!["memories"]![0]!["decision"]!.AsObject();
         summary.Remove("evidence");
         var winner = summary["candidates"]![0]!.AsObject();

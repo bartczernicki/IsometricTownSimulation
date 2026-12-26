@@ -9,12 +9,18 @@ if (Array.IndexOf(args, "--decision-days") is var dayIndex && dayIndex >= 0)
     DecisionDayChecks.Run(dayIndex + 1 < args.Length ? int.Parse(args[dayIndex + 1]) : null);
     return;
 }
+if (args.Contains("--eligibility")) { IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckEligibility(); return; }
 if (args.Contains("--decision-journey")) { DecisionJourneyChecks.Run(); return; }
 if (args.Contains("--forecast")) { IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckForecast(); return; }
 if (args.Contains("--commitments")) { IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckCommitments(); return; }
 if (args.Contains("--cargo")) { IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckCargo(); return; }
 if (args.Contains("--decision-lifecycle")) { IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckDecisionLifecycle(); return; }
-if (args.Contains("--decision-capacity")) { DecisionCapacityChecks.Run(); return; }
+if (args.Contains("--decision-capacity"))
+{
+    var output = Array.IndexOf(args, "--memory-output");
+    DecisionCapacityChecks.Run(output >= 0 ? args[output + 1] : null);
+    return;
+}
 if (args.Contains("--station"))
 {
     IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckStationAttendance();

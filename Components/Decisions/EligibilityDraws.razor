@@ -1,0 +1,118 @@
+@using System.Globalization
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+@using static IsometricTownSimulation.Components.Decisions.DecisionNumbers
+
+@if (!Option.HardPassed)
+{
+    <p><b>Hard rule failed · @EligibilityResults.Outcome(Option.Failure)</b>. No recall or travel-time draw was made.</p>
+    @if (Option.Mean is { } typical && Option.Limit is { } limit)
+    {
+        <p>Typical trip · @Minutes(typical). @LimitDescription(limit)</p>
+    }
+}
+else if (Option.Protected)
+{
+    <p><b>Hard rules passed.</b> This activity was protected, so it went straight to scoring without a recall or travel-time draw.</p>
+}
+else
+{
+    var probability = Option.RecallProbability(Evidence.BaseRecall);
+    var result = Option.Recalled ? "Recalled" : "Overlooked";
+    <div class="eligibility-charts">
+        <div class="eligibility-recall">
+            <h6>Recall <span>· Bernoulli</span></h6>
+            @if (Option.RecallDraw is { } draw)
+            {
+                <p><b>@result</b> · A random draw below @FormulaPercent(probability) brings the activity to mind.</p>
+                <div class="eligibility-plot" role="img" aria-label="Recall probability @FormulaPercent(probability), draw @FormulaPercent(draw). @result.">
+                    <div class="eligibility-bar" style="--threshold:@Percent(probability);--draw:@draw.ToString(CultureInfo.InvariantCulture)">
+                        <b class="draw-label">Draw @FormulaPercent(draw)</b>
+                        <i class="eligibility-marker"></i>
+                    </div>
+                    <div class="eligibility-axis"><span>0%</span><span>50%</span><span>100%</span></div>
+                </div>
+                <div class="eligibility-legend">
+                    <span class="eligibility-pass">Recall @FormulaPercent(probability)</span>
+                    <span class="eligibility-miss">Miss @FormulaPercent(1 - probability)</span>
+                </div>
+            }
+            else
+            {
+                <p><b>@result · @FormulaPercent(probability)</b>. @(Option.Nearby
+                    ? "This activity was nearby, so it came to mind automatically."
+                    : "The probability fixed the outcome, so no draw was needed.")</p>
+            }
+            @if (!Option.Nearby)
+            {
+                <div class="eligibility-math">
+                    <b>Recall probability = baseline + (1 − baseline) × familiarity</b>
+                    <div>@FormulaPercent(Evidence.BaseRecall) + (100% − @FormulaPercent(Evidence.BaseRecall)) × @FormulaPercent(Option.Familiarity) ≈ <b>@FormulaPercent(probability)</b></div>
+                    <div>Familiarity = remembered visits ÷ 8, capped at 100%.</div>
+                </div>
+            }
+        </div>
+        <div class="eligibility-travel">
+            @if (!Option.Recalled)
+            {
+                <h6>Travel time</h6>
+                <p><b>Skipped.</b> The activity did not come to mind, so there was no travel-time draw or utility score.</p>
+            }
+            else if (Option.Mean is { } mean && Option.Sample is { } sample && Option.NormalDraw is { } z)
+            {
+                var sigma = EligibilityTrace.Sigma(Evidence.TravelVariation);
+                <h6>Travel time <span>· Lognormal</span></h6>
+                <p><b>@(Option.Passed ? "Fits" : "Too late")</b> · @(Option.Limit is { } maximum ? LimitDescription(maximum) : "No time limit applied.")</p>
+                <TravelDistribution Mean="mean" Sample="sample" Sigma="sigma" Limit="Option.Limit" />
+                <div class="eligibility-math">
+                    <b>Travel time = mean × exp(σ × Z − σ² ÷ 2)</b>
+                    <div>@Points(mean, 2) × exp(@Points(sigma) × (@Points(z)) − @Points(sigma)² ÷ 2) ≈ <b>@Minutes(sample)</b></div>
+                    <div>Z = @Points(z) is the standard normal draw.</div>
+                    <div>σ = √ln(1 + variation²) = √ln(1 + @Setting(Evidence.TravelVariation)²) ≈ @Points(sigma)</div>
+                </div>
+                @if (Option.Passed && Evidence.ClockAdvances)
+                {
+                    <p>Step 2 adds this time cost to the distance cost. <b>−0.03 × @Points(Math.Max(0, sample - 25), 2) min over 25 ≈ @Points(-.03 * Math.Max(0, sample - 25)) points</b></p>
+                }
+                else if (Option.Passed)
+                {
+                    <p>The town clock was held, so this trip added no time cost.</p>
+                }
+            }
+            else
+            {
+                <h6>Travel time</h6>
+                @if (Option.Mean is { } fixedTime)
+                {
+                    <p><b>@Minutes(fixedTime)</b> · @(fixedTime == 0 ? "No travel was needed." : "Travel-time variation was zero, so the typical trip time was used.")</p>
+                    @if (Option.Limit is { } cutoff) { <p>@LimitDescription(cutoff)</p> }
+                }
+                else
+                {
+                    <p>No travel estimate was available for this activity, so there was no travel-time draw.</p>
+                }
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public EligibilityTrace Evidence { get; set; } = default!;
+    [Parameter, EditorRequired] public EligibilityOption Option { get; set; }
+
+    // The parent keys this read-only view by decision and activity.
+    protected override bool ShouldRender() => false;
+
+    private static string Percent(double ratio) => ratio.ToString("0.######%", CultureInfo.InvariantCulture);
+    internal static string Minutes(double value) => $"{Points(value, 2)} min";
+    private string LimitDescription(double limit)
+    {
+        var constraint = Option.Constraint switch
+        {
+            TravelLimit.Closing => "closing time",
+            TravelLimit.Obligation => "the next obligation",
+            _ => "the time limit for this goal"
+        };
+        return limit < 0 ? $"No time remained for travel before {constraint}."
+            : $"Up to {Minutes(limit)} available for travel before {constraint}.";
+    }
+}

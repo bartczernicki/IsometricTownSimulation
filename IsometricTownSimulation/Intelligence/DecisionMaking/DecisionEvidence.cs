@@ -20,6 +20,14 @@ public sealed record DecisionEvidence(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? InterruptedDecisionId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DecisionPriority? Priority = null)
 {
+    // Requested separately when the user expands an individual decision.
+    [JsonIgnore]
+    public EligibilityTrace? Eligibility { get; init; }
+
+    // Distinguishes legacy samples from a damaged save that lost the separate Step 1 archive.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HasEligibility { get; init; }
+
     /// <summary>One-based probability rank in the full draw. Absent on older destination-ID draws.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? DrawRank { get; init; }

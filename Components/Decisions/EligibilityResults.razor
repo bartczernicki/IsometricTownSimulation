@@ -1,0 +1,115 @@
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+@using static IsometricTownSimulation.Components.Decisions.DecisionNumbers
+
+<div class="decision-formula eligibility-summary">
+    <b>Eligible = passes hard rules AND comes to mind AND trip fits the time available</b>
+    <dl>
+        <div><dt>Known activities</dt><dd>@Evidence.Options.Count</dd></div>
+        <div><dt>Passed hard rules</dt><dd>@hardPassed</dd></div>
+        <div><dt>Came to mind</dt><dd>@recalled</dd></div>
+        <div><dt>Eligible</dt><dd>@eligible</dd></div>
+    </dl>
+</div>
+<p><b>Hard rules</b> · The place must be open and available, with room for this resident. They must meet its requirements and have enough time for the usual trip and the activity.</p>
+<p><b>Uncertain conditions</b> · A flexible activity must come to mind, then the sampled trip must still fit. Nearby activities come to mind automatically. Protected activities skip both draws.</p>
+<div class="eligibility-settings">
+    <span>Town settings at this decision</span>
+    <button type="button" class="configure-eligibility" data-setting="baseRecall" @onclick="ConfigureRecall">
+        Recall probability · @FormulaPercent(Evidence.BaseRecall) <span aria-hidden="true">→</span>
+    </button>
+    <button type="button" class="configure-eligibility" data-setting="travelVariation" @onclick="ConfigureTravel">
+        Travel-time variation · @FormulaPercent(Evidence.TravelVariation) <span aria-hidden="true">→</span>
+    </button>
+</div>
+@if (winner is { } chosen)
+{
+    <div class="eligibility-winner">
+        <h5>Chosen in Step 5 · @Plan(chosen)</h5>
+        <EligibilityDraws Evidence="Evidence" Option="chosen" />
+    </div>
+}
+else if (ChosenId is null)
+{
+    <div class="eligibility-wait">
+        <h5>No activity passed</h5>
+        <p>@(Evidence.Options.Count - hardPassed) failed hard rules · @(hardPassed - recalled) did not come to mind · @(recalled - eligible) took too long.</p>
+        <p>The resident waits until the next decision cycle. No activities were scored and there was no final draw.</p>
+    </div>
+}
+@if (others.Length > 0)
+{
+    <details class="eligibility-others" open="@showOthers">
+        <summary @onclick:preventDefault @onclick="() => showOthers = !showOthers">
+            @(winner is null ? "All activities" : "Other activities") (@others.Length)
+        </summary>
+        @if (showOthers)
+        {
+            @foreach (var option in others)
+            {
+                var open = expanded.Contains(option.Id);
+                <details @key="option.Id" class="eligibility-option" data-result="@option.Failure" open="@open">
+                    <summary @onclick:preventDefault @onclick="() => Toggle(option.Id)">
+                        <span>@Plan(option)</span>
+                        <b>@Outcome(option.Failure)</b>
+                    </summary>
+                    @if (open)
+                    {
+                        <EligibilityDraws Evidence="Evidence" Option="option" />
+                    }
+                </details>
+            }
+        }
+    </details>
+}
+
+@code {
+    [Parameter, EditorRequired] public EligibilityTrace Evidence { get; set; } = default!;
+    [Parameter] public string? ChosenId { get; set; }
+    [CascadingParameter(Name = "ConfigureEligibility")] public EventCallback<string> ConfigureEligibility { get; set; }
+    private Task ConfigureRecall() => ConfigureEligibility.InvokeAsync("baseRecall");
+    private Task ConfigureTravel() => ConfigureEligibility.InvokeAsync("travelVariation");
+    private bool showOthers;
+    private readonly HashSet<string> expanded = [];
+    private EligibilityOption? winner;
+    private EligibilityOption[] others = [];
+    private int hardPassed, recalled, eligible;
+
+    protected override void OnInitialized()
+    {
+        foreach (var option in Evidence.Options)
+        {
+            if (option.Id == ChosenId) winner = option;
+            if (option.HardPassed) hardPassed++;
+            if (option.Recalled) recalled++;
+            if (option.Passed) eligible++;
+        }
+        others = Evidence.Options.Where(o => o.Id != ChosenId)
+            .OrderByDescending(o => o.Passed).ThenByDescending(o => o.HardPassed).ThenBy(o => o.Name).ToArray();
+    }
+
+    private void Toggle(string id)
+    {
+        if (!expanded.Add(id)) expanded.Remove(id);
+    }
+
+    private static string Plan(EligibilityOption option) => $"{JourneyGraph.ActionAt(option.Activity)} {option.Name}";
+
+    internal static string Outcome(EligibilityFailure reason) => reason switch
+    {
+        EligibilityFailure.None => "Eligible",
+        EligibilityFailure.Overlooked => "Did not come to mind",
+        EligibilityFailure.TooLate => "Sampled trip too long",
+        EligibilityFailure.Unavailable => "Unavailable",
+        EligibilityFailure.Closed => "Closed",
+        EligibilityFailure.TrainAbsent => "Train absent",
+        EligibilityFailure.WrongResident => "For another resident",
+        EligibilityFailure.Occupation => "Role required",
+        EligibilityFailure.Age => "Age requirement",
+        EligibilityFailure.Tools => "Tools unavailable",
+        EligibilityFailure.Incident => "Incident unknown",
+        EligibilityFailure.Full => "No room",
+        EligibilityFailure.Infeasible => "Typical trip too long",
+        EligibilityFailure.Response => "Response requirements",
+        _ => "Failed hard rules"
+    };
+}

@@ -19,6 +19,11 @@ public sealed class ResidentMemory
     /// <summary>Preserves a sampled decision if its episode was evicted during a long commitment.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MemoryEntry? RetainedDecision { get; set; }
+
+    /// <summary>Versioned Step 1 evidence keyed by decision ID. Older histories have no draws to restore.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public byte[]? Eligibility { get; set; }
+
     public List<Relationship> Relationships { get; set; } = [];
     public List<KnownInformation> Information { get; set; } = [];
     public List<string> Discovered { get; set; } = [];

@@ -19,16 +19,17 @@ internal readonly struct ActivityEvaluation(Personality personality, NeedState n
     /// <param name="distance">Straight-line distance in world units.</param>
     /// <param name="preference">Resident's learned preference for this activity.</param>
     /// <param name="travelSeconds">Estimated travel time in simulation seconds. Zero skips the extra time penalty.</param>
+    /// <param name="familiarity">Remembered visits already counted for the recall check, if available.</param>
     /// <returns>The utility score and its contributing factors before probability normalization.</returns>
     internal ActivityScore Estimate(SemanticAffordance site, double distance, double preference,
-        double travelSeconds = 0)
+        double travelSeconds = 0, double? familiarity = null)
     {
         var importance = 0d;
         foreach (var entry in schedule)
             if (entry.AppliesTo(site.Activity, hour)) importance += entry.Importance;
 
         var utility = DecisionPolicy.UtilityCore(personality, in needs, site.Activity, distance,
-            preference, importance, raining, memory.Familiarity(site.Id), sociability, out var terms);
+            preference, importance, raining, familiarity ?? memory.Familiarity(site.Id), sociability, out var terms);
         if (raining && !site.Indoor) utility += terms.Weather(-.8 * (1 + personality.Neuroticism));
         if (site.Activity == "assist") utility += terms.Assistance(1.2);
         if (site.Id == "platform") utility += terms.Destination(PlatformAdjustment(distance));
