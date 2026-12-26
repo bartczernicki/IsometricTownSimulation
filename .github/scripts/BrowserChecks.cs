@@ -1,5 +1,5 @@
 #:sdk Microsoft.NET.Sdk.Web
-#:package Microsoft.Playwright@1.56.0
+#:package Microsoft.Playwright@1.66.1
 #:property PublishAot=false
 
 // Run from the repository root against the published wwwroot. Test hooks are
