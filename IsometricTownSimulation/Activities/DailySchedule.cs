@@ -60,6 +60,11 @@ internal sealed class DailySchedule(TownSimulation town)
         nextProgram = 0;
     }
 
+    /// <summary>Check a booking again after a delay, including any intervening trip or higher-priority duty.</summary>
+    internal bool CanBook(Resident n, bool mandatory, bool scheduled = false) =>
+        !n.VehicleId.HasValue && !n.Crossing && n.VisitStage is not ("entering" or "exiting") &&
+        !duties.ContainsKey(n.Id) && !town.Scheduled.IsDining(n.Id) && town.Brain.CanAttend(n.Id, scheduled, mandatory);
+
     /// <summary>
     /// Selects an available resident by distance, accounting for indoor visits, road crossings,
     /// and any preference for a particular participant.
@@ -71,20 +76,31 @@ internal sealed class DailySchedule(TownSimulation town)
     /// <param name="preferred">Resident ID to favor if eligible and close enough, or -1 for no preference.</param>
     /// <param name="preferSameSide">Whether to add a distance penalty when reaching the destination requires crossing a road.</param>
     /// <param name="mandatory">Whether to apply the decision model’s attendance rules for a required duty.</param>
+    /// <param name="invitation">Skip people who declined or already received this invitation.</param>
+    /// <param name="lateSeatsReserved">Pupils who chose a late departure already have desks during the morning walk.</param>
     /// <returns>The best eligible resident, or <see langword="null"/> when no one qualifies.</returns>
-    internal Resident? NearbyResident(Point point, bool child = false, string? workplace = null, bool meal = false, int preferred = -1, bool preferSameSide = false, bool mandatory = false)
+    internal Resident? NearbyResident(Point point, bool child = false, string? workplace = null, bool meal = false,
+        int preferred = -1, bool preferSameSide = false, bool mandatory = false, RoutineKind? invitation = null,
+        bool lateSeatsReserved = false)
     {
         Resident? best = null;
         var distance = double.MaxValue;
         for (int i = 0; i < town.Population; i++)
         {
             var n = town.Residents[i];
-            if (n.VehicleId.HasValue || n.Crossing || n.VisitStage is "entering" or "exiting" ||
-                duties.ContainsKey(i) || town.Scheduled.IsDining(i) || !town.Brain.CanAttend(i, mandatory: mandatory)) continue;
+            if (!CanBook(n, mandatory)) continue;
             if (meal && town.Scheduled.Meals.RecentlyAte(i)) continue;
             var r = town.Brain.Residents[i];
             if (r.Role == "newsboy") continue;
             if ((r.Appearance?.Category == "child") != child || workplace != null && r.Workplace.Id != workplace) continue;
+            if (invitation is { } kind && town.Brain.Routines(i)[kind] is { } answer)
+            {
+                if (kind == RoutineKind.School)
+                {
+                    if (answer == "absent" || answer == "late" && lateSeatsReserved) continue;
+                }
+                else if (kind != RoutineKind.Garden || answer == "decline") continue;
+            }
             var d = n.Position.Distance(point);
             if (preferSameSide && town.WalkDetours.CrossesRoad(n.Position, point)) d += 36;
             if (n.VisitStage.Length > 0) d += child && town.ClockHour < 8.5 ? 35 : 2;

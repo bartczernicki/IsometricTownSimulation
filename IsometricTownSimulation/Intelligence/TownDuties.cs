@@ -214,7 +214,7 @@ public sealed partial class IntelligenceWorld
     {
         var start = dinner ? 18 : 12;
         if (!CanAttend(id) || !RequestActivity(id, place, false, DecisionType.AssignedActivity,
-            new(dinner ? "Dinner invitation" : "Lunch invitation", "The diner invited a nearby guest for the meal.",
+            new(dinner ? "Dinner visit" : "Lunch visit", "Follow through on the accepted invitation to Zofia’s.",
                 start, start + 1, Eligibility: "The resident was free to attend and a seat was available."))) return false;
         var m = minds[id];
         m.Lunch = true;

@@ -11,9 +11,13 @@ public sealed record InspectorReport(string Id, string Name, string Occupation, 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<DecisionRecord>? DecisionHistory { get; init; }
 
-    /// <summary>The active commitment with its original evidence and current progress.</summary>
+    /// <summary>The active commitment, even when newer routine choices fill the visible history.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public DecisionRecord? CurrentDecision => DecisionHistory?.FirstOrDefault(d => d.Outcome == DecisionOutcome.Pending);
+    public DecisionRecord? CurrentDecision
+    {
+        get => DecisionHistory?.FirstOrDefault(d => d.Outcome == DecisionOutcome.Pending) ?? field;
+        init;
+    }
 
     /// <summary>Live estimates for the next free choice, separate from the resident's recorded decisions.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -29,9 +29,12 @@ internal sealed class VictoryGarden(TownSimulation town)
         {
             if (town.Schedule.Duties.Values.Any(d => d.Kind == "garden" && d.Slot == row)) continue;
             var mark = row == 0 ? CabbageRow : TomatoRow;
-            var neighbor = town.Schedule.NearbyResident(mark);
-            // A distant volunteer could spend the entire morning getting here.
-            if (neighbor == null || neighbor.Position.Distance(mark) > 48) return;
+            Resident? neighbor;
+            do
+            {
+                neighbor = town.Schedule.NearbyResident(mark, invitation: RoutineKind.Garden);
+                if (neighbor == null || neighbor.Position.Distance(mark) > 48) return;
+            } while (!town.Brain.AcceptGarden(neighbor.Id));
             town.Schedule.Book(neighbor, "garden", "allotment", mark, DecisionType.AssignedActivity,
                 new("Garden work", "Help tend a row of vegetables.", 9.5, 11,
                     Eligibility: "Nearby adult available in dry weather"), row == 0 ? -Math.PI / 2 : Math.PI / 2, row);

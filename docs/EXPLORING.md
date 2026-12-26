@@ -22,6 +22,7 @@ Choose **Start New Simulation** for a fresh morning or **Continue Simulation** t
 ### Time, weather and population
 
 - Drag the time slider or choose **Town Events → Set the clock for…** to jump to a new hour without changing **Let the day unfold**. If it’s on, the clock keeps running from the new time. If it’s off, the hour stays fixed. Clock presets still hold the chosen hour.
+- A jump rebuilds the selected hour’s work, school and traffic. At noon, look for commuters’ cars near workplaces, pupils in class and traffic on the tunnel road. Crossings and occupied vehicles finish their current movement first. Moving back keeps memories, today’s choices and elapsed time.
 - The town starts with **Windy** selected. Watch gusts lift small leaves and roll twigs along the dry streets all the way to the tunnel blocks. Switch to **Clear**, **Cloudy** or **Rain** at any time. Rain brings umbrellas, puddles and a bulletin entry. Choosing a dry sky clears the rain immediately, even while paused.
 - Change the pace and population. Under **The artificial society**, adjust [Simulation Seed](STARTUP-MENU.md#changing-seeds-in-town), randomness, sociability and event frequency. The default randomness is 0.5. **Developer lens** shows navigation, traffic, social links, perception, occupancy, intentions or the spread of news.
 
@@ -119,7 +120,13 @@ Repairs take five town hours from delivery, five real minutes at **1×**. The ti
 
 ## Resident decisions
 
+Open **Town controls → The artificial society → View decision coverage** to see how many current residents have chosen between at least two options. Select **No choice yet** or filter to **Rules only**, then choose a name to see that resident’s decisions. **Refresh** updates the snapshot. The counts include earlier decisions that have left the graph. An older save starts counting when it first runs with this feature.
+
 Select a resident to see their live **Decision journey**, starting with their first plan. The compact graph shows the current plan, its priority, the previous decision when available and progress or travel time when known.
+
+A worker can choose to leave on time, leave half an hour late or miss a shift. If they go, the commute is a scheduled plan. The worker can choose a packed lunch, a short rest or more work during that shift. The graph shows the decision and keeps the shift in progress. Essential services and emergency responses keep their schedules and safety rules.
+
+On a routine card, Step 1 explains the fixed requirements and lists every possible outcome. The remaining steps show utility, temperature, probability and the recorded draw. The animation replays that draw. Moving the clock back, reloading or reopening the card keeps the same result.
 
 **What might happen next?** shows up to three likely destinations. If Mary is going to the diner, the estimates account for where she’ll be and how hungry she’ll feel after eating. Expand the other choices to see the rest. These chances assume she finishes and is free to choose. A scheduled obligation or an emergency can take precedence.
 

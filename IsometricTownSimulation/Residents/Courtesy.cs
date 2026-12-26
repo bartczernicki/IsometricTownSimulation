@@ -45,7 +45,7 @@ internal sealed class Courtesy(TownSimulation town)
             return TryRefuge(n, town.Recovery.Dispatch.Motor, tail);
         if (!town.Society.HasYieldingDriver) return false;
         foreach (var driver in town.Society.NearbyCars(n.Position, 8))
-            if (driver.Trip && driver.Status == "Yielding to a neighbor" && NeedsRoom(n.Position, driver))
+            if (driver.Trip && driver.Status == "Yielding to a neighbor" && NeedsRoom(n, driver))
                 return TryRefuge(n, driver, null);
         return false;
     }
@@ -123,6 +123,10 @@ internal sealed class Courtesy(TownSimulation town)
         foreach (var other in town.ActiveResidents)
         {
             if (other == walker) continue;
+            // A play position belongs to the pupil heading there, even before arrival.
+            if (walker.Activity == "recess" && other.Activity == "recess" &&
+                town.Schedule.Duties.TryGetValue(other.Id, out var peer) && !peer.Returning &&
+                candidate.Distance(peer.Target) < .7) return false;
             if (other.CourtesyPoint is { } reserved && reserved.Distance(candidate) < .7) return false;
             if (other.VehicleId.HasValue || other.VisitStage == "inside") continue;
             var gap = other.Position.Distance(candidate);
@@ -135,16 +139,22 @@ internal sealed class Courtesy(TownSimulation town)
     /// Checks both the current bumper and the next part of the route because a turning van’s
     /// bumper can approach a pedestrian as its center moves away.
     /// </summary>
-    /// <param name="position">Pedestrian’s world position.</param>
+    /// <param name="walker">Pedestrian whose position is checked against the waiting driver.</param>
     /// <param name="vehicle">Yielding vehicle whose departure or turn may be obstructed.</param>
     /// <returns>True if the pedestrian is within the clearance margin or near the upcoming maneuver.</returns>
-    private static bool NeedsRoom(Point position, Car vehicle)
+    private static bool NeedsRoom(Resident walker, Car vehicle)
     {
         // Keep a step of clearance beyond the .15 walking margin. A walker waiting
         // just outside that margin can still block the first few degrees of a turn.
         var margin = vehicle.Distance < vehicle.DepartureEnd ? .25 : .15;
-        return Society.VehicleClearance(position, vehicle) < margin ||
-            position.Distance(vehicle.Route.At(Math.Min(vehicle.Route.Length, vehicle.Distance + .4)).Position) < 3.5;
+        if (Society.VehicleClearance(walker.Position, vehicle) < margin) return true;
+        var next = vehicle.Route.At(Math.Min(vehicle.Route.Length, vehicle.Distance + .4));
+        if (walker.Activity != "recess") return walker.Position.Distance(next.Position) < 3.5;
+        // A van yielding at a crossing can be beside the class yet two metres
+        // clear of the pavement. Check its projected body plus a full pupil gap
+        // before breaking the line for a detour. Each step still checks traffic.
+        var body = Society.VehicleHull(next.Position, next.Yaw, vehicle.Kind);
+        return Society.VehicleClearance(walker.Position, body) < margin + .68;
     }
 
     /// <summary>

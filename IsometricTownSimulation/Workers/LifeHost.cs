@@ -105,6 +105,10 @@ public sealed class LifeHost : IAsyncDisposable
         worker is null ? local!.Brain.GetEligibility(residentId, decisionId)
             : await worker.InvokeAsync<EligibilityTrace?>("eligibility", residentId, decisionId);
 
+    /// <summary>Reads the active population once, only while reviewing decision coverage.</summary>
+    public async Task<DecisionCoverage> Coverage() => worker is null ? local!.Coverage() :
+        await worker.InvokeAsync<DecisionCoverage>("coverage");
+
     /// <summary>Requests a report for a selected resident or vehicle.</summary>
     /// <param name="id">Entity ID such as <c>person-12</c> or <c>car-3</c>.</param>
     /// <param name="detailed">Whether to include the full inspector sections.</param>

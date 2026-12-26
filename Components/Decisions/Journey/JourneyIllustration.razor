@@ -13,6 +13,35 @@
     <path d="M27 79H153" stroke-width="2.4" />
     @switch (Scene)
     {
+        case "attendance":
+            <path fill="#d59458" d="M79 72H101L109 79H71Z" />
+            <circle cx="90" cy="41" r="33" fill="#44755e" />
+            <circle cx="90" cy="41" r="27" />
+            <path d="M90 18V21M90 61V64M67 41H70M110 41H113" />
+            <path fill="none" d="M80 32L90 41L102 25" stroke-width="3" />
+            <circle cx="90" cy="41" r="3" fill="#d77544" />
+            break;
+        case "meal":
+            <rect x="43" y="68" width="107" height="7" rx="2" fill="#d59458" />
+            <path d="M120 37Q144 31 133 51Q129 56 121 55" fill="none" stroke-width="5" />
+            <path d="M120 37Q144 31 133 51Q129 56 121 55" fill="none" stroke="#fff3d6" stroke-width="2" />
+            <path d="M84 32H124L122 52Q120 64 103 64Q87 64 86 52Z" fill="#cc7144" />
+            <ellipse cx="104" cy="32" rx="20" ry="4" fill="#75452e" />
+            <path d="M99 22C90 15 105 14 99 5M108 23C99 16 114 15 108 6" fill="none" />
+            <path d="M52 58L52 46C37 33 93 21 87 41L90 58Z" fill="#edb467" />
+            <path d="M57 52L57 43Q68 35 81 40L84 52Z" fill="#ffdd9e" stroke="none" />
+            <path d="M43 55H117L106 67H54Z" fill="#a5cabd" />
+            <path d="M51 60H110" />
+            break;
+        case "rest":
+            <path d="M134 25V77M125 77H143" stroke-width="3" />
+            <path d="M119 31L125 10H143L149 31Z" fill="#efb865" />
+            <path d="M58 70V79H65L67 70M101 70L103 79H110V70" fill="#d59458" />
+            <rect x="55" y="19" width="58" height="46" rx="12" fill="#709c81" />
+            <path d="M50 48C45 39 64 36 65 48V57H103V48C106 36 122 40 118 50L115 70H53Z" fill="#44755e" />
+            <rect x="64" y="51" width="40" height="11" rx="4" fill="#a5cabd" />
+            <path d="M76 34H77M91 34H92" stroke-width="4" />
+            break;
         case "diner":
         case "market":
         case "shop":
@@ -119,17 +148,33 @@
     {
         DecisionType.EmergencyOverride => "emergency",
         DecisionType.SocialDecision => "talk",
-        _ => Step.DestinationId switch
+        DecisionType.RoutineChoice => Step.RoutineDraw?.Trace.SelectedAffordanceId switch
         {
-            "diner" or "cafe" or "library" or "newsstand" => Step.DestinationId,
-            "school" or "books" => "library",
-            "market" or "cooperative" => "market",
-            "hall" or "play" or "hopscotch" or "catch" => "play",
-            "memorial" or "garden" => "garden",
-            "press" => "newsstand",
-            var id when id?.StartsWith("bed-") == true || id?.StartsWith("home-") == true => "home",
-            _ when Step.Activity is "work" or "shop" or "groom" or "eat" or "shelter" => "shop",
-            _ => "park"
-        }
+            "on-time" or "late" or "absent" => "attendance",
+            "breakfast" or "eat" => "meal",
+            "garden" => "garden",
+            "play" => "play",
+            "diner" => "diner",
+            "cafe" => "cafe",
+            "home" or "prepare" or "read" or "radio" => "home",
+            "rest" => "rest",
+            "continue" or "check" => "shop",
+            "decline" => "park",
+            _ => Place
+        },
+        _ => Place
+    };
+
+    private string Place => Step.DestinationId switch
+    {
+        "diner" or "cafe" or "library" or "newsstand" => Step.DestinationId,
+        "school" or "books" => "library",
+        "market" or "cooperative" => "market",
+        "hall" or "play" or "hopscotch" or "catch" => "play",
+        "memorial" or "garden" or "allotment" => "garden",
+        "press" => "newsstand",
+        var id when id?.StartsWith("bed-") == true || id?.StartsWith("home-") == true => "home",
+        _ when Step.Activity is "work" or "shop" or "groom" or "eat" or "shelter" => "shop",
+        _ => "park"
     };
 }

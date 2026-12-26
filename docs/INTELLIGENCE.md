@@ -348,6 +348,50 @@ work or home. These are estimates. An unavailable destination ends the plan,
 and the 240-second goal limit includes time spent at the venue. One simulation
 second advances the moving town clock by one minute.
 
+### Decisions within a routine
+
+[`RoutineChoices`](../IsometricTownSimulation/Intelligence/RoutineChoices.cs)
+receives a small set of alternatives after the physical controller checks
+availability. Step 1 shows the prerequisites and what each alternative would
+do. Every listed option is already known. Steps 2–5 use the same signed
+utility points, configured temperature, softmax and ranked draw ranges as a
+free activity.
+
+| Opportunity | What the outcome changes |
+| --- | --- |
+| Work or school attendance | Ordinary vehicle commuters and pupils can take the usual departure, delay it by 30 town minutes or miss the session. A delay leaves the scheduled end unchanged. A late pupil keeps a desk. Rostered staff and emergency responders keep their duties. |
+| Morning and evening at home | A full breakfast, early preparation and extra rest affect different needs. Reading, radio and quiet rest do the same in the evening. Bedtime and departure remain scheduled. |
+| Mid-shift break | At work the resident can continue working, eat a packed lunch or rest. A break lasts up to 15 town minutes at the workplace. The tow operator can also use quiet time for an equipment check, lunch or rest while on call. |
+| Garden and meal invitations | A nearby adult can decline. A volunteer takes an open vegetable row. A diner chooses between available indoor and outdoor seats. Rain removes the patio and cancels gardening. |
+| After school | On a dry afternoon a pupil can visit the playground or go straight home. Rain sends everyone home. |
+
+For attendance, let `W` be 0.45 × work pressure, plus 0.45 after a missed
+session of the same kind. Let `C` be 0.15 × the planned trip in hours, capped
+at two hours of travel, and `R` be 0.18 in rain or zero otherwise.
+The three utility scores are
+
+- **On time** = 1.28 + W + 0.68 × punctuality + 0.36 × conscientiousness − 0.44 × fatigue − R − C
+- **Late** = 0.41 + W + 0.32 × (1 − punctuality) + 0.50 × fatigue − C
+- **Absent** = −0.38 × conscientiousness + 0.72 × fatigue + R + 0.20 × need for comfort
+
+These coefficients are simulation assumptions. The actual arrival still
+depends on routing, traffic and interruptions. A school trip uses the
+distance to the gate and the pupil’s brisk walking pace. A commuter uses the
+lead time built into their work trip.
+
+The draw is keyed to the town seed, resident ID, routine and day. The engine
+stores the selected option and applies its effects once. A normal midnight
+advances the day. Inspection, another schedule pass, a clock edit and a
+save/reload all reuse the recorded answer. A routine can finish while an
+earlier shift remains active. The forecast still refers to the active plan.
+
+**View decision coverage** reads a snapshot for the current population on
+request. A resident has made a choice if a free or routine draw offered at
+least two options. Rules only means every recorded decision was a rule.
+Single-option draws, accepted social interactions and eligibility waits have
+separate counts. Counters persist independently of the visible graph. A
+legacy save starts counting on upgrade and labels that shorter period.
+
 ### Reading a decision trace
 
 Select a resident. **Decision journey** appears automatically, even with just
@@ -472,13 +516,14 @@ Rule-based choices show their trigger and requirements. Conversations show both 
 [`GetCurrentDecision`](../IsometricTownSimulation/Intelligence/Decisions.cs)
 returns the active [record](../IsometricTownSimulation/Intelligence/DecisionMaking/DecisionRecord.cs)
 or `null`. `GetDecisionHistory` merges the latest 16 records across all types,
-newest first, including the active decision. The inspector shows that decision
-once, at the top. The type tells you how the activity began. A shift can win a
+newest first. The current plan remains available even when routine decisions
+follow it. The type tells you how the activity began. A shift can win a
 softmax draw or start because the schedule requires it.
 
 | Decision type | Evidence |
 | --- | --- |
 | `ProbabilisticChoice` | `ProbabilisticTrace` holds the scored alternatives, draw and winning interval. |
+| `RoutineChoice` | `RoutineDraw.Trace` holds the complete selection. `Selection` reads the trace for either kind of draw. |
 | `EligibilityWait` | Step 1 records why every remaining option dropped out. This decision completes immediately. |
 | `ScheduledObligation` | The trigger identifies the obligation and its scheduled hours when available. |
 | `ReactiveDecision` | A change in conditions prompted a response, such as moving indoors in the rain. |
@@ -806,10 +851,19 @@ and reservation rules. Their separate IDs 80–84 keep the owned fleet and
 saved identities stable. `Snapshot.Visitors` carries the active entries,
 including each supplier’s walk, remaining cargo and the owner’s progress
 toward the door. A separate random stream assigns one to four crates when
-each truck departs. A handoff reduces the remaining count by one. A missing visitor list clears the previous frame. The delivery
-bulletin follows the real unloading interval. Clock edits and reloads clear
-these temporary trips. Holding a preparation hour allows a single delivery
+each truck departs. A handoff reduces the remaining count by one. A missing
+visitor list clears the previous frame. The delivery bulletin follows the
+real unloading interval. Holding a preparation hour allows a single delivery
 per site. The road traffic slider must be above zero.
+
+Moving the clock slider rebuilds the selected hour without spending simulation
+time. Commuters keep their own vehicles. Those already on shift get a safe
+space near work if available. Rewinding before a shift restores parking near
+home. People in a crossing or vehicle finish that movement first. A clock edit
+clears old delivery runs and dispatches suppliers due at the new hour. From
+6 AM to 10 PM, a through car resumes on a clear block or enters at its gate.
+Normal arrivals then follow the day or night timetable. These changes apply
+when paused and when holding the hour as well as on a running clock.
 
 Pepper follows resident 10 using a separate position, heading and distance
 counter in `Snapshot.Pepper`. The dog can investigate a fixed tree or hydrant
@@ -1030,10 +1084,13 @@ Re-export may differ in transient fields.
 Durable memories survive the round trip. Identical restored worlds and fresh
 observations replay deterministically.
 
-Each resident keeps up to 64 episodes, including at most 16 sampled decisions
-with 12 candidates each. An active draw survives even if newer episodes push
-it out of memory. A separate history holds up to 16 rule-based and social
-decisions and waits so they never displace experiences that affect future choices.
+Each resident keeps up to 64 learning episodes. The graph independently keeps
+the last 16 free draws, each with up to 12 scored alternatives. While a draw
+is also in learning memory the two share one record. After decay or eviction
+the evidence is saved in `ArchivedDecisions`. A second list holds up to 16
+routine choices, rules, social decisions and waits. Inspection merges both
+lists by decision ID and shows the newest 16 overall. An older active plan
+is tracked separately until it closes.
 
 [EligibilityArchive](../IsometricTownSimulation/Intelligence/Memory/EligibilityArchive.cs)
 stores each decision’s settings, destination labels, first failed rule and

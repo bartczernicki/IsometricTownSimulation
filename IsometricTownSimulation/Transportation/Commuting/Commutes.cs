@@ -12,7 +12,7 @@ namespace IsometricTownSimulation.Transportation.Commuting;
 /// <summary>
 /// Plans trips between home and work and coordinates walking, driving, cycling, and vehicle retrieval.
 /// </summary>
-internal sealed class Commutes(TownSimulation town)
+internal sealed partial class Commutes(TownSimulation town)
 {
     private bool reconstructShifts = true;
 
@@ -86,28 +86,80 @@ internal sealed class Commutes(TownSimulation town)
             var home = town.Homes.Households[id];
             if (home.Commute is not { } trip) continue;
             var n = town.Residents[id];
-            if (skipped || h < 4 && !n.VehicleId.HasValue)
-            {
-                if (trip.Intent is not null) ReleaseCommute(brain, id, trip);
-                trip.Phase = CommutePhase.Waiting;
-            }
-            if (trip.Phase == CommutePhase.Finished) continue;
+            if (skipped) trip.RebuildAfterSeek = !town.Homes.OpeningMorning;
+            if (trip.Phase == CommutePhase.Finished && !trip.RebuildAfterSeek && h >= 4) continue;
             if (id >= town.Population || car.Id >= town.Traffic || car.Pending || car.Broken || town.Recovery.IsRecoveryDuty(id) ||
                 town.Events.IsInspecting(id) || trip.Intent is not null && !ReferenceEquals(trip.Intent, brain.GetCurrentIntent(id)))
             {
                 if (trip.Intent is not null) ReleaseCommute(brain, id, trip);
+                if (trip.RebuildAfterSeek || h < 4) trip.Phase = CommutePhase.Waiting;
+                trip.RebuildAfterSeek = false;
                 continue;
             }
+            // Live crossings, passengers and cars in a maneuver retain their
+            // reservations and intent until the owner is clear.
             if (n.VehicleId.HasValue || n.Crossing) continue;
+            var rebuild = trip.RebuildAfterSeek;
+            if (rebuild)
+            {
+                if (!car.Parking || car.CurrentBay < 0 || car.Trip || car.Occupants.Count != 0 ||
+                    car.TargetBay >= 0 || car.AwaitingBay) continue;
+                trip.RebuildAfterSeek = false;
+                car.Boarding = 0;
+                // An outbound journey and its shift are one duty. A long
+                // slider drag must not interrupt and reissue it every tick.
+                var onShift = h >= trip.Shift.StartHour + trip.DelayHours && h < trip.Shift.EndHour;
+                if (trip.Phase == CommutePhase.Outbound && h >= trip.Departure + trip.DelayHours && h < trip.Shift.EndHour)
+                {
+                    if (onShift) placed |= RestoreWorkParking(brain, n, car, trip);
+                    continue;
+                }
+                // A jump just beyond closing still leaves time for the ride
+                // home. Use the same travel allowance as the morning leg.
+                var headingHome = h >= trip.Shift.EndHour &&
+                    h < trip.Shift.EndHour + (trip.Shift.StartHour - trip.Departure);
+                if ((trip.Phase == CommutePhase.Working && onShift) ||
+                    (headingHome && trip.Phase is CommutePhase.Working or CommutePhase.Returning)) rebuild = false;
+            }
+            if (rebuild || h < 4)
+            {
+                if (trip.Intent is not null) ReleaseCommute(brain, id, trip);
+                trip.Phase = CommutePhase.Waiting;
+                trip.DelayHours = trip.BreakUntil = 0;
+                if (rebuild && (h < trip.Departure || h >= trip.Shift.EndHour))
+                {
+                    PlaceNear(car, home.Door);
+                    if (n.VisitStage == "inside" && n.Node == trip.Workplace && !brain.Assigned(id) &&
+                        !town.Schedule.HasDuty(id)) town.Homes.ResumeDayOut(brain, n);
+                    placed = true;
+                    continue;
+                }
+            }
             if (trip.Phase == CommutePhase.Waiting)
             {
-                if (!town.DayCycle || h < trip.Departure ||
+                if ((!town.DayCycle && !rebuild) || h < trip.Departure || h >= trip.Shift.EndHour ||
                     home.Phase != HomePhase.Away || town.Schedule.HasDuty(id) || town.Scheduled.IsDining(id) ||
                     !brain.CanAttend(id, mandatory: true) || car.CurrentBay < 0 || car.Trip ||
-                    n.VisitStage is not ("" or "inside")) continue;
-                if (h > trip.Shift.StartHour + .75)
+                    (!rebuild && n.VisitStage is not ("" or "inside"))) continue;
+                // A prior commitment can outlast the departure window. Don't issue
+                // an attendance decision that this controller can no longer honor.
+                if (!rebuild && !reconstructShifts && h > trip.Shift.StartHour + .75 &&
+                    brain.Routines(id)[RoutineKind.Work] is null) continue;
+                var ready = ReadyForWork(brain, n, trip, h);
+                var starts = trip.Shift.StartHour + trip.DelayHours;
+                if (rebuild && (!ready || h < starts))
                 {
-                    if (reconstructShifts && h < trip.Shift.EndHour)
+                    // On rewind the owner may still be at work. Start the
+                    // outbound walk from the house where the vehicle is parked.
+                    PlaceNear(car, home.Door);
+                    if (ready || n.Node == trip.Workplace && n.VisitStage == "inside")
+                        town.Homes.ArriveDuringClockJump(n, home.Door);
+                    placed = true;
+                }
+                if (!ready) continue;
+                if ((rebuild && h >= starts) || h > starts + .75)
+                {
+                    if (rebuild || reconstructShifts)
                         placed |= RestoreWorkParking(brain, n, car, trip);
                     continue;
                 }
@@ -135,7 +187,11 @@ internal sealed class Commutes(TownSimulation town)
             }
             else if (trip.Phase == CommutePhase.Working)
             {
-                if (h < trip.Shift.EndHour) continue;
+                if (h < trip.Shift.EndHour)
+                {
+                    WorkBreak(brain, n, trip, h);
+                    continue;
+                }
                 brain.EndDutyDecision(id, trip, DecisionOutcome.Completed, "The work shift ended.");
                 trip.Phase = CommutePhase.Returning;
                 StartCommuteLeg(brain, n, car, trip);
@@ -176,7 +232,7 @@ internal sealed class Commutes(TownSimulation town)
     }
 
     /// <summary>
-    /// Reconstructs a missed commute by placing an idle worker at work with parking for the return trip.
+    /// Reconstructs a missed commute by placing a worker at work with parking for the return trip.
     /// Leaves active trips and crossings intact.
     /// </summary>
     /// <param name="brain">The decision system that receives the reconstructed work duty.</param>
@@ -186,21 +242,31 @@ internal sealed class Commutes(TownSimulation town)
     /// <returns><see langword="true"/> if the commuter and vehicle were placed successfully.</returns>
     private bool RestoreWorkParking(IntelligenceWorld brain, Resident n, Car car, Commute trip)
     {
-        if (n.Walking || n.Path.Count != 0 || n.WaitingCrossing >= 0 || !car.Parking ||
+        if (!car.Parking ||
             car.Occupants.Count != 0 || car.TargetBay >= 0 || car.Boarding > 0 || car.AwaitingBay) return false;
         var work = town.Walks[trip.Workplace].Position;
-        var bay = town.Parking.Bays.Where(b => b.Position.Distance(work) <= 40 &&
-                (b.Id == car.CurrentBay || town.Society.SafeParkingSpace(car, b)))
-            .MinBy(b => b.Position.Distance(work));
-        if (bay is null) return false;
-        if (bay.Id != car.CurrentBay) town.Society.PlaceParkedVehicle(car, bay);
+        // With no legal space near the workplace the worker went on foot.
+        // Keep the original bay so the same vehicle is available at home.
+        if (trip.Phase != CommutePhase.Outbound) trip.HomeBay = car.CurrentBay;
+        trip.WorkBay = PlaceNear(car, trip.Workplace) ? car.CurrentBay : -1;
         town.Homes.ArriveDuringClockJump(n, trip.Workplace);
         n.AtWorkstation = true;
         trip.Phase = CommutePhase.Working;
-        trip.WorkBay = car.CurrentBay;
         trip.Intent = new("work", $"Working at {brain.Residents[n.Id].Workplace.Name}.",
             work.X, work.Z, false, true, false, null, null, "shift-" + n.Id, "working", town.Elapsed + 3600, []);
         AssignCommute(brain, n.Id, trip);
+        return true;
+    }
+
+    /// <summary>Uses the nearest safe bay or leaves the current reservation untouched if none is available.</summary>
+    private bool PlaceNear(Car car, int door)
+    {
+        var destination = town.Walks[door].Position;
+        var bay = town.Parking.Bays.Where(b => b.Position.Distance(destination) <= 40)
+            .OrderBy(b => b.Position.Distance(destination))
+            .FirstOrDefault(b => b.Id == car.CurrentBay || town.Society.SafeParkingSpace(car, b));
+        if (bay is null) return false;
+        if (bay.Id != car.CurrentBay) town.Society.PlaceParkedVehicle(car, bay);
         return true;
     }
 

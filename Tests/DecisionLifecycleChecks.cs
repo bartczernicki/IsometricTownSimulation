@@ -11,6 +11,7 @@ public sealed partial class IntelligenceWorld
     internal static void CheckDecisionLifecycle()
     {
         CheckDecisionOrigins();
+        CheckRetainedDecisions();
         CheckDutyOwnership();
         CheckConversationDecisions();
         CheckEmergencyDecision();

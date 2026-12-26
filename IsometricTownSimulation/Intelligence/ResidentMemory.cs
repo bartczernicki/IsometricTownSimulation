@@ -12,11 +12,19 @@ public sealed class ResidentMemory
     public Needs Needs { get; set; } = new(.2, .2, .2, .2, .1);
     public Emotion Emotion { get; set; } = new(0, .2, .1);
     public List<MemoryEntry> Memories { get; set; } = [];
-    /// <summary>Rule-based commitments are kept separate from the episodes that affect future choices.</summary>
+    /// <summary>Rule-based commitments and routine draws are independent of the episodes used for learning.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<DecisionRecord>? Decisions { get; set; }
 
-    /// <summary>Preserves a sampled decision if its episode was evicted during a long commitment.</summary>
+    /// <summary>State of routine choices and counts since the resident began tracking decisions.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RoutineState? Routines { get; set; }
+
+    /// <summary>Recent sampled choices whose episodes have already decayed or been evicted.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<MemoryEntry>? ArchivedDecisions { get; set; }
+
+    /// <summary>The single evicted sample preserved by earlier version 2 towns.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MemoryEntry? RetainedDecision { get; set; }
 

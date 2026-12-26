@@ -136,6 +136,7 @@ export async function createLifeWorker(isOwner = true) {
             workloadRevision, activeWorkers: helperWorkers.length + 1, elapsed: latest?.elapsed,
             speed: latest?.speed, paused: latest?.paused }),
         eligibility: (residentId, decisionId) => json('Eligibility', [residentId, decisionId]),
+        coverage: () => json('Coverage', []),
         inspect: (id, detailed = true, graph = false) => json('Inspect', [id, detailed, graph]),
         incidents: () => json('Incidents', []),
         startApartmentFire: id => call('StartApartmentFire', [id]),
@@ -963,6 +964,11 @@ function renderFrame(now) {
         }
     }
     if (!state.snapshot.paused || state.cinematic || state.viewTween) wake(state);
+}
+
+export function toggleCoverage(dialog, open) {
+    if (open) dialog.showModal();
+    else dialog.close();
 }
 
 export function showSeedChoice(dialog) {

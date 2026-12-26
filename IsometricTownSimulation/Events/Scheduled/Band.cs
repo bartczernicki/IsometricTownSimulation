@@ -20,6 +20,7 @@ internal sealed class Band(TownSimulation town)
     // Reserve a trip back home before the lunch crowd disperses. At the
     // initial held 3:30 PM start the musicians can already set out on foot.
     private double BandCall => town.DayCycle ? 10 : 15.5;
+    private bool finishClockChange;
 
     /// <summary>
     /// Works backward from the concert start using the route from home, including crossings,
@@ -75,7 +76,14 @@ internal sealed class Band(TownSimulation town)
     /// <param name="skipped">Whether a clock jump may have skipped part of the journey.</param>
     private void PlanMusicians(IntelligenceWorld brain, double h, bool wet, bool skipped)
     {
-        if (wet || h < BandCall || h >= 17 || town.Program.IsResolved("concert")) return;
+        if (wet || h < BandCall || h >= 17 || town.Program.IsResolved("concert"))
+        {
+            finishClockChange = false;
+            return;
+        }
+        // Old appointments release after this pass. Musicians leaving a doorway or
+        // finishing a crossing must wait, but they missed the same trip as the others.
+        finishClockChange |= skipped;
         for (var slot = 0; slot < Instruments.Length; slot++)
         {
             if (town.Schedule.Duties.Values.Any(d => d.Kind == "band" && d.Slot == slot)) continue;
@@ -86,7 +94,7 @@ internal sealed class Band(TownSimulation town)
                     && !town.Schedule.HasDuty(n.Id) && !town.Scheduled.IsDining(n.Id) && !n.Crossing && !n.VehicleId.HasValue
                     && n.VisitStage is "" or "inside" && brain.CanAttend(n.Id, scheduled: true, mandatory: true))
                 .MinBy(n => town.WalkPosition(town.Homes.HomeDoor(n.Id)).Distance(DailySchedule.Bandstand));
-            if (musician == null) break;
+            if (musician == null) return;
             var door = town.Homes.HomeDoor(musician.Id);
             var mark = DailySchedule.Bandstand + new Point((slot - 1.5) * .97, slot is 1 or 2 ? -.42 : .35);
             var member = town.Schedule.Book(musician, "band", "gazebo", town.WalkPosition(door), DecisionType.AssignedActivity,
@@ -97,7 +105,7 @@ internal sealed class Band(TownSimulation town)
             member.Meeting = mark;
             // Reconstruct a missed departure on a moving clock. At a held
             // 4 PM we can watch each person walk all the way from home.
-            if (skipped || town.Elapsed <= FixedStep)
+            if (finishClockChange || town.Elapsed <= FixedStep)
             {
                 if (town.DayCycle && h >= member.LeaveHome)
                 {
@@ -108,6 +116,7 @@ internal sealed class Band(TownSimulation town)
                 else town.Homes.ArriveDuringClockJump(musician, door);
             }
         }
+        finishClockChange = false;
     }
 
     /// <summary>

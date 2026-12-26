@@ -27,6 +27,11 @@ internal static class MemoryChecks
         choices.Clear();
         IntelligenceChecks.Check(candidates.Count == 12 && candidates[0].AffordanceId == "site-13" && candidates[^1].AffordanceId == "site-1",
             "A decision keeps a snapshot of its strongest alternatives and low-probability winner");
+        memory.Decay(2_000, 1_900);
+        IntelligenceChecks.Check(memory.Count == 0 && memory.Familiarity("library") == 0 &&
+            memory.SampledDecisions().SequenceEqual(decisions.AsEnumerable().Reverse()) &&
+            memory.ArchivedDecisions()!.SequenceEqual(decisions),
+            "Forgetting all visits and choices clears familiarity while inspection keeps the newest sixteen draws");
 
         var history = new MemoryRetention();
         history.Remember(0, "activity", "expired", null, null, 1);

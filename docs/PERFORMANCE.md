@@ -4,6 +4,83 @@
 
 These measurements come from several stages of development. Compare runs within each section, where the hardware, workload and build settings are described together.
 
+## Routine decisions and clock changes
+
+The budget was at most 5% more simulation time per step compared with
+`33546a9`. The medians below come from five paired runs on each build.
+The order of the builds alternated between pairs. Both used the same seeds,
+initial settings and times. New choices and reconstructed traffic change
+which journeys actually take place.
+
+| Workload | Before ms/step | After ms/step | Change | Frame gap p95 before → after | Speed before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native, 300 residents and 80 vehicles | 0.8497 | 0.8011 | −5.7% | — | — |
+| Chrome, 240 residents and 60 vehicles, 1× | 0.566 | 0.563 | −0.5% | 10.4 → 10.3 ms | 1.00× → 1.00× |
+| Chrome, 300 residents and 80 vehicles, 4× | 0.427 | 0.426 | −0.2% | 8.0 → 8.4 ms | 3.99× → 3.99× |
+| Same 4× town with a sampled decision open | 0.439 | 0.447 | +1.8% | 8.4 → 9.5 ms | 3.95× → 4.03× |
+
+An earlier three-pair check measured +5.8% at 4× with the graph closed.
+The engine now calculates a resident’s walking rhythm only when needed
+and copies complete observations in ID order in one pass. Partial and
+reordered frames still use the individual validation path. All eight replay
+hashes matched the build immediately before these optimizations.
+
+The native .NET 11 Release `--engine` run used seed 2046 at 2 PM with
+incidents off and 2,000 steps after warmup, including a snapshot each step.
+Snapshot creation by itself rose from 0.116 to 0.127 ms. Total allocation
+on the simulation thread went from 118,129 to 118,940 bytes per step (+0.7%).
+The separate 1,000-step `--allocation` run with incidents on went from
+113.85 to 120.97 MB (+6.3%) at 300/80, 102.86 to 100.22 MB at 240/60,
+77.30 to 79.60 MB at 120/30 and 60.47 to 60.33 MB at 0/0.
+
+The [browser checks](TESTING.md#benchmarks) used Release AOT, WebGL, uncapped
+Chrome at 1280 × 800 on an Apple M5 Max with one simulation worker. Each
+1× sample ran for 10 seconds on Auto tier 0 after a three-second warmup.
+Both 4× samples used Efficient quality for 3.5 seconds after half a second
+of warmup. Median FPS changed from 117.1 to 118.5 at 1×, 146.4 to 146.0 at
+4× and 141.6 to 135.3 with the graph open. At 4× the reported JavaScript
+heap changed from 163.3 to 164.5 MiB and from 177.7 to 177.9 MiB with
+the graph open. These readings exclude worker and GPU memory.
+
+### Sustained 4× playback
+
+One paired `DayPaceChecks` run per build followed 24 town hours at 300/80
+with the usual incidents and automatic saves. Both runs kept all 80 local
+vehicles in the simulation and reached save revision 44. The recorded frame
+gap at the 95th percentile was 8.4 ms on both builds and the 99th percentile
+was 9.2 ms on both.
+
+| Full-day browser measure | Before | After |
+| --- | ---: | ---: |
+| Actual speed | 4.001× | 4.000× |
+| Simulation time per step | 0.548 ms | 0.536 ms |
+| Serialization per step | 0.060 ms | 0.062 ms |
+| Frames per second | 198.7 | 198.2 |
+| Longest frame gap | 94.2 ms | 148.0 ms |
+| Gaps over 100 ms | 0 | 1 |
+| Largest sampled JavaScript heap | 312.1 MiB | 443.6 MiB |
+| Final JavaScript heap | 132.2 MiB | 164.1 MiB |
+
+The heap was sampled every four simulated hours. Garbage collection affects
+individual readings. The largest reading on the new build fell to 212.2 MiB
+at the next sample. This comparison captures one day per version and cannot
+establish the frequency or cause of the longest frame gap.
+
+### Decision coverage
+
+A 24-hour run per seed at 4× used seeds 1946 through 1950 with 240 residents
+and 60 vehicles. Sampling each history every five town minutes captured
+every decision ID, including choices that later left the graph. Before the
+change, 179 of 1,200 residents had no activity draw. Counting only decisions
+with at least two options raised that number to 202. After the change all
+1,200 made a multi-option choice. This is an observed outcome in these five
+towns. Residents have no quota for choices.
+
+In a separate five-day run at 300/80, the simulation recorded 28,830
+decisions. Saving and reloading at the end of every day preserved the
+individual counts and the IDs in each graph. The fifth save used the
+existing compressed format for long histories.
+
 ## Activity recall and travel time
 
 The target was at most 5% more simulation time per step relative to `3f3668a`.

@@ -3,7 +3,13 @@
 @using static IsometricTownSimulation.Intelligence.InspectorRow
 
 <section class="journey-forecast" aria-label="Possible next choices" data-after="@Forecast.DecisionId">
-    <div class="forecast-title">What might happen next?</div>
+    <div class="forecast-title">
+        What might happen next?
+        @if (ActivePlan is not null)
+        {
+            <div class="forecast-plan">After @ActivePlan</div>
+        }
+    </div>
     @if (Forecast.Obligation is { Length: > 0 } duty)
     {
         <strong class="forecast-duty">Scheduled · @duty</strong>
@@ -33,13 +39,14 @@
         @Forecast.Explanation
         @if (Forecast.Candidates.Count > 0)
         {
-            <span>These estimates assume every listed activity comes to mind and each trip takes its usual time.</span>
+            <span> These estimates assume every listed activity comes to mind and each trip takes its usual time.</span>
         }
     </div>
 </section>
 
 @code {
     [Parameter, EditorRequired] public DecisionForecast Forecast { get; set; } = default!;
+    [Parameter] public string? ActivePlan { get; set; }
     private const int Limit = 3;
     private static RenderFragment Option(ForecastCandidate c) => @<div class="forecast-option" data-option="@c.AffordanceId">
         <span>@JourneyGraph.ActionAt(c.Activity) @c.DisplayName</span>

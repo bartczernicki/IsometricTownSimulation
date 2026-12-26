@@ -16,6 +16,7 @@ internal static class EligibilityArchive
     internal static byte[]? Capture(ResidentMemory resident)
     {
         var count = resident.Memories.Count(m => m.Decision?.Evidence?.Eligibility is not null) +
+            (resident.ArchivedDecisions?.Count(m => m.Decision?.Evidence?.Eligibility is not null) ?? 0) +
             (resident.RetainedDecision?.Decision?.Evidence?.Eligibility is null ? 0 : 1) +
             (resident.Decisions?.Count(r => r.Eligibility is not null) ?? 0);
         if (count == 0) return null;
@@ -62,6 +63,9 @@ internal static class EligibilityArchive
         }
         foreach (var entry in resident.Memories)
             if (entry.Decision?.Evidence is { Eligibility: { } trace } sample) Write(sample.DecisionId, trace);
+        if (resident.ArchivedDecisions is { } archive)
+            foreach (var entry in archive)
+                if (entry.Decision?.Evidence is { Eligibility: { } trace } sample) Write(sample.DecisionId, trace);
         if (resident.RetainedDecision?.Decision?.Evidence is { Eligibility: { } last } retained) Write(retained.DecisionId, last);
         if (resident.Decisions is { } records)
             foreach (var record in records)
@@ -145,6 +149,8 @@ internal static class EligibilityArchive
             return entry with { Decision = decision with { Evidence = evidence with { Eligibility = trace } } };
         }
         for (var i = 0; i < resident.Memories.Count; i++) resident.Memories[i] = Attach(resident.Memories[i]);
+        if (resident.ArchivedDecisions is { } archive)
+            for (var i = 0; i < archive.Count; i++) archive[i] = Attach(archive[i]);
         if (resident.RetainedDecision is { } retained) resident.RetainedDecision = Attach(retained);
         if (resident.Decisions is { } records)
             for (var i = 0; i < records.Count; i++)

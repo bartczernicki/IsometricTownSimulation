@@ -9,6 +9,18 @@
         <p>Residents give new plans time to work. Once that time expires, a flexible trip can change if another eligible option scores more than 1.4 points higher or the current option is missing.</p>
         <p>Progress protects important plans. Urgent needs and emergencies can take priority.</p>
     }
+    else if (Topic == "Eligible activities" && Record.RoutineDraw is { } routine)
+    {
+        <p><b>@Record.Trigger.Rule</b> sets the options for this decision. The resident considers them automatically once the fixed requirement is met.</p>
+        @if (routine.Trace.CandidateCount == 1)
+        {
+            <p>Only one option qualifies. Every draw in Step 5 selects it.</p>
+        }
+        else
+        {
+            <p>The resident scores these @routine.Trace.CandidateCount options in Step 2. Step 5 uses their probabilities to pick one. The draw settles this choice alone.</p>
+        }
+    }
     else if (Topic == "Eligible activities")
     {
         <p>The town checks whether the destination is open, has room for the resident and can be reached in time.</p>
@@ -30,7 +42,7 @@
             <p>No activity passed, so the resident waits until the next decision cycle. There is no utility score or final draw.</p>
         }
     }
-    else if (Record.ProbabilisticTrace is { } trace)
+    else if (Record.Selection is { } trace)
     {
         var chosen = trace.SelectedCandidate;
         var name = chosen.DisplayName ?? chosen.AffordanceId;
@@ -38,8 +50,23 @@
         {
             case "Utility":
                 <b>@UtilityFormula(Record)</b>
-                <p>Hunger can add points to a meal. A long trip subtracts points. Adding all the signed contributions gives the score, which can be negative. Even a negative score can win.</p>
+                @if (Record.RoutineDraw is not null)
+                {
+                    <p>@chosen.Reason</p>
+                    <p>Positive points make this option more attractive. Negative points make it less attractive. Even a negative score can win.</p>
+                }
+                else
+                {
+                    <p>Hunger can add points to a meal. A long trip subtracts points. Adding all the signed contributions gives the score, which can be negative. Even a negative score can win.</p>
+                }
                 <p>@Equation(chosen)</p>
+                break;
+            case "Travel cost" when Record.RoutineDraw is not null:
+                var cost = trace.Candidates.Min(c => c.UtilityBreakdown?.TravelCost ?? 0);
+                const double rate = IntelligenceWorld.AttendanceTravelCost;
+                <b>Travel cost = −@Setting(rate) × trip hours</b>
+                <p>Leaving on time or late uses the scheduled travel estimate, capped at @IntelligenceWorld.AttendanceTravelLimit hours. Skipping the trip costs no travel points.</p>
+                <p>−@Setting(rate) × @Points(-cost / rate) ≈ <b>@Points(cost) points</b></p>
                 break;
             case "Travel cost":
                 <p>The base cost is straight-line distance × (0.013 + 0.012 × (1 − patience)). A patient resident loses fewer points per unit of distance.</p>
@@ -120,10 +147,13 @@
     private static readonly double[] Examples = [0, IntelligenceWorld.DefaultRandomness, 1];
     private string Preview => Topic switch
     {
+        "Eligible activities" when Record.RoutineDraw is not null => "The routine sets a fixed requirement. The resident chooses from the options that meet it.",
         "Eligible activities" => "The resident can choose only from activities they know about and can do at the time of the decision.",
         "Utility" => "How attractive this option was to the resident, in points. Higher scores increase the probability of selection.",
+        "Travel cost" when Record.RoutineDraw is not null => "Points deducted for the time required to travel to work or school.",
         "Travel cost" => "Points deducted for the trip, based on distance, patience and any extra travel penalties.",
         "Temperature" => TemperatureCalculation.Explanation,
+        "Probability" when Record.RoutineDraw is not null => "This option’s share of the total weight of all eligible options.",
         "Probability" => "This option’s share of the total weight of all eligible activities.",
         "Random draw" => "The town picks one point on the bar at random. The option at that point wins.",
         "Softmax" => "The formula that turns utility scores into probabilities totaling 100%.",

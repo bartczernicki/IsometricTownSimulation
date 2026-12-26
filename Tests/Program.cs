@@ -4,6 +4,13 @@ using IsometricTownSimulation.Residents;
 using IsometricTownSimulation.Snapshots;
 using IsometricTownSimulation.Transportation.Vehicles;
 
+if (Array.IndexOf(args, "--routines") is var routineIndex && routineIndex >= 0)
+{
+    var output = Array.IndexOf(args, "--memory-output");
+    RoutineChecks.Run(routineIndex + 1 < args.Length && int.TryParse(args[routineIndex + 1], out var count)
+        ? count : 1, output >= 0 ? args[output + 1] : null);
+    return;
+}
 if (Array.IndexOf(args, "--decision-days") is var dayIndex && dayIndex >= 0)
 {
     DecisionDayChecks.Run(dayIndex + 1 < args.Length ? int.Parse(args[dayIndex + 1]) : null);
@@ -21,6 +28,7 @@ if (args.Contains("--decision-capacity"))
     DecisionCapacityChecks.Run(output >= 0 ? args[output + 1] : null);
     return;
 }
+if (args.Contains("--clock-seek")) { TownSimulation.CheckClockSeeks(); return; }
 if (args.Contains("--station"))
 {
     IsometricTownSimulation.Intelligence.IntelligenceWorld.CheckStationAttendance();

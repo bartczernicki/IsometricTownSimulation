@@ -4,7 +4,7 @@
 @using static IsometricTownSimulation.Components.Decisions.DecisionNumbers
 
 @{
-    var trace = Record.ProbabilisticTrace!;
+    var trace = Record.Selection!;
     var chosen = trace.SelectedCandidate;
 }
 <div class="journey-calculation">
@@ -13,7 +13,7 @@
         foreach (var (label, contribution) in DecisionMath.Factors)
         {
             var value = contribution(breakdown);
-            if (value == 0 && label != "Travel cost") continue;
+            if (value == 0 && (label != "Travel cost" || Record.RoutineDraw is not null)) continue;
             <div class="journey-factor">
                 <span>@label</span>
                 @if (label == "Travel cost")

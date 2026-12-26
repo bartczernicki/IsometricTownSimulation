@@ -520,6 +520,18 @@ public partial class App : IAsyncDisposable
     // -----------------------------------------------------------------------------
 
     private async Task RelatedStory(string id) { following = cinematic = false; await View("story", id); }
+    private bool coverageOpen;
+    private void OpenCoverage() => coverageOpen = true;
+    private void CoverageError(string message)
+    {
+        coverageOpen = false;
+        notice = $"Couldn’t display decision coverage. {message}";
+    }
+    private async Task CloseCoverage(int? id)
+    {
+        coverageOpen = false;
+        if (id is int resident && resident < people) await RelatedStory($"person-{resident}");
+    }
     private async Task ClearSelection() { selected = null; inspector = null; following = false; await View("follow", ""); await View("clearSelection", true); }
 
     [JSInvokable] public async Task ShowStory(TownStory story)

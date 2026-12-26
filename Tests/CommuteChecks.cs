@@ -74,12 +74,17 @@ public sealed partial class TownSimulation
         // Start in the afternoon, park after work and wake up the next morning.
         for (var i = 0; i < 12 / TownHoursPerSecond; i++) Advance(.25);
         Check(hour is >= 3 and < 4, "The day must wrap from afternoon to the following morning");
-        HashSet<int> morning = [], atWork = [], returning = [], finished = [];
+        HashSet<int> morning = [], atWork = [], returning = [], arrived = [], finished = [];
         var concurrent = 0;
         var held = false;
-        for (var i = 0; i < 20 / TownHoursPerSecond && hour < 23; i++)
+        for (var i = 0; i < 20 / TownHoursPerSecond / FixedStep && hour < 23; i++)
         {
-            Advance(.25);
+            // At 4× a whole second passes per sample. An early returner can
+            // finish the trip and leave again before the next sample. Observe
+            // each fixed step at the door to verify the actual arrival.
+            var atDoor = cars.Take(traffic).Any(c => Homes.Households[c.OwnerId].Commute?.Phase == CommutePhase.Returning &&
+                neighbors[c.OwnerId].VisitStage is "entering" or "inside");
+            Advance(atDoor ? FixedStep / speed : .25);
             var moving = 0;
             foreach (var car in cars.Take(traffic))
             {
@@ -102,9 +107,10 @@ public sealed partial class TownSimulation
                     atWork.Add(car.Id);
                 }
                 if (riding && trip.Phase == CommutePhase.Returning && atWork.Contains(car.Id)) returning.Add(car.Id);
-                if (trip.Phase == CommutePhase.Finished && returning.Contains(car.Id) &&
+                if (returning.Contains(car.Id) &&
                     n.Node == Homes.Households[n.Id].Door && n.VisitStage == "inside" && n.VehicleId is null &&
-                    car.CurrentBay >= 0 && car.CurrentBay != trip.WorkBay) finished.Add(car.Id);
+                    car.CurrentBay >= 0 && car.CurrentBay != trip.WorkBay) arrived.Add(car.Id);
+                if (trip.Phase == CommutePhase.Finished && arrived.Contains(car.Id)) finished.Add(car.Id);
             }
             concurrent = Math.Max(concurrent, moving);
             if (!held && hour > 12)

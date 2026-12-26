@@ -322,7 +322,7 @@ export async function runJourneyGraphChecks() {
         const leader = trace.candidates.find(c => c.utility === best);
         const inputs = el('.journey-detail .weight-inputs');
         check(inputs?.checkVisibility() && math(inputs.innerText).includes(
-            math(`Utility ${candidate.utility.toFixed(4)} Highest utility ${best.toFixed(4)} (${leader.displayName}) Temperature ${trace.temperature}`)),
+            math(`Utility ${candidate.utility.toFixed(4)} (${candidate.displayName}) Highest utility ${best.toFixed(4)} (${leader.displayName}) Temperature ${trace.temperature}`)),
             'The weight must identify the selected score, highest-scoring option and recorded temperature');
         if (id === 1214) {
             const range = '0.00342%+1.49%+0.09%+0.18%+0.11%≈1.87%';

@@ -143,6 +143,10 @@
                 <input id="people" type="range" min="0" max="@TownSetupOptions.MaxPeople" step="1" value="@people" @oninput="ChangePeople" />
                 <details class="society-controls">
                     <summary>THE ARTIFICIAL SOCIETY</summary>
+                    @if (!ConfiguringDecision)
+                    {
+                        <button id="decision-coverage" aria-haspopup="dialog" @onclick="OpenCoverage">View decision coverage</button>
+                    }
                     <div class="control-row density">
                         <label class="control-label" for="randomness">BEHAVIORAL RANDOMNESS <span>@DecisionNumbers.Setting(randomness)</span></label>
                         <ControlHelp Id="randomness" Title="Behavioral randomness" Text="Lower values make residents favor their strongest needs more consistently. Higher values make their choices less predictable." />
@@ -197,6 +201,10 @@
             </div>
         }
     </aside>
+    @if (coverageOpen && simulation is { } host && module is not null)
+    {
+        <CoverageDialog Host="host" Module="module" OnClose="CloseCoverage" OnError="CoverageError" />
+    }
     @if (seedChoices.Length > 0)
     {
         var targetSeed = seedChoices[0].Seed;

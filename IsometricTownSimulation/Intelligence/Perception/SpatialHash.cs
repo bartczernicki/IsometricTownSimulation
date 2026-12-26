@@ -23,10 +23,10 @@ internal sealed class SpatialHash
 
     /// <summary>Replaces the spatial index with this tick's active outdoor pedestrians.</summary>
     /// <param name="observations">Physical samples to group by world position.</param>
-    public void Rebuild(IEnumerable<AgentSample> observations)
+    public void Rebuild(ReadOnlySpan<AgentSample> observations)
     {
         cells.Clear();
-        foreach (var observation in observations)
+        foreach (ref readonly var observation in observations)
         {
             if (!observation.Active || observation.Inside || observation.VehicleId is not null) continue;
             var (x, z) = Key(observation.X, observation.Z);
@@ -40,7 +40,7 @@ internal sealed class SpatialHash
     /// </summary>
     /// <param name="counts">Output indexed by resident ID, cleared first and capped at nine per resident.</param>
     /// <param name="observations">Samples from the current index rebuild, including riders.</param>
-    public void FillCrowds(Span<int> counts, IReadOnlyList<AgentSample> observations)
+    public void FillCrowds(Span<int> counts, ReadOnlySpan<AgentSample> observations)
     {
         counts.Clear();
         var occupied = cells.Occupied;
@@ -59,7 +59,7 @@ internal sealed class SpatialHash
         }
 
         // Riders see the walkers around them without adding to their crowd.
-        foreach (var person in observations)
+        foreach (ref readonly var person in observations)
             if (person is { Active: true, Inside: false, VehicleId: not null })
                 counts[person.Id] = CountCrowd(person.X, person.Z);
     }

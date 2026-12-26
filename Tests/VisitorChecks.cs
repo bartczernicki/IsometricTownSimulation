@@ -119,9 +119,15 @@ public sealed partial class TownSimulation
         {
             moving.Configure("time", h);
             Check(!moving.Visitors.ActiveVisitors().Any(), "Clock edit retained a visitor");
+            moving.Advance(0);
+            Check(moving.Visitors.ActiveVisitors().Count() == (h == 10 ? 1 : 0),
+                "Daytime edits should resume one through trip and keep the quiet night schedule");
+            var entering = moving.Visitors.Vehicles.Select(c => c.Revision).ToArray();
             var start = moving.elapsed;
             var max = h == 10 ? 120 : 240;
-            while (!moving.Visitors.ActiveVisitors().Any() && moving.elapsed - start <= max) moving.Advance(.25);
+            // Measure the next normal arrival separately from the trip already underway.
+            while (!moving.Visitors.ActiveVisitors().Any(c => c.Revision != entering[c.Id - Visitors.FirstVisitor]) &&
+                moving.elapsed - start <= max) moving.Advance(.25);
             Check(moving.elapsed - start >= max - 60 && moving.elapsed - start <= max + .3 &&
                 moving.Visitors.ActiveVisitors().Count() is 1 or 2 && moving.Visitors.ActiveVisitors().All(c => c.Kind == "sedan"),
                 "Unexpected through traffic count or day/night cadence");

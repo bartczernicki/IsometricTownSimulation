@@ -22,8 +22,11 @@ builder.Logging.ClearProviders();
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 var app = builder.Build();
 if (prefix != "/") app.UsePathBase(prefix.TrimEnd('/'));
-var journeyChecks = args.Contains("JourneyGraphChecks") || args.Contains("EligibilityBrowserChecks") ||
-    args.Contains("EligibilityCapacityChecks");
+var journeyChecks = args.Contains("JourneyGraphChecks") || args.Contains("RoutineGraphChecks") || args.Contains("EligibilityBrowserChecks") ||
+    args.Contains("EligibilityCapacityChecks") || args.Contains("CoverageChecks") || args.Contains("RoutineDayChecks");
+if (args.Contains("RoutineDayChecks"))
+    app.MapGet("/fixtures/routine-day.json", () =>
+        Results.File(Path.Combine(Repo(), "Tests", "bin", "routine-day.json"), "application/json"));
 if (args.Contains("EligibilityCapacityChecks"))
     app.MapGet("/fixtures/eligibility-capacity.json", () =>
         Results.File(Path.Combine(Repo(), "Tests", "bin", "eligibility-capacity.json"), "application/json"));

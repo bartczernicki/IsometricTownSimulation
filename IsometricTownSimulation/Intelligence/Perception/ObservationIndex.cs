@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace IsometricTownSimulation.Intelligence.Perception;
 
 /// <summary>
@@ -10,6 +12,15 @@ internal sealed class ObservationIndex<T>(int capacity) where T : struct
     private readonly int[] positions = new int[capacity];
     private readonly List<T> values = new(capacity);
     public IReadOnlyList<T> Values => values;
+    public ReadOnlySpan<T> Samples => CollectionsMarshal.AsSpan(values);
+
+    /// <summary>Copies a complete frame in ID order without retaining the host's mutable buffer.</summary>
+    public void ReplaceOrdered(ReadOnlySpan<T> samples)
+    {
+        if (values.Count != samples.Length) CollectionsMarshal.SetCount(values, samples.Length);
+        samples.CopyTo(CollectionsMarshal.AsSpan(values));
+        for (int id = 0; id < samples.Length; ++id) positions[id] = id + 1;
+    }
 
     /// <summary>Starts a new observation pass by removing samples and resetting the ID lookup.</summary>
     public void Clear()

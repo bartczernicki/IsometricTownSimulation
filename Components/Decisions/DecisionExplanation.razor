@@ -4,7 +4,7 @@
 @using IsometricTownSimulation.Intelligence.DecisionMaking
 
 @{
-    var trace = Record.ProbabilisticTrace;
+    var trace = Record.Selection;
     var commitment = Record.Commitment;
 }
 @if (Embedded)
@@ -37,7 +37,7 @@ else
                 @if (trace is not null) { <span>@Chance(trace.SelectedCandidate.Probability)</span> }
             </strong>
             @PriorityBadge()
-            <small class="decision-type">@Label(Record.DecisionType)@(commitment?.Type == DecisionType.ContinuedCommitment ? " · Continuing" : "")</small>
+            <small class="decision-type">@Label(Record.DecisionType)@(Record.RoutineDraw is not null ? $" · {Record.Trigger.Rule}" : commitment?.Type == DecisionType.ContinuedCommitment ? " · Continuing" : "")</small>
             @if (trace is not null) { <small> · @Ranking(trace)</small> }
         </summary>
         @if (expanded)
@@ -63,7 +63,7 @@ else
         }
     </text>;
     private RenderFragment Evidence() => @<div class="decision-body">
-        @if (Record.DecisionType != DecisionType.EligibilityWait && (Record.Priority is not null || Record.Commitment is not null))
+        @if (Record.DecisionType is not (DecisionType.EligibilityWait or DecisionType.RoutineChoice) && (Record.Priority is not null || Record.Commitment is not null))
         {
             <div class="decision-term">
                 Commitment
@@ -86,7 +86,7 @@ else
                 <div>@commitment.Reason</div>
             </div>
         }
-        @if (Record.ProbabilisticTrace is not null)
+        @if (Record.Selection is not null)
         {
             <DecisionComparison Record="Record" Scope="@Scope" ComparisonId="@ComparisonId" OnCompare="OnCompare" />
         }
@@ -152,11 +152,15 @@ else
                 <p class="decision-interruption">Earlier decision unavailable.</p>
             }
         }
-        @if (Record.DecisionType != DecisionType.EligibilityWait && Record.OutcomeTime is { } time)
+        @if (Record.RoutineDraw is not null)
+        {
+            <p><strong>Result</strong> · @Record.OutcomeReason</p>
+        }
+        else if (Record.DecisionType != DecisionType.EligibilityWait && Record.OutcomeTime is { } time)
         {
             <p><strong>@Record.Outcome at @time.ToString("F1") s.</strong> @Record.OutcomeReason</p>
         }
-        <div class="decision-context">Decision #@Record.DecisionId · Started at @Record.SimulationTime.ToString("F1") s</div>
+        <div class="decision-context">Decision #@Record.DecisionId · @(Record.RoutineDraw is null ? "Started" : "Decided") at @Record.SimulationTime.ToString("F1") s</div>
     </div>;
 
     protected override void OnInitialized() => expanded = Current;
@@ -164,6 +168,7 @@ else
     internal static string Label(DecisionType type) => type switch
     {
         DecisionType.ProbabilisticChoice => "Probabilistic choice",
+        DecisionType.RoutineChoice => "Routine choice",
         DecisionType.EligibilityWait => "Waiting",
         DecisionType.ScheduledObligation => "Scheduled obligation",
         DecisionType.ReactiveDecision => "Reactive decision",
@@ -174,9 +179,12 @@ else
         _ => type.ToString()
     };
 
-    internal static string Title(DecisionRecord record) => record.SocialEvidence is { } social
-        ? social.IsInitiator ? $"Invited {social.PartnerName} to talk" : $"Accepted {social.PartnerName}’s invitation"
-        : record.Destination is { Length: > 0 } place ? place : record.Trigger.Rule;
+    internal static string Title(DecisionRecord record) => record switch
+    {
+        { RoutineDraw: not null } => record.Activity,
+        { SocialEvidence: { } social } => social.IsInitiator ? $"Invited {social.PartnerName} to talk" : $"Accepted {social.PartnerName}’s invitation",
+        _ => record.Destination is { Length: > 0 } place ? place : record.Trigger.Rule
+    };
 
     private static string Ranking(DecisionTrace trace)
     {
@@ -189,7 +197,7 @@ else
             ? "Tied for highest score" : "Highest score";
     }
 
-    private static string Clock(double hour) =>
+    internal static string Clock(double hour) =>
         DateTime.Today.AddMinutes(Math.Round(hour * 60)).ToString("h:mm tt", CultureInfo.InvariantCulture);
     internal static string Percent(double value) => value.ToString("0.00%", CultureInfo.InvariantCulture);
 }

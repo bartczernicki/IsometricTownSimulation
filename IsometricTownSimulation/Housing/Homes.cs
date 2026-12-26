@@ -51,6 +51,9 @@ internal sealed class Homes(TownSimulation town)
         var child = town.Brain.Residents[id].Appearance?.Category == "child";
         var shift = home.Commute?.Shift.StartHour ?? (TownStaff.Roster.TryGetValue(id, out var job)
             ? job.Start : child ? 8 : double.PositiveInfinity);
+        var attendance = town.Brain.Routines(id)[child ? RoutineKind.School : RoutineKind.Work];
+        if (attendance == "absent") shift = double.PositiveInfinity;
+        else if (attendance == "late") shift += IntelligenceWorld.LateHours;
         var untilShift = shift - hour;
         if (untilShift <= 0) untilShift += 24;
         var untilHome = home.Return - HouseholdHour(id, hour);
@@ -378,7 +381,10 @@ internal sealed class Homes(TownSimulation town)
             // A manual jump may find a walker halfway across a street. Keep
             // the crossing occupied until they reach the curb, then account
             // for the skipped part of the journey exactly once.
-            if (n.Crossing)
+            // An alarm may have started during the crossing. Never complete
+            // the skipped journey inside an apartment still under evacuation.
+            if (n.Crossing || deferred && town.Events.Incidents.Fire.Current is { ClearAt: < 0 } fire &&
+                fire.Building == home.Building)
             {
                 home.FinishCrossing = missedJourney;
                 continue;
@@ -478,12 +484,17 @@ internal sealed class Homes(TownSimulation town)
             HomePhase.Balcony => ("Taking the evening air on the balcony.", "balcony"),
             HomePhase.Asleep when home.Hangover => ("Sleeping off a hangover at home until noon.", "sleeping"),
             HomePhase.Asleep => ("Asleep at home with the lights out.", "sleeping"),
-            HomePhase.Waking => ("The lamp is on. Getting ready for the day.", "waking"),
-            HomePhase.Settling => ("Hanging up a coat and getting ready for bed.", "settling"),
-            HomePhase.Reading => ((id % 3) switch
+            HomePhase.Waking => (brain.AtHome(id, true) switch
             {
-                0 => "Reading by the window before bed.",
-                1 => "Listening to the radio at home.",
+                "breakfast" => "Eating a full breakfast before leaving home.",
+                "prepare" => "Getting organized for the day.",
+                _ => "Resting a few more minutes before leaving home."
+            }, "waking"),
+            HomePhase.Settling => ("Hanging up a coat and getting ready for bed.", "settling"),
+            HomePhase.Reading => (brain.AtHome(id, false) switch
+            {
+                "read" => "Reading by the window before bed.",
+                "radio" => "Listening to the radio at home.",
                 _ => "Enjoying a quiet evening at home."
             }, "relaxing"),
             _ => ("Heading home for the evening.", "walking")
@@ -495,7 +506,7 @@ internal sealed class Homes(TownSimulation town)
             false, null, null, "bed-" + id, gesture, town.Elapsed + 3600, [], phase == HomePhase.Asleep ? .5 : 0),
             home, home.Hangover ? DecisionType.ReactiveDecision : DecisionType.ScheduledObligation,
             home.Hangover ? new("Recovery at home", "Rest until noon after an unsteady walk home.") :
-                new("Home routine", "Return home, rest and get ready for the day.",
+                new("Home routine", "The home schedule sets when to return, rest and leave again.",
                     (home.Return + offset) % 24, ((openingMorning ? home.FirstLeave : home.Leave) + offset) % 24));
     }
 

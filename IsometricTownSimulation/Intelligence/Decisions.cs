@@ -22,16 +22,13 @@ public sealed partial class IntelligenceWorld
     {
         var m = GetMind(residentId);
         var current = m.Decisions.History.Pending;
-        if (current is null && m.Memory.ActiveDecisionId is { } id)
-        {
-            var sample = m.Memory.SampledDecisions().First(e => e.Decision!.Evidence!.DecisionId == id);
+        if (current is null && m.Memory.PendingSample is { } sample)
             current = SampleRecord(residentId, sample);
-        }
         return current is null ? null : current with { Commitment = Commitment(m) };
     }
 
     /// <summary>
-    /// Returns the most recent 16 commitments across all decision types, newest first.
+    /// Returns the most recent 16 decisions across all decision types, newest first.
     /// Reading this history never re-evaluates a goal or consumes a resident's random stream.
     /// </summary>
     /// <param name="residentId">ID of the resident whose recorded decisions to combine.</param>
@@ -40,8 +37,7 @@ public sealed partial class IntelligenceWorld
     public IReadOnlyList<DecisionRecord> GetDecisionHistory(int residentId)
     {
         var m = GetMind(residentId);
-        var sampled = m.Memory.SampledDecisions().Select(e => SampleRecord(residentId, e));
-        return m.Decisions.History.Read(sampled, Commitment(m));
+        return m.Decisions.History.Read(m.Memory.SampledDecisions(), e => SampleRecord(residentId, e), Commitment(m));
     }
 
     /// <summary>

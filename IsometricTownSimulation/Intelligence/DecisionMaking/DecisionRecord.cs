@@ -16,6 +16,12 @@ public sealed record DecisionRecord(long DecisionId, [property: JsonRequired] in
     double? OutcomeTime = null, string? OutcomeReason = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CommitmentStatus? Commitment = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RoutineDraw? RoutineDraw { get; init; }
+
+    [JsonIgnore]
+    public DecisionTrace? Selection => ProbabilisticTrace ?? RoutineDraw?.Trace;
+
     // Requested separately when the user expands an individual decision.
     [JsonIgnore]
     public EligibilityTrace? Eligibility { get; init; }

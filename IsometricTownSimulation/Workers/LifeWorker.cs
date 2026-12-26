@@ -129,6 +129,9 @@ public static partial class LifeWorker
         Current.Brain.GetEligibility(residentId, checked((long)decisionId)) is { } trace
             ? JsonSerializer.Serialize(trace, WorkerJsonContext.Default.EligibilityTrace) : "null";
 
+    [JSExport]
+    public static string Coverage() => JsonSerializer.Serialize(Current.Coverage(), WorkerJsonContext.Default.DecisionCoverage);
+
     /// <summary>Serializes a resident or vehicle inspection for the browser.</summary>
     /// <param name="id">Entity identifier such as <c>person-12</c> or <c>car-3</c>.</param>
     /// <param name="detailed">Whether to include full inspector sections.</param>

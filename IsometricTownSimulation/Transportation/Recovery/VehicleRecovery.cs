@@ -112,6 +112,12 @@ internal sealed class VehicleRecovery(TownSimulation town)
     internal void UpdateWorkshop(IntelligenceWorld brain)
     {
         if (!WreckerAvailable) return;
+        var truck = town.Cars[Wrecker];
+        if (town.ClockHour is >= 10 and < 16 && Dispatch is null && !truck.Trip &&
+            truck.CurrentBay == town.Parking.TowBase && brain.Routines(truck.OwnerId)[RoutineKind.Standby] == null)
+        {
+            brain.BreakChoice(truck.OwnerId, true);
+        }
         foreach (var e in brain.Events)
         {
             if (e is not { Kind: "breakdown", Resolved: false, TargetId: int id } ||
@@ -129,7 +135,6 @@ internal sealed class VehicleRecovery(TownSimulation town)
         }
 
         if (repairs.Count == 0) return;
-        var truck = town.Cars[Wrecker];
         foreach (var job in repairs.Values)
         {
             var motor = job.Motor;
@@ -198,12 +203,19 @@ internal sealed class VehicleRecovery(TownSimulation town)
         var fromCenter = n.Position - town.Streets[job.Lane.From].Position;
         var across = fromCenter.Dot(outward);
         var curb = n.Position + outward * (TownLayout.SidewalkOffset - across);
-        if (town.Courtesy.OnRoad(n.Position) && across > 0 && !town.Courtesy.OnRoad(curb) &&
-            town.SceneGeometry.WalkingPathClear(n.Position, curb) &&
-            WalkDetours.WalkingBodyClear(n.Position, curb, town.Society.NearbyCars(curb, 7)))
+        if (town.Courtesy.OnRoad(n.Position) && across > 0)
         {
-            n.CourtesyPoint = curb;
-            n.CourtesyUntil = town.Elapsed;
+            // A lamp can block the direct step off the road even with a
+            // clear path to the hood. Detours normally start on pavement.
+            foreach (var offset in new[] { 0, -1, 1, -2, 2 })
+            {
+                var refuge = curb + job.Lane.Direction * offset;
+                if (town.Courtesy.OnRoad(refuge) || !town.SceneGeometry.WalkingPathClear(n.Position, refuge) ||
+                    !WalkDetours.WalkingBodyClear(n.Position, refuge, town.Society.NearbyCars(refuge, 7))) continue;
+                n.CourtesyPoint = refuge;
+                n.CourtesyUntil = town.Elapsed;
+                break;
+            }
         }
         job.Stage = RecoveryStage.Waiting;
         job.Motor.Trip = false;

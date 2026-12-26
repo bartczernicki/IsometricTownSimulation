@@ -35,7 +35,7 @@ internal static class DecisionValidation
 
         if (e.DecisionId <= 0 || e.DecisionId > world.DecisionSequence || !ids.Add(e.DecisionId) ||
             e.InterruptedDecisionId is { } prior && (prior <= 0 || prior >= e.DecisionId) ||
-            !Enum.IsDefined(e.DecisionSource) || !Enum.IsDefined(e.Outcome) ||
+            !Enum.IsDefined(e.DecisionSource) || e.DecisionSource == DecisionSource.Routine || !Enum.IsDefined(e.Outcome) ||
             e.Priority is { } priority && !Enum.IsDefined(priority) ||
             !double.IsFinite(e.Temperature) || e.Temperature < ActivitySelection.Temperature(0) ||
             e.Temperature > ActivitySelection.Temperature(3) || e.RandomDraw is not (>= 0 and < 1) ||
@@ -117,7 +117,7 @@ internal static class DecisionValidation
     /// <param name="resident">Resident whose rule-based records and sampled episodes are being validated.</param>
     /// <param name="world">World snapshot containing this resident.</param>
     /// <param name="ids">Shared ID set, updated with the retained sample and rule-based records.</param>
-    /// <returns>True if the histories agree and only the newest commitment can be pending.</returns>
+    /// <returns>True if only the newest commitment can be pending. Routine choices do not replace it.</returns>
     internal static bool HistoryValid(ResidentMemory resident, WorldMemory world, HashSet<long> ids)
     {
         var newest = 0L;
@@ -133,22 +133,42 @@ internal static class DecisionValidation
 
         foreach (var entry in resident.Memories)
             if (entry.Decision?.Evidence is { } sample && !CheckOrder(sample.DecisionId, sample.Outcome)) return false;
-        // Only the latest sample can survive eviction outside the episode list.
+
+        // A sampled decision is stored exactly once, either in learned memory or in the archive.
+        var retainedCount = resident.RetainedDecision is null ? 0 : 1;
+        if (resident.Memories.Count(m => m.Kind == "decision") + retainedCount > MemoryRetention.DecisionLimit ||
+            resident.Memories.Count(m => m.Decision?.Evidence is not null) + retainedCount +
+                (resident.ArchivedDecisions?.Count ?? 0) > MemoryRetention.DecisionLimit) return false;
+        bool ArchivedSampleValid(MemoryEntry entry, long after) =>
+            entry is { Kind: "decision", Decision.Evidence: { } e, Text.Length: <= 4096, OtherId: null } &&
+            entry.EventId?.Length is not > 4096 && entry.At >= 0 && entry.At <= world.Elapsed &&
+            entry.Salience is >= 0 and <= 1 && e.DecisionId > after &&
+            IsValid(entry, resident.GoalId, world, ids) && CheckOrder(e.DecisionId, e.Outcome);
+        if (resident.ArchivedDecisions is { } archive)
+        {
+            var previous = 0L;
+            foreach (var entry in archive)
+            {
+                if (!ArchivedSampleValid(entry, previous)) return false;
+                previous = entry.Decision!.Evidence!.DecisionId;
+            }
+        }
+        // Older towns saved only the latest sample separately after eviction.
         if (resident.RetainedDecision is { } retained &&
-            (retained is not { Kind: "decision", Decision.Evidence: { } e, Text.Length: <= 4096 } ||
-             e.DecisionId <= newest || resident.Memories.Count(m => m.Kind == "decision") >= MemoryRetention.DecisionLimit ||
-             retained.At < 0 || retained.At > world.Elapsed || retained.Salience is < 0 or > 1 ||
-             !IsValid(retained, resident.GoalId, world, ids) || !CheckOrder(e.DecisionId, e.Outcome))) return false;
+            (resident.ArchivedDecisions is not null || !ArchivedSampleValid(retained, newest))) return false;
 
         if (resident.Decisions is { } records)
         {
-            if (records.Count > DecisionHistory.Limit) return false;
+            // Only a still-active commitment can outlive a full window of newer routine choices.
+            if (records.Count > DecisionHistory.Limit &&
+                (records.Count != DecisionHistory.Limit + 1 || records[0]?.Outcome != DecisionOutcome.Pending)) return false;
             var previous = 0L;
             foreach (var record in records)
             {
                 if (record is null || record.ResidentId != resident.Id || record.DecisionId <= previous ||
                     record.DecisionId > world.DecisionSequence || !ids.Add(record.DecisionId) ||
-                    !CheckOrder(record.DecisionId, record.Outcome) || !RuleValid(record, resident, world)) return false;
+                    record.DecisionType != DecisionType.RoutineChoice && !CheckOrder(record.DecisionId, record.Outcome) ||
+                    !RuleValid(record, resident, world)) return false;
                 previous = record.DecisionId;
             }
         }
@@ -173,6 +193,8 @@ internal static class DecisionValidation
             d.Trigger.StartHour is < 0 or > 24 || d.Trigger.EndHour is < 0 or > 24 ||
             d.Trigger.Eligibility?.Length > 4096 || d.Trigger.EventId?.Length > 4096) return false;
         if ((d.DecisionType == DecisionType.SocialDecision) != (d.SocialEvidence is not null)) return false;
+        if (d.DecisionType == DecisionType.RoutineChoice || d.RoutineDraw is not null)
+            return d.OutcomeReason is { Length: > 0 and <= 4096 } && d.RoutineDraw?.Valid(d) == true;
         if (d.DecisionType == DecisionType.EligibilityWait)
             return d.HasEligibility && !d.IsDuty && d.Priority == DecisionPriority.Flexible &&
                 d.Activity == "wait" && d.DestinationId is null && d.Destination is null &&
@@ -204,7 +226,7 @@ internal static class DecisionValidation
     /// <param name="partner">The other participant's saved decision history.</param>
     /// <returns>True if the pending records agree on the encounter and identify opposite roles.</returns>
     internal static bool Paired(SocialDecisionEvidence left, ResidentMemory partner) =>
-        partner.Decisions?.LastOrDefault() is { Outcome: DecisionOutcome.Pending, SocialEvidence: { } right } &&
+        partner.Decisions?.FirstOrDefault(d => d.Outcome == DecisionOutcome.Pending)?.SocialEvidence is { } right &&
         left.InteractionId == right.InteractionId && left.IsInitiator != right.IsInitiator &&
         left.Willingness == right.Willingness && left.Acceptance == right.Acceptance &&
         left.InitiatorDraw == right.InitiatorDraw && left.RecipientDraw == right.RecipientDraw;

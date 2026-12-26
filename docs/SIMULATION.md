@@ -45,6 +45,13 @@ When no whole step remains, `SocietySnapshot` collects the frame. A paused frame
 
 ### How a resident chooses
 
+For a choice within a schedule, the controller checks availability and calls
+[`RoutineChoices`](../IsometricTownSimulation/Intelligence/RoutineChoices.cs).
+For example, a pupil needs an available desk before drawing a departure time
+or missing class. These choices use the same utility, temperature and probability
+calculation as a free activity. [Decision coverage](INTELLIGENCE.md#decisions-within-a-routine)
+counts them separately from assignments, social interactions and waits.
+
 [`IntelligenceWorld.UpdateMinds`](../IsometricTownSimulation/Intelligence/IntelligenceWorld.cs) updates needs even for inactive residents. Residents on duty or under a service controller can still hear news. For residents free to choose, `Decide` checks these priorities in order and stops as soon as one applies.
 
 | Order | Check in `Decide` | Result |

@@ -1,0 +1,40 @@
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+@using static IsometricTownSimulation.Components.Decisions.DecisionExplanation
+
+@{
+    var rule = Record.Trigger;
+    var trace = Record.RoutineDraw!.Trace;
+}
+<section class="decision-stage eligibility-stage routine-stage">
+    <div class="decision-term">
+        <h4>1 · Gather Eligible Activities (@ResidentName)</h4>
+        <DecisionHelp Record="Record" Scope="@Scope" Topic="Eligible activities" />
+    </div>
+    <h5>@rule.Rule@if (Record.Destination is { Length: > 0 } place) { <text> · @place</text> }</h5>
+    <p>@rule.Explanation</p>
+    @if (rule.StartHour is { } start && rule.EndHour is { } end)
+    {
+        <div class="decision-window">Scheduled from @Clock(start) to @Clock(end)</div>
+    }
+    @if (rule.Eligibility is { Length: > 0 } requirement)
+    {
+        <div class="decision-formula"><b>Fixed requirement</b>@requirement</div>
+    }
+    <h6>@(trace.CandidateCount == 1 ? "Only eligible option" : $"{trace.CandidateCount} eligible options")</h6>
+    <dl class="routine-options">
+        @foreach (var option in trace.Candidates)
+        {
+            <div>
+                <dt>@DecisionNumbers.ChoiceName(trace, option)</dt>
+                <dd>@option.Reason</dd>
+            </div>
+        }
+    </dl>
+    <p class="decision-context">The resident considers every option above automatically. Routine choices skip the recall and travel-time draws.</p>
+</section>
+
+@code {
+    [CascadingParameter(Name = "DecisionResidentName")] public string ResidentName { get; set; } = "";
+    [Parameter, EditorRequired] public DecisionRecord Record { get; set; } = default!;
+    [Parameter, EditorRequired] public string Scope { get; set; } = "";
+}

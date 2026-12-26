@@ -232,6 +232,8 @@ public sealed partial class IntelligenceWorld
         ArgumentNullException.ThrowIfNull(agents);
         ArgumentNullException.ThrowIfNull(vehicles);
         var previousElapsed = BeginStep(dt, elapsed, hour, weather, population, crowdCounts);
+        observations.Clear();
+        vehicleObservations.Clear();
         foreach (var agent in agents) Observe(AgentSample.From(agent));
         foreach (var vehicle in vehicles) Observe(VehicleSample.From(vehicle));
         UpdateMinds(dt, previousElapsed, crowdCounts);
@@ -253,9 +255,44 @@ public sealed partial class IntelligenceWorld
         AgentSample[] agents, VehicleSample[] vehicles, IReadOnlyList<int>? crowdCounts)
     {
         var previousElapsed = BeginStep(dt, elapsed, hour, weather, population, crowdCounts);
-        foreach (var agent in agents) Observe(agent);
-        foreach (var vehicle in vehicles) Observe(vehicle);
+        // The town writes a full frame in ID order. Keep the sparse, validating
+        // path for any partial, reordered or malformed observations.
+        if (CompleteFrame(agents)) observations.ReplaceOrdered(agents);
+        else
+        {
+            observations.Clear();
+            foreach (var agent in agents) Observe(agent);
+        }
+        if (CompleteFrame(vehicles)) vehicleObservations.ReplaceOrdered(vehicles);
+        else
+        {
+            vehicleObservations.Clear();
+            foreach (var vehicle in vehicles) Observe(vehicle);
+        }
         UpdateMinds(dt, previousElapsed, crowdCounts);
+    }
+
+    private bool CompleteFrame(ReadOnlySpan<AgentSample> agents)
+    {
+        if (agents.Length != minds.Length) return false;
+        for (int id = 0; id < agents.Length; ++id)
+        {
+            ref readonly var a = ref agents[id];
+            if (a.Id != id || !double.IsFinite(a.X) || !double.IsFinite(a.Z) || a.Active && id >= population) return false;
+        }
+        return true;
+    }
+
+    private bool CompleteFrame(ReadOnlySpan<VehicleSample> vehicles)
+    {
+        if (vehicles.Length != vehicleCapacity) return false;
+        for (int id = 0; id < vehicles.Length; ++id)
+        {
+            ref readonly var v = ref vehicles[id];
+            if (v.Id != id || !double.IsFinite(v.X) || !double.IsFinite(v.Z) ||
+                !double.IsFinite(v.Speed) || !double.IsFinite(v.Yaw)) return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -279,8 +316,6 @@ public sealed partial class IntelligenceWorld
         this.hour = (hour % 24 + 24) % 24;
         this.weather = weather ?? "clear";
         this.population = Math.Clamp(population, 0, minds.Length);
-        observations.Clear();
-        vehicleObservations.Clear();
         return previousElapsed;
     }
 
@@ -320,8 +355,8 @@ public sealed partial class IntelligenceWorld
     /// <param name="crowdCounts">Neighbor counts indexed by resident ID, or <see langword="null"/> to compute them locally.</param>
     private void UpdateMinds(double dt, double previousElapsed, IReadOnlyList<int>? crowdCounts)
     {
-        spatial.Rebuild(observations.Values);
-        if (crowdCounts is null) spatial.FillCrowds(localCrowds, observations.Values);
+        spatial.Rebuild(observations.Samples);
+        if (crowdCounts is null) spatial.FillCrowds(localCrowds, observations.Samples);
         UpdateEvents(dt, previousElapsed);
         UpdateAvailability();
         var raining = EffectiveRain;
@@ -746,8 +781,10 @@ public sealed partial class IntelligenceWorld
         ];
         var memories = m.Memory.Snapshot();
         memories.Reverse(); // Both inspector sections show the newest episode first.
-        return story with { DecisionHistory = history,
-            Forecast = Forecast(m, history.FirstOrDefault(d => d.Outcome == DecisionOutcome.Pending)), Sections =
+        var current = history.FirstOrDefault(d => d.Outcome == DecisionOutcome.Pending);
+        var earlier = current is null ? GetCurrentDecision(residentId) : null;
+        return story with { DecisionHistory = history, CurrentDecision = earlier,
+            Forecast = Forecast(m, current ?? earlier), Sections =
         [
             new(InspectorSection.LiveChoices, choices.OrderByDescending(c => c.Probability)
                 .Select(c => new InspectorRow(byAffordance[c.AffordanceId].Name,
@@ -1218,6 +1255,10 @@ public sealed partial class IntelligenceWorld
     {
         if (expanded && a.Activity == "work" && m.Identity.Role == "officer") return EligibilityFailure.Occupation;
         if (a.ResidentId is not null && a.ResidentId != m.Identity.Id) return EligibilityFailure.WrongResident;
+        if (a.Activity == "work" && m.Decisions.Routines[m.Identity.Appearance?.Category == "child" ?
+            RoutineKind.School : RoutineKind.Work] is { } attendance &&
+            (attendance == "absent" || attendance == "late" && hour < a.Opens + LateHours))
+            return EligibilityFailure.Unavailable;
         if (a.PlaceId == "school" && !TeachingStationFree(m, a)) return EligibilityFailure.Full;
         if (a.Id is "play" or "catch" or "hopscotch" && m.Identity.Appearance?.Category != "child") return EligibilityFailure.Age;
         if (a.Activity == "deliver" && m.Identity.Role != "postal") return EligibilityFailure.Occupation;

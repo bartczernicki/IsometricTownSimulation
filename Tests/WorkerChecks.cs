@@ -24,6 +24,7 @@ public static class WorkerChecks
         Check(SnapshotJson.Serialize(initial.Advance(.2)) == SnapshotJson.Serialize(direct.Advance(.2)),
             "Requesting an opening frame changed the morning rush");
         CheckWorkerJson();
+        CheckSampleFrames();
         CheckDeveloperLenses();
         CheckTransport();
         var points = Enumerable.Range(0, 40).Select(i => new AgentObservation(i,
@@ -215,6 +216,32 @@ public static class WorkerChecks
         spatial.Rebuild(driverOnly);
         spatial.FillCrowds(counts, driverOnly);
         Check(counts.All(count => count == 0), "A rebuild clears both direct and overflow cells");
+    }
+
+    private static void CheckSampleFrames()
+    {
+        var world = new IntelligenceWorld(capacity: 3, vehicleCapacity: 2);
+        var people = Enumerable.Range(0, 3).Select(i => new AgentSample(i, i, 0, true, false, false, null, "idle")).ToArray();
+        var cars = Enumerable.Range(0, 2).Select(i => new VehicleSample(i, i, i, 0, 0, true, true, false, "parked", 0)).ToArray();
+        world.StepSamples(0, 0, 12, "clear", 3, people, cars, null);
+        people[0] = people[0] with { X = 9 };
+        cars[0] = cars[0] with { State = "changed" };
+        Check(world.Debug("perception").Points[0].X == 0 && world.InspectVehicle(0, false).Behavior == "parked",
+            "A complete frame must survive the next write to the host buffers");
+
+        world.StepSamples(.05, .05, 12, "clear", 2,
+            [people[2], people[0], people[1] with { X = double.NaN }],
+            [cars[1], cars[1] with { Yaw = double.NaN }], null);
+        Check(world.Metrics.ActiveResidents == 1 && world.GetPerceptionRange(0) == 8 &&
+            world.InspectVehicle(0, false).Behavior == "Not observed" && world.InspectVehicle(1, false).Behavior == "parked",
+            "Reordered, invalid and out-of-population observations must still be filtered");
+
+        world.StepSamples(.05, .1, 12, "clear", 3, people, cars, null);
+        Check(world.Metrics.ActiveResidents == 3 && world.Debug("perception").Points[0].X == 9 &&
+            world.InspectVehicle(0, false).Behavior == "changed", "A full frame must replace sparse indices");
+        world.Step(.05, .15, 12, "clear", 3, [], []);
+        Check(world.Metrics.ActiveResidents == 0 && world.InspectVehicle(1, false).Behavior == "Not observed",
+            "Missing observations must not leak from a complete frame to a public step");
     }
 
     private static async Task CheckObservationOwnership()

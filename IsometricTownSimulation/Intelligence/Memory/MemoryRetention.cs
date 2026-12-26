@@ -9,7 +9,7 @@ namespace IsometricTownSimulation.Intelligence.Memory;
 internal sealed class MemoryRetention
 {
     internal const int EntryLimit = 64;
-    internal const int DecisionLimit = 16;
+    internal const int DecisionLimit = DecisionHistory.Limit;
     internal const int CandidateLimit = 12;
 
     // Episodes are immutable. Only their salience changes on each memory update.
@@ -19,17 +19,24 @@ internal sealed class MemoryRetention
 
     internal Dictionary<string, KnownInformation> Information { get; } = [];
     internal Discoveries Discovered { get; } = new();
-    // Keep evidence reachable if a rush of news evicts a pending decision from the
-    // behavioral history. Pinning a slot in entries would change future familiarity.
-    private MemoryEntry? tracked;
-    internal long? ActiveDecisionId => tracked?.Decision?.Evidence is { Outcome: DecisionOutcome.Pending } e ? e.DecisionId : null;
-    internal DecisionPriority? ActivePriority =>
-        tracked?.Decision?.Evidence is { Outcome: DecisionOutcome.Pending } e ? e.Priority : null;
-    internal MemoryEntry? RetainedDecision => tracked is { } saved &&
-        !entries.Any(e => ReferenceEquals(e.Episode.Decision, saved.Decision)) ? saved : null;
+
+    // Inspection shares immutable episodes but has its own lifetime. Pinning them
+    // in entries would evict learned experiences and change future familiarity.
+    private readonly List<MemoryEntry> samples = [];
+    internal MemoryEntry? PendingSample => samples is [.., { Decision.Evidence.Outcome: DecisionOutcome.Pending } current]
+        ? current : null;
+    internal long? ActiveDecisionId => PendingSample?.Decision!.Evidence!.DecisionId;
+    internal DecisionPriority? ActivePriority => PendingSample?.Decision!.Evidence!.Priority;
 
     /// <summary>Reads the recorded event details. Use <see cref="Snapshot"/> for current salience.</summary>
     internal MemoryEntry EpisodeAt(int index) => entries[index].Episode;
+
+    private int EpisodeIndex(MemoryEntry target)
+    {
+        for (var i = entries.Count - 1; i >= 0; i--)
+            if (ReferenceEquals(entries[i].Episode, target)) return i;
+        return -1;
+    }
 
     /// <summary>Captures the current history for the inspector or a saved town.</summary>
     internal List<MemoryEntry> Snapshot()
@@ -40,23 +47,34 @@ internal sealed class MemoryRetention
         return result;
     }
 
-    /// <summary>Resumes decay from the saved salience of each episode, in its original order.</summary>
-    internal void RestoreEntries(IEnumerable<MemoryEntry> saved)
+    /// <summary>Only save draws separately once they have left the behavioral history.</summary>
+    internal List<MemoryEntry>? ArchivedDecisions()
     {
-        entries.Clear();
-        foreach (var entry in saved) entries.Add((entry, entry.Salience));
+        List<MemoryEntry>? archive = null;
+        foreach (var sample in samples)
+            if (EpisodeIndex(sample) < 0) (archive ??= []).Add(sample);
+        return archive;
     }
 
-    /// <summary>
-    /// Enumerates recorded draws, including the separately retained sample if the original episode has been
-    /// evicted.
-    /// </summary>
+    /// <summary>Resumes decay only for remembered episodes and reconnects the inspection history.</summary>
+    internal void RestoreEntries(IEnumerable<MemoryEntry> saved, List<MemoryEntry>? archive = null)
+    {
+        entries.Clear();
+        samples.Clear();
+        foreach (var entry in saved)
+        {
+            entries.Add((entry, entry.Salience));
+            if (entry.Decision?.Evidence is not null) samples.Add(entry);
+        }
+        if (archive is not null) samples.AddRange(archive);
+        samples.Sort(static (a, b) => a.Decision!.Evidence!.DecisionId.CompareTo(b.Decision!.Evidence!.DecisionId));
+    }
+
+    /// <summary>Enumerates recorded draws independently of memory decay or eviction.</summary>
     /// <returns>Episodes with sampling evidence, newest first.</returns>
     internal IEnumerable<MemoryEntry> SampledDecisions()
     {
-        if (RetainedDecision is { } retained) yield return retained;
-        for (var i = entries.Count - 1; i >= 0; i--)
-            if (entries[i].Episode.Decision?.Evidence is not null) yield return entries[i].Episode;
+        for (var i = samples.Count - 1; i >= 0; i--) yield return samples[i];
     }
 
     /// <summary>Appends an episode and evicts the oldest entry if the memory limit is exceeded.</summary>
@@ -103,7 +121,16 @@ internal sealed class MemoryRetention
         // Sum the omitted mass directly, including values too small to survive 1 - retained.
         for (var i = CandidateLimit; i < choices.Count; i++)
             if (i + 1 != sample.DrawRank) other += choices[i].Probability;
-        while (entries.Count(e => e.Episode.Kind == "decision") >= DecisionLimit)
+        if (samples.Count == DecisionLimit)
+        {
+            // The oldest draw is often already forgotten. If it is still remembered,
+            // keep the same episode cap and never serialize evidence outside the window.
+            var index = EpisodeIndex(samples[0]);
+            if (index >= 0) entries.RemoveAt(index);
+            samples.RemoveAt(0);
+        }
+        // Legacy decision summaries without draw evidence also occupy behavioral slots.
+        if (entries.Count >= DecisionLimit && entries.Count(e => e.Episode.Kind == "decision") >= DecisionLimit)
             entries.RemoveAt(entries.FindIndex(e => e.Episode.Kind == "decision"));
         Remember(now, "decision", reason, null, eventId, .7,
             new(choice.AffordanceId, choice.Activity, choice.Utility, choice.Probability,
@@ -113,7 +140,7 @@ internal sealed class MemoryRetention
                     sample.IntervalStart, sample.IntervalEnd, other, InterruptedDecisionId: interruptedId, Priority: priority)
                     { DrawRank = sample.DrawRank, HasEligibility = eligibility is not null, Eligibility = eligibility }
             });
-        tracked = entries[^1].Episode;
+        samples.Add(entries[^1].Episode);
     }
 
     /// <summary>Closes the original episode without changing its age or evicting another memory.</summary>
@@ -122,28 +149,24 @@ internal sealed class MemoryRetention
     /// <param name="reason">Explanation retained with the outcome.</param>
     internal void EndDecision(double now, DecisionOutcome outcome, string reason)
     {
-        if (tracked?.Decision is not { Evidence: { Outcome: DecisionOutcome.Pending } evidence } decision) return;
+        if (PendingSample is not { } pending) return;
+        var decision = pending.Decision!;
+        var evidence = decision.Evidence!;
         var result = evidence with { Outcome = outcome, OutcomeTime = now, OutcomeReason = reason };
-        var updated = decision with { Evidence = result };
-        for (var i = entries.Count - 1; i >= 0; i--)
-        {
-            var (entry, salience) = entries[i];
-            if (entry.Decision?.Evidence?.DecisionId != evidence.DecisionId) continue;
-            entries[i] = (entry with { Decision = updated }, salience);
-            tracked = null;
-            return;
-        }
-        tracked = tracked with { Decision = updated };
+        var updated = pending with { Decision = decision with { Evidence = result } };
+        samples[^1] = updated;
+        var index = EpisodeIndex(pending);
+        if (index >= 0) entries[index] = (updated, entries[index].Salience);
     }
 
     /// <summary>Reconnects the sole pending decision to the saved goal after validation and migration.</summary>
     /// <param name="now">Current elapsed simulation time in seconds.</param>
     /// <param name="goalId">Restored destination key, if the resident still has a goal.</param>
-    /// <param name="retained">Sample kept separately when its original episode fell out of memory.</param>
+    /// <param name="retained">Single evicted sample from older town saves.</param>
     internal void RestoreDecision(double now, string? goalId, MemoryEntry? retained)
     {
-        tracked = retained ?? entries.LastOrDefault(e => e.Episode.Decision?.Evidence?.Outcome == DecisionOutcome.Pending).Episode;
-        if (ActiveDecisionId.HasValue && tracked!.Decision!.SelectedAffordanceId != goalId)
+        if (retained is not null) samples.Add(retained);
+        if (PendingSample is { } pending && pending.Decision!.SelectedAffordanceId != goalId)
             EndDecision(now, DecisionOutcome.Abandoned, "The saved destination is no longer available.");
     }
 

@@ -13,5 +13,6 @@ public enum DecisionType
     AssignedActivity,
     ContinuedCommitment,
     EmergencyOverride,
-    EligibilityWait
+    EligibilityWait,
+    RoutineChoice
 }

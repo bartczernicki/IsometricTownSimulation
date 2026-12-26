@@ -39,7 +39,8 @@ public sealed partial class IntelligenceWorld
             {
                 Id = m.Identity.Id, RandomState = m.Random.State, Needs = m.Needs.ToRecord(), Emotion = m.Emotion.ToRecord(),
                 Memories = m.Memory.Snapshot(), Relationships = [.. m.Relationships.Values], Information = [.. m.Memory.Information.Values],
-                Decisions = m.Decisions.History.Save(), RetainedDecision = m.Memory.RetainedDecision,
+                Decisions = m.Decisions.History.Save(), ArchivedDecisions = m.Memory.ArchivedDecisions(),
+                Routines = m.Decisions.SaveRoutines(),
                 Discovered = [.. m.Memory.Discovered.Ordered], Preferences = new(m.Preferences), Cooldowns = new(m.Cooldowns),
                 CommitmentUntil = m.CommitmentUntil, NextThink = m.NextThink, HasTools = m.HasTools,
                 GoalId = m.OnDuty ? null : m.Goal?.Id, Plan = m.OnDuty ? [] : [.. m.Plan], PlanIndex = m.OnDuty ? 0 : m.PlanIndex,
@@ -149,7 +150,7 @@ public sealed partial class IntelligenceWorld
                 (m.OtherId is null || m.OtherId >= 0 && m.OtherId < minds.Length) &&
                 (m.Decision is null || m.Kind == "decision" && DecisionValidation.IsValid(m, r.GoalId, d, decisionIds))) &&
                 DecisionValidation.HistoryValid(r, d, decisionIds) &&
-                r.Memories.Count(m => m.Kind == "decision") <= MemoryRetention.DecisionLimit, "Invalid episodic/decision memory.");
+                r.Routines?.IsValid(d.DecisionSequence) != false, "Invalid episodic/decision memory.");
             EligibilityArchive.Restore(r, byAffordance, d.EventSequence);
             Require(r.Relationships is not null && r.Relationships.Count <= RelationshipDynamics.Capacity &&
                 r.Relationships.All(v => v is not null) &&
@@ -186,7 +187,7 @@ public sealed partial class IntelligenceWorld
                 "Saved conversation is not reciprocal.");
         }
         foreach (var r in d.Residents!)
-            if (r.Decisions?.LastOrDefault() is { Outcome: DecisionOutcome.Pending, SocialEvidence: { } invitation })
+            if (r.Decisions?.FirstOrDefault(d => d.Outcome == DecisionOutcome.Pending)?.SocialEvidence is { } invitation)
                 Require(DecisionValidation.Paired(invitation, residentsById[invitation.PartnerId]),
                     "Pending conversation evidence is not reciprocal.");
         Require(d.Custody is not null && d.Custody.Count <= 4 &&
@@ -298,7 +299,7 @@ public sealed partial class IntelligenceWorld
             m.CarriedItem = r.CarriedItem; m.CarryUntil = r.CarryUntil;
             m.Emotion = new(r.Emotion);
             m.Memory.RestoreEntries(r.Memories.Select(entry => entry.Text.Contains("Night Owl", StringComparison.OrdinalIgnoreCase)
-                ? entry with { Text = CurrentVenueNames(entry.Text) } : entry));
+                ? entry with { Text = CurrentVenueNames(entry.Text) } : entry), r.ArchivedDecisions);
             m.Relationships.Clear(); foreach (var relation in r.Relationships) m.Relationships.Add(relation.OtherId, relation);
             m.Memory.Information.Clear(); foreach (var information in r.Information) m.Memory.Information.Add(information.EventId, information);
             m.Memory.Discovered.Clear(); m.Memory.Discovered.UnionWith(r.Discovered);
@@ -326,6 +327,7 @@ public sealed partial class IntelligenceWorld
             if (m.Goal?.EventId is { } eventId && FindIncident(eventId)?.Kind == "train")
                 m.Goal = byAffordance["platform"];
             m.Decisions.Restore(now, r, m.Goal?.Id);
+            m.Decisions.LoadRoutines(r.Routines);
             m.Slot = null;
             m.SlotGesture = null;
             m.Plan = [];

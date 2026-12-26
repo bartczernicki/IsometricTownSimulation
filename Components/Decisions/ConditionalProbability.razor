@@ -2,17 +2,19 @@
 @using static IsometricTownSimulation.Components.Decisions.DecisionNumbers
 
 @{
-    var trace = Record.ProbabilisticTrace!;
+    var trace = Record.Selection!;
     var activity = JourneyGraph.Plan(Record);
+    var option = Record.RoutineDraw is null ? "activity" : "option";
+    var options = Record.RoutineDraw is null ? "activities" : "options";
     var scores = trace.CandidateCount == 1
-        ? "the utility score of the only eligible activity"
-        : $"the utility scores of all {trace.CandidateCount} eligible activities";
+        ? $"the utility score of the only eligible {option}"
+        : $"the utility scores of all {trace.CandidateCount} eligible {options}";
 }
 <div class="decision-formula decision-conditional">
     <b role="math" aria-label="@($"Probability of {activity} given utility scores and temperature")">P(@activity | Utility Scores, Temperature)</b>
     <div>The vertical bar <strong>|</strong> means <em>given</em>.</div>
     <div>Given @scores and a temperature of <strong>@Setting(trace.Temperature)</strong>,
-        the probability of choosing this activity was <strong>@FormulaPercent(trace.SelectedCandidate.Probability)</strong>.</div>
+        the probability of choosing this @option was <strong>@FormulaPercent(trace.SelectedCandidate.Probability)</strong>.</div>
 </div>
 
 @code {

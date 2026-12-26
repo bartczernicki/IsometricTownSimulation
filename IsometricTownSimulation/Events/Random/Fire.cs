@@ -348,6 +348,8 @@ internal sealed class Fire(TownSimulation town, SeededRandom random, Action<Apar
     {
         if (Current is not { } f) return;
         ReleaseEvacuees(f);
+        foreach (var node in town.Reservations.Where(r => r.Value.Car >= Visitors.FirstEngine).Select(r => r.Key).ToArray())
+            town.ReleaseIntersection(node);
         for (int i = 0; i < engines.Length; i++)
         {
             var c = engines[i];

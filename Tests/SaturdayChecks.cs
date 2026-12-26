@@ -1,4 +1,5 @@
 using IsometricTownSimulation;
+using IsometricTownSimulation.Intelligence.DecisionMaking;
 using IsometricTownSimulation.Snapshots;
 
 internal static class SaturdayChecks
@@ -62,6 +63,7 @@ internal static class SaturdayChecks
     public static void Run()
     {
         Timetable();
+        SchoolAttendance();
         WalkingGroups();
         ClockRate();
         var town = new TownSimulation(1946, true);
@@ -207,6 +209,47 @@ internal static class SaturdayChecks
         RecessClockChanges();
         RainDuringRecess();
         Console.WriteLine($"Saturday checks passed with {staff.Count} door visits.");
+    }
+
+    private static void SchoolAttendance()
+    {
+        var town = new TownSimulation(2046, true);
+        town.Configure("people", 300);
+        town.Configure("traffic", 0);
+        town.Configure("eventFrequency", 0);
+        town.Configure("sociability", 0);
+        town.Configure("randomness", 1);
+        Snapshot Seek(double hour)
+        {
+            town.Configure("time", hour);
+            return town.Advance(0);
+        }
+        HashSet<int> Class() => town.Schedule.Duties.Values.Where(d => d.Kind == "pupil").Select(d => d.Actor).ToHashSet();
+        Seek(7);
+        var answers = town.ActiveResidents.Where(n => town.Brain.Routines(n.Id)[RoutineKind.School] != null)
+            .ToDictionary(n => n.Id, n => town.Brain.Routines(n.Id)[RoutineKind.School]);
+        var late = answers.Where(a => a.Value == "late").Select(a => a.Key).ToArray();
+        var absent = answers.Where(a => a.Value == "absent").Select(a => a.Key).ToArray();
+        var early = Class();
+        Check(late.Length > 0 && absent.Length > 0 && early.Count + late.Length == 24 &&
+            !early.Overlaps(late) && !early.Overlaps(absent), "Late departures need reserved desks and absences need replacements");
+        Seek(7.25);
+        Check(early.SetEquals(Class()), "A schedule refresh filled the reserved desks too early");
+        Seek(7.5);
+        Check(Class().Overlaps(late), "No delayed pupil joined the school walk");
+        Seek(8);
+        Check(Class().SetEquals(early.Concat(late)), "A delayed pupil lost a reserved desk");
+        Seek(7.25);
+        Check(!Class().Overlaps(late), "Rewinding to before a delayed departure left the pupil in class");
+        Seek(5);
+        var noon = Seek(12);
+        var pupils = Class();
+        Check(pupils.Count == 24 && !pupils.Overlaps(absent) &&
+            pupils.All(id => noon.Neighbors[id] is { Activity: "pupil", Inside: true }),
+            "A 5 AM to noon jump should place attending pupils in class");
+        Check(answers.All(a => town.Brain.Routines(a.Key)[RoutineKind.School] == a.Value &&
+            town.Brain.GetDecisionHistory(a.Key).Count(d => d.Trigger.Rule == "School attendance") == 1),
+            "Clock edits repeated a pupil’s attendance draw");
     }
 
     private static void WalkingGroups()

@@ -1,7 +1,7 @@
 namespace IsometricTownSimulation.Intelligence.DecisionMaking;
 
 /// <summary>
-/// Holds rule-based decisions separately from learned experiences. Merges them with
+/// Holds rules and decisions within routines separately from learned experiences. Merges them with
 /// sampled choices by simulation-wide ID only when someone reads the history.
 /// </summary>
 internal sealed class DecisionHistory
@@ -9,7 +9,9 @@ internal sealed class DecisionHistory
     internal const int Limit = 16;
     private readonly List<DecisionRecord> records = [];
 
-    internal DecisionRecord? Pending => records is [.., { Outcome: DecisionOutcome.Pending } current] ? current : null;
+    // A completed routine choice can follow a still-active duty or conversation.
+    // Its owner must survive even if a long shift outlasts the visible history.
+    internal DecisionRecord? Pending { get; private set; }
 
     /// <summary>Appends a rule-based decision, evicting the oldest entry when the history is full.</summary>
     /// <param name="record">Decision to store in chronological order.</param>
@@ -17,6 +19,7 @@ internal sealed class DecisionHistory
     {
         if (records.Count == Limit) records.RemoveAt(0);
         records.Add(record);
+        if (record.Outcome == DecisionOutcome.Pending) Pending = record;
     }
 
     /// <summary>
@@ -27,31 +30,54 @@ internal sealed class DecisionHistory
     /// <param name="reason">Explanation retained alongside the outcome in the inspector.</param>
     internal void Close(double now, DecisionOutcome outcome, string reason)
     {
-        if (Pending is { } record)
-            records[^1] = record with { Outcome = outcome, OutcomeTime = now, OutcomeReason = reason };
+        if (Pending is not { } record) return;
+        Pending = null;
+        for (var i = records.Count - 1; i >= 0; i--)
+            if (ReferenceEquals(records[i], record))
+            {
+                records[i] = record with { Outcome = outcome, OutcomeTime = now, OutcomeReason = reason };
+                break;
+            }
     }
 
     internal EligibilityTrace? EligibilityFor(long id) => records.FirstOrDefault(d => d.DecisionId == id)?.Eligibility;
 
-    internal List<DecisionRecord>? Save() => records.Count == 0 ? null : [.. records];
+    internal List<DecisionRecord>? Save()
+    {
+        if (records.Count == 0) return null;
+        return Pending is { } active && active.DecisionId < records[0].DecisionId
+            ? [active, .. records] : [.. records];
+    }
 
     internal void Load(List<DecisionRecord>? saved)
     {
         records.Clear();
-        if (saved is not null) records.AddRange(saved);
+        Pending = saved?.FirstOrDefault(d => d.Outcome == DecisionOutcome.Pending);
+        if (saved is not null) records.AddRange(saved.TakeLast(Limit));
     }
 
     /// <summary>
     /// Merges rule-based and sampled decisions and attaches live progress to a pending commitment.
     /// </summary>
-    /// <param name="sampled">Sampled decisions retained in this resident's memory.</param>
-    /// <param name="status">Live progress to attach to the newest decision if it is active.</param>
+    /// <param name="sampled">Retained sampled decisions, newest first.</param>
+    /// <param name="describe">Builds a full trace only for a sample that will actually be shown.</param>
+    /// <param name="status">Live progress to attach to the active decision, when visible.</param>
+    /// <param name="limit">Number of steps requested by the compact or expanded graph.</param>
     /// <returns>Up to 16 decisions in descending town-wide ID order.</returns>
-    internal IReadOnlyList<DecisionRecord> Read(IEnumerable<DecisionRecord> sampled, CommitmentStatus? status)
+    internal IReadOnlyList<DecisionRecord> Read(IEnumerable<MemoryEntry> sampled, Func<MemoryEntry, DecisionRecord> describe,
+        CommitmentStatus? status, int limit = Limit)
     {
-        var latest = records.Concat(sampled).OrderByDescending(d => d.DecisionId).Take(Limit).ToArray();
-        if (latest is [{ Outcome: DecisionOutcome.Pending } active, ..])
-            latest[0] = active with { Commitment = status };
-        return Array.AsReadOnly(latest);
+        var latest = new List<DecisionRecord>(limit);
+        using var draws = sampled.GetEnumerator();
+        var hasDraw = draws.MoveNext();
+        var index = records.Count - 1;
+        while (latest.Count < limit && (index >= 0 || hasDraw))
+        {
+            var takeDraw = hasDraw && (index < 0 || draws.Current.Decision!.Evidence!.DecisionId > records[index].DecisionId);
+            var next = takeDraw ? describe(draws.Current) : records[index--];
+            latest.Add(next.Outcome == DecisionOutcome.Pending ? next with { Commitment = status } : next);
+            if (takeDraw) hasDraw = draws.MoveNext();
+        }
+        return latest.AsReadOnly();
     }
 }

@@ -25,9 +25,11 @@ internal sealed class School(TownSimulation town)
     {
         var startClass = town.Program.Enter("classes", h >= 7 && h < 16);
         var schoolWalk = town.Program.Enter("schoolrun", h >= 7 && h < 8.5);
+        var beforeLateDeparture = skipped && h is >= 7 and < 7 + IntelligenceWorld.LateHours &&
+            town.Schedule.Duties.Values.Any(d => d.Kind == "pupil" && brain.Routines(d.Actor)[RoutineKind.School] == "late");
         // Scrubbing back from the afternoon stays within class hours.
         // Start a fresh walk with escorts even if today's pupils were already inside.
-        if (schoolWalk && !startClass)
+        if (schoolWalk && !startClass || beforeLateDeparture)
         {
             foreach (var pupil in town.Schedule.Duties.Values.Where(d => d.Kind is "pupil" or "escort" or "recess").ToArray())
             {
@@ -41,19 +43,39 @@ internal sealed class School(TownSimulation town)
             // population slider gets the next free desk, never a second one.
             Span<bool> filled = stackalloc bool[24];
             filled.Clear();
+            var free = filled.Length;
             foreach (var pupil in town.Schedule.Duties.Values)
             {
                 if (pupil.Kind == "leaving") Recess.ReturnToClass(pupil);
-                if (pupil.Kind is "pupil" or "recess") filled[pupil.Slot] = true;
+                if (pupil.Kind is not ("pupil" or "recess")) continue;
+                filled[pupil.Slot] = true;
+                free--;
             }
-            for (int i = 0; i < filled.Length; i++)
+            // Hold one desk for each late departure until the morning walk ends.
+            // Today's recorded answer survives clock edits, so no second reservation
+            // list needs saving, and a child can finish a crossing before leaving.
+            Span<int> due = stackalloc int[filled.Length];
+            var ready = 0;
+            if (h < 8.5)
+                for (var id = 0; id < town.Population && ready < free; id++)
+                {
+                    if (brain.Routines(id)[RoutineKind.School] != "late" ||
+                        town.Schedule.Duties.GetValueOrDefault(id)?.Kind is "pupil" or "recess" ||
+                        brain.Residents[id] is not { Role: not "newsboy", Appearance.Category: "child" }) continue;
+                    if (h < 7 + IntelligenceWorld.LateHours || !town.Schedule.CanBook(town.Resident(id), mandatory: true, scheduled: true))
+                        free--;
+                    else due[ready++] = id;
+                }
+            for (int i = 0; i < filled.Length && free > 0; i++)
             {
                 if (filled[i]) continue;
                 var leader = i is 1 or 3
                     ? town.Schedule.Duties.Values.FirstOrDefault(g => g.Kind == "escort" && g.Slot == i - 1)
                     : null;
-                var child = town.Schedule.NearbyResident(leader?.Meeting ?? DailySchedule.SchoolGate, true, mandatory: true);
+                var child = ready > 0 ? town.Resident(due[--ready]) :
+                    InvitePupil(brain, leader?.Meeting ?? DailySchedule.SchoolGate, h, ref free);
                 if (child is null) break;
+                free--;
                 var d = town.Schedule.Book(child, "pupil", "school", DailySchedule.SchoolGate, DecisionType.ScheduledObligation,
                     new("School day", "Attend Saturday classes at Kamila Elementary.", 7, 16,
                         Eligibility: "Pupil with an available desk"), Math.PI, i)!;
@@ -77,6 +99,23 @@ internal sealed class School(TownSimulation town)
             }
         }
         town.Scheduled.Recess.Plan(brain, h, wet, skipped);
+        if (skipped && h is >= 8.5 and < 16)
+        {
+            // Recess has already claimed children who should be out playing. Everyone
+            // else in class has had time to reach a desk, except for live crossings.
+            var door = town.WalkDetours.NearestWalkNode(DailySchedule.SchoolGate);
+            foreach (var pupil in town.Schedule.Duties.Values)
+            {
+                if (pupil.Kind != "pupil" || !town.Schedule.StillExpected(pupil)) continue;
+                var n = town.Resident(pupil.Actor);
+                if (n.Crossing || n.VehicleId.HasValue) continue;
+                if (n.Node != door || n.VisitStage != "inside") town.Homes.ArriveDuringClockJump(n, door);
+                pupil.Guide = -1;
+                pupil.Inside = true;
+                pupil.Target = DailySchedule.SchoolGate;
+                if (pupil.Arrived < 0) pupil.Arrived = town.Elapsed;
+            }
+        }
         if (town.Program.Enter("pickup", h >= 16 - town.Schedule.TravelLead(45) && h < 16.5))
         {
             for (int i = 0; i < 2; i++)
@@ -102,10 +141,29 @@ internal sealed class School(TownSimulation town)
             // A direct clock jump has no earlier attendance to replay. Use real
             // pupils at the gate or nearby for the walk home.
             for (; count < 5; count++)
-                town.Schedule.Book(town.Schedule.NearbyResident(DailySchedule.SchoolGate, true), "leaving", "school", GatePosition(count),
+                town.Schedule.Book(town.Schedule.NearbyResident(DailySchedule.SchoolGate, true, invitation: RoutineKind.School), "leaving", "school", GatePosition(count),
                     DecisionType.AssignedActivity, new("School dismissal", "Leave school with the other pupils.", 16, 17.5,
                         Eligibility: "Pupil near the school gate"), slot: count);
         }
+    }
+
+    // Each absence rules out one resident for the rest of the day. Limit the
+    // search to one invitation per resident even during a schedule rebuild.
+    private Resident? InvitePupil(IntelligenceWorld brain, Point meeting, double h, ref int free)
+    {
+        for (var attempt = 0; attempt < town.Population && free > 0; attempt++)
+        {
+            var child = town.Schedule.NearbyResident(meeting, true, mandatory: true,
+                invitation: RoutineKind.School, lateSeatsReserved: h < 8.5);
+            if (child is null) break;
+            var walk = child.Position.Distance(DailySchedule.SchoolGate) / child.BriskPace * TownSimulation.TownHoursPerSecond;
+            var answer = brain.Attendance(child.Id, true, 7, 16, walk);
+            if (answer == "absent") continue;
+            if (answer != "late" || h >= 7 + IntelligenceWorld.LateHours) return child;
+            // Reserve capacity at the back of the class so the first pupils can still meet escorts.
+            free--;
+        }
+        return null;
     }
 
     // Spread even a full class along the frontage, two rows deep. A queue
@@ -209,7 +267,7 @@ internal sealed class School(TownSimulation town)
                     if (age >= 3 + d.Slot * .5)
                     {
                         var home = town.Brain.Residents[n.Id].Home;
-                        d.Playground = !wet && d.Slot % 2 == 0;
+                        d.Playground = !wet && town.Brain.AfterSchool(n.Id);
                         d.Target = d.Playground ? new(4.4, 71.1) : new(home.X, home.Z);
                         d.Kind = "home";
                         d.Pose = "";

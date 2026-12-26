@@ -40,6 +40,23 @@
 .eligibility-stage h5 { margin: 6px 0 9px; font: bold 16px/1.35 Georgia, serif; }
 .eligibility-stage h6 { margin: 0; font: bold 14px/1.35 Arial, sans-serif; }
 .eligibility-stage h6 span { color: var(--quiet); font-size: 13px; font-weight: normal; }
+.routine-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+    gap: 6px 14px;
+    margin: 5px 0;
+}
+.routine-options > div { border-top: 1px solid var(--rule); padding-top: 6px; }
+.routine-options dt { font-weight: bold; color: var(--pass); }
+.routine-options dd { margin: 3px 0; color: var(--quiet); }
+.journey-mini .journey-previous[data-type="RoutineChoice"] { white-space: normal; }
+.forecast-plan {
+    color: var(--quiet);
+    font: normal 13px/1.35 Arial, sans-serif;
+    text-transform: none;
+    letter-spacing: normal;
+    margin-top: 3px;
+}
 .eligibility-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .eligibility-charts > div, .eligibility-wait {
     background: #fffef8;

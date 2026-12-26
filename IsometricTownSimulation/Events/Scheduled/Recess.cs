@@ -204,7 +204,7 @@ internal sealed class Recess(TownSimulation town)
     /// <summary>
     /// Checks for a queue backed up on the playground side of the crossing.
     /// </summary>
-    /// <returns><see langword="true"/> if at least eight pupils are returning on that side and one is waiting to cross.</returns>
+    /// <returns>True if at least eight pupils are on the approach and one is yielding to traffic.</returns>
     private bool ReturnLineFull()
     {
         var waiting = 0;
@@ -214,7 +214,7 @@ internal sealed class Recess(TownSimulation town)
             if (d.Kind != "recess" || !d.Returning || d.Target != DailySchedule.SchoolGate) continue;
             var pupil = town.Resident(d.Actor);
             if (pupil.Crossing || pupil.Position.Z <= town.RoadRow(4)) continue;
-            blocked |= pupil.WaitingCrossing >= 0;
+            blocked |= pupil.WaitingCrossing >= 0 || pupil.CourtesyPoint.HasValue;
             if (++waiting >= 8 && blocked) return true;
         }
         return false;
@@ -293,7 +293,10 @@ internal sealed class Recess(TownSimulation town)
                 var peer = other.Position.Distance(merge);
                 if (own < peer || own == peer && pupil.Id < other.Id) continue;
             }
-            if (other.Activity == "recess" && other.Node != pupil.Path[0] && !(joining && other.Position.Z <= curb + .45))
+            // A pupil stepping aside for a car temporarily has no path, but still occupies
+            // a place in the line. Leave room until they move or rejoin their file.
+            if (other.Activity == "recess" && other.CourtesyPoint is null &&
+                other.Node != pupil.Path[0] && !(joining && other.Position.Z <= curb + .45))
             {
                 // Ignore children who are playing or leaving on a different path.
                 if (other.Path.Count == 0) continue;

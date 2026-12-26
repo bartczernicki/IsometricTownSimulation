@@ -214,6 +214,7 @@ public sealed partial class IntelligenceWorld
         var legacy = JsonNode.Parse(saved)!.AsObject();
         legacy.Remove("decisionSequence");
         legacy["residents"]![0]!.AsObject().Remove("eligibility");
+        legacy["residents"]![0]!.AsObject().Remove("routines");
         var summary = legacy["residents"]![0]!["memories"]![0]!["decision"]!.AsObject();
         summary.Remove("evidence");
         var winner = summary["candidates"]![0]!.AsObject();

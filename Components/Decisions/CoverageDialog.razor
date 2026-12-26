@@ -1,0 +1,165 @@
+@using IsometricTownSimulation.Workers
+@using System.Globalization
+
+<dialog @ref="dialog" id="coverage-dialog" aria-labelledby="coverage-title" @oncancel="() => Close(null)">
+    <header>
+        <h2 id="coverage-title">Decision coverage</h2>
+        <button type="button" @onclick="Refresh" disabled="@loading">@(loading ? "Loading…" : "Refresh")</button>
+        <button type="button" autofocus @onclick="() => Close(null)">Close</button>
+    </header>
+    @if (error)
+    {
+        <p role="alert">Couldn’t load the town’s decision counts. Try refreshing.</p>
+    }
+    @if (snapshot is { } data)
+    {
+        var rows = data.Residents;
+        var withChoice = rows.Count(r => r.Choices != 0);
+        var visible = rows.Where(Matches).OrderBy(r => r.Name).ThenBy(r => r.Id).ToArray();
+        <p class="coverage-time" role="status">Snapshot at @Clock(data.Hour) · @rows.Length residents ·
+            @(data.Partial ? "Tracked since this save was upgraded" : "Since the simulation began")</p>
+        @if (rows.Length == 0)
+        {
+            <p>No residents are active. Increase Around Town to see their decisions.</p>
+        }
+        else
+        {
+            <div class="coverage-totals" role="group" aria-label="Filter residents by choices">
+                <button type="button" aria-pressed='@(filter == "made" ? "true" : "false")' @onclick='() => Toggle("made")'>
+                    <strong>@withChoice</strong>Made a choice
+                </button>
+                <button type="button" aria-pressed='@(filter == "none" ? "true" : "false")' @onclick='() => Toggle("none")'>
+                    <strong>@(rows.Length - withChoice)</strong>No choice yet
+                </button>
+            </div>
+            <p>A choice means a draw between at least two activities or routine options.
+                @if (rows.Any(r => r.RulesOnly))
+                {
+                    <text>Of those without a choice, @rows.Count(r => r.RulesOnly) followed rules only.</text>
+                }
+            </p>
+            <details>
+                <summary>What do these counts include?</summary>
+                <p>Free choices and routine choices use probabilities. A single eligible option has a 100% probability and counts separately.
+                    Rules include assignments and emergency responses. Social invitations and waits are counted separately too.</p>
+                <p>Totals cover all tracked decisions for current residents. Each graph shows up to 16 recent decisions.
+                    Select a resident to open their story.</p>
+                <p>Free choices @rows.Sum(r => r.FreeDraws - r.SingleOption) · Routine choices @rows.Sum(r => r.Routines) ·
+                    Rules @rows.Sum(r => r.Rules) · Single options @rows.Sum(r => r.SingleOption) ·
+                    Social decisions @rows.Sum(r => r.Social) · Waits @rows.Sum(r => r.Waits)</p>
+            </details>
+            <div class="coverage-tools">
+                <select aria-label="Filter by decision history" @bind="filter" @bind:after="MarkDirty">
+                    <option value="all">All residents (@rows.Length)</option>
+                    <option value="made">Made a choice (@withChoice)</option>
+                    <option value="none">No choice yet (@(rows.Length - withChoice))</option>
+                    <option value="rules">Rules only (@rows.Count(r => r.RulesOnly))</option>
+                    <option value="both">Choices and rules (@rows.Count(r => r.Choices > 0 && r.Rules > 0))</option>
+                    <option value="choices">Choices without rules (@rows.Count(r => r.Choices > 0 && r.Rules == 0))</option>
+                    <option value="single">Single option but no choice (@rows.Count(r => r.SingleOption > 0 && r.Choices == 0))</option>
+                    <option value="empty">No decisions (@rows.Count(r => r.Total == 0))</option>
+                </select>
+                <input type="search" aria-label="Search residents" placeholder="Name or job" @bind="query" @bind:after="MarkDirty" @bind:event="oninput" />
+            </div>
+            <p class="coverage-result" aria-live="polite">@visible.Length of @rows.Length residents</p>
+            <ul class="coverage-rows" aria-label="Resident decisions">
+                @foreach (var row in visible)
+                {
+                    <li @key="row.Id">
+                        <button type="button" data-person="@row.Id" @onclick="() => Close(row.Id)">
+                            <span><strong>@row.Name</strong> · @row.Occupation</span>
+                            <span>
+                                @if (row.Total == 0)
+                                {
+                                    <text>No decisions yet</text>
+                                }
+                                else
+                                {
+                                    <text>@(row.FreeDraws - row.SingleOption) free · @row.Routines routine · @row.Rules @(row.Rules == 1 ? "rule" : "rules")</text>
+                                    @if (row.SingleOption > 0) { <text> · @row.SingleOption single</text> }
+                                    @if (row.Social > 0) { <text> · @row.Social social</text> }
+                                    @if (row.Waits > 0) { <text> · @row.Waits @(row.Waits == 1 ? "wait" : "waits")</text> }
+                                }
+                            </span>
+                        </button>
+                    </li>
+                }
+            </ul>
+        }
+    }
+</dialog>
+
+@code {
+    [Parameter, EditorRequired] public LifeHost Host { get; set; } = default!;
+    [Parameter, EditorRequired] public IJSObjectReference Module { get; set; } = default!;
+    [Parameter] public EventCallback<int?> OnClose { get; set; }
+    [Parameter] public EventCallback<string> OnError { get; set; }
+
+    private ElementReference dialog;
+    private DecisionCoverage? snapshot;
+    private bool loading, error, closing;
+    private string query = "", filter = "all";
+
+    // The parent renders clock updates. Keep this report stable until the user requests another snapshot.
+    private bool dirty = true;
+    private void MarkDirty() => dirty = true;
+    private void Toggle(string group)
+    {
+        filter = filter == group ? "all" : group;
+        MarkDirty();
+    }
+    protected override bool ShouldRender() => dirty;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        dirty = false;
+        if (!firstRender) return;
+        try { await Module.InvokeVoidAsync("toggleCoverage", dialog, true); }
+        catch (JSException ex)
+        {
+            await OnError.InvokeAsync(ex.Message);
+            return;
+        }
+        await Refresh();
+        // Unlike a button click, the first render doesn't automatically refresh after an await.
+        if (!closing) StateHasChanged();
+    }
+
+    private async Task Refresh()
+    {
+        if (loading || closing) return;
+        dirty = loading = true;
+        error = false;
+        try { snapshot = await Host.Coverage(); }
+        catch (JSException) { error = true; }
+        finally
+        {
+            loading = false;
+            dirty = true;
+        }
+    }
+
+    private async Task Close(int? id)
+    {
+        if (closing) return;
+        closing = true;
+        try { await Module.InvokeVoidAsync("toggleCoverage", dialog, false); }
+        catch (JSException ex) { await OnError.InvokeAsync(ex.Message); return; }
+        await OnClose.InvokeAsync(id);
+    }
+
+    private static string Clock(double time) => DateTime.Today.AddHours(time).ToString("h:mm tt", CultureInfo.InvariantCulture);
+
+    private bool Matches(ResidentCoverage r) =>
+        (r.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            r.Occupation.Contains(query, StringComparison.OrdinalIgnoreCase)) && filter switch
+        {
+            "made" => r.Choices > 0,
+            "none" => r.Choices == 0,
+            "rules" => r.RulesOnly,
+            "both" => r.Choices > 0 && r.Rules > 0,
+            "choices" => r.Choices > 0 && r.Rules == 0,
+            "single" => r.SingleOption > 0 && r.Choices == 0,
+            "empty" => r.Total == 0,
+            _ => true
+        };
+}

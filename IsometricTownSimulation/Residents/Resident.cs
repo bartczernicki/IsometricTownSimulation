@@ -19,7 +19,28 @@ internal sealed class Resident
     public double Aisle;
     public bool AtWorkstation;
     public double ConcertPace;
-    public double PaceFactor = 1;
+    private double paceTime, paceAmplitude, paceFactor = 1;
+
+    // Use this step's time even when a travel estimate asks for the walking
+    // speed between moves. Sleeping residents and drivers rarely need it.
+    internal void BeginMovement(double elapsed, bool child)
+    {
+        paceTime = elapsed;
+        paceAmplitude = child ? .14 : .08;
+        paceFactor = 0;
+    }
+
+    private double PaceFactor
+    {
+        get
+        {
+            if (paceFactor != 0) return paceFactor;
+            var rhythm = .65 * Math.Sin(paceTime * (.56 + .45 * Pace) + Id * 2.4)
+                       + .35 * Math.Sin(paceTime * (.24 + .12 * Pace) + Id * 1.7);
+            return paceFactor = 1 + paceAmplitude * rhythm;
+        }
+    }
+
     public double BriskPace => 1.15 + .44 * Pace;
     public double WalkingPace => Activity == "band" ? Math.Max(BriskPace, ConcertPace) :
         Activity is "evening" or "police" or "daypost" or "shopkeeper" ||

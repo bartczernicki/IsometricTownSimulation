@@ -5,49 +5,59 @@
     @if (!IsOpen)
     {
         var latest = Report.DecisionHistory?.FirstOrDefault();
-        var previous = Report.DecisionHistory?.ElementAtOrDefault(1);
+        var plan = Report.CurrentDecision ?? latest;
+        var secondary = latest?.DecisionId == plan?.DecisionId ? Report.DecisionHistory?.ElementAtOrDefault(1) : latest;
         <section class="journey-mini journey-graph" aria-label="Live decision journey">
             <div class="choice-switch">
                 <b>Decision journey</b>
                 <span class="journey-live">Live</span>
                 <button class="journey-expand" @ref="expandButton" @onclick="() => Open()">Expand ↗</button>
             </div>
-            @if (previous is not null)
+            @if (secondary is not null)
             {
-                <button class="journey-previous" @onclick="() => Open(previous.DecisionId)">
-                    <span>@JourneyGraph.Status(previous)</span> @JourneyGraph.Plan(previous)
+                <button class="journey-previous" data-type="@secondary.DecisionType" @onclick="() => Open(secondary.DecisionId)">
+                    @if (secondary.RoutineDraw is { } routine)
+                    {
+                        <span>@secondary.Trigger.Rule</span>
+                        <text>@JourneyGraph.Plan(secondary) · @Chance(routine.Trace.SelectedCandidate.Probability)</text>
+                    }
+                    else
+                    {
+                        <span>@JourneyGraph.Status(secondary)</span>
+                        <text>@JourneyGraph.Plan(secondary)</text>
+                    }
                 </button>
             }
-            @if (latest is not null)
+            @if (plan is not null)
             {
-                <button class="journey-step why-choice" data-step="@latest.DecisionId" data-outcome="@latest.Outcome"
-                        @onclick="() => Open(latest.DecisionId)">
-                    <JourneyIllustration Step="latest" />
-                    <span class="journey-verb">@(latest.Commitment?.Phase ?? JourneyGraph.Status(latest))</span>
-                    <strong class="journey-place">@JourneyGraph.Plan(latest)</strong>
+                <button class="journey-step why-choice" data-step="@plan.DecisionId" data-outcome="@plan.Outcome"
+                        @onclick="() => Open(plan.DecisionId)">
+                    <JourneyIllustration Step="plan" />
+                    <span class="journey-verb">@(plan.RoutineDraw is not null ? plan.Trigger.Rule : plan.Commitment?.Phase ?? JourneyGraph.Status(plan))</span>
+                    <strong class="journey-place">@JourneyGraph.Plan(plan)</strong>
                     <span class="mini-meta">
-                        @if (latest.Priority is { } priority)
+                        @if (plan.Priority is { } priority)
                         {
                             <span class="decision-priority" data-priority="@priority">@priority</span>
                         }
-                        @if (latest.ProbabilisticTrace is { } trace)
+                        @if (plan.Selection is { } trace)
                         {
-                            <span>Chosen · <b>@Chance(trace.SelectedCandidate.Probability)</b></span>
+                            <span>@(trace.CandidateCount == 1 ? "Only eligible option" : "Chosen") · <b>@Chance(trace.SelectedCandidate.Probability)</b></span>
                         }
-                        @if (latest.Commitment?.TravelSeconds is > 0)
+                        @if (plan.Commitment?.TravelSeconds is > 0)
                         {
-                            <span>@JourneyGraph.Arrival(latest.Commitment.TravelSeconds.Value)</span>
+                            <span>@JourneyGraph.Arrival(plan.Commitment.TravelSeconds.Value)</span>
                         }
                     </span>
-                    @if (latest.Commitment?.Progress is { } progress)
+                    @if (plan.Commitment?.Progress is { } progress)
                     {
                         <progress value="@progress" max="1" aria-label="Current plan progress"></progress>
                     }
                     <span class="mini-why">Why this choice? →</span>
                 </button>
-                @if (latest.Outcome == DecisionOutcome.Pending && Report.Forecast?.DecisionId == latest.DecisionId)
+                @if (plan.Outcome == DecisionOutcome.Pending && Report.Forecast?.DecisionId == plan.DecisionId)
                 {
-                    <JourneyForecast Forecast="Report.Forecast" @key="latest.DecisionId" />
+                    <JourneyForecast Forecast="Report.Forecast" @key="plan.DecisionId" />
                 }
             }
             else
@@ -85,7 +95,7 @@
                     <select class="journey-history" value="@choice.DecisionId" @onchange="Pick">
                         @foreach (var item in history)
                         {
-                            <option @key="item.DecisionId" value="@item.DecisionId">#@item.DecisionId · @JourneyGraph.Plan(item) · @JourneyGraph.Status(item)</option>
+                            <option @key="item.DecisionId" value="@item.DecisionId">#@item.DecisionId · @JourneyGraph.Caption(item) · @JourneyGraph.Status(item)</option>
                         }
                     </select>
                 </label>
@@ -97,7 +107,7 @@
                               Forecast="@(pinned ? null : forecast)" Name="@Name">
                     <section id="journey-evidence" class="journey-detail decision-entry" aria-label="Decision evidence">
                         <div class="journey-detail-heading">
-                            <h3 tabindex="-1" aria-live="polite" aria-atomic="true">#@choice.DecisionId · @JourneyGraph.Plan(choice) · @JourneyGraph.Status(choice)</h3>
+                            <h3 tabindex="-1" aria-live="polite" aria-atomic="true">#@choice.DecisionId · @JourneyGraph.Caption(choice) · @JourneyGraph.Status(choice)</h3>
                             @if (pinned)
                             {
                                 <button type="button" class="journey-back" @onclick="() => reveal = true">Back to card ↑</button>

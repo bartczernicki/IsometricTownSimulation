@@ -14,7 +14,14 @@
     var total = DecisionMath.TotalWeight(Trace);
     var temperature = Setting(Trace.Temperature);
 }
-<EligibilityStage Record="Record" Scope="@Scope" />
+@if (Record.RoutineDraw is not null)
+{
+    <RoutineEligibility Record="Record" Scope="@Scope" />
+}
+else
+{
+    <EligibilityStage Record="Record" Scope="@Scope" />
+}
 <section class="decision-stage">
     <div class="decision-term">
         <h4>2 · Calculate Utility (@JourneyGraph.Plan(Record))</h4>
@@ -69,11 +76,15 @@
             </tr>
         </tfoot>
     </table>
-    @if (chosen.Distance is double distance && chosen.UtilityBreakdown is { } factors)
+    @if (Record.RoutineDraw is null && chosen.Distance is double distance && chosen.UtilityBreakdown is { } factors)
     {
         <div class="decision-term">Travel cost @Help("Travel cost")
             <span>@Points(distance, 1) units away · @Points(factors.TravelCost) points</span>
         </div>
+    }
+    else if (Record.RoutineDraw is not null && Trace.Candidates.Any(c => c.UtilityBreakdown?.TravelCost < 0))
+    {
+        <div class="decision-term">Travel cost @Help("Travel cost") <span>Leaving on time or late costs the same travel points.</span></div>
     }
     <div class="decision-context">The simulation uses full precision. Displayed values are rounded.</div>
 </section>
@@ -96,7 +107,7 @@
         <div>
             <b>@WeightFormula(Record)</b>
             <dl class="weight-inputs">
-                <dt>Utility</dt><dd><strong>@Points(chosen.Utility)</strong></dd>
+                <dt>Utility</dt><dd><strong>@Points(chosen.Utility)</strong> (@Name(chosen))</dd>
                 <dt>Highest utility</dt><dd><strong>@Points(highest)</strong> (@string.Join(", ", leaders))</dd>
                 <dt>Temperature</dt><dd><strong>@temperature</strong></dd>
             </dl>
@@ -163,7 +174,7 @@
     [Parameter, EditorRequired] public string Scope { get; set; } = "";
     [Parameter] public string? ComparisonId { get; set; }
     [Parameter] public EventCallback<string?> OnCompare { get; set; }
-    private DecisionTrace Trace => Record.ProbabilisticTrace!;
+    private DecisionTrace Trace => Record.Selection!;
     private bool drawPaused;
     private string? comparisonId;
     private async Task Compare(ChangeEventArgs e)

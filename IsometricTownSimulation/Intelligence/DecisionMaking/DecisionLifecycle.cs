@@ -9,6 +9,16 @@ namespace IsometricTownSimulation.Intelligence.DecisionMaking;
 internal sealed class DecisionLifecycle(int residentId, MemoryRetention memory)
 {
     internal DecisionHistory History { get; } = new();
+    internal RoutineState Routines { get; private set; } = new();
+    internal RoutineState SaveRoutines() => Routines.Copy();
+    internal void LoadRoutines(RoutineState? saved) => Routines = saved?.Copy() ?? new() { Partial = true };
+
+    // A momentary choice does not interrupt the duty during which it was made.
+    internal void RecordRoutine(DecisionRecord record)
+    {
+        Routines.RoutineDraws++;
+        History.Add(record);
+    }
     internal DecisionPriority Priority => History.Pending?.Priority ?? memory.ActivePriority ?? DecisionPriority.Flexible;
     internal object? DutyOwner { get; private set; }
     internal bool Reconsidered { get; set; }
@@ -46,12 +56,17 @@ internal sealed class DecisionLifecycle(int residentId, MemoryRetention memory)
     /// <param name="eligibility">Recorded conditions before scoring, when available.</param>
     internal void BeginSample(double now, long id, DecisionSource source, double temperature,
         SampledChoice sample, List<ChoiceEstimate> choices, string reason, string? eventId, DecisionPriority priority,
-        EligibilityTrace? eligibility = null) =>
+        EligibilityTrace? eligibility = null)
+    {
+        Routines.FreeDraws++;
+        if (choices.Count > 1) Routines.Multiple++;
         memory.RememberDecision(now, id, source, temperature, sample, choices, reason, eventId, BeginCommitment(now), priority, eligibility);
+    }
 
     /// <summary>Record the failed attempt without starting a goal or consuming a selection draw.</summary>
     internal void Wait(double now, long id, string reason, EligibilityTrace eligibility)
     {
+        Routines.Waits++;
         History.Add(new(id, residentId, now, DecisionType.EligibilityWait, "wait", null, null,
             new("No activity passed", reason), InterruptedDecisionId: BeginCommitment(now),
             Outcome: DecisionOutcome.Completed, OutcomeTime: now, OutcomeReason: reason)
@@ -74,6 +89,8 @@ internal sealed class DecisionLifecycle(int residentId, MemoryRetention memory)
         object? owner = null, SocialDecisionEvidence? social = null)
     {
         var predecessor = BeginCommitment(now);
+        if (social is null) Routines.Rules++;
+        else Routines.Social++;
         DutyOwner = owner;
         History.Add(new(id, residentId, now, type, activity, destinationId, destination, trigger,
             SocialEvidence: social, InterruptedDecisionId: predecessor) { IsDuty = owner is not null, Priority = priority });

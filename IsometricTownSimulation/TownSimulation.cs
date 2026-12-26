@@ -677,7 +677,11 @@ public sealed partial class TownSimulation
     /// <param name="preserveTrips">Whether to retain active incidents and outside traffic during the clock change.</param>
     private void SeekClock(double newHour, bool preserveTrips = false)
     {
-        if (autonomous && !preserveTrips && newHour % 24 != ClockHour) { Events.Incidents.Reset(); Visitors.ResetOutsideTraffic(); }
+        if (autonomous && !preserveTrips && newHour % 24 != hour % 24)
+        {
+            Events.Incidents.Reset();
+            Visitors.ResetOutsideTraffic(clockSeek: true);
+        }
         hour = newHour;
         Pepper.Reset();
         Homes.BeginClockChange();
@@ -697,6 +701,7 @@ public sealed partial class TownSimulation
         var minutes = hour * 60 + seconds * TownHoursPerSecond * 60;
         var nearest = Math.Round(minutes);
         if (Math.Abs(minutes - nearest) < 1e-9) minutes = nearest;
+        if (autonomous && hour < 24 && minutes >= 1440) Brain.NextRoutineDay();
         hour = minutes / 60 % 24;
     }
 
@@ -1276,7 +1281,7 @@ public sealed partial class TownSimulation
     /// <param name="activeCars">Number of initial fleet entries to check, excluding pending vehicles.</param>
     /// <param name="activePeople">Number of initial resident entries to check.</param>
     /// <returns>True if the position meets the spacing limits for this map.</returns>
-    private bool CanPlaceCar(Car car, Point position, int activeCars, int activePeople) =>
+    internal bool CanPlaceCar(Car car, Point position, int activeCars, int activePeople) =>
         streets.All(n => n.Position.Distance(position) > JunctionRadius) &&
         (!autonomous || SceneGeometry.DistanceToParkedScenery(position) > 4.5) &&
         cars.Take(activeCars).Where(c => c != car && !c.Pending).All(c => c.Position.Distance(position) > 6) &&

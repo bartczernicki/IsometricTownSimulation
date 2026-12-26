@@ -322,13 +322,19 @@ internal sealed class Society(TownSimulation town)
         var brain = intelligence ?? throw new InvalidOperationException("The society has not been initialized.");
         motionRemainder += town.Paused ? 0 : Math.Clamp(realSeconds, 0, .35) * town.Speed;
         town.PrepareActiveAgents(town.Population);
-        // Place households, commuters and the first supplier before the first
-        // decision, even if the renderer's first frame already includes time.
+        // Rebuild the edited hour before any decisions or movement. A paused
+        // edit and the first running frame must start from the same scene.
         if (town.VenueVisits.ClosingSeek) RefreshSchedule(brain);
-        else if (town.Homes.OpeningMorning && town.Homes.ManualTimeChange)
+        else if (town.Homes.ManualTimeChange)
         {
+            var dispatch = town.Homes.OpeningMorning || town.Visitors.ClockSeekPending;
             RefreshSchedule(brain);
-            town.Scheduled.Deliveries.Update();
+            // A resident at the old hour may have blocked the only legal
+            // bay for a newly re-enabled service vehicle. Retry after moves.
+            if (town.Cars.Take(town.Traffic).Any(c => c.Pending)) PrepareSocietyPopulation();
+            if (town.Visitors.ClockSeekPending) town.Visitors.RestoreThroughTraffic();
+            if (dispatch) town.Scheduled.Deliveries.Update();
+            RebuildSpatialIndex();
         }
         return brain;
     }
@@ -494,6 +500,10 @@ internal sealed class Society(TownSimulation town)
         town.Schedule.Update(brain);
         town.Police.Update(brain, skipShift, refreshOnly: true);
         town.Events.Gatherings.Update(refreshOnly: true);
+        if (skipShift)
+            foreach (var car in town.Cars.Take(town.Traffic))
+                if (car.Kind == "sedan" && car.Parking && !car.Pending && !car.Trip && !car.Broken && car.Occupants.Count == 0)
+                    car.Status = ParkedStatus(car);
         foreach (var n in town.Residents.Take(town.Population))
         {
             var intent = brain.GetCurrentIntent(n.Id);
@@ -543,10 +553,7 @@ internal sealed class Society(TownSimulation town)
     {
         var start = n.Position;
         var child = intelligence!.Residents[n.Id].Appearance!.Category == "child";
-        // A smooth rhythm unique to the walker, independent of frame rate and the random stream.
-        var rhythm = .65 * Math.Sin(town.Elapsed * (.56 + .45 * n.Pace) + n.Id * 2.4)
-                   + .35 * Math.Sin(town.Elapsed * (.24 + .12 * n.Pace) + n.Id * 1.7);
-        n.PaceFactor = 1 + (child ? .14 : .08) * rhythm;
+        n.BeginMovement(town.Elapsed, child);
         StepResident(n, dt);
         // The renderer uses this phase for both feet and arms. Follow the actual
         // distance, including short steps in a group or at the end of a path.
@@ -718,9 +725,9 @@ internal sealed class Society(TownSimulation town)
             n.Crossing = false;
             if (intent.Inside)
             {
-                // Yielding to a car can leave the last visited node several
-                // doors behind. Enter the building at the actual destination.
-                if (town.Walks[n.Node].Position.Distance(destination) > .4)
+                // The last waypoint can be a pavement node even when it is just
+                // inches from the door, as at the Bijou. Find the actual entrance.
+                if (!town.Walks[n.Node].Entrance || town.Walks[n.Node].Position.Distance(destination) > .4)
                     n.Node = town.WalkDetours.NearestWalkNode(destination);
                 if (town.Walks[n.Node].Entrance && n.Position.Distance(town.Walks[n.Node].Position) < 2)
                 {
@@ -827,10 +834,7 @@ internal sealed class Society(TownSimulation town)
             car.Velocity = 0; car.Parking = true;
             if (car.Kind == "bicycle" && (car.OwnerId >= town.Population || town.Residents[car.OwnerId].State != "Unlocking the bicycle"))
                 car.Boarding = 0;
-            car.Status = car.Kind == "bicycle" ? town.Bicycles.BikeStatus(car) : car.Id == PoliceDispatch.Wagon ? town.Police.WagonStatus :
-                town.Homes.Households[car.OwnerId].Commute is { Phase: CommutePhase.Outbound or CommutePhase.Working } trip &&
-                    trip.WorkBay == car.CurrentBay ? "Parked · owner at work" :
-                "Parked · owner on an errand";
+            car.Status = ParkedStatus(car);
             return;
         }
 
@@ -856,6 +860,16 @@ internal sealed class Society(TownSimulation town)
             car.Status = car.Kind == "bicycle" ? town.Bicycles.BikeStatus(car) : "Parking at the destination";
         }
         foreach (var occupant in car.Occupants) town.Residents[occupant].Position = car.Position;
+    }
+
+    private string ParkedStatus(Car car)
+    {
+        if (car.Kind == "bicycle") return town.Bicycles.BikeStatus(car);
+        if (car.Id == PoliceDispatch.Wagon) return town.Police.WagonStatus;
+        var home = town.Homes.Households[car.OwnerId];
+        if (home.Commute is { Phase: CommutePhase.Outbound or CommutePhase.Working } trip && trip.WorkBay == car.CurrentBay)
+            return "Parked · owner at work";
+        return home.AtDoor ? "Parked · owner at home" : "Parked · owner on an errand";
     }
 
     /// <summary>

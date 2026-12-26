@@ -9,7 +9,7 @@ public sealed partial class TownSimulation
     // Place two actual drivers on long, clear road links. Submit both calls
     // before the same tick so that the dispatch queue and both reservations
     // are exercised independently of the random event rate.
-    private void StartCalls()
+    private void StartCalls(bool byLamp = false)
     {
         Configure("eventFrequency", 0);
         Configure("people", 84);
@@ -23,6 +23,11 @@ public sealed partial class TownSimulation
             motor.CurrentBay = -1;
             motor.Position = new(-2.5, id == 0 ? 21.65 : -18.35);
             motor.Yaw = Math.PI / 2;
+            if (byLamp && id == 2)
+            {
+                motor.Position = new(21.65, -4.535);
+                motor.Yaw = Math.PI;
+            }
             motor.Trip = true;
             motor.Parking = false;
             motor.DepartureEnd = 0;
@@ -39,6 +44,24 @@ public sealed partial class TownSimulation
             if (Events.Breakdowns.FaultPriority(motor.Id) == 0) throw new Exception("Expected a recoverable mid-block motor");
             Intelligence!.NotifyEvent("breakdown", "Stalled motor", motor.Position.X, motor.Position.Z, 3600, motor.Id);
         }
+    }
+
+    private void CheckRoadsideLamp()
+    {
+        StartCalls(byLamp: true);
+        var owner = neighbors[cars[2].OwnerId];
+        // Straight across from the hood is a lamp. The owner must reach
+        // the same curb without walking through the lamp or waiting forever.
+        for (var tick = 0; tick < 400; tick++)
+        {
+            var before = owner.Position;
+            Advance(FixedStep);
+            if (owner.Activity != "recovery") continue;
+            if (!SceneGeometry.WalkingPathClear(before, owner.Position))
+                throw new InvalidOperationException("Owner walked through a lamp after inspecting the motor.");
+            if (!Courtesy.OnRoad(owner.Position)) return;
+        }
+        throw new InvalidOperationException("Owner stayed in the road after inspecting the motor beside a lamp.");
     }
 
     private void CheckTowCourtesy()
@@ -66,6 +89,7 @@ public sealed partial class TownSimulation
     internal void CheckRecovery()
     {
         new TownSimulation(1946, true).CheckTowCourtesy();
+        new TownSimulation(1946, true).CheckRoadsideLamp();
         static void Check(bool value, string message)
         {
             if (!value) throw new InvalidOperationException(message);

@@ -22,8 +22,10 @@ internal sealed class Visitors(TownSimulation town)
     internal const int FirstVisitor = TownSetupOptions.MaxTraffic;
     internal static int FirstEngine => FirstVisitor + ThroughSlots + TownLayout.LoadingStops.Length;
     private SeededRandom visitorRandom = null!;
+    private int townSeed;
     private double nextThroughTraffic;
     private bool quietRoads;
+    internal bool ClockSeekPending { get; private set; }
     internal static IReadOnlyList<IReadOnlyList<int>> ThroughRoutes { get; } =
     [
         [31, 19, 18, 17, 16, 30],
@@ -36,7 +38,11 @@ internal sealed class Visitors(TownSimulation town)
 
     internal IReadOnlyList<Car> Vehicles => visitors;
 
-    internal void Initialize(int seed) => visitorRandom = new(SeededRandom.Derive(seed, 607_000));
+    internal void Initialize(int seed)
+    {
+        townSeed = seed;
+        visitorRandom = new(SeededRandom.Derive(seed, 607_000));
+    }
 
     internal static double RoadHalfWidth(double z) => z == TownLayout.VisitorRoadZ ? TownLayout.VisitorGateX : z == 43 ? TownLayout.OuterAvenue : RoadColumns[^1];
 
@@ -113,8 +119,10 @@ internal sealed class Visitors(TownSimulation town)
     }
 
     /// <summary>Clears visiting vehicles, their junction reservations and scheduled delivery state.</summary>
-    internal void ResetOutsideTraffic()
+    /// <param name="clockSeek">Whether to rebuild traffic at the edited hour after local vehicles are placed.</param>
+    internal void ResetOutsideTraffic(bool clockSeek = false)
     {
+        ClockSeekPending = clockSeek;
         ResetVisitors();
         town.Scheduled.Deliveries.Reset();
     }
@@ -130,9 +138,40 @@ internal sealed class Visitors(TownSimulation town)
             v.Trip = v.Parking = false;
             v.Passed.Clear();
         }
-        foreach (var node in town.Reservations.Where(r => r.Value.Car >= FirstVisitor).Select(r => r.Key).ToArray())
+        foreach (var node in town.Reservations.Where(r => r.Value.Car >= FirstVisitor && r.Value.Car < FirstEngine).Select(r => r.Key).ToArray())
             town.ReleaseIntersection(node);
         nextThroughTraffic = 0;
+    }
+
+    /// <summary>
+    /// A daytime seek lands between arrivals. Resume one through journey
+    /// mid-block after local vehicles have parked, using its gate if busy.
+    /// </summary>
+    internal void RestoreThroughTraffic()
+    {
+        ClockSeekPending = false;
+        if (town.Traffic == 0 || town.ClockHour is < 6 or >= 22) return;
+        // Repeated scrubbing uses the same route for an hour without consuming
+        // the random stream for subsequent arrivals.
+        var random = new SeededRandom(SeededRandom.Derive(townSeed, 607_001 + (int)town.ClockHour));
+        var direction = random.Next() < .5 ? 1 : -1;
+        var car = visitors[0];
+        if (!TryEnterTown(car, direction, random)) return;
+        var path = ThroughRoutes[(int)(random.Next() * ThroughRoutes.Count)];
+        RouteVisitor(car, direction == -1 ? path : path.Reverse().ToArray(), direction);
+        var stops = car.Route.Stops;
+        foreach (var i in Enumerable.Range(1, stops.Count - 1).OrderBy(i => Math.Abs(i - stops.Count / 2)))
+        {
+            var distance = (stops[i - 1].Distance + stops[i].Distance) / 2;
+            var pose = car.Route.At(distance);
+            if (!town.CanPlaceCar(car, pose.Position, town.Traffic, town.Population) ||
+                !ParkingManager.ClearOfBuildings(pose.Position, pose.Position, pose.Yaw, car.Kind)) continue;
+            car.Distance = distance;
+            car.Position = pose.Position;
+            car.Yaw = pose.Yaw;
+            for (var j = 0; j < i; j++) car.Passed.Add(stops[j].Node);
+            break;
+        }
     }
 
     /// <summary>
@@ -178,8 +217,9 @@ internal sealed class Visitors(TownSimulation town)
     /// <summary>Activates an unused visitor slot at a clear gate and sets the vehicle's heading and speed.</summary>
     /// <param name="car">The pending visitor or delivery vehicle.</param>
     /// <param name="direction">The direction of motion along X, +1 from the west or -1 from the east.</param>
+    /// <param name="random">Optional independent speed draw for clock reconstruction.</param>
     /// <returns><see langword="true"/> if traffic is enabled and the vehicle was placed at the gate.</returns>
-    internal bool TryEnterTown(Car car, int direction)
+    internal bool TryEnterTown(Car car, int direction, SeededRandom? random = null)
     {
         if (town.Traffic == 0 || !car.Pending) return false;
         var position = new Point(-direction * TownLayout.VisitorGateX, TownLayout.VisitorRoadZ + direction * ParkingManager.LaneOffset);
@@ -190,7 +230,7 @@ internal sealed class Visitors(TownSimulation town)
         car.Revision++;
         car.Position = position;
         car.Yaw = direction * Math.PI / 2;
-        car.Cruise = car.Kind == "delivery" ? 3.8 : visitorRandom.Between(3.5, 4.5);
+        car.Cruise = car.Kind == "delivery" ? 3.8 : (random ?? visitorRandom).Between(3.5, 4.5);
         car.Velocity = car.Cruise;
         return true;
     }

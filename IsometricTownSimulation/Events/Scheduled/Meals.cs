@@ -88,12 +88,14 @@ internal sealed class Meals(TownSimulation town)
         }
         for (var i = 0; i < 3 && diners.Count < 10; i++)
         {
-            var guest = town.Schedule.NearbyResident(new(-6, 36), meal: true);
+            var guest = town.Schedule.NearbyResident(new(-6, 36), meal: true,
+                invitation: dinner ? RoutineKind.Dinner : RoutineKind.Lunch);
             if (guest is null) break;
             var id = guest.Id;
             var working = brain.CurrentGoal(id) == "shift-" + id;
-            if (!wet && brain.Meal(id, "cafe", dinner) || brain.Meal(id, "diner", dinner)) diners.Add(id, working);
-            else break;
+            var answer = brain.MealInvitation(id, dinner, wet);
+            if (answer is null) break;
+            if (answer != "decline" && brain.Meal(id, answer, dinner)) diners.Add(id, working);
         }
     }
 
