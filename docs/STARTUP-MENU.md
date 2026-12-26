@@ -6,13 +6,22 @@ The menu uses a [close-up of Main Street](../wwwroot/main-street.webp) captured 
 
 | Choice | What happens |
 | --- | --- |
-| **Start with defaults** | Start at 6 AM with windy weather, 240 neighbors, 60 vehicles and seed 1946. |
-| **Continue Maplewood** | Replaces the default button when the original seed 1946 town has a history. The menu shows its saved hour. |
-| **Set up town** | Change the seed, population or traffic, explore the distributions below, then choose **Start town**. Select an existing history under **Saved towns** to resume it. |
+| **Start New Simulation** | Always start fresh at 6 AM with windy weather, 240 neighbors, 60 vehicles and seed 1946. Existing towns keep their own saves. |
+| **Continue Simulation** | Opens the town list even if there's only one save. Choose **Resume** beside your town. This option is disabled when the list is empty. |
+| **Configure Simulation** | Adjust the seed, population, traffic and starting distributions. Choose **Start New Simulation** here to start a fresh town with those settings. |
 
 **Town Year (Seed)** accepts integers from 1 to 1,000,000. The story stays on Saturday, August 17, 1946. **Random** adds the current Unix time in milliseconds to a fresh random draw, maps the result into range and retries an immediate repeat. The displayed number drives both charts and the launch. You can enter it again to recreate the starting population with the same settings.
 
-If there is already a save for your seed, **Continue** opens its own settings and history. **Start fresh** uses the draft and saves separately. **Menu** keeps the draft for this visit. Quick launch ignores the draft.
+Returning to the menu keeps your draft for this visit. To use it, launch from **Configure Simulation**. Starting from the main menu always uses the defaults.
+
+## Resuming or deleting a town
+
+**Continue Simulation** and **Configure Simulation** list the same towns, most recently saved first. If several towns share a seed, compare their town clocks and the dates and times you last saved them. The list also shows neighbor and vehicle counts when available.
+
+- **Resume** restores that town's settings, memories and clock.
+- **Delete** asks for confirmation in the same row. Choose **Cancel** or press **Esc** to keep the town. **Delete Simulation** permanently removes only that save from this browser. Other towns with the same seed stay intact.
+
+If the town is open in another tab, that tab's autosave cannot bring back a deleted town or overwrite a newer save.
 
 ## What changes when I move a control?
 

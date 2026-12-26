@@ -1050,9 +1050,12 @@ historical episodes. These are elapsed-time model constants, not wall-clock time
 
 ### Browser saves and seed changes
 
-The browser saves one history per origin and seed in IndexedDB after roughly
-30 simulated seconds, when the tab is hidden and before committing a change of
-seed. Hidden time does not advance the town. Saving a worker-owned world passes
+Each [saved town](STARTUP-MENU.md#resuming-or-deleting-a-town) has its own
+IndexedDB record for this origin, even when several towns share a seed.
+Revision checks prevent an older tab from overwriting a newer save or
+recreating a deleted town. The browser saves after roughly 30 simulated
+seconds, when the tab is hidden and before committing a change of seed.
+Hidden time does not advance the town. Saving a worker-owned world passes
 JSON through JavaScript directly to storage, avoiding a second trip through
 Blazor. A legacy localStorage history is removed only after the IndexedDB
 transaction completes.

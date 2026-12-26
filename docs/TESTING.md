@@ -115,6 +115,12 @@ dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot -
 
 Pass fixture names from `Tests/` without the `.js` extension. The harness opens a fresh browser context for each invocation, which keeps the `ExperienceChecks` save and seed tests separate from your town. With no fixture name it checks startup. Desktop is the default. The touch viewports are 320 × 568 for `--compact`, 390 × 844 for `--mobile`, 844 × 390 for `--landscape` and 820 × 1180 for `--tablet`. Use `--local` to exercise the main-thread fallback or `--storage` to check save conflicts and recovery in two tabs.
 
+### Startup and saved towns
+
+`--setup` starts two simulations with seed 1946, checks that their histories stay separate and exercises Resume, Cancel, Escape and confirmed deletion. It also checks that Continue is disabled after the last town is removed and that the configuration draft survives a trip back to the menu.
+
+`--storage TownStorageChecks` covers stale Resume and Delete actions, concurrent saves, legacy data, transaction rollback and reuse of a deleted seed. For screenshots, set `TOWN_SCREENSHOT` to a PNG path and use `--menu-only` for the empty menu or `--picker-only` for the chooser with two saved towns.
+
 ### Morning and overnight scenarios
 
 `MorningChecks` follows a fresh town from 6 to 10 AM. It checks both morning deliveries and how many households are waking up, counts moving commuters, verifies that cyclists are visible on their bicycles and compares the clock to elapsed simulation time.

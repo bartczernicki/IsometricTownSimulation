@@ -1,5 +1,5 @@
 // BrowserChecks provides a fresh origin, separate from the player's saved towns.
-import { listTowns, saveMemory, loadMemory, saveWorker, restoreWorker } from '/js/town-storage.js';
+import { listTowns, saveMemory, loadMemory, saveWorker, restoreWorker, deleteTown } from '/js/town-storage.js';
 
 export async function runTownStorageChecks() {
     const check = (value, message) => { if (!value) throw new Error(message); };
@@ -18,10 +18,10 @@ export async function runTownStorageChecks() {
     const legacy = 'maplewood-society-v1-' + seed;
     localStorage.setItem(legacy, history(0));
     const old = await listTowns(seed);
-    check(old.length === 1 && old[0].hour === 0 && old[0].slot === null && old[0].optionsJson === null &&
+    check(old.length === 1 && old[0].hour === 0 && old[0].revision === 0 && old[0].slot === null && old[0].optionsJson === null &&
         localStorage.getItem(legacy) === history(0), 'Browsing migrated or changed legacy midnight');
     await rejected(saveMemory(seed, history(4)), 'Another tab');
-    check(await loadMemory(seed) === history(0) && localStorage.getItem(legacy) === null,
+    check(await loadMemory(seed, null, old[0].revision) === history(0) && localStorage.getItem(legacy) === null,
         'Failed to migrate the numeric history unchanged');
 
     // An older IndexedDB installation has a numeric key and no summary.
@@ -36,7 +36,8 @@ export async function runTownStorageChecks() {
             transaction.onabort = () => reject(transaction.error);
         };
     });
-    check((await listTowns(earlier))[0]?.hour === 17.5, 'Missing old numeric record');
+    const unversioned = (await listTowns(earlier))[0];
+    check(unversioned?.hour === 17.5 && unversioned.revision === 0, 'Missing old numeric record');
     await rejected(saveMemory(earlier, original), 'Another tab');
     check(await loadMemory(earlier) === original, 'Could not read an unversioned history');
 
@@ -53,10 +54,15 @@ export async function runTownStorageChecks() {
 
     // Another module instance acts as a second tab with independent revision tracking.
     const other = await import('/js/town-storage.js?otherTab');
+    const changed = 'changed or was deleted';
+    const firstRevision = all.find(town => town.slot === slot).revision;
     await rejected(other.saveMemory(seed, history(4)), 'Another tab');
-    await other.loadMemory(seed, slot);
+    await other.loadMemory(seed, slot, firstRevision);
     await saveMemory(seed, history(4), slot, options);
-    await other.listTowns(seed);
+    const current = (await other.listTowns(seed)).find(town => town.slot === slot).revision;
+    check(current > firstRevision, 'The menu did not see the new revision');
+    await rejected(other.deleteTown(seed, slot, firstRevision), changed);
+    await rejected(other.loadMemory(seed, slot, firstRevision), changed);
     await rejected(other.saveMemory(seed, history(2), slot, options), 'Another tab');
     check(await loadMemory(seed, slot) === history(4), 'Previewing saves defeated stale tab protection');
 
@@ -71,5 +77,65 @@ export async function runTownStorageChecks() {
     check(await loadMemory(seed, slot) === history(4) &&
         (await listTowns(seed)).some(town => town.slot === slot && town.optionsJson === options && town.hour === 4),
         'Failed transaction committed part of the save');
-    return { legacy: true, numeric: true, separateSlots: true, worker: true, conflict: true, atomicSave: true };
+
+    // Fail the last write after both deletes are queued. Nothing should change.
+    const originalRevision = all.find(town => town.slot === null).revision;
+    localStorage.setItem(legacy, history(0));
+    try {
+        IDBObjectStore.prototype.put = function (value, key) {
+            if (key === 'revision-' + seed) throw new Error('Simulated delete failure');
+            return put.call(this, value, key);
+        };
+        await rejected(deleteTown(seed, null, originalRevision), 'Simulated delete failure');
+    } finally { IDBObjectStore.prototype.put = put; }
+    check(localStorage.getItem(legacy) === history(0) &&
+        (await listTowns(seed)).some(town => town.slot === null && town.savedAt > 0 && town.revision === originalRevision) &&
+        await other.loadMemory(seed, null, originalRevision) === history(9), 'Failed deletion changed the original');
+
+    await other.restoreWorker(owner, seed, slot, current);
+    check(restored === history(4), 'Worker restored the wrong revision');
+    await Promise.all([
+        deleteTown(seed, slot, current),
+        rejected(saveMemory(seed, history(3), slot), 'Another tab')
+    ]);
+    check((await listTowns(seed)).length === 1 && await loadMemory(seed, null, originalRevision) === history(9) &&
+        localStorage.getItem(legacy) === history(0), 'Deleting the copy affected the original');
+    restored = null;
+    await rejected(other.restoreWorker(owner, seed, slot, current), changed);
+    check(restored === null, 'Worker imported a deleted town');
+    await rejected(other.saveMemory(seed, history(3), slot), 'Another tab');
+    await rejected(deleteTown(seed, slot, current), changed);
+    await saveMemory(seed, history(5), slot, options);
+    await rejected(other.deleteTown(seed, slot, current), changed);
+    await rejected(other.saveMemory(seed, history(3), slot), 'Another tab');
+    check((await listTowns(seed)).some(town => town.slot === slot && town.revision > current),
+        'Recreating the copy reused a revision');
+
+    await deleteTown(seed, null, originalRevision);
+    check(localStorage.getItem(legacy) === null && (await listTowns(seed)).length === 1 &&
+        await loadMemory(seed, slot) === history(5), 'Deleting the original affected its copy or left a legacy record');
+    await rejected(other.loadMemory(seed, null, originalRevision), changed);
+    await rejected(other.saveMemory(seed, history(2)), 'Another tab');
+    await saveMemory(seed, history(7));
+    await rejected(other.saveMemory(seed, history(2)), 'Another tab');
+    check(await loadMemory(seed) === history(7), 'A stale write replaced the recreated original');
+
+    await other.deleteTown(earlier, null, unversioned.revision);
+    await rejected(saveMemory(earlier, original), 'Another tab');
+    check((await listTowns(earlier)).length === 0, 'Unversioned numeric town reappeared');
+    const legacySeed = Math.floor(seed / 10), legacyOnly = 'maplewood-society-v1-' + legacySeed;
+    const legacyJson = JSON.stringify({ seed: legacySeed, hour: 8 });
+    localStorage.setItem(legacyOnly, legacyJson);
+    await deleteTown(legacySeed, null, 0);
+    check(localStorage.getItem(legacyOnly) === null, 'Legacy-only town was not removed');
+    // Simulate a stale localStorage entry surviving the IndexedDB commit.
+    localStorage.setItem(legacyOnly, legacyJson);
+    check(!(await listTowns()).some(town => town.seed === legacySeed) && await loadMemory(legacySeed) === null,
+        'A legacy town reappeared after deletion');
+    await rejected(other.loadMemory(legacySeed, null, 0), changed);
+    await saveMemory(legacySeed, legacyJson);
+    check(await loadMemory(legacySeed) === legacyJson, 'Could not reuse the seed after deletion');
+    localStorage.removeItem(legacyOnly);
+    return { legacy: true, numeric: true, separateSlots: true, worker: true, conflict: true, atomicSave: true,
+        atomicDelete: true, exactResume: true, safeReuse: true };
 }

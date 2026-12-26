@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 
 if (args.Length == 0)
-    throw new ArgumentException("Supply published wwwroot followed by optional fixture names, --setup or --benchmark.");
+    throw new ArgumentException("Supply published wwwroot followed by optional fixture names, --setup, --storage, --menu-only, --picker-only or --benchmark.");
 static string Repo([System.Runtime.CompilerServices.CallerFilePath] string script = "") =>
     Path.GetFullPath(Path.Combine(Path.GetDirectoryName(script)!, "..", ".."));
 var root = Path.GetFullPath(args[0], Repo());
@@ -92,14 +92,167 @@ static async Task Launch(IPage tab, string button = "#start-default")
     await tab.Locator(".scene-loading").WaitForAsync(new() { State = WaitForSelectorState.Hidden });
 }
 
+static void Check(bool ok, string message)
+{
+    if (!ok) throw new InvalidOperationException(message);
+}
+
+const string savedRows = "#saved-towns > li.saved-town";
+static string Original(int seed) => $"{savedRows}[data-seed='{seed}'][data-slot='']";
+static string Copy(int seed) => $"{savedRows}[data-seed='{seed}']:not([data-slot=''])";
+
+async Task CheckStartupLayout()
+{
+    Check(await page.EvaluateAsync<bool>("""
+        () => {
+            const root = document.querySelector('.startup');
+            const fits = e => e.scrollWidth <= e.clientWidth + 1;
+            return fits(root) && [...root.querySelectorAll('button, .saved-town, #saved-towns')].every(fits);
+        }
+        """), "The startup view or one of its controls overflows horizontally.");
+}
+
+/// <summary>Change the save in the running tab while the second tab is still choosing a town.</summary>
+async Task CheckStalePicker(IPage picker)
+{
+    const string revision = """
+        async () => (await (await import('./js/town-storage.js')).listTowns(1946))
+            .find(town => town.slot === null)?.revision ?? -1
+        """;
+    var row = picker.Locator(Original(1946));
+    var warning = picker.Locator(".startup [role=alert]");
+    await picker.Locator("#continue-simulation").ClickAsync();
+    await row.Locator(".resume-town:enabled").WaitForAsync();
+
+    async Task CheckConflict(string action)
+    {
+        var before = await picker.EvaluateAsync<long>(revision);
+        await page.EvaluateAsync(save);
+        var latest = await picker.EvaluateAsync<long>(revision);
+        Check(before > 0 && latest > before, "Could not advance the selected town's revision.");
+        await row.Locator(action).ClickAsync();
+        await warning.WaitForAsync();
+        Check(await picker.Locator("canvas").CountAsync() == 0 && await row.Locator(".resume-town").IsEnabledAsync() &&
+            await picker.EvaluateAsync<long>(revision) == latest,
+            $"Stale {action} opened a simulation or changed the newer history.");
+    }
+
+    await CheckConflict(".resume-town");
+    await row.Locator(".delete-town").ClickAsync();
+    await row.Locator(".confirm-delete").WaitForAsync();
+    await warning.WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+    await CheckConflict(".confirm-delete");
+    await Launch(picker, Original(1946) + " .resume-town");
+    Check(await picker.EvaluateAsync<bool>("maplewood.diagnostics().ownerWorker") != args.Contains("--local"),
+        "Unexpected simulation host after retrying the refreshed row.");
+    Console.WriteLine("Passed stale resume and delete protection, then resumed the refreshed save.");
+}
+
+async Task SetMidnight()
+{
+    if (await page.Locator("#time").CountAsync() == 0)
+        await page.Locator(".icon-button").ClickAsync();
+    await page.Locator("#time").WaitForAsync();
+    await page.Locator(".clock-presets button").First.ClickAsync();
+    await page.WaitForFunctionAsync("""
+        () => window.__renderState().snapshot.time === 0 &&
+            window.__renderState().snapshot.strays?.length === 4 &&
+            document.querySelector('.header-clock')?.textContent.includes('12:00 AM')
+        """, null, new() { Timeout = 10000 });
+}
+
+/// <summary>Exercises fresh launches and removal using only this browser context's two test saves.</summary>
+async Task CheckMenu()
+{
+    var resume = page.Locator("#continue-simulation");
+    var back = page.Locator("#menu-back");
+    var saved = page.Locator(savedRows);
+    var original = page.Locator(Original(1946));
+    var copy = page.Locator(Copy(1946));
+    var year = page.Locator("#town-year");
+    await page.Locator("#start-default:enabled").WaitForAsync();
+    var buttons = page.Locator("#start-default, #continue-simulation, #set-up-town");
+    Check((await buttons.AllTextContentsAsync()).ToArray() is
+        [var start, var pick, var configure] && start.Contains("Start New Simulation") &&
+        pick.Contains("Continue Simulation") && configure.Contains("Configure Simulation") &&
+        await resume.IsDisabledAsync(), "Unexpected menu order, labels or empty Continue state.");
+    await CheckStartupLayout();
+    if (args.Contains("--menu-only")) return;
+
+    await Launch(page);
+    await SetMidnight();
+    await page.EvaluateAsync(save);
+    await page.ReloadAsync();
+    await page.Locator("#set-up-town").ClickAsync();
+    await year.FillAsync("1947");
+    await back.ClickAsync();
+    await page.Locator("#continue-simulation:enabled").PressAsync("Enter");
+    await original.WaitForAsync();
+    Check(await saved.CountAsync() == 1 && await page.EvaluateAsync<bool>(
+        "() => !window.maplewood && !document.querySelector('#town-year')"), "Continue must offer a picker even for one save.");
+    await back.ClickAsync();
+    await page.Locator("#set-up-town").ClickAsync();
+    Check(await year.InputValueAsync() == "1947", "Browsing saved towns changed the setup draft.");
+    await back.ClickAsync();
+    await Launch(page);
+    Check(await page.EvaluateAsync<bool>("""
+        () => __renderState().world.seed === 1946 && maplewood.diagnostics().people === 240 &&
+            __renderState().snapshot.time >= 6 && __renderState().snapshot.time < 7
+        """), "Start New Simulation reused the setup draft or the midnight town.");
+    await page.EvaluateAsync(save);
+    await page.ReloadAsync();
+    await resume.ClickAsync();
+    await copy.WaitForAsync();
+    Check(await saved.CountAsync() == 2 && !string.IsNullOrEmpty(await saved.First.GetAttributeAsync("data-slot")) &&
+        await page.EvaluateAsync<bool>("""
+            async () => {
+                const towns = await (await import('./js/town-storage.js')).listTowns(1946);
+                return towns.length === 2 && towns[0].hour >= 6 && towns[1].hour === 0;
+            }
+            """), "Fresh simulation lost the original or the picker is not newest first.");
+    await CheckStartupLayout();
+    if (args.Contains("--picker-only")) return;
+
+    async Task Delete(ILocator row)
+    {
+        await row.Locator(".delete-town").ClickAsync();
+        await row.Locator(".confirm-delete").ClickAsync();
+        await row.WaitForAsync(new() { State = WaitForSelectorState.Detached });
+    }
+    await back.ClickAsync();
+    await page.Locator("#set-up-town").ClickAsync();
+    await year.FillAsync("1947");
+    await copy.Locator(".delete-town").ClickAsync();
+    await copy.Locator(".confirm-delete").WaitForAsync();
+    await CheckStartupLayout();
+    Check(await copy.Locator(".cancel-delete:focus").CountAsync() == 1, "Confirmation should focus Cancel.");
+    await page.Keyboard.PressAsync("Escape");
+    await copy.Locator(".confirm-delete").WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+    Check(await copy.Locator(".delete-town:focus").CountAsync() == 1, "Escape did not return focus to Delete.");
+    await copy.Locator(".delete-town").ClickAsync();
+    await copy.Locator(".cancel-delete").ClickAsync();
+    Check(await saved.CountAsync() == 2, "Cancelling deletion removed a town.");
+    await Delete(copy);
+    Check(await original.IsVisibleAsync() && await year.InputValueAsync() == "1947",
+        "Deleting one save affected a sibling or changed the setup draft.");
+    await back.ClickAsync();
+    await resume.ClickAsync();
+    await Delete(original);
+    Check(await saved.CountAsync() == 0 && await back.IsVisibleAsync(), "Cannot leave the empty picker.");
+    await back.ClickAsync();
+    Check(await resume.IsDisabledAsync(), "Continue remained enabled after deleting the last town.");
+    await page.ReloadAsync();
+    await page.Locator("#start-default:enabled").WaitForAsync();
+    Check(await resume.IsDisabledAsync() && await page.EvaluateAsync<bool>("""
+        async () => !(await (await import('./js/town-storage.js')).listTowns()).length
+        """), "A deleted town returned after reload.");
+    Console.WriteLine("Passed fresh starts, saved simulation picker, cancellation and deletion in both views.");
+}
+
 /// <summary>Exercises the preview, randomized setup and both saved histories in an isolated browser.</summary>
 /// <returns>A task that completes with the original custom town open.</returns>
 async Task CheckSetup()
 {
-    static void Check(bool ok, string message)
-    {
-        if (!ok) throw new InvalidOperationException(message);
-    }
     var year = page.Locator("#town-year");
     var people = page.Locator("#setup-people");
     var shape = page.Locator("#setup-shape");
@@ -137,6 +290,7 @@ async Task CheckSetup()
     await year.FillAsync(seed.ToString());
     await page.Locator("#menu-back").ClickAsync();
     await page.Locator("#set-up-town").ClickAsync();
+    await year.WaitForAsync();
     Check((await counts.AllTextContentsAsync()).SequenceEqual(sample) && (await odds.AllTextContentsAsync()).SequenceEqual(chances),
         "Manual seed replay or returning to setup lost the draft.");
     Check(page.Workers.Count == 0 && await page.EvaluateAsync<bool>("""
@@ -175,14 +329,13 @@ async Task CheckSetup()
     await page.Locator("#travelVariation").PressAsync("End");
     await SaveAndReopen();
     await year.FillAsync(seed.ToString());
-    await page.Locator("#continue-town").WaitForAsync();
+    await page.Locator(Original(seed)).WaitForAsync();
     await people.FillAsync("124");
     await CheckLaunch("#start-town", 124);
     await CheckEligibilityControls("0.8", "0.2");
     await SaveAndReopen();
-    var saved = page.Locator("#saved-town");
-    await saved.WaitForAsync();
-    Check(await saved.Locator("option:enabled").CountAsync() == 2, "Fresh launch replaced an existing town.");
+    await page.Locator(Copy(seed)).WaitForAsync();
+    Check(await page.Locator(savedRows).CountAsync() == 2, "Fresh launch replaced an existing town.");
     Check(await page.EvaluateAsync<bool>("""
         async seed => {
             const { listTowns, loadMemory } = await import('./js/town-storage.js');
@@ -194,13 +347,12 @@ async Task CheckSetup()
                 [original, memory].every(town => town.baseRecall === 0 && town.travelVariation === .5);
         }
         """, seed), "Saved town lost the custom profile or decision settings.");
-    var copy = await saved.EvaluateAsync<string>("(el, seed) => [...el.options].find(o => o.value && o.value !== seed).value", seed.ToString());
-    await saved.SelectOptionAsync(copy);
-    await CheckLaunch("#continue-town", 124);
+    await page.Locator("#menu-back").ClickAsync();
+    await page.Locator("#continue-simulation").ClickAsync();
+    await CheckLaunch(Copy(seed) + " .resume-town", 124);
     await CheckEligibilityControls("0.8", "0.2");
     await SaveAndReopen();
-    await saved.SelectOptionAsync(seed.ToString());
-    await CheckLaunch("#continue-town", 123);
+    await CheckLaunch(Original(seed) + " .resume-town", 123);
     await CheckEligibilityControls("0", "0.5");
     Console.WriteLine("Passed startup previews, random seed replay, independent eligibility settings, separate saves and resume.");
 }
@@ -208,6 +360,8 @@ async Task CheckSetup()
 try
 {
     await page.GotoAsync(url);
+    if (args.Contains("--setup") || args.Contains("--menu-only") || args.Contains("--picker-only")) await CheckMenu();
+    if (args.Contains("--menu-only") || args.Contains("--picker-only")) return;
     if (args.Contains("--setup")) await CheckSetup();
     // Other fixtures expect a default morning, even when combined with --setup.
     if (!args.Contains("--setup") || args.Contains("--storage") || args.Contains("--benchmark") ||
@@ -280,28 +434,21 @@ try
     if (args.Contains("--storage"))
     {
         // A second page has its own loaded revision but shares this profile's IndexedDB.
+        await page.EvaluateAsync(save);
         var other = await context.NewPageAsync();
         await other.AddInitScriptAsync("localStorage.setItem('maplewood-worker-tuning','off')");
         if (args.Contains("--local"))
             await other.AddInitScriptAsync("window.Worker=class { constructor(){throw new Error('Worker unavailable for test')} }");
         await other.GotoAsync(url);
-        await Launch(other);
-        if (await page.Locator("#time").CountAsync() == 0)
-            await page.Locator(".icon-button").ClickAsync();
-        await page.Locator("#time").WaitForAsync();
-        await page.Locator(".clock-presets button").First.ClickAsync();
-        const string midnight = """
-            () => window.__renderState().snapshot.time === 0 &&
-                window.__renderState().snapshot.strays?.length === 4 &&
-                document.querySelector('.header-clock')?.textContent.includes('12:00 AM')
-            """;
-        await page.WaitForFunctionAsync(midnight, null, new() { Timeout = 10000 });
+        await CheckStalePicker(other);
+        await SetMidnight();
         await page.EvaluateAsync(save);
         await other.EvaluateAsync(save);
-        await other.GetByText("Another tab saved this town.", new() { Exact = false }).WaitForAsync(new() { Timeout = 5000 });
+        await other.GetByText("Another tab saved or deleted this town.", new() { Exact = false }).WaitForAsync(new() { Timeout = 5000 });
         if (await other.Locator("#blazor-error-ui").IsVisibleAsync()) throw new InvalidOperationException("Conflict raised a fatal error");
         await other.ReloadAsync();
-        await Launch(other);
+        await other.Locator("#continue-simulation").ClickAsync();
+        await Launch(other, Original(1946) + " .resume-town");
         // The saved hour is restored, then the default moving clock resumes.
         await other.WaitForFunctionAsync("""
             () => window.__renderState().snapshot.time < .25 &&

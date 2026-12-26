@@ -83,13 +83,47 @@ public partial class App : IAsyncDisposable
     // Startup and initialization
     // -----------------------------------------------------------------------------
 
-    /// <summary>Commits the menu selection so the next render creates the town canvas and controls.</summary>
+    /// <summary>Keep the chooser and its draft until the selected history has actually been restored.</summary>
     /// <param name="choice">Validated generation settings and the history to open or create.</param>
-    private void StartTown(TownStart.Launch choice)
+    /// <returns>False if the chooser should refresh and stay open.</returns>
+    private async Task<bool> StartTown(TownStart.Launch choice)
     {
-        if (launch is not null) return;
+        if (launch is not null) return false;
+        if (choice.Revision is long revision)
+        {
+            try
+            {
+                module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/town.js");
+                var candidate = await CreateHost(module, choice.Options);
+                if (!await RestoreMemories(candidate, choice.Options.Seed, choice.Slot, revision))
+                {
+                    await candidate.DisposeAsync();
+                    notice = null;
+                    return false;
+                }
+                simulation = candidate;
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine(ex);
+                return false;
+            }
+        }
         launch = choice;
         (seed, people, traffic, sociability, randomness, profile, baseRecall, travelVariation) = choice.Options;
+        StateHasChanged();
+        return true;
+    }
+
+    private async Task<LifeHost> CreateHost(IJSObjectReference renderer, TownSetupOptions options)
+    {
+        try { return await LifeHost.CreateWorkerAsync(renderer, options); }
+        catch (JSException ex)
+        {
+            notice = "Background processing is unavailable. Maplewood is running in the main window.";
+            Console.WriteLine(ex);
+            return LifeHost.Local(options);
+        }
     }
 
     [JSInvokable] public void Loading(string stage, int step)
@@ -120,18 +154,11 @@ public partial class App : IAsyncDisposable
         {
             helpModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/control-help.js");
             helpController = await helpModule.InvokeAsync<IJSObjectReference>("initialize", controlPanel);
-            module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/town.js");
+            module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/town.js");
             quality = await module.InvokeAsync<string>("loadQuality");
             bubbles = await module.InvokeAsync<string>("loadBubbles");
-            try { simulation = await LifeHost.CreateWorkerAsync(module, launch.Options); }
-            catch (JSException ex)
-            {
-                notice = "Background processing is unavailable. Maplewood is running in the main window.";
-                Console.WriteLine(ex);
-                simulation = LifeHost.Local(launch.Options);
-            }
-            Loading("Restoring saved memories…", 2);
-            memoryWritable = !launch.Resume || await RestoreMemories(simulation, seed);
+            simulation ??= await CreateHost(module, launch.Options);
+            Loading("Preparing the town…", 2);
             reference = DotNetObjectReference.Create(this);
             stats = await module.InvokeAsync<TownStats>("initialize", "town-canvas", reference, simulation.Worker, quality, null, seed);
             lastSave = stats.Elapsed;
@@ -487,7 +514,7 @@ public partial class App : IAsyncDisposable
             try
             {
                 Loading("Restoring saved memories…", 2);
-                if (!await RestoreMemories(next, value)) return;
+                if (!await RestoreMemories(next, value, SlotFor(value), saved?.Revision)) return;
                 foreach (var pair in new (string Key, object Value)[] {
                     ("time", time), ("speed", speed), ("paused", paused), ("dayCycle", dayCycle),
                     ("traffic", traffic), ("people", people), ("weather", weather), ("randomness", randomness),
@@ -528,20 +555,20 @@ public partial class App : IAsyncDisposable
     /// <summary>Loads browser storage for the requested seed and restores it through the target host.</summary>
     /// <param name="target">Town that will receive the saved resident history.</param>
     /// <param name="targetSeed">Seed identifying the history in browser storage.</param>
-    /// <returns>
-    /// A task yielding false on a restore error so the original history can be protected.
-    /// An absent save or uninitialized browser module returns true.
-    /// </returns>
-    private async Task<bool> RestoreMemories(LifeHost target, int targetSeed)
+    /// <param name="slot">Selected history, or null for the original.</param>
+    /// <param name="revision">Required version when restoring an existing save, including legacy version zero.</param>
+    /// <returns>False if the history could not be safely restored.</returns>
+    private async Task<bool> RestoreMemories(LifeHost target, int targetSeed, string? slot, long? revision)
     {
-        if (module is null) return true;
+        if (module is null) return false;
         try
         {
-            if (target.IsWorker) await module.InvokeVoidAsync("restoreWorker", target.Worker, targetSeed, SlotFor(targetSeed));
+            if (target.IsWorker) await module.InvokeVoidAsync("restoreWorker", target.Worker, targetSeed, slot, revision);
             else
             {
-                var json = await module.InvokeAsync<string?>("loadMemory", targetSeed, SlotFor(targetSeed));
+                var json = await module.InvokeAsync<string?>("loadMemory", targetSeed, slot, revision);
                 if (!string.IsNullOrEmpty(json)) await target.ImportMemory(json);
+                else if (revision.HasValue) return false;
             }
             return true;
         }
@@ -586,7 +613,7 @@ public partial class App : IAsyncDisposable
             if (ex.Message.Contains("Another tab saved this town"))
             {
                 memoryWritable = false;
-                notice = "Another tab saved this town. Reload to use the newer history. This copy will stay open without saving.";
+                notice = "Another tab saved or deleted this town. This copy will stay open without saving. Reload to check saved simulations.";
             }
             else notice = SaveWarning;
             Console.WriteLine(ex);

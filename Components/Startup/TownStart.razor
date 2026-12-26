@@ -8,7 +8,7 @@
         <strong>THE AMERICANA COLLECTION</strong>
         <em>Maplewood, USA</em>
     </header>
-    @if (!editing)
+    @if (view == View.Menu)
     {
         <section class="scene" aria-label="Start Maplewood">
             <div>
@@ -17,21 +17,29 @@
             </div>
             <div class="entry">
                 <div class="entry-actions">
-                    <button id="start-default" class="primary" disabled="@(!loaded)" @onclick="QuickStart">
-                        @(original is null ? "Start with defaults" : "Continue Maplewood") <span aria-hidden="true">→</span>
+                    <button id="start-default" class="primary" disabled="@Locked" @onclick="() => Fresh(Defaults)">
+                        <svg viewBox="0 0 20 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 10h16M10 2v16"/></svg>
+                        Start New Simulation
                     </button>
-                    <button id="set-up-town" @onclick="OpenSetup">
+                    <button id="continue-simulation" @ref="continueButton" disabled="@(Locked || towns.Length == 0)"
+                            @onclick="() => Navigate(View.Continue)" aria-describedby="save-count">
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M4 2 18 10 4 18Z"/></svg>
+                        Continue Simulation
+                    </button>
+                    <button id="set-up-town" @ref="configureButton" disabled="@Locked" @onclick="() => Navigate(View.Configure)">
                         <svg viewBox="0 0 20 20" fill="var(--paper)" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
                             <path d="M1 5H19M1 15H19"/><circle cx="7" cy="5" r="2.7"/><circle cx="14" cy="15" r="2.7"/>
                         </svg>
-                        Set up town
+                        Configure Simulation
                     </button>
                 </div>
-                <div class="minor">
-                    @if (!loaded) { <span>Checking saved towns…</span> }
-                    else if (original is not null) { <span>Saved at @original.Clock · Seed @original.Seed</span> }
-                    else { <span>6&nbsp;AM &nbsp;·&nbsp; Windy &nbsp;·&nbsp; 240&nbsp;neighbors &nbsp;·&nbsp; 60&nbsp;vehicles &nbsp;·&nbsp; Seed&nbsp;1946</span> }
-                    @if (towns.Length > (original is null ? 0 : 1)) { <span> · Saved towns in setup</span> }
+                <div class="minor" role="status">
+                    @if (busy is not null) { @busy }
+                    else if (warning is null)
+                    {
+                        <span>6&nbsp;AM · Windy · @Defaults.People&nbsp;neighbors · @Defaults.Traffic&nbsp;vehicles · Seed&nbsp;@Defaults.Seed</span>
+                        <span class="count" id="save-count">@(towns.Length switch { 0 => "No saved simulations", 1 => "1 saved simulation", _ => $"{towns.Length} saved simulations" })</span>
+                    }
                 </div>
                 @if (warning is not null) { <div role="alert" class="warn">@warning</div> }
             </div>
@@ -39,137 +47,182 @@
     }
     else
     {
-        var current = MatchingTown;
-        var preview = Preview;
-        var peak = Math.Max(1, preview.Counts.Max());
-        <section class="editor" aria-labelledby="setup-title">
-            <div class="banner"><h2 id="setup-title">Set up town</h2></div>
+        var configuring = view == View.Configure;
+        <section class="editor @(configuring ? "configure" : "picker")" aria-labelledby="setup-title">
+            <div class="banner">
+                <h2 id="setup-title" tabindex="-1" @ref="title">@(configuring ? "Configure Simulation" : "Continue Simulation")</h2>
+            </div>
+            @if (warning is not null) { <div class="warn" role="alert">@warning</div> }
+            <div role="status" class="save-status">@(busy ?? status)</div>
             @if (towns.Length > 0)
             {
-                <div class="saved">
-                    <label for="saved-town">Saved towns</label>
-                    <select id="saved-town" value="@(current?.Key ?? "")" @onchange="SelectTown">
-                        <option value="" disabled>Choose a saved town</option>
+                <section class="saved" aria-labelledby="saved-title">
+                    <div class="row">
+                        <h3 id="saved-title">Saved simulations</h3>
+                        <span class="minor">Newest first · Resume restores the saved settings</span>
+                    </div>
+                    <ul id="saved-towns">
                         @foreach (var town in towns)
                         {
-                            <option value="@town.Key">@town.Label</option>
+                            var description = $"town-{town.Key}";
+                            <li @key="town" class="saved-town" data-seed="@town.Seed" data-slot="@(town.Slot ?? "")">
+                                <div id="@description" class="town-summary">
+                                    <div><strong>Seed @town.Seed</strong> <span class="kind">@town.Kind</span></div>
+                                    <div class="minor">@(town.SavedDate is { } date ? $"Saved {date}" : "Save date unavailable")</div>
+                                    <div class="town-details">
+                                        <div><strong>@town.Clock</strong> in town</div>
+                                        @if (town.Settings is null) { <span class="warn">Saved settings unreadable</span> }
+                                        else if (town.OptionsJson is not null)
+                                        {
+                                            <span>@town.Settings.People @(town.Settings.People == 1 ? "neighbor" : "neighbors") · @town.Settings.Traffic @(town.Settings.Traffic == 1 ? "vehicle" : "vehicles")</span>
+                                        }
+                                    </div>
+                                </div>
+                                @if (pendingDelete == town)
+                                {
+                                    <div class="confirm" role="alertdialog" aria-labelledby="delete-title" aria-describedby="@description" @onkeydown="HandleKey">
+                                        <strong id="delete-title">Delete the @town.Kind.ToLowerInvariant() for seed @town.Seed? This can’t be undone.</strong>
+                                        <div class="town-actions">
+                                            <button class="cancel-delete" @ref="cancelButton" disabled="@(busy is not null)" @onclick="CancelDelete">Cancel</button>
+                                            <button class="confirm-delete" disabled="@(busy is not null)" @onclick="ConfirmDelete">Delete Simulation</button>
+                                        </div>
+                                    </div>
+                                }
+                                else
+                                {
+                                    <div class="town-actions">
+                                        <button class="resume-town primary" disabled="@(Locked || town.Settings is null)"
+                                                aria-describedby="@description" @onclick="() => Resume(town)">Resume</button>
+                                        <button class="delete-town" @ref="town.DeleteButton" disabled="@Locked"
+                                                aria-describedby="@description" @onclick="() => AskDelete(town)">Delete</button>
+                                    </div>
+                                }
+                            </li>
                         }
-                    </select>
-                    @if (current is not null)
-                    {
-                        <button id="continue-town" @onclick="() => Continue(current)">Continue <span aria-hidden="true">→</span></button>
-                    }
-                </div>
-                @if (current is not null)
-                {
-                    <div class="help saved-note">Continue restores the saved settings. Start fresh uses the choices below and keeps the existing save.</div>
-                }
+                    </ul>
+                </section>
             }
-            <div class="inputs">
-                <div>
-                    <label class="field" for="town-year">Town Year (Seed)</label>
-                    <div class="seed-input">
-                        <input id="town-year" type="number" required min="1" max="@TownSetupOptions.MaxSeed" step="1" inputmode="numeric"
-                               @bind="seedText" @bind:event="oninput" @bind:after="ChangeSeed" aria-describedby="year-help" />
-                        <button id="roll-seed" @onclick="RollSeed">
-                            <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                                <rect x="1" y="1" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="1.6" />
-                                <circle cx="6" cy="6" r="1.6"/><circle cx="14" cy="6" r="1.6"/><circle cx="10" cy="10" r="1.6"/>
-                                <circle cx="6" cy="14" r="1.6"/><circle cx="14" cy="14" r="1.6"/>
-                            </svg>
-                            Random
-                        </button>
-                    </div>
-                    <div id="year-help" class="help">The seed changes the town. The story stays in 1946.</div>
-                </div>
-                <label class="field">Neighbors
-                    <input id="setup-people" type="number" required min="0" max="@TownSetupOptions.MaxPeople" step="1" inputmode="numeric"
-                           @bind="peopleText" @bind:event="oninput" @bind:after="UpdatePreview" />
-                </label>
-                <label class="field">Vehicles
-                    <input id="setup-traffic" type="number" required min="0" max="@TownSetupOptions.MaxTraffic" step="1" inputmode="numeric"
-                           @bind="trafficText" @bind:event="oninput" @bind:after="UpdatePreview" />
-                </label>
-            </div>
-            @if (validation is not null || warning is not null)
+            else if (!configuring && busy is null && warning is null)
             {
-                <div class="warn" role="alert">@(validation ?? warning)</div>
+                <p>No saved simulations. Return to the menu to start a new one.</p>
             }
-            <div class="halves ruled" inert="@(validation is not null)" aria-hidden="@(validation is not null ? "true" : null)">
-                <section class="section">
-                    <div class="index">Starting values</div>
-                    <h3>Who lives here?</h3>
-                    <div class="pickers">
-                        <label class="field">Trait or need
-                            <select id="setup-trait" @bind="trait" @bind:after="UpdatePreview">
-                                <optgroup label="Personality">
-                                    @foreach (var t in Traits.Where(t => t < TownTrait.Hunger))
-                                    {
-                                        <option value="@t">@NameOf(t)</option>
-                                    }
-                                </optgroup>
-                                <optgroup label="Starting needs">
-                                    @foreach (var t in Traits.Where(t => t >= TownTrait.Hunger))
-                                    {
-                                        <option value="@t">@NameOf(t)</option>
-                                    }
-                                </optgroup>
-                            </select>
+            @if (configuring)
+            {
+                var preview = Preview;
+                var peak = Math.Max(1, preview.Counts.Max());
+                <div inert="@Locked">
+                    <div class="inputs">
+                        <div>
+                            <label class="field" for="town-year">Town Year (Seed)</label>
+                            <div class="seed-input">
+                                <input id="town-year" type="number" required min="1" max="@TownSetupOptions.MaxSeed" step="1" inputmode="numeric"
+                                       @bind="seedText" @bind:event="oninput" @bind:after="UpdatePreview" aria-describedby="year-help" />
+                                <button id="roll-seed" @onclick="RollSeed">
+                                    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                        <rect x="1" y="1" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="1.6" />
+                                        <circle cx="6" cy="6" r="1.6"/><circle cx="14" cy="6" r="1.6"/><circle cx="10" cy="10" r="1.6"/>
+                                        <circle cx="6" cy="14" r="1.6"/><circle cx="14" cy="14" r="1.6"/>
+                                    </svg>
+                                    Random
+                                </button>
+                            </div>
+                            <div id="year-help" class="help">The seed changes the town. The story stays in 1946.</div>
+                        </div>
+                        <label class="field">Neighbors
+                            <input id="setup-people" type="number" required min="0" max="@TownSetupOptions.MaxPeople" step="1" inputmode="numeric"
+                                   @bind="peopleText" @bind:event="oninput" @bind:after="UpdatePreview" />
                         </label>
-                        <label class="field">Distribution
-                            <select id="setup-shape" @bind="Shape" @bind:after="UpdatePreview">
-                                <option value="Uniform">Uniform</option>
-                                <option value="MostlyLow">Mostly low</option>
-                                <option value="Centered">Centered</option>
-                                <option value="MostlyHigh">Mostly high</option>
-                            </select>
+                        <label class="field">Vehicles
+                            <input id="setup-traffic" type="number" required min="0" max="@TownSetupOptions.MaxTraffic" step="1" inputmode="numeric"
+                                   @bind="trafficText" @bind:event="oninput" @bind:after="UpdatePreview" />
                         </label>
                     </div>
-                    <div class="row minor" aria-live="polite">
-                        <span>@draft.People @(draft.People == 1 ? "neighbor" : "neighbors")</span>
-                        <span>@(preview.Mean is double mean ? $"Mean {Number(mean, "0.00")}" : "No sample")</span>
+                    @if (validation is not null)
+                    {
+                        <div class="warn" role="alert">@validation</div>
+                    }
+                    <div class="halves ruled" inert="@(validation is not null)" aria-hidden="@(validation is not null ? "true" : null)">
+                        <section class="section">
+                            <div class="index">Starting values</div>
+                            <h3>Who lives here?</h3>
+                            <div class="pickers">
+                                <label class="field">Trait or need
+                                    <select id="setup-trait" @bind="trait" @bind:after="UpdatePreview">
+                                        <optgroup label="Personality">
+                                            @foreach (var t in Traits.Where(t => t < TownTrait.Hunger))
+                                            {
+                                                <option value="@t">@NameOf(t)</option>
+                                            }
+                                        </optgroup>
+                                        <optgroup label="Starting needs">
+                                            @foreach (var t in Traits.Where(t => t >= TownTrait.Hunger))
+                                            {
+                                                <option value="@t">@NameOf(t)</option>
+                                            }
+                                        </optgroup>
+                                    </select>
+                                </label>
+                                <label class="field">Distribution
+                                    <select id="setup-shape" @bind="Shape" @bind:after="UpdatePreview">
+                                        <option value="Uniform">Uniform</option>
+                                        <option value="MostlyLow">Mostly low</option>
+                                        <option value="Centered">Centered</option>
+                                        <option value="MostlyHigh">Mostly high</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <div class="row minor" aria-live="polite">
+                                <span>@draft.People @(draft.People == 1 ? "neighbor" : "neighbors")</span>
+                                <span>@(preview.Mean is double mean ? $"Mean {Number(mean, "0.00")}" : "No sample")</span>
+                            </div>
+                            <div class="bins" role="img" aria-label="@HistogramLabel">
+                                @foreach (var count in preview.Counts)
+                                {
+                                    <div class="bin"><b>@count</b><i style="height:@Number(80d * count / peak)%"></i></div>
+                                }
+                            </div>
+                            <div class="ticks" aria-hidden="true"><span>0</span><span>0.2</span><span>0.4</span><span>0.6</span><span>0.8</span><span>1</span></div>
+                            <div class="minor">@EffectOf(trait)</div>
+                        </section>
+                        <section class="section">
+                            <div class="index">Decision preview</div>
+                            <h3>If free to choose</h3>
+                            <div class="minor note">Average probability across neighbors</div>
+                            <div class="odds" aria-live="polite" aria-atomic="true">
+                                @for (var i = 0; i < Activities.Length; i++)
+                                {
+                                    var percent = preview.Percentages.ElementAtOrDefault(i);
+                                    <span>@Activities[i]</span>
+                                    <div class="track"><i style="width:@Number(percent)%"></i></div>
+                                    <b>@(draft.People == 0 ? "—" : Number(percent, "0.0") + "%")</b>
+                                }
+                            </div>
+                            <label class="slider">Sociability
+                                <input id="setup-social" type="range" min="0" max="2" step="0.1" style="--filled:@Number(50 * social)%" @bind="social" @bind:event="oninput"
+                                       @bind:culture="CultureInfo.InvariantCulture" @bind:after="UpdatePreview" />
+                                <output>@Number(social,"0.0")×</output>
+                            </label>
+                            <label class="slider">Randomness
+                                <input id="setup-random" type="range" min="0" max="1" step="0.05" style="--filled:@Number(100 * randomness)%" @bind="randomness" @bind:event="oninput"
+                                       @bind:culture="CultureInfo.InvariantCulture" @bind:after="UpdatePreview" />
+                                <output>@Number(randomness,"0.00")</output>
+                            </label>
+                            <div class="minor note">Example with five equally near options. Duties, availability and travel change live choices.</div>
+                        </section>
                     </div>
-                    <div class="bins" role="img" aria-label="@HistogramLabel">
-                        @foreach (var count in preview.Counts)
-                        {
-                            <div class="bin"><b>@count</b><i style="height:@Number(80d * count / peak)%"></i></div>
-                        }
-                    </div>
-                    <div class="ticks" aria-hidden="true"><span>0</span><span>0.2</span><span>0.4</span><span>0.6</span><span>0.8</span><span>1</span></div>
-                    <div class="minor">@EffectOf(trait)</div>
-                </section>
-                <section class="section">
-                    <div class="index">Decision preview</div>
-                    <h3>If free to choose</h3>
-                    <div class="minor note">Average probability across neighbors</div>
-                    <div class="odds" aria-live="polite" aria-atomic="true">
-                        @for (var i = 0; i < Activities.Length; i++)
-                        {
-                            var percent = preview.Percentages.ElementAtOrDefault(i);
-                            <span>@Activities[i]</span>
-                            <div class="track"><i style="width:@Number(percent)%"></i></div>
-                            <b>@(draft.People == 0 ? "—" : Number(percent, "0.0") + "%")</b>
-                        }
-                    </div>
-                    <label class="slider">Sociability
-                        <input id="setup-social" type="range" min="0" max="2" step="0.1" style="--filled:@Number(50 * social)%" @bind="social" @bind:event="oninput"
-                               @bind:culture="CultureInfo.InvariantCulture" @bind:after="UpdatePreview" />
-                        <output>@Number(social,"0.0")×</output>
-                    </label>
-                    <label class="slider">Randomness
-                        <input id="setup-random" type="range" min="0" max="1" step="0.05" style="--filled:@Number(100 * randomness)%" @bind="randomness" @bind:event="oninput"
-                               @bind:culture="CultureInfo.InvariantCulture" @bind:after="UpdatePreview" />
-                        <output>@Number(randomness,"0.00")</output>
-                    </label>
-                    <div class="minor note">Example with five equally near options. Duties, availability and travel change live choices.</div>
-                </section>
-            </div>
+                </div>
+            }
             <footer class="footer row ruled">
-                <button id="menu-back" class="back" @onclick="Back"><span aria-hidden="true">←</span> Menu</button>
-                <span class="minor">@ProfileSummary</span>
-                <button id="start-town" class="primary" disabled="@(!loaded || validation is not null)" @onclick="StartFresh">
-                    @(current is null ? "Start town" : "Start fresh") <span aria-hidden="true">→</span>
+                <button id="menu-back" class="back" @ref="menuButton" disabled="@Locked" @onclick="() => Navigate(View.Menu)">
+                    <span aria-hidden="true">←</span> Menu
                 </button>
+                @if (configuring)
+                {
+                    <span class="minor">@ProfileSummary</span>
+                    <button id="start-town" class="primary" disabled="@(Locked || validation is not null)" @onclick="() => Fresh(draft)">
+                        Start New Simulation <span aria-hidden="true">→</span>
+                    </button>
+                }
             </footer>
         </section>
     }

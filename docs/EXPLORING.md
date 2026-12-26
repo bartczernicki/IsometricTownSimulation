@@ -2,7 +2,7 @@
 
 [Summer of '46](../README.md) · [Open the town](https://bartczernicki.github.io/IsometricTownSimulation/)
 
-Choose **Start with defaults** for a new morning or **Continue Maplewood** to reopen the original town for seed 1946. In **Set up town**, use **Town Year (Seed)** or **Random** to explore different residents, adjust their starting distributions and preview their choices. The story stays in 1946. [How setup, decision previews and saved towns work](STARTUP-MENU.md).
+Choose **Start New Simulation** for a fresh morning or **Continue Simulation** to pick a saved town. In **Configure Simulation**, use **Town Year (Seed)** or **Random** to explore different residents, adjust their starting distributions and preview their choices. The story stays in 1946. [How setup, decision previews and saved towns work](STARTUP-MENU.md).
 
 [Controls](#controls) · [Around town](#around-town) · [Town events](#town-events) · [Resident decisions](#resident-decisions) · [Saved memories](#saved-memories)
 
@@ -137,7 +137,9 @@ A stroll is **Flexible**. Walking to school is **Important**. Residents protect 
 
 ## Saved memories
 
-Memories and decision histories are saved to this browser's **IndexedDB** approximately every 30 simulated seconds and when the tab becomes hidden. Returning to the tab resumes the town without advancing through time spent away. After a reload, choose **Continue Maplewood** or go to **Set up town → Saved towns** to restore a particular history, resident profile and town hour. The town rebuilds temporary appointments and parks vehicles safely. Switching seeds from the controls keeps the hour you selected.
+Memories and decision histories are saved to this browser's **IndexedDB** approximately every 30 simulated seconds and when the tab becomes hidden. Returning to the tab resumes the town without advancing through time spent away.
+
+After a reload, open **Continue Simulation** or **Configure Simulation** and choose **Resume** beside a [saved town](STARTUP-MENU.md#resuming-or-deleting-a-town) to restore its history, resident profile and town hour. The town rebuilds temporary appointments and parks vehicles safely. Switching seeds from the controls keeps the hour you selected.
 
 A failed write keeps the town open and offers **Retry save**. A failed read protects the original history from overwrites. If two tabs share a town, the older copy stops saving once the other tab has saved. Reload the older tab to pick up the new history. Changing seeds waits for a successful save and prepares the replacement town before switching. The camera stays in place. Older localStorage histories migrate after the database confirms the write.
 

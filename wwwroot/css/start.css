@@ -51,15 +51,16 @@
 .startup h1 em { color: var(--rust); font-weight: normal }
 .startup .date { font: italic clamp(17px, 2vw, 28px) Georgia, serif; text-shadow: 0 0 12px #fffbef, 0 0 5px #fffbef }
 .startup .entry {
-    width: min(100%, 830px);
+    width: min(100%, 990px);
     background: var(--parchment);
     box-shadow: 0 6px 30px #19261848, inset 0 0 0 5px var(--parchment), inset 0 0 0 6px var(--line);
     border: 1px solid #987743;
     border-radius: 15px;
     padding: 22px 28px 18px;
 }
-.startup .entry-actions { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; margin-bottom: 12px }
-.startup .entry .minor { color: var(--pine); font-size: clamp(14px, 1.4vw,18px) }
+.startup .entry-actions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; margin-bottom: 12px }
+.startup .entry .minor { color: var(--pine); font-size: clamp(14px, 1.25vw,17px) }
+.startup .count { display: inline-block; border-left: 1px solid var(--line); padding-left: 16px; margin-left: 14px; color: var(--soft) }
 .startup button {
     display: inline-flex;
     align-items: center;
@@ -74,10 +75,12 @@
     font: bold 18px Georgia, serif;
 }
 .startup button svg { width: 1em; height: 1em }
-.startup .entry button { font-size: clamp(19px, 2vw, 29px); padding: .58em .35em }
-.startup button:hover { background: #eee5ce }
+.startup .entry button { font-size: clamp(16px, 1.92vw, 22px); padding: .7em .35em }
+.startup button:enabled:hover { background: #eee5ce }
+.startup button:disabled { cursor: default }
+.startup #continue-simulation:disabled { background: #eae5d8; border-color: #a69e88; color: #64685f; opacity: 1 }
 .startup button.primary { background: var(--pine); color: #fff9e9 }
-.startup button.primary:hover { background: #2d5847 }
+.startup button.primary:enabled:hover { background: #2d5847 }
 .startup button.back { padding-left: 0; border-color: transparent; background: transparent }
 .startup button.back:hover { text-decoration: underline }
 .startup .editor { margin: auto; max-width: 1380px; padding: 0 clamp(22px,5vw,74px) }
@@ -86,7 +89,7 @@
     align-items: center;
     justify-content: space-between;
     height: clamp(106px, 15vh, 168px);
-    background: linear-gradient(90deg, var(--parchment) 32%, transparent 56%), linear-gradient(0deg, var(--parchment), transparent 18%, transparent 85%, #fbf5e672), var(--photo) right 47% / 73% auto no-repeat;
+    background: linear-gradient(90deg, var(--parchment) 46%, transparent 69%), linear-gradient(0deg, var(--parchment), transparent 18%, transparent 85%, #fbf5e672), var(--photo) right 47% / 73% auto no-repeat;
     margin-bottom: 5px;
 }
 .startup h2 { font-size: clamp(42px,5.1vw,76px) }
@@ -139,15 +142,29 @@
 .startup .note { margin-top: 12px }
 .startup .footer { padding: 16px 0 22px }
 .startup .footer .primary { font-size: 20px; padding: .63em 1.5em }
-.startup .saved {
-    display: grid;
-    grid-template-columns: auto minmax(0,1fr) auto;
-    gap: 12px;
-    align-items: center;
-    margin: 8px 0 18px;
-}
-.startup .saved label { font: bold 18px Georgia,serif }
-.startup .saved-note { margin: -10px 0 18px }
+.startup .banner h2 { text-shadow: 0 0 12px var(--parchment), 0 0 5px var(--parchment); outline: none }
+.startup .saved { margin: 12px 0 20px }
+.startup .picker .saved { margin-bottom: 0 }
+.startup .picker .saved + .footer { border-top: 0 }
+.startup .saved h3 { font: bold 22px Georgia, serif; letter-spacing: -.02em }
+.startup .saved .row { gap: 4px 12px; align-items: baseline }
+.startup #saved-towns { list-style: none; padding: 0; margin: 10px 0 0; border-block: 1px solid var(--line) }
+.startup .configure #saved-towns { max-height: max(220px, 30vh); overflow-y: auto }
+.startup .saved-town { display: flex; gap: 14px; align-items: center; padding: 18px 10px; flex-wrap: wrap }
+.startup .saved-town + .saved-town { border-top: 1px solid #dfd2b7 }
+.startup .saved-town:focus-within { background: #f5edd9 }
+.startup .town-summary { flex: 1 1 485px; display: grid; grid-template-columns: 1.1fr 1fr; gap: 5px 16px; align-items: center }
+.startup .town-summary strong { font: bold 21px Georgia, serif }
+.startup .kind { margin-left: 6px; font: italic 18px Georgia, serif; color: var(--rust) }
+.startup .town-details { grid-area: 1 / 2 / 3; display: grid; gap: 5px; color: var(--soft); font-size: 15px }
+.startup .town-details strong { color: var(--pine) }
+.startup .town-actions { display: flex; gap: 10px; justify-content: end }
+.startup .town-actions button { font-size: 17px }
+.startup .delete-town { color: var(--rust); border-color: var(--rust) }
+.startup .confirm { display: grid; gap: 10px; max-width: 100%; color: var(--rust) }
+.startup .confirm-delete { color: #fff9e9; background: var(--rust); border-color: var(--rust) }
+.startup .confirm-delete:enabled:hover { background: #77321d }
+.startup .save-status:not(:empty) { margin: 10px 0; font-weight: bold }
 .startup .warn { margin: 10px 0; color: #92351e; font-weight: 600 }
 .startup input:invalid { border-color: #92351e }
 .startup .footer .primary:disabled { opacity: .55 }
@@ -181,27 +198,34 @@
     .startup h2 { font-size: 5.8vw }
     .startup .slider { gap: 8px; grid-template-columns: 105px minmax(0,1fr) 45px }
     .startup input[type=range] { height: 44px }
-    .startup .saved { grid-template-columns: 1fr auto; gap: 8px }
-    .startup .saved label { grid-column: 1/-1 }
+    .startup .entry { max-width: 460px; padding: 18px }
+    .startup .entry-actions { grid-template-columns: 1fr; gap: 9px }
+    .startup .entry button { font-size: 19px; padding-block: .55em }
+    .startup .count { display: block; border: 0; padding: 0; margin: 4px 0 0 }
+    .startup .town-summary { flex-basis: 100% }
+    .startup .town-actions, .startup .confirm { width: 100% }
+    .startup .town-actions button { flex: auto; padding-inline: 10px }
 }
 @media (max-width: 650px) {
     .startup .editor { padding-inline: 16px }
     .startup .brand em { display: none }
     .startup .brand strong { font-size: clamp(11px,3vw,14px) }
     .startup .scene { padding: 32px 12px max(20px,env(safe-area-inset-bottom)); gap: 130px }
-    .startup .entry { padding: 18px }
-    .startup .entry-actions { grid-template-columns: 1fr; gap: 9px }
     .startup h1 { font-size: 12.6vw }
-    .startup h2 { font-size: 9.4vw }
+    .startup h2 { font-size: 8.4vw }
     .startup .date { margin-top: 10px }
     .startup .inputs { grid-template-columns: 1fr 1fr; gap: 14px }
     .startup .inputs > div { grid-column: 1/-1 }
     .startup .field { font-size: 16px }
     .startup .banner {
-        background: linear-gradient(90deg,var(--parchment) 53%,transparent 80%), var(--photo) right 44% / 65% auto no-repeat;
+        background: linear-gradient(90deg,var(--parchment) 58%,#fbf5e6aa), var(--photo) right 44% / 65% auto no-repeat;
         height: 88px;
     }
-    .startup .saved { grid-template-columns: minmax(0,1fr) }
+    .startup .town-summary { grid-template-columns: 1fr }
+    .startup .town-details { grid-area: auto; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px }
+    .startup .town-details strong { font-size: 17px }
+    .startup .saved-town { padding: 14px 7px }
+    .startup .town-actions button { font-size: 16px }
     .startup .footer { padding-bottom: max(20px,env(safe-area-inset-bottom)) }
     .startup .footer .primary { font-size: 18px; padding-inline: 18px }
     .startup .footer .minor { order: -1; width: 100% }
@@ -209,10 +233,15 @@
 @media (max-width: 410px) {
     .startup .pickers { grid-template-columns: 1fr }
     .startup .seed-input button { padding-inline: 12px }
+    .startup .footer .primary { padding-inline: 9px; font-size: 16px }
+    .startup .footer .back { padding-right: 0 }
+    .startup .scene { gap: 95px; padding-top: 20px }
 }
-@media (max-height: 500px) and (min-width: 600px) {
+@media (max-height: 500px) and (min-width: 680px) {
     .startup .scene { min-height: calc(100dvh - 61px); padding-block: 10px; gap: 55px }
-    .startup .entry { max-width: 640px; padding: 12px 18px }
-    .startup .entry-actions { grid-template-columns: 1.15fr 1fr; margin-bottom: 5px }
+    .startup .entry { max-width: 900px; padding: 12px 16px }
+    .startup .entry-actions { grid-template-columns: repeat(3, minmax(0,1fr)); margin-bottom: 5px; gap: 8px }
+    .startup .entry button { font-size: clamp(15px, 1.95vw, 18px); gap: .35em }
+    .startup .count { display: inline; padding-left: 8px; margin-left: 8px }
     .startup h1 { font-size: 12vh }
 }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using IsometricTownSimulation.Intelligence;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.JSInterop;
 
 namespace IsometricTownSimulation.Components.Startup;
@@ -11,10 +12,10 @@ public partial class TownStart
     /// <summary>Specifies which population to create and whether to restore a particular history.</summary>
     /// <param name="Options">Resolved settings shared by the preview and both simulation hosts.</param>
     /// <param name="Slot">Separate history identifier, or null for the original numeric seed key.</param>
-    /// <param name="Resume">Whether the selected history should be loaded before the first frame.</param>
-    public sealed record Launch(TownSetupOptions Options, string? Slot, bool Resume);
+    /// <param name="Revision">Required save version for a resume, or null for a fresh start.</param>
+    public sealed record Launch(TownSetupOptions Options, string? Slot, long? Revision = null);
 
-    [Parameter, EditorRequired] public EventCallback<Launch> OnStart { get; set; }
+    [Parameter, EditorRequired] public required Func<Launch, Task<bool>> OnStart { get; set; }
 
     /// <summary>Small browser storage entry used to choose a history before loading resident memories.</summary>
     public sealed class SavedTown
@@ -24,10 +25,25 @@ public partial class TownStart
         public double Hour { get; set; }
         public long SavedAt { get; set; }
         public string? OptionsJson { get; set; }
-        public string Key => Slot ?? Seed.ToString(CultureInfo.InvariantCulture);
+        public long Revision { get; set; }
+        public string Key => $"{Seed}-{Slot}";
+        public string Kind => Slot is null ? "Original" : "Copy";
+        internal ElementReference DeleteButton { get; set; }
         public string Clock => DateTime.Today.AddHours(Hour).ToString("h:mm tt", CultureInfo.InvariantCulture);
-        public string Label => $"Seed {Seed} · {Clock} · " + (Slot is null ? "Original" : "Copy") +
-            (SavedAt > 0 ? $" · Saved {DateTimeOffset.FromUnixTimeMilliseconds(SavedAt).LocalDateTime:G}" : "");
+        public string? SavedDate => SavedAt > 0 && SavedAt <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()
+            ? DateTimeOffset.FromUnixTimeMilliseconds(SavedAt).LocalDateTime.ToString("MMM d, yyyy 'at' h:mm:ss tt", CultureInfo.InvariantCulture)
+            : null;
+        public TownSetupOptions? Settings { get; private set; }
+
+        // A damaged settings record must not block access to the other towns or to Delete.
+        internal void ReadSettings()
+        {
+            try { Settings = Options(); }
+            catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or ArgumentOutOfRangeException)
+            {
+                Settings = null;
+            }
+        }
 
         /// <summary>Recovers the saved population profile, defaulting older numeric histories to uniform draws.</summary>
         /// <returns>The generation settings associated with this history.</returns>
@@ -43,9 +59,15 @@ public partial class TownStart
     private static readonly TownSetupOptions Defaults = new();
     private static readonly TownTrait[] Traits = Enum.GetValues<TownTrait>();
     private static readonly string[] Activities = ["Eat", "Rest", "Socialize", "Read", "Explore"];
-    private bool editing, loaded;
+    private enum View { Menu, Continue, Configure }
+    private View view;
+    private const string Checking = "Checking saved simulations…";
+    private string? busy = Checking, status;
+    private SavedTown? pendingDelete;
+    private bool Locked => busy is not null || pendingDelete is not null;
+    private ElementReference title, cancelButton, menuButton, configureButton, continueButton;
+    private Func<ElementReference>? focusAfterRender;
     private SavedTown[] towns = [];
-    private SavedTown? original, selected;
     private string? warning, validation;
     private TownSetupOptions draft = Defaults;
     private TownTrait trait = TownTrait.Extraversion;
@@ -54,10 +76,6 @@ public partial class TownStart
     private string seedText = Number(Defaults.Seed), peopleText = Number(Defaults.People), trafficText = Number(Defaults.Traffic);
     private double social = Defaults.Sociability, randomness = Defaults.Randomness;
     private DistributionProfile profile;
-
-    private SavedTown? MatchingTown => int.TryParse(seedText, out var seed)
-        ? selected?.Seed == seed ? selected : towns.FirstOrDefault(t => t.Seed == seed)
-        : null;
 
     private DistributionShape Shape
     {
@@ -75,72 +93,117 @@ public partial class TownStart
     private string HistogramLabel => NameOf(trait) + ". " + string.Join(". ", Preview.Counts.Select(
         (value, i) => $"{Number(i / 5d)} to {Number((i + 1) / 5d)}, {value} neighbors"));
 
-    /// <summary>Reads save summaries once without starting the renderer, workers or autosave.</summary>
-    /// <returns>A task that completes when the menu can safely offer launch choices.</returns>
     protected override async Task OnInitializedAsync()
     {
+        await RefreshTowns();
+        busy = null;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusAfterRender is not { } focus) return;
+        focusAfterRender = null;
+        await focus().FocusAsync();
+    }
+
+    // Browsing never loads memories, changes the draft or starts a simulation.
+    private async Task RefreshTowns(View? destination = null)
+    {
+        warning = null;
         try
         {
             await using var storage = await JS.InvokeAsync<IJSObjectReference>("import", "./js/town-storage.js");
             towns = await storage.InvokeAsync<SavedTown[]>("listTowns");
-            original = towns.FirstOrDefault(t => t.Seed == Defaults.Seed && t.Slot is null);
+            if ((destination ?? view) != View.Menu)
+                foreach (var town in towns) town.ReadSettings();
         }
         catch (JSException)
         {
-            warning = "Saved towns are unavailable. You can start a separate town or reload to retry.";
+            towns = [];
+            warning = "Saved simulations are unavailable. You can start a new simulation or reload to retry.";
         }
-        loaded = true;
     }
 
-    private void OpenSetup() => editing = true;
-    private void Back() => editing = false;
-
-    private Task QuickStart() => original is null ? Fresh(Defaults) : Continue(original);
-    private Task StartFresh() => validation is null ? Fresh(draft) : Task.CompletedTask;
-
-    /// <summary>Allocates an independent save when the seed is in use or storage could not be checked.</summary>
-    /// <param name="options">Unmodified quick-start defaults or the validated draft.</param>
-    /// <returns>A task completing after the parent accepts the launch request.</returns>
-    private Task Fresh(TownSetupOptions options)
+    private async Task Navigate(View destination)
     {
+        if (Locked) return;
+        var previous = view;
+        busy = Checking;
+        status = null;
+        await RefreshTowns(destination);
+        view = destination;
+        busy = null;
+        focusAfterRender = () => view != View.Menu ? title :
+            previous == View.Continue && towns.Length > 0 ? continueButton : configureButton;
+    }
+
+    /// <summary>Start from the chosen defaults or draft and keep every existing history, even for this seed.</summary>
+    private async Task Fresh(TownSetupOptions options)
+    {
+        if (Locked || (view == View.Configure && validation is not null)) return;
+        busy = Checking;
+        await RefreshTowns();
         var separate = warning is not null || towns.Any(t => t.Seed == options.Seed);
-        return OnStart.InvokeAsync(new Launch(options, separate ? Guid.NewGuid().ToString("N") : null, false));
+        await OnStart(new Launch(options, separate ? Guid.NewGuid().ToString("N") : null));
     }
 
-    /// <summary>Uses the chosen history's own settings regardless of unsaved form edits.</summary>
-    /// <param name="town">The original or separate save selected by the player.</param>
-    /// <returns>The launch task, or a completed task if the settings are unreadable.</returns>
-    private Task Continue(SavedTown town)
+    private async Task Resume(SavedTown town)
     {
-        TownSetupOptions options;
-        try { options = town.Options(); }
-        catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or ArgumentOutOfRangeException)
+        if (Locked || town.Settings is null) return;
+        busy = "Opening saved simulation…";
+        status = warning = null;
+        if (await OnStart(new Launch(town.Settings, town.Slot, town.Revision))) return;
+        await RefreshTowns();
+        warning ??= "This simulation couldn’t be opened. It may have changed or been deleted in another tab. Check the refreshed list.";
+        busy = null;
+        focusAfterRender = () => title;
+    }
+
+    private void AskDelete(SavedTown town)
+    {
+        if (Locked) return;
+        status = warning = null;
+        pendingDelete = town;
+        focusAfterRender = () => cancelButton;
+    }
+
+    private void CancelDelete()
+    {
+        if (busy is not null || pendingDelete is not { } town) return;
+        pendingDelete = null;
+        focusAfterRender = () => town.DeleteButton;
+    }
+
+    private void HandleKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") CancelDelete();
+    }
+
+    private async Task ConfirmDelete()
+    {
+        if (busy is not null || pendingDelete is not { } town) return;
+        busy = "Deleting saved simulation…";
+        var index = Array.IndexOf(towns, town);
+        try
         {
-            warning = "The saved settings could not be opened. The original town is protected.";
-            return Task.CompletedTask;
+            await using var storage = await JS.InvokeAsync<IJSObjectReference>("import", "./js/town-storage.js");
+            await storage.InvokeVoidAsync("deleteTown", town.Seed, town.Slot, town.Revision);
+            status = $"Deleted the {town.Kind.ToLowerInvariant()} simulation for seed {town.Seed}.";
         }
-        return OnStart.InvokeAsync(new Launch(options, town.Slot, true));
-    }
-
-    /// <summary>Shows the chosen save's seed so the player can resume it or make a fresh draft.</summary>
-    /// <param name="e">Selected original seed or separate save identifier.</param>
-    private void SelectTown(ChangeEventArgs e)
-    {
-        selected = towns.First(t => t.Key == e.Value?.ToString());
-        seedText = Number(selected.Seed);
-        UpdatePreview();
+        catch (JSException ex) { Console.WriteLine(ex); }
+        pendingDelete = null;
+        await RefreshTowns();
+        busy = null;
+        if (status is null)
+            warning ??= "Couldn’t delete this simulation. It may have changed or been deleted in another tab. Check the refreshed list.";
+        focusAfterRender = () => warning is not null || (towns.Length == 0 && view == View.Configure)
+            ? title : towns.Length == 0 ? menuButton : towns[Math.Min(index, towns.Length - 1)].DeleteButton;
     }
 
     /// <summary>Rolls once for this click and updates both charts without changing other choices.</summary>
     private void RollSeed()
     {
         seedText = Number(TownSetupOptions.RandomSeed(int.TryParse(seedText, out var current) ? current : draft.Seed));
-        ChangeSeed();
-    }
-
-    private void ChangeSeed()
-    {
-        selected = null;
         UpdatePreview();
     }
 
