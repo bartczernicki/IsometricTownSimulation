@@ -1,6 +1,7 @@
 @using IsometricTownSimulation.Intelligence
 @using IsometricTownSimulation.Intelligence.DecisionMaking
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 
 @if (launch is null)
 {
@@ -12,11 +13,14 @@
     <div id="town-canvas" aria-label="Interactive three-dimensional miniature town"></div>
     <div class="vignette"></div>
     <header class="masthead">
-        <a class="identity" href="./" aria-label="Summer of 1946 home"><span class="monogram">46</span><span>THE AMERICANA COLLECTION<small>A LIVING MINIATURE · No. 001</small></span></a>
+        <button class="identity" @onclick="SaveAndReturn" disabled="@(!ready || switchingTown || visiting || checkingSeed)"
+                aria-label="Save and Return to Main Menu" title="Save and Return to Main Menu">
+            <span class="monogram">46</span><span>THE AMERICANA COLLECTION<small>A LIVING MINIATURE · No. 001</small></span>
+        </button>
         <div class="header-right"><span class="live-dot"></span><span>Maplewood, USA</span><span class="header-date">August 17, 1946</span>
-            <button class="header-clock" title="Set town time" aria-label="@($"Town time {TimeLabel}. Toggle town controls")" @onclick="TogglePanel" disabled="@(!ready || switchingSeed)">@TimeLabel</button>
-            <button class="events-button" @onclick="ToggleEvents" aria-expanded="@Aria(eventsOpen)" disabled="@(!ready || switchingSeed)"><span>Town Events</span> <strong>@incidents.Count(e => !e.Resolved)</strong></button>
-            <button class="icon-button" @onclick="TogglePanel" title="Toggle town controls" aria-label="Toggle town controls" aria-expanded="@Aria(ControlsVisible)" disabled="@(!ready || switchingSeed)">☷</button>
+            <button class="header-clock" title="Set town time" aria-label="@($"Town time {TimeLabel}. Toggle town controls")" @onclick="TogglePanel" disabled="@(!ready || switchingTown)">@TimeLabel</button>
+            <button class="events-button" @onclick="ToggleEvents" aria-expanded="@Aria(eventsOpen)" disabled="@(!ready || switchingTown)"><span>Town Events</span> <strong>@incidents.Count(e => !e.Resolved)</strong></button>
+            <button class="icon-button" @onclick="TogglePanel" title="Toggle town controls" aria-label="Toggle town controls" aria-expanded="@Aria(ControlsVisible)" disabled="@(!ready || switchingTown)">☷</button>
         </div>
     </header>
 
@@ -32,7 +36,7 @@
         <span class="intro-caption">A whole world. In a little town.</span>
     </section>
 
-    @if ((!ready || switchingSeed) && error is null)
+    @if ((!ready || switchingTown) && error is null)
     {
         <div class="scene-loading" role="status"><span>@loadingStage</span><progress max="4" value="@loadingStep" aria-label="Opening Maplewood"></progress></div>
     }
@@ -45,7 +49,7 @@
     {
         <div class="decision-settings-shade" @onclick="ReturnToDecision"></div>
     }
-    <aside inert="@(!ready || switchingSeed)" @ref="controlPanel" class="control-panel @(ControlsVisible ? "" : "collapsed")" aria-label="Town controls">
+    <aside inert="@(!ready || switchingTown)" @ref="controlPanel" class="control-panel @(ControlsVisible ? "" : "collapsed")" aria-label="Town controls">
         @if (ConfiguringDecision)
         {
             <button type="button" class="panel-heading decision-return" @onclick="ReturnToDecision">← Back to decision</button>
@@ -57,6 +61,17 @@
         @if (ControlsVisible)
         {
             <div class="panel-body">
+                @if (!ConfiguringDecision)
+                {
+                    <section class="simulation-save" aria-labelledby="active-simulation">
+                        <strong id="active-simulation">Simulation Seed @seed · @TownStart.HistoryLabel(launch.Slot)</strong>
+                        <div id="last-saved">@(lastSavedAt is not null ? $"Last saved {lastSavedAt}" :
+                            launch.History is null ? "Not saved yet" : "Save time unavailable")</div>
+                        <button id="save-return-menu" @onclick="SaveAndReturn" disabled="@(visiting || checkingSeed)">
+                            Save and Return to Main Menu
+                        </button>
+                    </section>
+                }
                 <div class="control-row">
                     <div class="time-heading"><span>@Period</span><strong>@TimeLabel</strong></div>
                     <ControlHelp Id="time" Title="Time of day" Text="Drag the slider or choose a scheduled activity to change the hour without changing Let the day unfold. Choose a clock preset to hold its time." />
@@ -158,10 +173,10 @@
                     </div>
                     <input id="eventFrequency" type="range" min="0" max="3" step=".1" value="@Number(eventFrequency)" @oninput='e => ChangeSociety(e, "eventFrequency")' />
                     <div class="control-row density">
-                        <label class="control-label" for="seed">RANDOM SEED</label>
-                        <ControlHelp Id="seed" Title="Random seed" Text="Choose a number that starts a reproducible society of residents and personalities. Each seed has its own saved memories; returning to a seed restores its history." />
+                        <label class="control-label" for="seed">Simulation Seed</label>
+                        <ControlHelp Id="seed" Title="Simulation Seed" Text="A seed sets the starting population. A new seed starts a separate town with your current clock and controls. If the seed has saved simulations, you can resume one or start fresh. Your current town saves before you switch." />
                     </div>
-                    <input @key="seedControlVersion" id="seed" type="number" min="1" max="@TownSetupOptions.MaxSeed" value="@seed" disabled="@switchingSeed" @onchange="ChangeSeed" />
+                    <input @key="seedControlVersion" @ref="seedInput" id="seed" type="number" min="1" max="@TownSetupOptions.MaxSeed" value="@seed" disabled="@(switchingTown || checkingSeed)" @onchange="ChangeSeed" />
                     <div class="control-row density">
                         <label class="control-label" for="workers">LIFE WORKERS <span>@(changingWorkers ? "Testing…" : workerCount.ToString())</span></label>
                         <ControlHelp Id="workers" Title="Life workers" Text="One background worker runs the town. Extra workers count nearby residents while the browser animates them. The town starts with one worker and uses the fastest tested setup for this device. You can choose a count here." />
@@ -182,6 +197,40 @@
             </div>
         }
     </aside>
+    @if (seedChoices.Length > 0)
+    {
+        var targetSeed = seedChoices[0].Seed;
+        <dialog @ref="seedDialog" id="seed-choice" aria-labelledby="seed-choice-title" aria-describedby="seed-choice-note">
+            <h2 id="seed-choice-title">Simulation Seed @targetSeed</h2>
+            <p id="seed-choice-note">Resume restores a town’s clock, settings and memories. Your current town saves before you switch.</p>
+            <ul>
+                @foreach (var town in seedChoices)
+                {
+                    var label = $"saved-{town.Key}";
+                    <li @key="town">
+                        <div id="@label">
+                            <strong>@town.Kind · @town.Clock</strong>
+                            <span>@(town.SavedDate is { } date ? $"Saved {date}" : "Save time unavailable")</span>
+                            @if (town.Settings is null) { <span>Saved settings unreadable</span> }
+                            else if (town.OptionsJson is not null)
+                            {
+                                <span>@town.Settings.People neighbors · @town.Settings.Traffic vehicles</span>
+                            }
+                        </div>
+                        <button class="resume-seed" data-slot="@(town.Slot ?? "")" aria-describedby="@label"
+                                disabled="@(town.Settings is null)" @onclick="() => SwitchTown(new TownStart.Launch(town.Settings!, town.Slot, town))">
+                            Resume Existing Simulation
+                        </button>
+                    </li>
+                }
+            </ul>
+            <p>Starting fresh creates a separate simulation with your current clock and controls.</p>
+            <footer>
+                <button id="cancel-seed" autofocus @onclick="CancelSeed">Cancel</button>
+                <button id="new-seed-simulation" @onclick="() => SwitchTown(TownStart.Launch.Fresh(CurrentOptions(targetSeed), separate: true))">Start New Simulation</button>
+            </footer>
+        </dialog>
+    }
 
     @if (selected is not null)
     {
@@ -289,7 +338,7 @@
 
     <footer class="bottom-bar">
         <div class="scene-meta"><span class="live-dot"></span><strong>@TimeLabel · @(paused ? "Paused" : $"{stats.People} neighbors")</strong><span class="meta-divider">/</span><span>@stats.Outside outside · @stats.Home home · @stats.Sleeping asleep</span></div>
-        <nav inert="@(!ready || switchingSeed)" class="view-dock" aria-label="Camera and simulation">
+        <nav inert="@(!ready || switchingTown)" class="view-dock" aria-label="Camera and simulation">
             <button @onclick="TogglePause" data-tip="Pause or resume simulation" aria-label="Pause or resume simulation" aria-pressed="@Aria(paused)"><DockIcon Name="@(paused ? "play" : "pause")" /></button>
             <button class="cinema-button" @onclick="ToggleCinematic" data-tip="Cinematic orbit" aria-label="Cinematic orbit"
                     aria-description="Circle the town slowly. Zoom freely. Drag or select a building or person to stop." aria-pressed="@Aria(cinematic)">

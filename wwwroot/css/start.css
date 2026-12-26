@@ -148,6 +148,7 @@
 .startup .picker .saved + .footer { border-top: 0 }
 .startup .saved h3 { font: bold 22px Georgia, serif; letter-spacing: -.02em }
 .startup .saved .row { gap: 4px 12px; align-items: baseline }
+.startup .resume-note { margin: 6px 0 0 }
 .startup #saved-towns { list-style: none; padding: 0; margin: 10px 0 0; border-block: 1px solid var(--line) }
 .startup .configure #saved-towns { max-height: max(220px, 30vh); overflow-y: auto }
 .startup .saved-town { display: flex; gap: 14px; align-items: center; padding: 18px 10px; flex-wrap: wrap }
@@ -155,13 +156,13 @@
 .startup .saved-town:focus-within { background: #f5edd9 }
 .startup .town-summary { flex: 1 1 485px; display: grid; grid-template-columns: 1.1fr 1fr; gap: 5px 16px; align-items: center }
 .startup .town-summary strong { font: bold 21px Georgia, serif }
-.startup .kind { margin-left: 6px; font: italic 18px Georgia, serif; color: var(--rust) }
+.startup .kind { display: inline-block; font: italic 17px Georgia, serif; color: var(--rust) }
 .startup .town-details { grid-area: 1 / 2 / 3; display: grid; gap: 5px; color: var(--soft); font-size: 15px }
 .startup .town-details strong { color: var(--pine) }
 .startup .town-actions { display: flex; gap: 10px; justify-content: end }
 .startup .town-actions button { font-size: 17px }
 .startup .delete-town { color: var(--rust); border-color: var(--rust) }
-.startup .confirm { display: grid; gap: 10px; max-width: 100%; color: var(--rust) }
+.startup .confirm { display: grid; gap: 10px; max-width: min(100%, 390px); color: var(--rust) }
 .startup .confirm-delete { color: #fff9e9; background: var(--rust); border-color: var(--rust) }
 .startup .confirm-delete:enabled:hover { background: #77321d }
 .startup .save-status:not(:empty) { margin: 10px 0; font-weight: bold }

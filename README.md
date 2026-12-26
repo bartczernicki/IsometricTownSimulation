@@ -8,7 +8,9 @@ It’s Saturday, August 17, 1946, in Maplewood, USA. Explore a miniature town in
 
 ## Your first visit
 
-Choose **Start New Simulation** to begin a fresh morning at 6 AM. Drag to look around and scroll or pinch to zoom. Your browser saves each town separately. To pick up where you left off, choose **Continue Simulation**, then **Resume** beside your town.
+Choose **Start New Simulation** to begin a fresh morning at 6 AM. Drag to look around and scroll or pinch to zoom.
+
+When you're ready to leave, open **Town controls** and choose **Save and Return to Main Menu**. Your browser saves each town separately. To pick up where you left off, choose **Continue Simulation**, then **Resume** beside your town.
 
 - **Follow a neighbor.** Select someone in the square and choose **Follow along**. In **Decision journey**, choose **Why this choice?** to see what shaped their plans.
 - **Catch the lunch rush.** In **Town Events**, jump to **The lunch rush** at noon. Watch the server carry trays to the patio at Zofia’s Diner, then switch to **Rain** to see lunch move indoors.

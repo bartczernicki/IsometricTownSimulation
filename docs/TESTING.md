@@ -62,6 +62,8 @@ dotnet publish IsometricTownSimulation.csproj -c Release -o bin/town-publish
 dotnet run --file .github/scripts/PreparePages.cs -- "$PWD/bin/town-publish" /
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --setup
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --setup --mobile --local
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --session
+dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --session --local
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot --storage TownStorageChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot ExperienceChecks
 dotnet run --file .github/scripts/BrowserChecks.cs -- bin/town-publish/wwwroot OccupantChecks
@@ -118,6 +120,8 @@ Pass fixture names from `Tests/` without the `.js` extension. The harness opens 
 ### Startup and saved towns
 
 `--setup` starts two simulations with seed 1946, checks that their histories stay separate and exercises Resume, Cancel, Escape and confirmed deletion. It also checks that Continue is disabled after the last town is removed and that the configuration draft survives a trip back to the menu.
+
+`--session` checks saving and returning to the menu, recovery after a failed save, restored controls and the choice between resuming and starting fresh when a seed has previous saves. Run it again with `--local` to cover the main-thread host.
 
 `--storage TownStorageChecks` covers stale Resume and Delete actions, concurrent saves, legacy data, transaction rollback and reuse of a deleted seed. For screenshots, set `TOWN_SCREENSHOT` to a PNG path and use `--menu-only` for the empty menu or `--picker-only` for the chooser with two saved towns.
 

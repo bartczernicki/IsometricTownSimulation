@@ -2,7 +2,7 @@
 
 [Summer of '46](../README.md) · [Open the town](https://bartczernicki.github.io/IsometricTownSimulation/)
 
-Choose **Start New Simulation** for a fresh morning or **Continue Simulation** to pick a saved town. In **Configure Simulation**, use **Town Year (Seed)** or **Random** to explore different residents, adjust their starting distributions and preview their choices. The story stays in 1946. [How setup, decision previews and saved towns work](STARTUP-MENU.md).
+Choose **Start New Simulation** for a fresh morning or **Continue Simulation** to pick a saved town. In **Configure Simulation**, use **Simulation Seed** or **Random** to explore different residents, adjust their starting distributions and preview their choices. The story stays in 1946. [How setup, decision previews and saved towns work](STARTUP-MENU.md).
 
 [Controls](#controls) · [Around town](#around-town) · [Town events](#town-events) · [Resident decisions](#resident-decisions) · [Saved memories](#saved-memories)
 
@@ -23,7 +23,7 @@ Choose **Start New Simulation** for a fresh morning or **Continue Simulation** t
 
 - Drag the time slider or choose **Town Events → Set the clock for…** to jump to a new hour without changing **Let the day unfold**. If it’s on, the clock keeps running from the new time. If it’s off, the hour stays fixed. Clock presets still hold the chosen hour.
 - The town starts with **Windy** selected. Watch gusts lift small leaves and roll twigs along the dry streets all the way to the tunnel blocks. Switch to **Clear**, **Cloudy** or **Rain** at any time. Rain brings umbrellas, puddles and a bulletin entry. Choosing a dry sky clears the rain immediately, even while paused.
-- Change the pace and population. Under **The artificial society**, adjust the seed, randomness, sociability and event frequency. Randomness starts at 0.5 in fresh towns. **Developer lens** shows navigation, traffic, social links, perception, occupancy, intentions or the spread of news.
+- Change the pace and population. Under **The artificial society**, adjust [Simulation Seed](STARTUP-MENU.md#changing-seeds-in-town), randomness, sociability and event frequency. The default randomness is 0.5. **Developer lens** shows navigation, traffic, social links, perception, occupancy, intentions or the spread of news.
 
 ## Around town
 
@@ -137,11 +137,11 @@ A stroll is **Flexible**. Walking to school is **Important**. Residents protect 
 
 ## Saved memories
 
-Memories and decision histories are saved to this browser's **IndexedDB** approximately every 30 simulated seconds and when the tab becomes hidden. Returning to the tab resumes the town without advancing through time spent away.
+Open **Town controls** to check which simulation is active and when it last saved. Choose **Save and Return to Main Menu** or select the **46** logo at the top left. The camera dock's house button just zooms back out.
 
-After a reload, open **Continue Simulation** or **Configure Simulation** and choose **Resume** beside a [saved town](STARTUP-MENU.md#resuming-or-deleting-a-town) to restore its history, resident profile and town hour. The town rebuilds temporary appointments and parks vehicles safely. Switching seeds from the controls keeps the hour you selected.
+The town also saves to this browser approximately every 30 simulated seconds and when the tab becomes hidden. Time spent away doesn't advance the town. Open **Continue Simulation** or **Configure Simulation** and choose **Resume** beside a [saved town](STARTUP-MENU.md#resuming-or-deleting-a-town). A town saved while paused stays paused until you resume it.
 
-A failed write keeps the town open and offers **Retry save**. A failed read protects the original history from overwrites. If two tabs share a town, the older copy stops saving once the other tab has saved. Reload the older tab to pick up the new history. Changing seeds waits for a successful save and prepares the replacement town before switching. The camera stays in place. Older localStorage histories migrate after the database confirms the write.
+A failed write keeps the town open and offers **Retry save**. If two tabs share a town, the older tab stops saving once the other tab has saved or deleted it. Reload the older tab to check the current list.
 
 ## Developer Lens
 

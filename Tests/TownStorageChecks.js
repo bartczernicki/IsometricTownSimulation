@@ -1,5 +1,5 @@
 // BrowserChecks provides a fresh origin, separate from the player's saved towns.
-import { listTowns, saveMemory, loadMemory, saveWorker, restoreWorker, deleteTown } from '/js/town-storage.js';
+import { listTowns, saveMemory, loadMemory, loadPlayback, saveWorker, restoreWorker, deleteTown } from '/js/town-storage.js';
 
 export async function runTownStorageChecks() {
     const check = (value, message) => { if (!value) throw new Error(message); };
@@ -15,41 +15,61 @@ export async function runTownStorageChecks() {
     const slot = 'second';
     const history = hour => `{"version":2,"seed":${seed},"randomState":18446744073709551615,"hour":${hour}}`;
     const options = JSON.stringify({ seed, people: 211, profile: { extraversion: 3 } });
+    const controls = { weather: 'rain', speed: 4, eventFrequency: 0, paused: true, dayCycle: false };
+    const otherControls = { weather: 'clear', speed: .5, eventFrequency: 2.3, paused: false, dayCycle: true };
+    const matches = (actual, expected) => Object.entries(expected).every(([key, value]) => actual?.[key] === value);
     const legacy = 'maplewood-society-v1-' + seed;
     localStorage.setItem(legacy, history(0));
     const old = await listTowns(seed);
     check(old.length === 1 && old[0].hour === 0 && old[0].revision === 0 && old[0].slot === null && old[0].optionsJson === null &&
         localStorage.getItem(legacy) === history(0), 'Browsing migrated or changed legacy midnight');
+    check(matches(old[0].playback, { weather: 'windy', speed: 1, eventFrequency: 1, paused: false, dayCycle: true }),
+        'Legacy town did not get the original playback defaults');
     await rejected(saveMemory(seed, history(4)), 'Another tab');
     check(await loadMemory(seed, null, old[0].revision) === history(0) && localStorage.getItem(legacy) === null,
         'Failed to migrate the numeric history unchanged');
 
     // An older IndexedDB installation has a numeric key and no summary.
-    const earlier = seed + 1, original = JSON.stringify({ seed: earlier, hour: 17.5 });
+    const earlier = seed + 1, original = JSON.stringify({ seed: earlier, hour: 17.5, weather: 'cloudy', eventFrequency: 0 });
+    const earlierSlot = 'old-copy', earlierKey = 'slot-' + earlier + '-' + earlierSlot;
     await new Promise((resolve, reject) => {
         const open = indexedDB.open('maplewood-society', 1);
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
             const transaction = open.result.transaction('memories', 'readwrite');
-            transaction.objectStore('memories').add(original, earlier);
+            const store = transaction.objectStore('memories');
+            store.add(original, earlier);
+            // Later builds kept a summary without playback settings.
+            store.add(original, earlierKey);
+            store.add({ seed: earlier, slot: earlierSlot, hour: 17.5, savedAt: 1 }, 'summary-' + earlier + '-' + earlierSlot);
+            store.add(7, 'revision-' + earlierKey);
             transaction.oncomplete = () => { open.result.close(); resolve(); };
             transaction.onabort = () => reject(transaction.error);
         };
     });
-    const unversioned = (await listTowns(earlier))[0];
-    check(unversioned?.hour === 17.5 && unversioned.revision === 0, 'Missing old numeric record');
+    const earlierTowns = await listTowns(earlier);
+    const unversioned = earlierTowns.find(town => town.slot === null);
+    const legacyControls = { weather: 'cloudy', eventFrequency: 0, speed: 1, paused: false, dayCycle: true };
+    check(unversioned?.hour === 17.5 && unversioned.revision === 0 && matches(unversioned.playback, legacyControls),
+        'Missing old numeric record or weather and event settings');
+    check(earlierTowns.find(town => town.slot === earlierSlot)?.revision === 7 &&
+        matches(await loadPlayback(earlier, earlierSlot, 7), legacyControls), 'Old summary lost the saved weather or disabled incidents');
+    await rejected(saveMemory(earlier, original, earlierSlot), 'Another tab');
+    await deleteTown(earlier, earlierSlot, 7);
     await rejected(saveMemory(earlier, original), 'Another tab');
     check(await loadMemory(earlier) === original, 'Could not read an unversioned history');
 
     let restored;
     const owner = { exportMemory: () => history(13.75), importMemory: json => { restored = json; } };
-    await saveWorker(owner, seed, slot, options);
-    await saveMemory(seed, history(9));
+    const workerTime = await saveWorker(owner, seed, slot, options, controls);
+    const localTime = await saveMemory(seed, history(9), null, options, otherControls);
     await restoreWorker(owner, seed, slot);
     check(restored === history(13.75) && await loadMemory(seed) === history(9), 'Slots share histories');
     const all = (await listTowns()).filter(town => town.seed === seed);
     check(all.length === 2 && all.some(town => town.slot === slot && town.optionsJson === options &&
         town.hour === 13.75 && town.savedAt > 0), 'Global listing lost a random town or its options');
+    check(workerTime > 0 && localTime > 0 && all.every(town => town.savedAt === (town.slot ? workerTime : localTime) &&
+        matches(town.playback, town.slot ? controls : otherControls)), 'Worker and local saves lost their timestamp or playback controls');
     check((await listTowns(Math.floor(seed / 10))).length === 0, 'Seed prefix returned a different town');
 
     // Another module instance acts as a second tab with independent revision tracking.
@@ -58,11 +78,13 @@ export async function runTownStorageChecks() {
     const firstRevision = all.find(town => town.slot === slot).revision;
     await rejected(other.saveMemory(seed, history(4)), 'Another tab');
     await other.loadMemory(seed, slot, firstRevision);
-    await saveMemory(seed, history(4), slot, options);
+    const updatedTime = await saveMemory(seed, history(4), slot, options, controls);
     const current = (await other.listTowns(seed)).find(town => town.slot === slot).revision;
     check(current > firstRevision, 'The menu did not see the new revision');
     await rejected(other.deleteTown(seed, slot, firstRevision), changed);
     await rejected(other.loadMemory(seed, slot, firstRevision), changed);
+    await rejected(other.loadPlayback(seed, slot, firstRevision), changed);
+    check(matches(await other.loadPlayback(seed, slot, current), controls), 'Playback lookup ignored saved controls');
     await rejected(other.saveMemory(seed, history(2), slot, options), 'Another tab');
     check(await loadMemory(seed, slot) === history(4), 'Previewing saves defeated stale tab protection');
 
@@ -72,10 +94,11 @@ export async function runTownStorageChecks() {
             if (key === 'summary-' + seed + '-' + slot) throw new Error('Simulated quota failure');
             return put.call(this, value, key);
         };
-        await rejected(saveMemory(seed, history(7), slot, null), 'Simulated quota failure');
+        await rejected(saveMemory(seed, history(7), slot, null, otherControls), 'Simulated quota failure');
     } finally { IDBObjectStore.prototype.put = put; }
     check(await loadMemory(seed, slot) === history(4) &&
-        (await listTowns(seed)).some(town => town.slot === slot && town.optionsJson === options && town.hour === 4),
+        (await listTowns(seed)).some(town => town.slot === slot && town.optionsJson === options && town.hour === 4 &&
+            town.savedAt === updatedTime && matches(town.playback, controls)),
         'Failed transaction committed part of the save');
 
     // Fail the last write after both deletes are queued. Nothing should change.
@@ -137,5 +160,5 @@ export async function runTownStorageChecks() {
     check(await loadMemory(legacySeed) === legacyJson, 'Could not reuse the seed after deletion');
     localStorage.removeItem(legacyOnly);
     return { legacy: true, numeric: true, separateSlots: true, worker: true, conflict: true, atomicSave: true,
-        atomicDelete: true, exactResume: true, safeReuse: true };
+        atomicDelete: true, exactResume: true, safeReuse: true, playback: true, savedTime: true };
 }

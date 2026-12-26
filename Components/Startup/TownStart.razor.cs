@@ -12,8 +12,22 @@ public partial class TownStart
     /// <summary>Specifies which population to create and whether to restore a particular history.</summary>
     /// <param name="Options">Resolved settings shared by the preview and both simulation hosts.</param>
     /// <param name="Slot">Separate history identifier, or null for the original numeric seed key.</param>
-    /// <param name="Revision">Required save version for a resume, or null for a fresh start.</param>
-    public sealed record Launch(TownSetupOptions Options, string? Slot, long? Revision = null);
+    /// <param name="History">The exact save selected for resume, or null for a new town.</param>
+    public sealed record Launch(TownSetupOptions Options, string? Slot, SavedTown? History = null)
+    {
+        public static Launch Fresh(TownSetupOptions options, bool separate) =>
+            new(options, separate ? Guid.NewGuid().ToString("N") : null);
+    }
+
+    // The short code identifies a copy in both the picker and town controls.
+    // Storage and revision checks always use the complete slot.
+    internal static string HistoryLabel(string? slot) => slot is null
+        ? "Original" : $"Copy {slot[..Math.Min(6, slot.Length)].ToUpperInvariant()}";
+
+    internal static string? FormatSaveTime(long savedAt) =>
+        savedAt > 0 && savedAt <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()
+            ? DateTimeOffset.FromUnixTimeMilliseconds(savedAt).LocalDateTime.ToString("MMM d, yyyy 'at' h:mm:ss tt", CultureInfo.InvariantCulture)
+            : null;
 
     [Parameter, EditorRequired] public required Func<Launch, Task<bool>> OnStart { get; set; }
 
@@ -25,14 +39,13 @@ public partial class TownStart
         public double Hour { get; set; }
         public long SavedAt { get; set; }
         public string? OptionsJson { get; set; }
+        public TownPlayback? Playback { get; set; }
         public long Revision { get; set; }
         public string Key => $"{Seed}-{Slot}";
-        public string Kind => Slot is null ? "Original" : "Copy";
+        public string Kind => HistoryLabel(Slot);
         internal ElementReference DeleteButton { get; set; }
         public string Clock => DateTime.Today.AddHours(Hour).ToString("h:mm tt", CultureInfo.InvariantCulture);
-        public string? SavedDate => SavedAt > 0 && SavedAt <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()
-            ? DateTimeOffset.FromUnixTimeMilliseconds(SavedAt).LocalDateTime.ToString("MMM d, yyyy 'at' h:mm:ss tt", CultureInfo.InvariantCulture)
-            : null;
+        public string? SavedDate => FormatSaveTime(SavedAt);
         public TownSetupOptions? Settings { get; private set; }
 
         // A damaged settings record must not block access to the other towns or to Delete.
@@ -144,7 +157,7 @@ public partial class TownStart
         busy = Checking;
         await RefreshTowns();
         var separate = warning is not null || towns.Any(t => t.Seed == options.Seed);
-        await OnStart(new Launch(options, separate ? Guid.NewGuid().ToString("N") : null));
+        await OnStart(Launch.Fresh(options, separate));
     }
 
     private async Task Resume(SavedTown town)
@@ -152,7 +165,7 @@ public partial class TownStart
         if (Locked || town.Settings is null) return;
         busy = "Opening saved simulation…";
         status = warning = null;
-        if (await OnStart(new Launch(town.Settings, town.Slot, town.Revision))) return;
+        if (await OnStart(new Launch(town.Settings, town.Slot, town))) return;
         await RefreshTowns();
         warning ??= "This simulation couldn’t be opened. It may have changed or been deleted in another tab. Check the refreshed list.";
         busy = null;
@@ -188,7 +201,7 @@ public partial class TownStart
         {
             await using var storage = await JS.InvokeAsync<IJSObjectReference>("import", "./js/town-storage.js");
             await storage.InvokeVoidAsync("deleteTown", town.Seed, town.Slot, town.Revision);
-            status = $"Deleted the {town.Kind.ToLowerInvariant()} simulation for seed {town.Seed}.";
+            status = $"Deleted {town.Kind} for Simulation Seed {town.Seed}.";
         }
         catch (JSException ex) { Console.WriteLine(ex); }
         pendingDelete = null;
@@ -211,7 +224,7 @@ public partial class TownStart
     private void UpdatePreview()
     {
         if (!int.TryParse(seedText, out var seed) || seed is < 1 or > TownSetupOptions.MaxSeed)
-            validation = $"Enter a whole town seed from 1 to {TownSetupOptions.MaxSeed:N0}.";
+            validation = $"Enter a whole number from 1 to {TownSetupOptions.MaxSeed:N0} for Simulation Seed.";
         else if (!int.TryParse(peopleText, out var people) || people is < 0 or > TownSetupOptions.MaxPeople)
             validation = $"Enter a whole number of neighbors from 0 to {TownSetupOptions.MaxPeople}.";
         else if (!int.TryParse(trafficText, out var traffic) || traffic is < 0 or > TownSetupOptions.MaxTraffic)

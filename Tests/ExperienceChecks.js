@@ -351,6 +351,10 @@ export async function runExperienceChecks() {
     check(JSON.stringify(maplewood.agents().neighbors[0].appearance) !== appearance, 'Old seed appearance retained');
     check(state().life !== before.life && before.disposed && !state().selected && !state().follow, 'Old renderer retained');
     change('seed', 1946, 'change');
+    const original = () => ui('#seed-choice .resume-seed[data-slot=""]');
+    await until(original, 'The saved seed did not offer a choice');
+    check(state().world.seed === 2046, 'Town changed before choosing a save');
+    original().click();
     await until(() => state().generation === 2 && !ui('.scene-loading') && !state().suspended, 'Failed to return to saved town', 20000);
     check(JSON.stringify(maplewood.agents().neighbors[0].appearance) === appearance, 'Seed appearance not reproducible');
     check(maplewood.diagnostics().elapsed >= t, 'Lost saved clock');

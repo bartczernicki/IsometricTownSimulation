@@ -29,11 +29,10 @@ public partial class App : IAsyncDisposable
     private TownStats stats = new();
 
     private TownStart.Launch? launch;
-    private bool starting, ready, switchingSeed;
+    private bool starting, ready, switchingTown;
     private string loadingStage = "Starting the town engine…";
     private int loadingStep = 1;
     private int seed = 1946;
-    private int seedControlVersion;
     private int simulationGeneration;
     private DistributionProfile profile;
     private string? error;
@@ -89,28 +88,26 @@ public partial class App : IAsyncDisposable
     private async Task<bool> StartTown(TownStart.Launch choice)
     {
         if (launch is not null) return false;
-        if (choice.Revision is long revision)
+        var playback = new TownPlayback();
+        if (choice.History is { } history)
         {
+            LifeHost? candidate = null;
             try
             {
                 module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/town.js");
-                var candidate = await CreateHost(module, choice.Options);
-                if (!await RestoreMemories(candidate, choice.Options.Seed, choice.Slot, revision))
-                {
-                    await candidate.DisposeAsync();
-                    notice = null;
-                    return false;
-                }
+                candidate = await CreateHost(module, choice.Options);
+                playback = await RestoreTown(module, candidate, history);
                 simulation = candidate;
             }
-            catch (JSException ex)
+            catch (Exception ex)
             {
+                if (candidate is not null) await candidate.DisposeAsync();
+                notice = null;
                 Console.WriteLine(ex);
                 return false;
             }
         }
-        launch = choice;
-        (seed, people, traffic, sociability, randomness, profile, baseRecall, travelVariation) = choice.Options;
+        Activate(choice, playback);
         StateHasChanged();
         return true;
     }
@@ -138,6 +135,22 @@ public partial class App : IAsyncDisposable
     /// <returns>A task that completes after any pending focus change or startup work.</returns>
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (showSeedChoice && module is not null)
+        {
+            showSeedChoice = false;
+            try { await module.InvokeVoidAsync("showSeedChoice", seedDialog); }
+            catch (JSException ex)
+            {
+                seedChoices = [];
+                notice = ex.Message;
+                StateHasChanged();
+            }
+        }
+        if (focusSeed)
+        {
+            focusSeed = false;
+            await seedInput.FocusAsync(preventScroll: true);
+        }
         if (focusedDecisionSetting != decisionSetting && helpController is not null)
         {
             focusedDecisionSetting = decisionSetting;
@@ -219,7 +232,7 @@ public partial class App : IAsyncDisposable
 
     private async Task Apply(string key, object value)
     {
-        if (simulation is null || module is null || !ready || switchingSeed) return;
+        if (simulation is null || module is null || !ready || switchingTown) return;
         try
         {
             // Finish earlier slider edits before applying this control change.
@@ -232,7 +245,7 @@ public partial class App : IAsyncDisposable
 
     private async Task View(string key, object value)
     {
-        if (!ready || module is null || switchingSeed) return;
+        if (!ready || module is null || switchingTown) return;
         try { await module.InvokeVoidAsync("configure", key, value); }
         catch (JSException ex) { notice = ex.Message; }
     }
@@ -273,7 +286,7 @@ public partial class App : IAsyncDisposable
         if (simulation is { } host)
         {
             var current = await host.GetIncidents();
-            if (ReferenceEquals(simulation, host) && !switchingSeed) incidents = current;
+            if (ReferenceEquals(simulation, host) && !switchingTown) incidents = current;
         }
     }
 
@@ -289,17 +302,17 @@ public partial class App : IAsyncDisposable
     [JSInvokable]
     public async Task VisitMoment(string id, int generation)
     {
-        if (visiting || !ready || switchingSeed || generation != simulationGeneration ||
+        if (visiting || !ready || switchingTown || generation != simulationGeneration ||
             simulation is not { } host || module is null) return;
         visiting = true;
         try
         {
             var visit = await host.PauseForMoment(id);
-            if (!ReferenceEquals(host, simulation) || switchingSeed) return;
+            if (!ReferenceEquals(host, simulation) || switchingTown) return;
             if (visit is null)
             {
                 var latest = await host.GetIncidents();
-                if (!ReferenceEquals(host, simulation) || switchingSeed) return;
+                if (!ReferenceEquals(host, simulation) || switchingTown) return;
                 incidents = latest;
                 notice = latest.FirstOrDefault(e => e.Id == id && e.Resolved) is { } past
                     ? TownEvents.Outcome(past) : "That moment has just ended.";
@@ -329,14 +342,14 @@ public partial class App : IAsyncDisposable
 
     private async Task StartApartmentFire(string buildingId)
     {
-        if (startingFire || visiting || !ready || switchingSeed || simulation is not { } host || module is null) return;
+        if (startingFire || visiting || !ready || switchingTown || simulation is not { } host || module is null) return;
         startingFire = true;
         try
         {
             if (settingsTask is not null) await settingsTask;
-            if (switchingSeed || host != simulation) return;
+            if (switchingTown || host != simulation) return;
             var started = await host.StartApartmentFire(buildingId);
-            if (switchingSeed || host != simulation) return;
+            if (switchingTown || host != simulation) return;
             await module.InvokeVoidAsync("settingsChanged");
             if (!started)
             {
@@ -474,160 +487,6 @@ public partial class App : IAsyncDisposable
     }
 
     // -----------------------------------------------------------------------------
-    // Saved towns and seed changes
-    // -----------------------------------------------------------------------------
-
-    private const string SaveWarning = "Memories could not be saved. Your town is still open. Check available browser storage and retry.";
-
-    // Returning via the in-game seed field reopens the copy selected at startup.
-    private string? SlotFor(int value) => launch?.Options.Seed == value ? launch.Slot : null;
-
-    /// <summary>
-    /// Prepares a new town with its own saved memories and the current controls.
-    /// Switches the renderer only after the old town’s history has been saved.
-    /// </summary>
-    /// <param name="e">Seed control change containing an integer from 1 through <see cref="TownSetupOptions.MaxSeed"/>.</param>
-    /// <returns>A task that completes after the switch is handled and any suspended simulation is resumed.</returns>
-    private async Task ChangeSeed(ChangeEventArgs e)
-    {
-        if (visiting || switchingSeed || !ready || module is null || simulation is null) return;
-        if (!int.TryParse(e.Value?.ToString(), out var value) || value is < 1 or > TownSetupOptions.MaxSeed)
-        {
-            notice = $"Choose a seed from 1 to {TownSetupOptions.MaxSeed:N0}.";
-            seedControlVersion++;
-            return;
-        }
-        if (value == seed) return;
-        snapshot?.Close();
-        switchingSeed = true;
-        Loading("Preparing another Maplewood…", 1);
-        var previous = simulation;
-        try
-        {
-            if (settingsTask is not null) await settingsTask;
-            await module.InvokeVoidAsync("suspendSimulation");
-            var histories = await module.InvokeAsync<TownStart.SavedTown[]>("listTowns", value);
-            var saved = histories.FirstOrDefault(t => t.Slot == SlotFor(value));
-            var options = new TownSetupOptions(value, people, traffic, sociability, randomness,
-                saved?.Options().Profile ?? default, baseRecall, travelVariation);
-            var next = previous.IsWorker ? await LifeHost.CreateWorkerAsync(module, options) : LifeHost.Local(options);
-            try
-            {
-                Loading("Restoring saved memories…", 2);
-                if (!await RestoreMemories(next, value, SlotFor(value), saved?.Revision)) return;
-                foreach (var pair in new (string Key, object Value)[] {
-                    ("time", time), ("speed", speed), ("paused", paused), ("dayCycle", dayCycle),
-                    ("traffic", traffic), ("people", people), ("weather", weather), ("randomness", randomness),
-                    ("baseRecall", baseRecall), ("travelVariation", travelVariation),
-                    ("sociability", sociability), ("eventFrequency", eventFrequency), ("debug", debugMode) })
-                    await next.Configure(pair.Key, pair.Value);
-                // If the final save fails, the renderer can still resume the previous town.
-                if (!await SaveMemories(true)) return;
-                var localSnapshot = next.IsWorker ? null : next.AdvanceLocalRenderer(0);
-                stats = await module.InvokeAsync<TownStats>("resetSimulation", next.Worker, localSnapshot, value);
-                lastSave = stats.Elapsed;
-                simulation = next;
-                seed = value;
-                profile = options.Profile;
-                simulationGeneration++;
-                clockRevision = 0;
-                draggingClock = false;
-                memoryWritable = true;
-                ReturnToDecision();
-                selected = null; inspector = null; moment = null; incidents = [];
-                following = cinematic = eventsOpen = false;
-                notice = null;
-            }
-            finally { if (!ReferenceEquals(next, simulation)) await next.DisposeAsync(); }
-            try { await previous.DisposeAsync(); }
-            catch (JSException ex) { Console.WriteLine(ex); }
-        }
-        catch (Exception ex) { notice = $"The new town could not be opened. {ex.Message}"; Console.WriteLine(ex); }
-        finally
-        {
-            switchingSeed = false;
-            seedControlVersion++;
-            try { await module.InvokeVoidAsync("resumeSimulation"); }
-            catch (JSException ex) { error = ex.Message; }
-        }
-    }
-
-    /// <summary>Loads browser storage for the requested seed and restores it through the target host.</summary>
-    /// <param name="target">Town that will receive the saved resident history.</param>
-    /// <param name="targetSeed">Seed identifying the history in browser storage.</param>
-    /// <param name="slot">Selected history, or null for the original.</param>
-    /// <param name="revision">Required version when restoring an existing save, including legacy version zero.</param>
-    /// <returns>False if the history could not be safely restored.</returns>
-    private async Task<bool> RestoreMemories(LifeHost target, int targetSeed, string? slot, long? revision)
-    {
-        if (module is null) return false;
-        try
-        {
-            if (target.IsWorker) await module.InvokeVoidAsync("restoreWorker", target.Worker, targetSeed, slot, revision);
-            else
-            {
-                var json = await module.InvokeAsync<string?>("loadMemory", targetSeed, slot, revision);
-                if (!string.IsNullOrEmpty(json)) await target.ImportMemory(json);
-                else if (revision.HasValue) return false;
-            }
-            return true;
-        }
-        catch (Exception ex)
-        {
-            notice = "Saved memories could not be opened. The original history is protected. Check browser storage and reload.";
-            Console.WriteLine(ex);
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Serializes save requests for the active town and disables further writes if another tab has saved a newer copy.
-    /// </summary>
-    /// <param name="seedSwitch">Whether this request is the outgoing town’s final save during a seed change.</param>
-    /// <returns>A task yielding true only after the history is stored successfully.</returns>
-    private async Task<bool> SaveMemories(bool seedSwitch = false)
-    {
-        await saveLock.WaitAsync();
-        try
-        {
-            // A save immediately after a slider edit must capture the same values in the town and its setup.
-            if (settingsTask is not null) await settingsTask;
-            if (switchingSeed && !seedSwitch || module is null || simulation is null) return false;
-            if (!memoryWritable)
-            {
-                notice = "The original history is protected. Reload with storage available before changing seeds.";
-                return false;
-            }
-            var host = simulation;
-            var at = stats.Elapsed;
-            var optionsJson = new TownSetupOptions(seed, people, traffic, sociability, randomness, profile,
-                baseRecall, travelVariation).ToJson();
-            if (host.IsWorker) await module.InvokeVoidAsync("saveWorker", host.Worker, seed, SlotFor(seed), optionsJson);
-            else await module.InvokeVoidAsync("saveMemory", seed, await host.ExportMemory(), SlotFor(seed), optionsJson);
-            lastSave = at;
-            if (notice == SaveWarning) notice = null;
-            return true;
-        }
-        catch (Exception ex)
-        {
-            if (ex.Message.Contains("Another tab saved this town"))
-            {
-                memoryWritable = false;
-                notice = "Another tab saved or deleted this town. This copy will stay open without saving. Reload to check saved simulations.";
-            }
-            else notice = SaveWarning;
-            Console.WriteLine(ex);
-            return false;
-        }
-        finally { saveLock.Release(); }
-    }
-
-    [JSInvokable] public async Task SaveNow()
-    {
-        if (ready && !switchingSeed) { await SaveMemories(); await InvokeAsync(StateHasChanged); }
-    }
-
-    // -----------------------------------------------------------------------------
     // Camera and navigation
     // -----------------------------------------------------------------------------
 
@@ -665,7 +524,7 @@ public partial class App : IAsyncDisposable
 
     [JSInvokable] public async Task ShowStory(TownStory story)
     {
-        if (switchingSeed) return;
+        if (switchingTown) return;
         await CloseMoment();
         selected = story; following = cinematic = eventsOpen = inspectorOpen = false; inspector = null;
         if (narrow) panelOpen = false;
@@ -707,7 +566,7 @@ public partial class App : IAsyncDisposable
     /// <returns>A task that completes after the frame is processed or ignored.</returns>
     [JSInvokable] public async Task UpdateStats(TownStats value)
     {
-        if (value.Generation != simulationGeneration || switchingSeed || simulation is null) return;
+        if (value.Generation != simulationGeneration || switchingTown || simulation is null) return;
         // An occupant can leave while an earlier inspection is still in flight.
         // Keep the latest buttons even if the town pauses on this frame.
         var story = selected?.Id == value.SelectedId ? selected : null;
@@ -730,10 +589,10 @@ public partial class App : IAsyncDisposable
             {
                 if (snapshot?.IsOpen == true) await snapshot.RefreshLive();
                 else await RefreshStory();
-                if (!ReferenceEquals(host, simulation) || switchingSeed) return;
+                if (!ReferenceEquals(host, simulation) || switchingTown) return;
             }
             var latest = await host.GetIncidents();
-            if (!ReferenceEquals(host, simulation) || switchingSeed) return;
+            if (!ReferenceEquals(host, simulation) || switchingTown) return;
             incidents = latest;
             if (memoryWritable && value.Elapsed - lastSave >= 30 && DateTime.UtcNow >= retryAfter)
             {
@@ -745,7 +604,7 @@ public partial class App : IAsyncDisposable
 
     [JSInvokable] public async Task Shortcut(string key)
     {
-        if (!ready || switchingSeed) return;
+        if (!ready || switchingTown) return;
         switch (key)
         {
             case " ": await TogglePause(); break;

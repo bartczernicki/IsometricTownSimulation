@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 
 if (args.Length == 0)
-    throw new ArgumentException("Supply published wwwroot followed by optional fixture names, --setup, --storage, --menu-only, --picker-only or --benchmark.");
+    throw new ArgumentException("Supply published wwwroot followed by optional fixture names, --setup, --session, --storage, --menu-only, --picker-only or --benchmark.");
 static string Repo([System.Runtime.CompilerServices.CallerFilePath] string script = "") =>
     Path.GetFullPath(Path.Combine(Path.GetDirectoryName(script)!, "..", ".."));
 var root = Path.GetFullPath(args[0], Repo());
@@ -260,7 +260,7 @@ async Task CheckSetup()
     var odds = page.Locator(".startup .odds b");
     await page.Locator("#set-up-town").ClickAsync();
     Check(await year.InputValueAsync() == "1946" && await year.GetAttributeAsync("min") == "1" &&
-        await year.GetAttributeAsync("max") == "1000000", "Town year defaults or range changed.");
+        await year.GetAttributeAsync("max") == "1000000", "Simulation seed defaults or range changed.");
     await page.Locator("#setup-trait").SelectOptionAsync("Extraversion");
     await shape.SelectOptionAsync("Uniform");
     Check((await counts.AllTextContentsAsync()).SequenceEqual(["49", "42", "52", "55", "42"]) &&
@@ -357,17 +357,228 @@ async Task CheckSetup()
     Console.WriteLine("Passed startup previews, random seed replay, independent eligibility settings, separate saves and resume.");
 }
 
+/// <summary>Exercise save-and-return and switching between distinct histories sharing the same seed.</summary>
+async Task CheckSession()
+{
+    // Use two free seeds so this can also run with --setup and the default-seed storage checks.
+    await page.Locator("#start-default:enabled").WaitForAsync();
+    var first = await page.EvaluateAsync<int>("""
+        async () => {
+            const taken = new Set((await (await import('./js/town-storage.js')).listTowns()).map(t => t.seed));
+            let n = 81001;
+            while (taken.has(n) || taken.has(n + 1)) n += 2;
+            return n;
+        }
+        """);
+    var second = first + 1;
+    const string original = "#seed-choice .resume-seed[data-slot='']";
+    const string copy = "#seed-choice .resume-seed:not([data-slot=''])";
+    var input = page.Locator("#seed");
+    var frequency = page.Locator("#eventFrequency");
+    var savedAt = page.Locator("#last-saved");
+    var exit = page.Locator("#save-return-menu");
+    async Task Controls()
+    {
+        if (await page.Locator(".control-panel.collapsed").CountAsync() > 0)
+            await page.Locator(".icon-button").ClickAsync();
+        if (await page.Locator(".society-controls:not([open])").CountAsync() > 0)
+            await page.Locator(".society-controls > summary").ClickAsync();
+        await input.WaitForAsync();
+    }
+    async Task Active(int seed, string kind)
+    {
+        await page.WaitForFunctionAsync("""
+            seed => !document.querySelector('.scene-loading, #seed-choice[open]') &&
+                __renderState().world.seed === seed && !__renderState().suspended
+            """, seed);
+        await Controls();
+        var label = await page.Locator("#active-simulation").InnerTextAsync();
+        Check(label.Contains(seed.ToString()) && label.Contains(kind, StringComparison.OrdinalIgnoreCase) &&
+            await input.InputValueAsync() == seed.ToString(), $"Wrong active history after switching. Saw {label}.");
+    }
+    async Task Switch(int seed, string? choice = null)
+    {
+        await input.FillAsync(seed.ToString());
+        await input.PressAsync("Tab");
+        if (choice is not null) await page.Locator(choice).ClickAsync();
+    }
+    async Task CheckPlayback(int hour, double pace, string weather, string events)
+    {
+        await page.WaitForFunctionAsync("""
+            ({ hour, pace, weather, local }) => {
+                const state = __renderState(), s = state.snapshot;
+                return state.ownerWorker !== local && s.paused && s.time === hour &&
+                    s.speed === pace && s.weather === weather;
+            }
+            """, new { hour, pace, weather, local = args.Contains("--local") }, new() { Timeout = 10000 });
+        Check(await frequency.InputValueAsync() == events &&
+            await page.Locator(".cycle-button").GetAttributeAsync("aria-pressed") == "false" &&
+            await page.Locator(".view-dock button").First.GetAttributeAsync("aria-pressed") == "true" &&
+            (await page.Locator(".speed [aria-pressed=true]").InnerTextAsync()).StartsWith(pace.ToString(System.Globalization.CultureInfo.InvariantCulture)) &&
+            (await page.Locator(".weather [aria-pressed=true]").TextContentAsync())!.Contains(weather, StringComparison.OrdinalIgnoreCase),
+            "Restored controls disagree with the simulation.");
+    }
+    async Task<long> OriginalRevision() => await page.EvaluateAsync<long>("""
+        async seed => (await (await import('./js/town-storage.js')).listTowns(seed)).find(t => !t.slot).revision
+        """, first);
+
+    await page.Locator("#set-up-town").ClickAsync();
+    await page.Locator("#town-year").FillAsync(first.ToString());
+    await Launch(page, "#start-town");
+    await Active(first, "Original");
+    Check((await savedAt.InnerTextAsync()).Contains("Not saved yet"), "A new simulation reported a prior save.");
+    await SetMidnight();
+    await page.Locator(".view-dock button").First.ClickAsync();
+    await page.Locator(".speed button").Nth(2).ClickAsync();
+    await page.Locator(".weather button").Nth(1).ClickAsync();
+    await frequency.PressAsync("Home");
+    await CheckPlayback(0, 2, "cloudy", "0");
+    await page.EvaluateAsync("""
+        () => {
+            window.restoreTestPut = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = () => { throw new DOMException('Test storage failure', 'QuotaExceededError'); };
+        }
+        """);
+    try
+    {
+        await exit.ClickAsync();
+        await page.Locator(".memory-notice .retry").WaitForAsync();
+        await Active(first, "Original");
+        Check((await savedAt.InnerTextAsync()).Contains("Not saved yet"), "A failed write updated the save time.");
+    }
+    finally
+    {
+        await page.EvaluateAsync("() => { IDBObjectStore.prototype.put = window.restoreTestPut; delete window.restoreTestPut; }");
+    }
+    await page.Locator(".memory-notice .retry").ClickAsync();
+    await savedAt.Filter(new() { HasText = "Last saved" }).WaitForAsync();
+    Check((await savedAt.InnerTextAsync()).Any(char.IsDigit), "Successful retry did not show a save timestamp.");
+    await exit.ClickAsync();
+    await page.Locator("#continue-simulation:enabled").ClickAsync();
+    await Launch(page, Original(first) + " .resume-town");
+    await Active(first, "Original");
+    await CheckPlayback(0, 2, "cloudy", "0");
+    Check((await savedAt.InnerTextAsync()).Contains("Last saved"), "Resume lost the last saved time.");
+    Check(await page.EvaluateAsync<bool>("""
+        () => ['.control-panel', '#active-simulation', '#last-saved', '#save-return-menu'].every(selector => {
+            const el = document.querySelector(selector);
+            return el.scrollWidth <= el.clientWidth + 1;
+        })
+        """), "The active simulation or save action overflows its panel.");
+    // Check the actual clock mode after unpausing, independently of the control's displayed state.
+    var elapsed = await page.EvaluateAsync<double>("maplewood.diagnostics().elapsed");
+    await page.Locator(".view-dock button").First.ClickAsync();
+    await page.WaitForFunctionAsync("before => maplewood.diagnostics().elapsed > before + 0.2", elapsed);
+    await page.Locator(".view-dock button").First.ClickAsync();
+    await CheckPlayback(0, 2, "cloudy", "0");
+
+    await Switch(second);
+    await Active(second, "Original");
+    await CheckPlayback(0, 2, "cloudy", "0");
+    var revision = await OriginalRevision();
+    await page.Locator(".clock-presets button").Nth(2).ClickAsync();
+    await page.Locator(".speed button").First.ClickAsync();
+    await page.Locator(".weather button").First.ClickAsync();
+    await frequency.PressAsync("End");
+    await CheckPlayback(12, .5, "clear", "3");
+    await Switch(first, "#cancel-seed");
+    await Active(second, "Original");
+    await Switch(first);
+    await page.Locator("#seed-choice[open]").WaitForAsync();
+    await page.Keyboard.PressAsync("Escape");
+    await Active(second, "Original");
+    Check(await input.EvaluateAsync<bool>("el => el === document.activeElement"), "Escape lost focus on Simulation Seed.");
+    Check(await OriginalRevision() == revision, "Cancelling a switch changed the other history.");
+    await Switch(first, "#new-seed-simulation");
+    await Active(first, "Copy");
+    if (!await page.EvaluateAsync<bool>("__renderState().snapshot.paused"))
+        await page.Locator(".view-dock button").First.ClickAsync();
+    await page.Locator(".clock-presets button").Nth(1).ClickAsync();
+    await page.Locator(".speed button").Last.ClickAsync();
+    await page.Locator(".weather button").Nth(2).ClickAsync();
+    await frequency.PressAsync("Home");
+    await CheckPlayback(5, 4, "windy", "0");
+    await Switch(second, original);
+    await Active(second, "Original");
+    await CheckPlayback(12, .5, "clear", "3");
+    await Switch(first);
+    await page.Locator(copy).WaitForAsync();
+    Check(await page.Locator(original).IsVisibleAsync(), "Switching seeds hid the original save.");
+    Check(await page.EvaluateAsync<bool>("""
+        () => [...document.querySelectorAll('#seed-choice, #seed-choice ul, #seed-choice li, #seed-choice button')]
+            .every(el => el.scrollWidth <= el.clientWidth + 1)
+        """), "The seed chooser overflows horizontally.");
+    Check(await page.EvaluateAsync<bool>("""
+        () => document.querySelector('#seed-choice-title').getBoundingClientRect().top >=
+            document.querySelector('#seed-choice').getBoundingClientRect().top
+        """), "Opening the chooser scrolled the simulation seed out of view.");
+    await page.Locator(copy).ClickAsync();
+    await Active(first, "Copy");
+    await CheckPlayback(5, 4, "windy", "0");
+    await frequency.PressAsync("End");
+    await page.Locator(".identity").ClickAsync();
+    await page.Locator("#start-default:enabled").WaitForAsync();
+    Check(await OriginalRevision() == revision && await page.EvaluateAsync<bool>("""
+        async seed => {
+            const storage = await import('./js/town-storage.js'), towns = await storage.listTowns(seed);
+            const copy = towns.find(t => t.slot);
+            return towns.length === 2 && copy.hour === 5 &&
+                JSON.parse(await storage.loadMemory(seed)).eventFrequency === 0 &&
+                JSON.parse(await storage.loadMemory(seed, copy.slot)).eventFrequency === 3;
+        }
+        """, first), "Returning home lost the final edit or changed the original save.");
+    // Simulate an older release's summary, leaving the original WorldMemory bytes intact.
+    await page.EvaluateAsync("""
+        seed => new Promise((resolve, reject) => {
+            const request = indexedDB.open('maplewood-society', 1);
+            request.onerror = () => reject(request.error);
+            request.onsuccess = () => {
+                const db = request.result;
+                const transaction = db.transaction('memories', 'readwrite');
+                const store = transaction.objectStore('memories'), key = 'summary-' + seed + '-';
+                const read = store.get(key);
+                read.onsuccess = () => {
+                    const summary = read.result;
+                    delete summary.playback;
+                    store.put(summary, key);
+                };
+                transaction.onabort = () => reject(transaction.error);
+                transaction.oncomplete = () => { db.close(); resolve(); };
+            };
+        })
+        """, first);
+    await page.Locator("#continue-simulation").ClickAsync();
+    await Launch(page, Original(first) + " .resume-town");
+    await Active(first, "Original");
+    Check(await frequency.InputValueAsync() == "0" && await page.Locator(".cycle-button").GetAttributeAsync("aria-pressed") == "true" &&
+        await page.EvaluateAsync<bool>("""
+            () => {
+                const s = __renderState().snapshot;
+                return !s.paused && s.speed === 1 && s.weather === 'cloudy';
+            }
+            """), "Legacy resume lost weather or disabled incidents, or failed to default missing controls.");
+    await exit.ClickAsync();
+    await page.Locator("#start-default:enabled").WaitForAsync();
+    Console.WriteLine("Passed save and return, failure recovery, playback restoration, same-seed history selection and legacy resume.");
+}
+
 try
 {
     await page.GotoAsync(url);
     if (args.Contains("--setup") || args.Contains("--menu-only") || args.Contains("--picker-only")) await CheckMenu();
     if (args.Contains("--menu-only") || args.Contains("--picker-only")) return;
     if (args.Contains("--setup")) await CheckSetup();
+    if (args.Contains("--session"))
+    {
+        if (args.Contains("--setup")) await page.ReloadAsync();
+        await CheckSession();
+        if (!args.Contains("--storage") && !args.Contains("--benchmark") && args.Skip(1).All(arg => arg.StartsWith("--"))) return;
+    }
     // Other fixtures expect a default morning, even when combined with --setup.
     if (!args.Contains("--setup") || args.Contains("--storage") || args.Contains("--benchmark") ||
         args.Skip(1).Any(arg => !arg.StartsWith("--")))
     {
-        if (args.Contains("--setup")) await page.ReloadAsync();
+        if (args.Contains("--setup") && !args.Contains("--session")) await page.ReloadAsync();
         await Launch(page);
     }
     Console.WriteLine("Ready after " + await page.EvaluateAsync<int>("Math.round(performance.now())") + " ms");
@@ -449,9 +660,9 @@ try
         await other.ReloadAsync();
         await other.Locator("#continue-simulation").ClickAsync();
         await Launch(other, Original(1946) + " .resume-town");
-        // The saved hour is restored, then the default moving clock resumes.
+        // A clock preset holds the saved hour even after a reload.
         await other.WaitForFunctionAsync("""
-            () => window.__renderState().snapshot.time < .25 &&
+            () => window.__renderState().snapshot.time === 0 &&
                 window.__renderState().snapshot.strays?.length === 4 &&
                 document.querySelector('.header-clock')?.textContent.includes('12:')
             """, null, new() { Timeout = 10000 });

@@ -18,11 +18,24 @@ function openMemoryDatabase() {
     return memoryDatabase;
 }
 
-function summary(seed, slot, json, optionsJson, savedAt) {
-    // The WorldMemory header precedes its large resident array. Read only the
-    // clock here, preserving the original JSON and its 64-bit random states.
-    const hour = Number(/"hour"\s*:\s*([\d.eE+-]+)/i.exec(json.slice(0, 2048))?.[1]);
-    return { seed, slot, hour: hour >= 0 && hour < 24 ? hour : 6, savedAt, optionsJson };
+// Earlier versions stored the weather and event frequency in WorldMemory,
+// but the pace, pause state and clock controls were session-only.
+function legacyPlayback(header) {
+    const weather = /"weather"\s*:\s*"(clear|cloudy|windy|rain)"/i.exec(header)?.[1];
+    const frequency = Number(/"eventFrequency"\s*:\s*([\d.eE+-]+)/i.exec(header)?.[1]);
+    return {
+        weather: weather?.toLowerCase() ?? 'windy',
+        eventFrequency: frequency >= 0 && frequency <= 3 ? frequency : 1,
+        speed: 1, paused: false, dayCycle: true
+    };
+}
+
+function summary(seed, slot, json, optionsJson, savedAt, playback = null) {
+    // Read only the header, preserving the original JSON and its 64-bit random states.
+    const header = json.slice(0, 2048);
+    const hour = Number(/"hour"\s*:\s*([\d.eE+-]+)/i.exec(header)?.[1]);
+    return { seed, slot, hour: hour >= 0 && hour < 24 ? hour : 6, savedAt, optionsJson,
+        playback: playback ?? legacyPlayback(header) };
 }
 
 // Read-only discovery. Never migrate a legacy town or adopt another tab's
@@ -101,18 +114,20 @@ async function changeHistory(seed, slot, change) {
     });
 }
 
-export async function saveMemory(seed, json, slot = null, optionsJson = null) {
-    const info = summary(seed, slot, json, optionsJson, Date.now());
+export async function saveMemory(seed, json, slot = null, optionsJson = null, playback = null) {
     const expected = memoryVersions.get(memoryKey(seed, slot));
+    let savedAt;
     const next = await changeHistory(seed, slot, (store, id, revision, exists) => {
         // A fresh launch skips loadMemory. It may claim only a vacant key.
         if (expected === undefined ? exists : expected !== revision) {
             throw new Error('Another tab saved this town. Reload to use the newer history.');
         }
+        savedAt = Date.now();
         store.put(json, id);
-        store.put(info, summaryKey(seed, slot));
+        store.put(summary(seed, slot, json, optionsJson, savedAt, playback), summaryKey(seed, slot));
     });
     memoryVersions.set(memoryKey(seed, slot), next);
+    return savedAt;
 }
 
 function removeLegacy(seed) {
@@ -134,19 +149,34 @@ export async function deleteTown(seed, slot, expectedRevision) {
     if (slot === null) removeLegacy(seed);
 }
 
-export async function loadMemory(seed, slot = null, expectedRevision = null) {
+async function readHistory(seed, slot, expectedRevision, includePlayback = false) {
     const database = await openMemoryDatabase();
     const id = memoryKey(seed, slot);
-    const { saved, revision } = await new Promise((resolve, reject) => {
+    const { saved, revision, playback } = await new Promise((resolve, reject) => {
         const transaction = database.transaction('memories', 'readonly');
         const store = transaction.objectStore('memories');
         const request = store.get(id), version = store.get('revision-' + id);
-        transaction.oncomplete = () => resolve({ saved: request.result, revision: version.result ?? 0 });
+        const info = includePlayback ? store.get(summaryKey(seed, slot)) : null;
+        transaction.oncomplete = () => resolve({ saved: request.result, revision: version.result ?? 0,
+            playback: info?.result?.playback });
         transaction.onabort = () => reject(transaction.error ?? new Error('Reading memories was interrupted.'));
     });
     const json = saved ?? (slot == null && revision === 0 ? localStorage.getItem(legacyKey(seed)) : null);
     if (expectedRevision != null && (revision !== expectedRevision || !json)) throw new Error(townChanged);
     if (json === null && slot != null) throw new Error('The selected town is no longer in browser storage.');
+    return { id, json, saved, revision, playback };
+}
+
+// Read old headers on explicit resume only. Do not migrate or adopt the
+// revision until loadMemory actually opens this history.
+export async function loadPlayback(seed, slot = null, expectedRevision = null) {
+    const { json, playback } = await readHistory(seed, slot, expectedRevision, true);
+    if (!json) throw new Error(townChanged);
+    return playback ?? legacyPlayback(json.slice(0, 2048));
+}
+
+export async function loadMemory(seed, slot = null, expectedRevision = null) {
+    const { id, json, saved, revision } = await readHistory(seed, slot, expectedRevision);
     memoryVersions.set(id, revision);
     if (saved == null && json !== null) {
         await saveMemory(seed, json);
@@ -160,6 +190,6 @@ export async function restoreWorker(owner, seed, slot = null, expectedRevision =
     if (json) await owner.importMemory(json);
 }
 
-export async function saveWorker(owner, seed, slot = null, optionsJson = null) {
-    await saveMemory(seed, await owner.exportMemory(), slot, optionsJson);
+export async function saveWorker(owner, seed, slot = null, optionsJson = null, playback = null) {
+    return saveMemory(seed, await owner.exportMemory(), slot, optionsJson, playback);
 }

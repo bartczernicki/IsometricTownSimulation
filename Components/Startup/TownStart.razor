@@ -37,7 +37,7 @@
                     @if (busy is not null) { @busy }
                     else if (warning is null)
                     {
-                        <span>6&nbsp;AM · Windy · @Defaults.People&nbsp;neighbors · @Defaults.Traffic&nbsp;vehicles · Seed&nbsp;@Defaults.Seed</span>
+                        <span>6&nbsp;AM · Windy · @Defaults.People&nbsp;neighbors · @Defaults.Traffic&nbsp;vehicles · Simulation&nbsp;Seed&nbsp;@Defaults.Seed</span>
                         <span class="count" id="save-count">@(towns.Length switch { 0 => "No saved simulations", 1 => "1 saved simulation", _ => $"{towns.Length} saved simulations" })</span>
                     }
                 </div>
@@ -59,15 +59,16 @@
                 <section class="saved" aria-labelledby="saved-title">
                     <div class="row">
                         <h3 id="saved-title">Saved simulations</h3>
-                        <span class="minor">Newest first · Resume restores the saved settings</span>
+                        <span class="minor">Newest first</span>
                     </div>
+                    <p class="minor resume-note">Resume restores the clock, settings and residents’ memories. The town rebuilds temporary appointments and trips.</p>
                     <ul id="saved-towns">
                         @foreach (var town in towns)
                         {
                             var description = $"town-{town.Key}";
                             <li @key="town" class="saved-town" data-seed="@town.Seed" data-slot="@(town.Slot ?? "")">
                                 <div id="@description" class="town-summary">
-                                    <div><strong>Seed @town.Seed</strong> <span class="kind">@town.Kind</span></div>
+                                    <div><strong>Simulation Seed @town.Seed</strong> <span class="kind">@town.Kind</span></div>
                                     <div class="minor">@(town.SavedDate is { } date ? $"Saved {date}" : "Save date unavailable")</div>
                                     <div class="town-details">
                                         <div><strong>@town.Clock</strong> in town</div>
@@ -81,7 +82,7 @@
                                 @if (pendingDelete == town)
                                 {
                                     <div class="confirm" role="alertdialog" aria-labelledby="delete-title" aria-describedby="@description" @onkeydown="HandleKey">
-                                        <strong id="delete-title">Delete the @town.Kind.ToLowerInvariant() for seed @town.Seed? This can’t be undone.</strong>
+                                        <strong id="delete-title">Delete @town.Kind for Simulation Seed @town.Seed? This can’t be undone.</strong>
                                         <div class="town-actions">
                                             <button class="cancel-delete" @ref="cancelButton" disabled="@(busy is not null)" @onclick="CancelDelete">Cancel</button>
                                             <button class="confirm-delete" disabled="@(busy is not null)" @onclick="ConfirmDelete">Delete Simulation</button>
@@ -113,7 +114,7 @@
                 <div inert="@Locked">
                     <div class="inputs">
                         <div>
-                            <label class="field" for="town-year">Town Year (Seed)</label>
+                            <label class="field" for="town-year">Simulation Seed</label>
                             <div class="seed-input">
                                 <input id="town-year" type="number" required min="1" max="@TownSetupOptions.MaxSeed" step="1" inputmode="numeric"
                                        @bind="seedText" @bind:event="oninput" @bind:after="UpdatePreview" aria-describedby="year-help" />
@@ -126,7 +127,7 @@
                                     Random
                                 </button>
                             </div>
-                            <div id="year-help" class="help">The seed changes the town. The story stays in 1946.</div>
+                            <div id="year-help" class="help">The same seed and settings recreate the starting population. Each simulation has its own history.</div>
                         </div>
                         <label class="field">Neighbors
                             <input id="setup-people" type="number" required min="0" max="@TownSetupOptions.MaxPeople" step="1" inputmode="numeric"

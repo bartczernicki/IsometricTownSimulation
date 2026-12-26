@@ -18,7 +18,7 @@ See [the cognition architecture and algorithms](INTELLIGENCE.md) for the data mo
 
 ## Simulation logic
 
-A town starts in [`App.StartTown`](../App.razor.cs). Once the canvas exists, `OnAfterRenderAsync` starts the [host](../IsometricTownSimulation/Workers/LifeHost.cs). Both the worker and local host use [`TownSimulation.CreateGame`](../IsometricTownSimulation/TownSimulation.cs) to build the map. [`Society.Initialize`](../IsometricTownSimulation/Residents/Society.cs) connects entrances, assigns homes and links each vehicle to its owner before choosing parking. A saved town restores its memories before the first frame.
+A town starts in [`App.StartTown`](../App.razor.cs). For a fresh town, `OnAfterRenderAsync` starts the [host](../IsometricTownSimulation/Workers/LifeHost.cs) once the canvas exists. For a [saved town](STARTUP-MENU.md#resuming-or-deleting-a-town), the host restores the selected history and settings before leaving the chooser. Both the worker and local host use [`TownSimulation.CreateGame`](../IsometricTownSimulation/TownSimulation.cs) to build the map. [`Society.Initialize`](../IsometricTownSimulation/Residents/Society.cs) connects entrances, assigns homes and links each vehicle to its owner before choosing parking.
 
 ### From one frame to the next
 

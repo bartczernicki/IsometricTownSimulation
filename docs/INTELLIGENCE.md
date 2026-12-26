@@ -967,8 +967,8 @@ Windy keeps outdoor activities open. Gusts and street debris use the same
 simulation clock as the residents. Quality settings change the number of
 leaves and branches drawn. Selecting Rain creates one live bulletin entry
 and sets `WeatherOverride` to `"rain"`. A dry choice resolves that event
-immediately, even during a pause. Restoring memory keeps old showers in
-the history and leaves the live weather under the user's control.
+immediately, even during a pause. Resuming a saved town restores the selected
+weather. Past showers remain in resident memories.
 
 The engine announces an arrival only when
 `Transportation.Rail.TrainSchedule.Sample(elapsed).State` transitions into
@@ -1023,8 +1023,10 @@ The inspector shows summaries for older version 2 decisions that lack a
 recorded draw.
 
 The host restores both `brain.Elapsed` and the saved hour, clears its motion
-remainder and rebuilds the corresponding scene. When switching town seeds the
-user's current time takes precedence. Re-export may differ in transient fields.
+remainder and rebuilds the corresponding scene. A fresh town started through
+the in-town **Simulation Seed** control keeps the current hour and settings.
+Resuming a saved town uses that town's own hour and settings.
+Re-export may differ in transient fields.
 Durable memories survive the round trip. Identical restored worlds and fresh
 observations replay deterministically.
 
@@ -1054,17 +1056,19 @@ Each [saved town](STARTUP-MENU.md#resuming-or-deleting-a-town) has its own
 IndexedDB record for this origin, even when several towns share a seed.
 Revision checks prevent an older tab from overwriting a newer save or
 recreating a deleted town. The browser saves after roughly 30 simulated
-seconds, when the tab is hidden and before committing a change of seed.
+seconds, when the tab is hidden and before switching towns or returning to
+the main menu. Each save records weather, event frequency, speed, pause state
+and **Let the day unfold** alongside the town's setup and memories.
 Hidden time does not advance the town. Saving a worker-owned world passes
 JSON through JavaScript directly to storage, avoiding a second trip through
 Blazor. A legacy localStorage history is removed only after the IndexedDB
 transaction completes.
 
-A failed write leaves the town running with **Retry save**. Failed reads and
-imports protect the original history against writes. A seed change suspends
-updates, prepares the new engine, restores its memories, reapplies current
-settings and saves the old town. It replaces the scene only after the new
-snapshot and models are ready. Failure resumes the old town.
+A failed write leaves the town open with **Retry save**. Failed reads and
+imports protect the original history against writes. When the requested
+seed already has a history, the user can [choose a save or start a separate
+town](STARTUP-MENU.md#changing-seeds-in-town). The host replaces the scene
+only after saving the outgoing town and preparing the new snapshot and models.
 
 ## Performance and diagnostics
 

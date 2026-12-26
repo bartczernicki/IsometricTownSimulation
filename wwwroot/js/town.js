@@ -12,7 +12,7 @@ import { tuneWorkers } from './worker-tuning.js';
 import { WorkerSnapshots } from './worker-snapshots.js';
 import { createBubbles, loadBubbles } from './event-bubbles.js';
 export { loadQuality, loadBubbles };
-export { listTowns, saveMemory, loadMemory, restoreWorker, saveWorker } from './town-storage.js';
+export { listTowns, saveMemory, loadMemory, loadPlayback, restoreWorker, saveWorker } from './town-storage.js';
 import { createWorld, palette, pickStory } from './world.js';
 import { createFireflies } from './fireflies.js';
 import { createWind, gust } from './wind.js';
@@ -764,7 +764,7 @@ function setListeners(state) {
     controls.addEventListener('change', state.onMove);
     document.addEventListener('keydown', event => {
         if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
-            event.target.closest?.('input,textarea,select,[contenteditable=true]')) return;
+            event.target.closest?.('dialog,input,textarea,select,[contenteditable=true]')) return;
         const key = event.key === '=' ? '+' : event.key;
         if (![' ', '+', '-', 'Escape'].includes(key) || key === ' ' && event.target.closest?.('button,summary,a')) return;
         event.preventDefault();
@@ -963,6 +963,14 @@ function renderFrame(now) {
         }
     }
     if (!state.snapshot.paused || state.cinematic || state.viewTween) wake(state);
+}
+
+export function showSeedChoice(dialog) {
+    dialog.addEventListener('cancel', event => {
+        event.preventDefault();
+        dialog.querySelector('#cancel-seed').click();
+    }, { once: true });
+    dialog.showModal();
 }
 
 export async function suspendSimulation() {
