@@ -100,14 +100,11 @@ internal sealed class Society(TownSimulation town)
         {
             if (car.Id >= town.Traffic) { car.Pending = true; car.Parking = true; continue; }
             var owner = town.Commutes.InitialParkingTarget(car);
-            var bay = town.Parking.Bays.Where(b => town.Parking.CanUseBay(car, b) && b.CarId < 0 && town.Cars.Where(c => c.Id < car.Id && !c.Pending)
-                .All(c => !VehicleFootprintsOverlap(b.Position, b.Yaw, c.Position, c.Yaw, car.Kind, c.Kind)))
+            var bay = town.Parking.Bays.Where(b => town.Parking.CanUseBay(car, b) && b.CarId < 0 &&
+                !town.Parking.BlockedByAnotherVehicle(car, b, placedCount: car.Id))
                 .MinBy(b => b.Position.Distance(owner));
             if (bay is null) { car.Pending = true; continue; }
-            bay.CarId = car.Id; car.CurrentBay = bay.Id;
-            car.Position = bay.Position; car.Yaw = bay.Yaw; car.Pending = false;
-            car.Route = new Route(); car.Route.Add(bay.Position); car.Route.Add(bay.Position + bay.Direction);
-            car.Distance = 0; car.Passed.Clear(); car.Parking = true;
+            SetParkedPose(car, bay);
         }
         var schoolCorners = town.Walks.Take(town.StreetCornerCount)
             .Where(w => w.Position.Distance(DailySchedule.SchoolGate) < 41).ToArray();
@@ -834,7 +831,7 @@ internal sealed class Society(TownSimulation town)
         if (!town.Maneuvers.AdmitManeuver(car)) { town.Parking.WaitForManeuver(car); return; }
         // A departure can reserve a junction before reaching its nine-unit radius.
         // Keep that admission until the car has crossed and left its approach.
-        foreach (var node in car.Passed.Where(id => !town.OccupiesIntersection(car.Id, id)).ToArray()) car.Passed.Remove(node);
+        town.ReleaseClearedJunctions(car);
         if (town.Events.Breakdowns.HasBreakdowns || car.StopTime >= 30) town.Parking.TryAlternateParking(car);
         town.MoveCar(car, dt, town.Population);
         if (car.Kind == "bicycle" && car.Status == "Cruising through Maplewood") car.Status = "Cycling through Maplewood";
@@ -900,19 +897,27 @@ internal sealed class Society(TownSimulation town)
         town.Residents.Take(town.Population).Where(n => !n.VehicleId.HasValue).All(n =>
             car.Id == VehicleRecovery.Wrecker && n.Id == car.OwnerId && n.Position == VehicleRecovery.TowStand || n.Position.Distance(bay.Position) > 3);
 
+    /// <summary>Sets the same bay, pose and stationary route on initial placement and later transfers.</summary>
+    private static void SetParkedPose(Car car, ParkingBay bay)
+    {
+        bay.CarId = car.Id; car.CurrentBay = bay.Id;
+        car.Position = bay.Position; car.Yaw = bay.Yaw; car.Distance = 0;
+        car.Passed.Clear(); car.Pending = false; car.Parking = true;
+        car.Route = new Route(); car.Route.Add(bay.Position); car.Route.Add(bay.Position + bay.Direction);
+    }
+
     /// <summary>Transfers a vehicle to a chosen bay and resets its trip, route, and boarding state.</summary>
     /// <param name="car">Vehicle to remove from any previous bay and mark as parked.</param>
     /// <param name="bay">Available space whose position, heading, and lane direction define the new pose.</param>
     internal void PlaceParkedVehicle(Car car, ParkingBay bay)
     {
         if (car.CurrentBay >= 0) town.Parking.Bays[car.CurrentBay].CarId = -1;
-        bay.CarId = car.Id; car.CurrentBay = bay.Id; car.TargetBay = -1;
-        car.Position = bay.Position; car.Yaw = bay.Yaw; car.Distance = 0;
+        SetParkedPose(car, bay);
+        car.TargetBay = -1;
         car.Velocity = car.StopTime = car.ParkOffset = car.Boarding = 0;
         car.Trip = car.AwaitingBay = false;
-        car.Passed.Clear(); car.Pending = false; car.Parking = true; car.Revision++;
+        car.Revision++;
         if (car.Kind == "bicycle") car.Status = town.Bicycles.BikeStatus(car);
-        car.Route = new Route(); car.Route.Add(bay.Position); car.Route.Add(bay.Position + bay.Direction);
     }
 
     /// <summary>
@@ -967,7 +972,7 @@ internal sealed class Society(TownSimulation town)
         var lanePath = town.Parking.FindLanePath(start, bay.LaneId);
         // A pullout near a junction can commit the first turn before the
         // driver reaches a stop line. Avoid routing straight into a breakdown.
-        if (lanePath.Count > 2 && town.Recovery.Repairs.Values.Any(j => j.Stage <= RecoveryStage.Hitching && j.Lane.Id == lanePath[1]) &&
+        if (lanePath.Count > 2 && town.Recovery.BlocksLane(lanePath[1]) &&
             town.Recovery.ServicePath(town.Parking.Lanes[start], town.Parking.Lanes[bay.LaneId]) is { Length: > 1 } clearPath)
             lanePath = clearPath;
         // A same-lane bay behind the car requires a legal circuit, not a reverse teleport.
@@ -1165,8 +1170,12 @@ internal sealed class Society(TownSimulation town)
     /// <param name="kindA">Type determining the first vehicle’s dimensions.</param>
     /// <param name="kindB">Type determining the second vehicle’s dimensions.</param>
     /// <returns>True if the two oriented footprints overlap or violate the required gap.</returns>
-    internal static bool VehicleFootprintsOverlap(Point a, double yawA, Point b, double yawB, string kindA = "sedan", string kindB = "sedan") =>
-        VehicleFootprintsOverlap(VehicleHull(a, yawA, kindA), VehicleHull(b, yawB, kindB));
+    internal static bool VehicleFootprintsOverlap(Point a, double yawA, Point b, double yawB, string kindA = "sedan", string kindB = "sedan")
+    {
+        // Most bay comparisons are across town. Build rotated footprints only for neighbors.
+        if (!BodyHull.WithinReach(a, b)) return false;
+        return VehicleFootprintsOverlap(VehicleHull(a, yawA, kindA), VehicleHull(b, yawB, kindB));
+    }
 
     /// <summary>Tests the forward and lateral axes of both vehicles for a separating gap.</summary>
     /// <param name="hullA">First oriented vehicle footprint.</param>
@@ -1180,9 +1189,7 @@ internal sealed class Society(TownSimulation town)
         ReadOnlySpan<Point> axes = stackalloc Point[] { hullA.Forward, hullA.Side, hullB.Forward, hullB.Side };
         foreach (var axis in axes)
         {
-            var extentA = hullA.Length * Math.Abs(hullA.Forward.Dot(axis)) + hullA.Width * Math.Abs(hullA.Side.Dot(axis));
-            var extentB = hullB.Length * Math.Abs(hullB.Forward.Dot(axis)) + hullB.Width * Math.Abs(hullB.Side.Dot(axis));
-            if (Math.Abs(delta.Dot(axis)) >= extentA + extentB + .05) return false;
+            if (Math.Abs(delta.Dot(axis)) >= hullA.ProjectedRadius(axis) + hullB.ProjectedRadius(axis) + .05) return false;
         }
         return true;
     }

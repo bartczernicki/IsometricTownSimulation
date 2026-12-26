@@ -17,6 +17,7 @@ internal sealed class Recovery(Car motor, TownEvent call, int slot, Lane lane, L
     public readonly Point Destination = new(motor.TripX, motor.TripZ);
     public double Z => Slot == 0 ? 26.3 : 29.7;
     public RecoveryStage Stage;
+    public bool BlocksTraffic => Stage <= RecoveryStage.Hitching;
     public double Since, Door, Tail;
     public BodyHull? WaitingForWalker;
 }

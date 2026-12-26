@@ -101,20 +101,29 @@ internal sealed class WalkDetours(TownSimulation town)
     {
         if (town.Bicycles.Approaches.TryGetValue(point, out var approach) &&
             town.SceneGeometry.WalkingPathClear(point, town.Walks[approach].Position)) return approach;
-        var nearest = -1;
-        var best = double.PositiveInfinity;
+
+        // A breakdown or call for help can start in a road or inside a fixture.
+        // Every segment from there is blocked, so use the usual fallback directly.
+        var closest = town.Walks.MinBy(node => node.Position.Distance(point))!;
+        if (CrossesRoad(point, point) || !town.SceneGeometry.WalkingPositionClear(point)) return closest.Id;
+
+        // Test the closest approach first to avoid checking paths across town.
+        // Use squared distances for reachable nodes to preserve the original tie order.
+        var nearest = closest.Id;
+        var best = CanJoinWalk(point, closest.Position) ? (closest.Position - point).LengthSquared : double.PositiveInfinity;
         foreach (var node in town.Walks)
         {
-            var delta = node.Position - point;
-            var distance = delta.LengthSquared;
-            if (distance >= best || !town.SceneGeometry.WalkingPathClear(point, node.Position) ||
-                CrossesRoad(point, node.Position) || CutsThrough(point, node.Position, residentialLots)) continue;
+            var distance = (node.Position - point).LengthSquared;
+            if (node == closest || distance >= best || !CanJoinWalk(point, node.Position)) continue;
             nearest = node.Id;
             best = distance;
         }
-        // A breakdown or a call for help may already be in the roadway.
-        return nearest >= 0 ? nearest : town.Walks.MinBy(w => w.Position.Distance(point))!.Id;
+        return nearest;
     }
+
+    private bool CanJoinWalk(Point point, Point node) =>
+        town.SceneGeometry.WalkingPathClear(point, node) && !CrossesRoad(point, node) &&
+        !CutsThrough(point, node, residentialLots);
 
     // A door can be closer than either corner from the sidewalk behind a
     // building. Join via a corner instead of taking a diagonal through a

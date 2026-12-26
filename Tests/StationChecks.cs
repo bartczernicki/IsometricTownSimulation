@@ -33,7 +33,7 @@ public sealed partial class IntelligenceWorld
                     var id = mind.Identity.Id;
                     if (ReferenceEquals(previous[id], mind.Choices)) continue;
                     previous[id] = mind.Choices;
-                    if (mind.Memory.Entries.LastOrDefault() is not { Decision: { } decision } entry ||
+                    if (mind.Memory.Count == 0 || mind.Memory.EpisodeAt(mind.Memory.Count - 1) is not { Decision: { } decision } entry ||
                         entry.At != world.now) continue;
                     sets++;
                     if (mind.Choices.Exists(c => c.AffordanceId == "platform")) opportunities++;

@@ -37,7 +37,7 @@ public sealed partial class IntelligenceWorld
             Residents = minds.Select(m => new ResidentMemory
             {
                 Id = m.Identity.Id, RandomState = m.Random.State, Needs = m.Needs.ToRecord(), Emotion = m.Emotion.ToRecord(),
-                Memories = [.. m.Memory.Entries], Relationships = [.. m.Relationships.Values], Information = [.. m.Memory.Information.Values],
+                Memories = m.Memory.Snapshot(), Relationships = [.. m.Relationships.Values], Information = [.. m.Memory.Information.Values],
                 Decisions = m.Decisions.History.Save(), RetainedDecision = m.Memory.RetainedDecision,
                 Discovered = [.. m.Memory.Discovered.Ordered], Preferences = new(m.Preferences), Cooldowns = new(m.Cooldowns),
                 CommitmentUntil = m.CommitmentUntil, NextThink = m.NextThink, HasTools = m.HasTools,
@@ -290,10 +290,8 @@ public sealed partial class IntelligenceWorld
             m.Needs = new(r.Needs);
             m.CarriedItem = r.CarriedItem; m.CarryUntil = r.CarryUntil;
             m.Emotion = new(r.Emotion);
-            m.Memory.Entries.Clear();
-            foreach (var entry in r.Memories)
-                m.Memory.Entries.Add(entry.Text.Contains("Night Owl", StringComparison.OrdinalIgnoreCase)
-                    ? entry with { Text = CurrentVenueNames(entry.Text) } : entry);
+            m.Memory.RestoreEntries(r.Memories.Select(entry => entry.Text.Contains("Night Owl", StringComparison.OrdinalIgnoreCase)
+                ? entry with { Text = CurrentVenueNames(entry.Text) } : entry));
             m.Relationships.Clear(); foreach (var relation in r.Relationships) m.Relationships.Add(relation.OtherId, relation);
             m.Memory.Information.Clear(); foreach (var information in r.Information) m.Memory.Information.Add(information.EventId, information);
             m.Memory.Discovered.Clear(); m.Memory.Discovered.UnionWith(r.Discovered);

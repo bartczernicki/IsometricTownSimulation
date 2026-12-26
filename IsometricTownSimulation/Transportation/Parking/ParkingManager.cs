@@ -52,10 +52,12 @@ internal sealed class ParkingManager(TownSimulation town)
     /// </summary>
     /// <param name="car">The vehicle seeking a space, excluded from the check.</param>
     /// <param name="bay">The proposed parking position and heading.</param>
+    /// <param name="placedCount">During setup only the first vehicles have real parking positions.</param>
     /// <returns>True if another vehicle overlaps the proposed footprint or violates its clearance margin.</returns>
-    internal bool BlockedByAnotherVehicle(Car car, ParkingBay bay)
+    internal bool BlockedByAnotherVehicle(Car car, ParkingBay bay, int? placedCount = null)
     {
-        for (var id = 0; id < town.Traffic; id++)
+        var count = placedCount ?? town.Traffic;
+        for (var id = 0; id < count; id++)
         {
             var other = town.Cars[id];
             if (other == car || other.Pending) continue;
@@ -72,6 +74,15 @@ internal sealed class ParkingManager(TownSimulation town)
     /// <exception cref="InvalidOperationException">The number of non-service bays does not exceed the size of the vehicle fleet.</exception>
     internal void BuildParkingAndLanes()
     {
+        // Keep each accepted bay's entry and exit curves only while fitting
+        // the layout. Later bays must check both directions of a conflict.
+        var accessPaths = new List<Route>();
+        void AddBay(ParkingBay bay, Route? path = null)
+        {
+            parkingBays.Add(bay);
+            accessPaths.Add(path ?? BayAccessPath(bay));
+        }
+
         foreach (var node in town.Streets) foreach (var next in node.Edges)
         {
             var delta = town.Streets[next].Position - node.Position;
@@ -84,14 +95,14 @@ internal sealed class ParkingManager(TownSimulation town)
             if (lane.From == 14 && lane.To == 10)
             {
                 TowBase = parkingBays.Count;
-                parkingBays.Add(new(TowBase, lane.Id, new(24.4, 34.7), lane.Direction, 4.4, false) { IsTowStand = true });
+                AddBay(new(TowBase, lane.Id, new(24.4, 34.7), lane.Direction, 4.4, false) { IsTowStand = true });
                 continue;
             }
             if (lane.From == 11 && lane.To == 15) continue;
             if (lane.From == 15 && lane.To == 14)
             {
                 foreach (var x in new[] { 29.8, 36.2 })
-                    parkingBays.Add(new(parkingBays.Count, lane.Id, new Point(x, 37.6), lane.Direction, 5.4, true));
+                    AddBay(new(parkingBays.Count, lane.Id, new Point(x, 37.6), lane.Direction, 5.4, true));
                 continue;
             }
             // Prefer a recessed space beyond the through sidewalk. Use a shallower
@@ -128,9 +139,10 @@ internal sealed class ParkingManager(TownSimulation town)
                     if (SceneGeometry.DistanceToParkedScenery(position) < 5.5) continue;
                     var bay = new ParkingBay(parkingBays.Count, lane.Id, position, lane.Direction, offset, false);
                     if (parkingBays.Any(b => Society.VehicleFootprintsOverlap(b.Position, b.Yaw, position, bay.Yaw, "delivery", "delivery"))) continue;
-                    if (!BayClear(bay) || parkingBays.Any(b => b.Position.Distance(bay.Position) < 14 &&
-                        (BayConflict(b, bay) || BayConflict(bay, b)))) continue;
-                    parkingBays.Add(bay);
+                    var path = BayAccessPath(bay);
+                    if (!BayClear(path) || parkingBays.Any(b => b.Position.Distance(bay.Position) < 14 &&
+                        (BayConflict(accessPaths[b.Id], bay) || BayConflict(path, b)))) continue;
+                    AddBay(bay, path);
                     break;
                 }
             }
@@ -222,7 +234,7 @@ internal sealed class ParkingManager(TownSimulation town)
         {
             if (town.Recovery.Repairs.Count == 0) return;
             var next = car.Route.Stops[car.Route.Stops.IndexOf(stop) + 1].Node;
-            if (town.Recovery.Repairs.Values.Any(job => job.Stage <= RecoveryStage.Hitching &&
+            if (town.Recovery.Repairs.Values.Any(job => job.BlocksTraffic &&
                     job.Lane.From == stop.Node && job.Lane.To == next) &&
                 town.Recovery.ServicePath(inbound, lanes[target.LaneId]) is { Length: > 1 } route)
                 town.Society.FollowLanes(car, route, target, null);
@@ -261,7 +273,7 @@ internal sealed class ParkingManager(TownSimulation town)
             if (!other.Trip || other.Parking) return false;
             foreach (var job in town.Recovery.Repairs.Values)
             {
-                if (job.Stage > RecoveryStage.Hitching) continue;
+                if (!job.BlocksTraffic) continue;
                 var gap = job.Motor.Position - other.Position;
                 var dir = job.Lane.Direction;
                 var along = gap.Dot(dir);
@@ -313,19 +325,25 @@ internal sealed class ParkingManager(TownSimulation town)
         return car.Trip;
     }
 
-    /// <summary>
-    /// Checks whether entering or leaving one bay would clip a vehicle in another, even when both
-    /// parked vehicles fit. Tests both sedan and truck footprints.
-    /// </summary>
-    /// <param name="bay">The bay the moving vehicle enters and leaves.</param>
-    /// <param name="parked">The bay occupied by the stationary vehicle.</param>
-    /// <returns><see langword="true"/> if any tested pairing conflicts during entry or exit.</returns>
-    private static bool BayConflict(ParkingBay bay, ParkingBay parked)
+    /// <summary>Builds the full parking maneuver used for both building and neighboring bay clearance.</summary>
+    private static Route BayAccessPath(ParkingBay bay)
     {
         var path = new Route();
         path.Add(bay.Approach);
         AddParkingCurve(path, bay.Approach, bay.Position, bay.Direction, true);
         AddParkingCurve(path, bay.Position, bay.Exit, bay.Direction, false);
+        return path;
+    }
+
+    /// <summary>
+    /// Checks whether entering or leaving one bay would clip a vehicle in another, even when both
+    /// parked vehicles fit. Tests both sedan and truck footprints.
+    /// </summary>
+    /// <param name="path">The entry and exit curves of the moving vehicle.</param>
+    /// <param name="parked">The bay occupied by the stationary vehicle.</param>
+    /// <returns><see langword="true"/> if any tested pairing conflicts during entry or exit.</returns>
+    private static bool BayConflict(Route path, ParkingBay parked)
+    {
         var other = (parked.Position, parked.Position, parked.Yaw);
         foreach (var run in path.SweptRuns(0, path.Length))
             if (Maneuvers.SweptBodiesOverlap(run, "delivery", other, "delivery") ||
@@ -336,14 +354,10 @@ internal sealed class ParkingManager(TownSimulation town)
     }
 
     /// <summary>Tests both approach and departure curves for clearance from ground-level obstacles.</summary>
-    /// <param name="bay">The proposed space and its access points.</param>
+    /// <param name="path">The entry and exit curves of the proposed space.</param>
     /// <returns><see langword="true"/> if both a delivery truck and a sedan can enter and leave safely.</returns>
-    private static bool BayClear(ParkingBay bay)
+    private static bool BayClear(Route path)
     {
-        var path = new Route();
-        path.Add(bay.Approach);
-        AddParkingCurve(path, bay.Approach, bay.Position, bay.Direction, true);
-        AddParkingCurve(path, bay.Position, bay.Exit, bay.Direction, false);
         // The truck has the longest rear overhang and the sedan the longest nose.
         foreach (var run in path.SweptRuns(0, path.Length))
             if (!ClearOfBuildings(run.A, run.B, run.Yaw, "delivery") ||

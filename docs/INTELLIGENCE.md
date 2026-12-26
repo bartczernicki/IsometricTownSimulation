@@ -244,10 +244,11 @@ Postal residents work at the actual Maplewood Post. Their private shift is
 **work/sorting letters**; a separate delivery window encourages visits to real
 mailboxes. Sorting never emits a delivery gesture or mailbox completion.
 
-When a resident can choose a new activity, `IntelligenceWorld.Evaluate` checks
+When a resident considers an activity, `IntelligenceWorld.ScoreActivities` checks
 known destinations in [stable site ID order](../IsometricTownSimulation/Intelligence/Memory/Discoveries.cs).
 [`ActivityEvaluation`](../IsometricTownSimulation/Intelligence/DecisionMaking/ActivityEvaluation.cs)
-scores each candidate. There is no fixed transition matrix.
+scores each candidate. `ProtectGoal` compares those scores directly.
+`Evaluate` adds probabilities and explanations for a new choice or an inspection.
 Each score reflects current needs, personality, preferences, schedule,
 travel distance, weather and familiarity. Work and delivery account for
 `WorkObligation`, while shelter and rest account for `Comfort`. Completing an
@@ -996,6 +997,9 @@ share a route because each has a separate slice of the nodes left to visit.
 The renderer uses that same slice for the navigation overlay.
 
 Each mind caches its discoveries in ordinal order until membership changes.
+[`MemoryRetention`](../IsometricTownSimulation/Intelligence/Memory/MemoryRetention.cs)
+keeps the changing salience beside each episode. The inspector and saved towns
+receive the current values in a snapshot, so later decay leaves earlier reports intact.
 The world reuses numeric storage while scoring a choice and copies the
 probabilities into the decision record. Identical generated intentions are
 reused without changing retained intentions or the identity of host assignments.

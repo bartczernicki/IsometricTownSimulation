@@ -12,17 +12,40 @@ internal sealed class MemoryRetention
     internal const int DecisionLimit = 16;
     internal const int CandidateLimit = 12;
 
-    internal List<MemoryEntry> Entries { get; } = [];
+    // Episodes are immutable. Only their salience changes on each memory update.
+    // Keep both together so expiry and eviction never separate them.
+    private readonly List<(MemoryEntry Episode, double Salience)> entries = [];
+    internal int Count => entries.Count;
+
     internal Dictionary<string, KnownInformation> Information { get; } = [];
     internal Discoveries Discovered { get; } = new();
     // Keep evidence reachable if a rush of news evicts a pending decision from the
-    // behavioral history. Pinning a slot in Entries would change future familiarity.
+    // behavioral history. Pinning a slot in entries would change future familiarity.
     private MemoryEntry? tracked;
     internal long? ActiveDecisionId => tracked?.Decision?.Evidence is { Outcome: DecisionOutcome.Pending } e ? e.DecisionId : null;
     internal DecisionPriority? ActivePriority =>
         tracked?.Decision?.Evidence is { Outcome: DecisionOutcome.Pending } e ? e.Priority : null;
     internal MemoryEntry? RetainedDecision => tracked is { } saved &&
-        !Entries.Any(e => ReferenceEquals(e.Decision, saved.Decision)) ? saved : null;
+        !entries.Any(e => ReferenceEquals(e.Episode.Decision, saved.Decision)) ? saved : null;
+
+    /// <summary>Reads the recorded event details. Use <see cref="Snapshot"/> for current salience.</summary>
+    internal MemoryEntry EpisodeAt(int index) => entries[index].Episode;
+
+    /// <summary>Captures the current history for the inspector or a saved town.</summary>
+    internal List<MemoryEntry> Snapshot()
+    {
+        var result = new List<MemoryEntry>(Count);
+        foreach (var (episode, salience) in entries)
+            result.Add(episode.Salience == salience ? episode : episode with { Salience = salience });
+        return result;
+    }
+
+    /// <summary>Resumes decay from the saved salience of each episode, in its original order.</summary>
+    internal void RestoreEntries(IEnumerable<MemoryEntry> saved)
+    {
+        entries.Clear();
+        foreach (var entry in saved) entries.Add((entry, entry.Salience));
+    }
 
     /// <summary>
     /// Enumerates recorded draws, including the separately retained sample if the original episode has been
@@ -32,8 +55,8 @@ internal sealed class MemoryRetention
     internal IEnumerable<MemoryEntry> SampledDecisions()
     {
         if (RetainedDecision is { } retained) yield return retained;
-        for (var i = Entries.Count - 1; i >= 0; i--)
-            if (Entries[i].Decision?.Evidence is not null) yield return Entries[i];
+        for (var i = entries.Count - 1; i >= 0; i--)
+            if (entries[i].Episode.Decision?.Evidence is not null) yield return entries[i].Episode;
     }
 
     /// <summary>Appends an episode and evicts the oldest entry if the memory limit is exceeded.</summary>
@@ -47,8 +70,9 @@ internal sealed class MemoryRetention
     internal void Remember(double now, string kind, string text, int? other, string? eventId, double salience,
         DecisionMemory? decision = null)
     {
-        Entries.Add(new(now, kind, text, other, eventId, Math.Clamp(salience, 0, 1), decision));
-        if (Entries.Count > EntryLimit) Entries.RemoveAt(0);
+        var entry = new MemoryEntry(now, kind, text, other, eventId, Math.Clamp(salience, 0, 1), decision);
+        entries.Add((entry, entry.Salience));
+        if (entries.Count > EntryLimit) entries.RemoveAt(0);
     }
 
     /// <summary>Retains the selected choice even when it falls outside the most probable alternatives.</summary>
@@ -81,8 +105,8 @@ internal sealed class MemoryRetention
             }
             else other += ranked[i].Probability;
         }
-        while (Entries.Count(e => e.Kind == "decision") >= DecisionLimit)
-            Entries.RemoveAt(Entries.FindIndex(e => e.Kind == "decision"));
+        while (entries.Count(e => e.Episode.Kind == "decision") >= DecisionLimit)
+            entries.RemoveAt(entries.FindIndex(e => e.Episode.Kind == "decision"));
         Remember(now, "decision", reason, null, eventId, .7,
             new(choice.AffordanceId, choice.Activity, choice.Utility, choice.Probability,
                 $"{reason} {choice.Reason}", Array.AsReadOnly(candidates))
@@ -90,7 +114,7 @@ internal sealed class MemoryRetention
                 Evidence = new(id, source, choices.Count, temperature, sample.RandomDraw,
                     sample.IntervalStart, sample.IntervalEnd, other, InterruptedDecisionId: interruptedId, Priority: priority)
             });
-        tracked = Entries[^1];
+        tracked = entries[^1].Episode;
     }
 
     /// <summary>Closes the original episode without changing its age or evicting another memory.</summary>
@@ -102,11 +126,11 @@ internal sealed class MemoryRetention
         if (tracked?.Decision is not { Evidence: { Outcome: DecisionOutcome.Pending } evidence } decision) return;
         var result = evidence with { Outcome = outcome, OutcomeTime = now, OutcomeReason = reason };
         var updated = decision with { Evidence = result };
-        for (var i = Entries.Count - 1; i >= 0; i--)
+        for (var i = entries.Count - 1; i >= 0; i--)
         {
-            var entry = Entries[i];
+            var (entry, salience) = entries[i];
             if (entry.Decision?.Evidence?.DecisionId != evidence.DecisionId) continue;
-            Entries[i] = entry with { Decision = updated };
+            entries[i] = (entry with { Decision = updated }, salience);
             tracked = null;
             return;
         }
@@ -119,7 +143,7 @@ internal sealed class MemoryRetention
     /// <param name="retained">Sample kept separately when its original episode fell out of memory.</param>
     internal void RestoreDecision(double now, string? goalId, MemoryEntry? retained)
     {
-        tracked = retained ?? Entries.LastOrDefault(e => e.Decision?.Evidence?.Outcome == DecisionOutcome.Pending);
+        tracked = retained ?? entries.LastOrDefault(e => e.Episode.Decision?.Evidence?.Outcome == DecisionOutcome.Pending).Episode;
         if (ActiveDecisionId.HasValue && tracked!.Decision!.SelectedAffordanceId != goalId)
             EndDecision(now, DecisionOutcome.Abandoned, "The saved destination is no longer available.");
     }
@@ -132,7 +156,7 @@ internal sealed class MemoryRetention
         // Version 2 stores the destination in the episode text. Keep the original match
         // rule so existing histories produce the same activity probabilities.
         var visits = 0;
-        foreach (var memory in Entries)
+        foreach (var (memory, _) in entries)
             if (memory.Kind == "activity" && memory.Text.Contains(siteId, StringComparison.Ordinal) && ++visits == 8)
                 break;
         return visits / 8d;
@@ -147,16 +171,16 @@ internal sealed class MemoryRetention
     {
         var retention = Math.Exp(-delta / 600);
         // Salience decays since the previous update. The cutoff also depends on
-        // each episode's age. Compact in order without allocating a second list.
+        // each episode's age. Compact in order and reuse the unchanged episode.
         var kept = 0;
-        for (var i = 0; i < Entries.Count; i++)
+        for (var i = 0; i < entries.Count; i++)
         {
-            var entry = Entries[i];
+            var (entry, salience) = entries[i];
             var age = now - entry.At;
-            var salience = entry.Salience * retention;
+            salience *= retention;
             if (age > 1800 || salience * Math.Exp(-age / 600) < .04) continue;
-            Entries[kept++] = entry with { Salience = salience };
+            entries[kept++] = (entry, salience);
         }
-        Entries.RemoveRange(kept, Entries.Count - kept);
+        entries.RemoveRange(kept, entries.Count - kept);
     }
 }

@@ -27,6 +27,7 @@ public static class TrafficChecks
         var other = town.Cars[1];
         other.Position = bay.Position;
         other.Yaw = bay.Yaw;
+        Check(!town.Parking.BlockedByAnotherVehicle(car, bay, placedCount: 1), "Setup included an unplaced vehicle");
         Check(town.Parking.BlockedByAnotherVehicle(car, bay), "An overlapping vehicle blocks the bay");
         other.Pending = true;
         Check(!town.Parking.BlockedByAnotherVehicle(car, bay), "A pending vehicle has no footprint on the road");
@@ -122,6 +123,9 @@ namespace IsometricTownSimulation
                 if (route.At(d) != (a + delta * t, b.Yaw ?? Math.Atan2(delta.X, delta.Z), reverse))
                     throw new InvalidOperationException($"Indexed route disagrees with linear scan at {d}");
             }
+            var turning = new Car { Route = route, Kind = "delivery" };
+            var passing = new Car { Kind = "fire" };
+            passing.Route.AddLine(new(6, 3), new(38, 3));
             foreach (var start in probes)
             foreach (var end in probes)
             {
@@ -143,6 +147,24 @@ namespace IsometricTownSimulation
                         if (index >= expected.Count || run != expected[index++])
                             throw new InvalidOperationException($"Incorrect swept segment over {start} to {end}");
                     if (index != expected.Count) throw new InvalidOperationException("Missing swept segment");
+                }
+
+                // Check the whole-route shortcut against every segment, including
+                // contact at a turn, a stationary obstacle and a distant vehicle.
+                foreach (var offset in new[] { 0d, 2d, 20d })
+                {
+                    var parked = passing.Route.At(offset);
+                    var hits = false;
+                    var overlaps = false;
+                    foreach (var run in expected)
+                    {
+                        hits |= Maneuvers.SweptBodiesOverlap(run, turning.Kind, (parked.Position, parked.Position, parked.Yaw), passing.Kind);
+                        foreach (var other in passing.Route.SweptRuns(offset, passing.Route.Length))
+                            overlaps |= Maneuvers.SweptBodiesOverlap(run, turning.Kind, other, passing.Kind);
+                    }
+                    if (Maneuvers.CorridorHits(turning, start, end, parked.Position, parked.Yaw, passing.Kind) != hits ||
+                        Maneuvers.CorridorsOverlap(turning, start, end, passing, offset, passing.Route.Length) != overlaps)
+                        throw new InvalidOperationException($"Route clearance changed over {start} to {end}");
                 }
             }
         }
@@ -437,6 +459,11 @@ namespace IsometricTownSimulation
                 if (Math.Abs(join.Z - p.Z) > .01 || WalkDetours.CrossesRoad(p, join))
                     throw new InvalidOperationException($"Walkers at {p.X},{p.Z} must join along the sidewalk");
             }
+            // Two approaches tie by distance here, even though their squared
+            // distances differ slightly. A call in the road uses the first one.
+            var roadCall = new Point(19, 6);
+            if (WalkDetours.NearestWalkNode(roadCall) != walks.MinBy(w => w.Position.Distance(roadCall))!.Id)
+                throw new InvalidOperationException("A roadway call changed its fallback sidewalk");
             if (!Parking.Bays.Any(b => b.Position.Z > RoadZ[^1]))
                 throw new InvalidOperationException("The new street lacks parking for arriving drivers");
         }

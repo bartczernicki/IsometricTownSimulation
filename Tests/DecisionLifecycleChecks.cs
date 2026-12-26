@@ -53,7 +53,7 @@ public sealed partial class IntelligenceWorld
         for (var i = 0; i < MemoryRetention.EntryLimit; i++)
             world.minds[0].Memory.Remember(world.Elapsed, "information", $"News {i}", null, null, .5);
         world.ImportMemory(world.ExportMemory());
-        RequireDecision(world.minds[0].Memory.Entries.All(e => e.Decision is null) &&
+        RequireDecision(world.minds[0].Memory.Snapshot().All(e => e.Decision is null) &&
             world.GetCurrentDecision(0)?.ProbabilisticTrace?.DecisionId == original.DecisionId,
             "The active draw survives eviction and reload without displacing a newer episode");
 
@@ -87,7 +87,7 @@ public sealed partial class IntelligenceWorld
     {
         var world = TraceWorld("clock");
         world.ObserveTrace(1);
-        var episodes = world.minds[0].Memory.Entries.Count;
+        var episodes = world.minds[0].Memory.Count;
         var first = new object();
         var next = new object();
         var arrival = new AgentIntent("gathering", "Walking to the group.", 5, 4, true, false, false,
@@ -120,7 +120,7 @@ public sealed partial class IntelligenceWorld
         var history = world.GetDecisionHistory(0);
         RequireDecision(history.Count == 16 && history.Zip(history.Skip(1)).All(pair => pair.First.DecisionId > pair.Second.DecisionId) &&
             history.Count(d => d.Outcome == DecisionOutcome.Pending) == 1 &&
-            world.minds[0].Memory.Entries.Count == episodes && world.GetDecisionTraces(0).Count == 1,
+            world.minds[0].Memory.Count == episodes && world.GetDecisionTraces(0).Count == 1,
             "Mixed history remains bounded and leaves behavioral memory and prior softmax evidence intact");
 
         Join(first, arrival);

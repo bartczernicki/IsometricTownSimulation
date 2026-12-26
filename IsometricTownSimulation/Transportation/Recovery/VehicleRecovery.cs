@@ -230,9 +230,7 @@ internal sealed class VehicleRecovery(TownSimulation town)
         // the next usable space instead of holding the first car at the desk.
         if (town.Elapsed < motor.RetryAt) return true;
         var exit = GarageExit;
-        var bay = town.Parking.Bays.Where(b => b.CarId < 0 && town.Parking.CanUseBay(motor, b) && b.LaneId != exit.Id &&
-            !repairs.Values.Any(r => r.Stage <= RecoveryStage.Hitching && r.Lane.Id == b.LaneId))
-            .MinBy(b => b.Position.Distance(job.Destination));
+        var bay = FindReturnBay(job, exit);
         if (bay is null || ServicePath(exit, town.Parking.Lanes[bay.LaneId]) is not { } path)
         {
             motor.RetryAt = town.Elapsed + 1;
@@ -249,6 +247,20 @@ internal sealed class VehicleRecovery(TownSimulation town)
     }
 
     private Lane GarageExit => town.Parking.Lanes.First(l => l.From == 11 && l.To == 15);
+
+    // CollectMotor runs for every resident. Only prepare the parking search
+    // when an owner has finished boarding and can actually leave the garage.
+    private ParkingBay? FindReturnBay(Recovery job, Lane exit) =>
+        town.Parking.Bays.Where(b => b.CarId < 0 && town.Parking.CanUseBay(job.Motor, b) &&
+            b.LaneId != exit.Id && !BlocksLane(b.LaneId)).MinBy(b => b.Position.Distance(job.Destination));
+
+    /// <summary>A disabled vehicle blocks its lane until the wrecker starts towing it.</summary>
+    internal bool BlocksLane(int laneId)
+    {
+        foreach (var job in repairs.Values)
+            if (job.BlocksTraffic && job.Lane.Id == laneId) return true;
+        return false;
+    }
 
     /// <summary>
     /// Searches for legal turns around vehicles awaiting pickup using breadth-first search.
@@ -280,7 +292,7 @@ internal sealed class VehicleRecovery(TownSimulation town)
             {
                 if (next.Id == blockedLane) continue;
                 if (avoidSecondSignal && TownLayout.HasSignal(next.To)) continue;
-                if (prior[next.Id] != -1 || repairs.Values.Any(j => j.Stage <= RecoveryStage.Hitching && j.Lane == next)) continue;
+                if (prior[next.Id] != -1 || BlocksLane(next.Id)) continue;
                 prior[next.Id] = current.Id;
                 pending.Enqueue(next);
             }
@@ -369,7 +381,7 @@ internal sealed class VehicleRecovery(TownSimulation town)
     /// <param name="node">The street node ID of the junction.</param>
     /// <returns><see langword="true"/> if the attached vehicle remains within the junction clearance radius.</returns>
     internal bool TailInJunction(int id, int node) => id == Wrecker && Dispatch is { Stage: RecoveryStage.Towing } j &&
-        j.Motor.Position.Distance(town.Streets[node].Position) < 9;
+        j.Motor.Position.Distance(town.Streets[node].Position) < JunctionRadius;
 
     /// <summary>
     /// Traces the truck’s path to keep the two vehicle centers a fixed distance apart around bends.
@@ -440,7 +452,7 @@ internal sealed class VehicleRecovery(TownSimulation town)
         }
         if (Dispatch != null) Dispatch.WaitingForWalker = null;
         if (!c.Trip) return true;
-        foreach (var node in c.Passed.Where(id => !town.OccupiesIntersection(c.Id, id)).ToArray()) c.Passed.Remove(node);
+        town.ReleaseClearedJunctions(c);
         if (!town.Maneuvers.AdmitManeuver(c)) { c.Velocity = 0; c.Status = "Waiting for a clear road"; return true; }
         town.MoveCar(c, FixedStep, town.Population);
         var driver = town.Residents[c.OwnerId];

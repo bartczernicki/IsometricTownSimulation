@@ -32,7 +32,7 @@ internal static class ActivityEvaluationChecks
             "A carried item changes the value of a distant bench in the expanded town");
         IntelligenceChecks.Check(Score(2, rain: true, expanded: true).Utility == Expected(.75) - .8 * (1 + traits.Neuroticism),
             "Rain removes the bench bonus and penalizes outdoor destinations");
-        IntelligenceChecks.Check(memory.Entries.Count == 2 && memory.Familiarity(bench.Id) == .125,
+        IntelligenceChecks.Check(memory.Count == 2 && memory.Familiarity(bench.Id) == .125,
             "Repeated evaluation leaves history intact and counts only completed activities");
         var rest = Score(2, expanded: true).UtilityBreakdown!.Value;
         IntelligenceChecks.Check(Close(rest.Fatigue, 1.7) && Close(rest.Comfort, .14) && Close(rest.Personality, .1) &&

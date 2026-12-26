@@ -72,7 +72,8 @@ public sealed partial class IntelligenceWorld
         var near = Approach();
         RequireDecision(near.GetCurrentDecision(0) is { DecisionId: 1, Priority: DecisionPriority.Flexible,
                 Commitment.TravelSeconds: 10 } && near.CanAttend(0, mandatory: true) &&
-            ActivitySelection.ShouldReplan(near.EvaluateChoices(0).ToList(), "fountain"),
+            near.ObservationOf(0) is { } observation &&
+            ActivitySelection.ShouldReplan(near.ScoreActivities(near.minds[0], observation), "fountain"),
             "A stronger option cannot restart a moving ten-minute trip, but a deadline can still intervene");
         near.ObserveTrace(32, 5, 4);
         RequireDecision(near.GetCurrentDecision(0) is { DecisionId: 1, Commitment.Phase: "Arrived" },

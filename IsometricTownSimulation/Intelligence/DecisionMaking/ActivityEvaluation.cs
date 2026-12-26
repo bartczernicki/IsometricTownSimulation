@@ -38,9 +38,7 @@ internal readonly struct ActivityEvaluation(Personality personality, NeedState n
         if (travelSeconds > 25 && CommitmentPolicy.Classify(DecisionType.ProbabilisticChoice,
             site.Activity, site.Id, in needs) == DecisionPriority.Flexible)
             utility += terms.TravelCost(-.03 * (travelSeconds - 25));
-        return new(site.Id, site.Activity, utility,
-            $"distance {distance:F1}; schedule {importance:F2}; learned {memory.Discovered.Contains(site.Id)}",
-            distance, terms.ToBreakdown());
+        return new(site.Id, site.Activity, utility, distance, terms.ToBreakdown(), importance, memory.Discovered.Contains(site.Id));
     }
 
     /// <summary>

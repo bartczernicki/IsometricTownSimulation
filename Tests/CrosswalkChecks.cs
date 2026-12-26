@@ -147,9 +147,21 @@ public sealed partial class TownSimulation
         Society.RebuildSpatialIndex();
         FollowWalkingPath(n, FixedStep, true);
         Check(!n.Crossing && n.State == "Waiting to cross", "Started walking on DONT WALK");
+        Check(n.WaitingCrossing == n.Path[0] && n.CrossWaitBegan == elapsed, "Red light did not start the curb wait");
+
+        // A stationary car can still occupy the crossing when the light changes.
         elapsed = 46;
+        var parked = car.Position;
+        car.Position = (n.Position + walks[n.Path[0]].Position) * .5;
+        car.Velocity = 0;
+        Society.RebuildSpatialIndex();
         FollowWalkingPath(n, FixedStep, true);
-        Check(n.Crossing, "No admission on WALK");
+        Check(!n.Crossing && n.CrossWaitBegan == 21, "Blocked crosswalk ended or restarted the curb wait");
+        car.Position = parked;
+        car.Velocity = car.Cruise;
+        Society.RebuildSpatialIndex();
+        FollowWalkingPath(n, FixedStep, true);
+        Check(n.Crossing && n.WaitingCrossing == -1, "No admission on a clear WALK");
         var step = n.Position.Distance(walks[n.Node].Position);
         var before = n.Position;
         elapsed = 64;

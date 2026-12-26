@@ -10,7 +10,7 @@ internal static class MemoryChecks
         var memory = new MemoryRetention();
         for (var i = 0; i < 65; i++)
             memory.Remember(i, "activity", "Completed reading at library.", null, null, .5);
-        IntelligenceChecks.Check(memory.Entries.Count == 64 && memory.Entries[0].At == 1 && memory.Familiarity("library") == 1,
+        IntelligenceChecks.Check(memory.Count == 64 && memory.EpisodeAt(0).At == 1 && memory.Familiarity("library") == 1,
             "History evicts its oldest episode and familiarity saturates after eight visits");
 
         var choices = Enumerable.Range(1, 13).Select(i => new ChoiceEstimate($"site-{i}", "rest", i, i / 91d, "")).ToList();
@@ -20,8 +20,8 @@ internal static class MemoryChecks
                 ActivitySelection.Select(choices, .005), choices, "Selected a seat", null);
             memory.EndDecision(65 + i, DecisionOutcome.Completed, "Finished.");
         }
-        var decisions = memory.Entries.Where(e => e.Decision is not null).ToList();
-        IntelligenceChecks.Check(decisions.Count == 16 && decisions[0].At == 66 && memory.Entries.Count == 64,
+        var decisions = memory.Snapshot().Where(e => e.Decision is not null).ToList();
+        IntelligenceChecks.Check(decisions.Count == 16 && decisions[0].At == 66 && memory.Count == 64,
             "The decision limit evicts an old decision before another episode");
         var candidates = decisions[^1].Decision!.Candidates;
         choices.Clear();
@@ -34,9 +34,18 @@ internal static class MemoryChecks
         history.Remember(1800, "activity", "faint", null, null, .01);
         history.Remember(1801, "activity", "last", null, null, 1);
         history.Decay(1801, 60);
-        IntelligenceChecks.Check(history.Entries.Select(e => e.Text).SequenceEqual(["first", "last"]) &&
-            history.Entries[0].Salience == .5 * Math.Exp(-.1),
+        var saved = history.Snapshot();
+        IntelligenceChecks.Check(saved.Select(e => e.Text).SequenceEqual(["first", "last"]) &&
+            saved[0].Salience == .5 * Math.Exp(-.1),
             "Decay uses elapsed time while age and salience independently remove episodes in order");
+        var restored = new MemoryRetention();
+        restored.RestoreEntries(saved);
+        history.Decay(1831, 30);
+        restored.Decay(1831, 30);
+        var resumed = restored.Snapshot();
+        IntelligenceChecks.Check(resumed.SequenceEqual(history.Snapshot()) &&
+            resumed[0].Salience == saved[0].Salience * Math.Exp(-.05) && saved[0].Salience == .5 * Math.Exp(-.1),
+            "Reload resumes decay without changing an earlier memory snapshot");
 
         var events = Enumerable.Range(0, 5).Select(i => new TownEvent
             { Id = $"event-{i}", Kind = "gathering", Title = $"Story {i}", Resolved = i == 0 }).ToDictionary(e => e.Id);
@@ -48,7 +57,7 @@ internal static class MemoryChecks
         news.Share(speaker, source, recipient, 1);
         news.Share(speaker, source, recipient, 2);
         IntelligenceChecks.Check(recipient.Information.Keys.SequenceEqual(["event-1", "event-2", "event-3"]) &&
-            recipient.Entries.Count == 3 && recipient.Information["event-1"] == new KnownInformation("event-1", 1, speaker.Id, .9),
+            recipient.Count == 3 && recipient.Information["event-1"] == new KnownInformation("event-1", 1, speaker.Id, .9),
             "Sharing skips resolved stories, keeps three in confidence order and ignores duplicates");
         var first = events["event-1"];
         news.Witness(recipient, first, 3);

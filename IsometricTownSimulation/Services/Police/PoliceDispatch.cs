@@ -94,7 +94,7 @@ internal sealed class PoliceDispatch(TownSimulation town)
     internal void DivertPoliceArrival(Car wagon, Lane inbound, ParkingBay target, Stop stop)
     {
         if (Run is not { Stage: PoliceStage.Outward, Redirecting: false } run ||
-            !town.Recovery.Repairs.Values.Any(j => j.Stage <= RecoveryStage.Hitching && j.Lane.Id == target.LaneId) ||
+            !town.Recovery.BlocksLane(target.LaneId) ||
             town.HasExitRoom(wagon, stop)) return;
         wagon.RetryAt = town.Elapsed + 3;
         var scene = new Point(wagon.TripX, wagon.TripZ);

@@ -278,9 +278,11 @@ internal sealed class NightWalks(TownSimulation town)
     {
         var door = town.VenueVisits.Places[0].Doorstep;
         if (n.Position.X < door.X - 7 || n.Position.X > door.X + 24 || Math.Abs(n.Position.Z - door.Z) > 3) return false;
-        return town.Schedule.Duties.Values.Any(d => d.Actor != n.Id && d.Actor < town.Population &&
-            d.WalkHome is { NextStop: NightStop.Sleep, Curb: { } spot } &&
-            WalkDetours.SegmentRectangle(n.Position - spot, target - spot, RestHalfLength, RestHalfWidth));
+        foreach (var duty in town.Schedule.Duties.Values)
+            if (duty.Actor != n.Id && duty.Actor < town.Population &&
+                duty.WalkHome is { NextStop: NightStop.Sleep, Curb: { } spot } &&
+                WalkDetours.SegmentRectangle(n.Position - spot, target - spot, RestHalfLength, RestHalfWidth)) return true;
+        return false;
     }
 
     /// <summary>

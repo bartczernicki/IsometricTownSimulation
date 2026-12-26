@@ -79,7 +79,7 @@ public sealed partial class IntelligenceWorld
     }
     public IntelligenceMetrics Metrics => new(observations.Values.Count(o => o.Active), residents.Count(r => r.VehicleId is not null),
         cognitiveUpdates, plannerExpansions, perceptionCandidates, conversationCount,
-        affordances.Sum(a => a.Slots.Count), minds.Sum(m => m.Memory.Entries.Count), minds.Sum(m => m.Relationships.Count),
+        affordances.Sum(a => a.Slots.Count), minds.Sum(m => m.Memory.Count), minds.Sum(m => m.Relationships.Count),
         minds.Sum(m => m.Memory.Information.Count), EventSummary.Active);
 
     /// <summary>Creates the town's destinations, residents and daily routines.</summary>
@@ -737,6 +737,8 @@ public sealed partial class IntelligenceWorld
             Row("Curiosity", p.Curiosity), Row("Punctuality", p.Punctuality), Row("Generosity", p.Generosity),
             Row("Risk tolerance", p.RiskTolerance), Row("Habit", p.Habit)
         ];
+        var memories = m.Memory.Snapshot();
+        memories.Reverse(); // Both inspector sections show the newest episode first.
         return story with { DecisionHistory = history,
             Forecast = Forecast(m, history.FirstOrDefault(d => d.Outcome == DecisionOutcome.Pending)), Sections =
         [
@@ -763,8 +765,8 @@ public sealed partial class IntelligenceWorld
                     $"{a.AffordanceId}; requires {a.Preconditions}; effects {a.Effects}"))]),
             new("Relationships", m.Relationships.Values.OrderByDescending(r => r.Affinity).Select(r =>
                 new InspectorRow(residents[r.OtherId].Name, $"trust {r.Trust:F2}; affinity {r.Affinity:F2}; meetings {r.Conversations}", r.Trust)).ToArray()),
-            new("Memory", m.Memory.Entries.AsEnumerable().Reverse().Select(e => new InspectorRow($"{e.At:F1} · {e.Kind}", e.Text, e.Salience)).ToArray()),
-            new(InspectorSection.RememberedDecisions, m.Memory.Entries.AsEnumerable().Reverse().Where(e => e.Decision is not null)
+            new("Memory", memories.Select(e => new InspectorRow($"{e.At:F1} · {e.Kind}", e.Text, e.Salience)).ToArray()),
+            new(InspectorSection.RememberedDecisions, memories.Where(e => e.Decision is not null)
                 .Select(e => DecisionRow(residentId, e, history)).ToArray()),
             new("Information", m.Memory.Information.Values.Select(i => new InspectorRow(i.EventId,
                 $"source {i.SourceId?.ToString() ?? "witness"}; confidence {i.Confidence:F2}; learned {i.Learned:F1}", i.Confidence)).ToArray()),
@@ -816,9 +818,9 @@ public sealed partial class IntelligenceWorld
     private string[] RecentMemories(Mind m)
     {
         var recent = new List<string>(3);
-        for (var i = m.Memory.Entries.Count - 1; i >= 0 && recent.Count < 3; i--)
+        for (var i = m.Memory.Count - 1; i >= 0 && recent.Count < 3; i--)
         {
-            var entry = m.Memory.Entries[i];
+            var entry = m.Memory.EpisodeAt(i);
             var text = entry.Kind switch
             {
                 "decision" when entry.Decision is { } decision &&
@@ -1249,8 +1251,9 @@ public sealed partial class IntelligenceWorld
         if (CommitmentPolicy.ProtectsProgress(priority, m.Slot is { Viewing: false }, progressing) ||
             priority == DecisionPriority.Flexible && progressing && RemainingTravel(m) is <= 10)
             return true;
-        m.Choices = Evaluate(m, observation, out _);
-        if (!ActivitySelection.ShouldReplan(m.Choices, m.Goal!.Id))
+        // Reconsidering a commitment only needs the utilities. If the goal
+        // is released, its eligibility can change before the next draw.
+        if (!ActivitySelection.ShouldReplan(ScoreActivities(m, observation), m.Goal!.Id))
         {
             m.Decisions.Reconsidered = true;
             return true;
@@ -1270,6 +1273,13 @@ public sealed partial class IntelligenceWorld
     /// <returns>Eligible destinations in stable order with utility scores and selection probabilities.</returns>
     private List<ChoiceEstimate> Evaluate(Mind m, AgentSample o, out double temperature)
     {
+        temperature = ActivitySelection.Temperature(randomness);
+        return activitySelection.AssignProbabilities(ScoreActivities(m, o), temperature);
+    }
+
+    /// <summary>Scores discovered activities in stable order. The next evaluation reuses this buffer.</summary>
+    private ReadOnlySpan<ActivityScore> ScoreActivities(Mind m, AgentSample o)
+    {
         var scores = activitySelection.ScoreBuffer(m.Memory.Discovered.Count);
         var count = 0;
         var evaluation = new ActivityEvaluation(m.Identity.Personality, m.Needs, m.Schedule, m.Memory,
@@ -1283,8 +1293,7 @@ public sealed partial class IntelligenceWorld
             scores[count++] = evaluation.Estimate(a, distance, m.Preferences.GetValueOrDefault(a.Activity),
                 CalendarTravel(m, distance));
         }
-        temperature = ActivitySelection.Temperature(randomness);
-        return activitySelection.AssignProbabilities(scores[..count], temperature);
+        return scores[..count];
     }
 
     /// <summary>

@@ -41,19 +41,18 @@ internal sealed class Courtesy(TownSimulation town)
         }
         // New yielding decisions happen in the vehicle phase, after all walkers
         // move. Continue any retreat above even if the driver has moved on.
-        Car? blocker = null;
-        BodyHull? tow = null;
         if (town.Recovery.Dispatch?.WaitingForWalker is { } tail && Society.PointInsideVehicle(n.Position, tail))
-        {
-            tow = tail;
-            blocker = town.Recovery.Dispatch.Motor;
-        }
-        else if (town.Society.HasYieldingDriver)
-            foreach (var candidate in town.Society.NearbyCars(n.Position, 8))
-                if (candidate.Trip && candidate.Status == "Yielding to a neighbor" &&
-                    NeedsRoom(n.Position, candidate))
-                { blocker = candidate; break; }
-        if (blocker is null) return false;
+            return TryRefuge(n, town.Recovery.Dispatch.Motor, tail);
+        if (!town.Society.HasYieldingDriver) return false;
+        foreach (var driver in town.Society.NearbyCars(n.Position, 8))
+            if (driver.Trip && driver.Status == "Yielding to a neighbor" && NeedsRoom(n.Position, driver))
+                return TryRefuge(n, driver, null);
+        return false;
+    }
+
+    /// <summary>Builds and ranks escape points only when a driver or tow actually needs room.</summary>
+    private bool TryRefuge(Resident n, Car blocker, BodyHull? tow)
+    {
         var x = RoadColumns.MinBy(x => Math.Abs(n.Position.X - x));
         var outer = Math.CopySign(TownLayout.OuterAvenue, n.Position.X);
         if (n.Position.Z is >= 43 and <= 66 && Math.Abs(n.Position.X - outer) < Math.Abs(n.Position.X - x)) x = outer;

@@ -25,7 +25,7 @@ public static class DecisionCapacityChecks
         foreach (var resident in data.Residents)
         {
             var memory = new MemoryRetention();
-            memory.Entries.AddRange(resident.Memories);
+            memory.RestoreEntries(resident.Memories);
             var choices = world.EvaluateChoices(resident.Id).ToList();
             var temperature = ActivitySelection.Temperature(data.Randomness);
             var random = new SeededRandom(resident.RandomState);
@@ -59,7 +59,7 @@ public static class DecisionCapacityChecks
                         Outcome: DecisionOutcome.Completed, OutcomeTime: at + 24, OutcomeReason: "The scheduled shift ended.")
                         { IsDuty = true, Priority = DecisionPriority.Important });
             }
-            resident.Memories = memory.Entries;
+            resident.Memories = memory.Snapshot();
             resident.RandomState = random.State;
         }
         data.DecisionSequence = 2 * data.Capacity * MemoryRetention.DecisionLimit;

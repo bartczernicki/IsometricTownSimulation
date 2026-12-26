@@ -120,6 +120,7 @@ internal sealed class Maneuvers(TownSimulation town)
         }
         if (town.Elapsed < car.ManeuverRetry) return false;
         car.ManeuverRetry = town.Elapsed + .25;
+        var inJunction = town.InGrantedJunction(car);
         foreach (var other in town.Visitors.ActiveRoadUsers())
         {
             if (other == car) continue;
@@ -131,8 +132,7 @@ internal sealed class Maneuvers(TownSimulation town)
                 if (CorridorsOverlap(car, car.Distance, end, other, other.Distance, other.ManeuverUntil))
                 { car.BlockedBy = other.Id; return false; }
             }
-            else if (!car.Passed.Any(id => car.Position.Distance(town.Streets[id].Position) < 9) &&
-                other.Passed.Any(id => other.Position.Distance(town.Streets[id].Position) < 9))
+            else if (!inJunction && town.InGrantedJunction(other))
             {
                 if (CorridorsOverlap(car, car.Distance, end, other, other.Distance, Math.Min(other.Route.Length, other.Distance + 12)))
                 { car.BlockedBy = other.Id; return false; }
@@ -159,6 +159,10 @@ internal sealed class Maneuvers(TownSimulation town)
     /// <returns><see langword="true"/> if the moving vehicle would encroach on the stationary footprint.</returns>
     internal static bool CorridorHits(Car car, double start, double end, Point position, double yaw, string kind)
     {
+        if (car.Route.Length == 0) return false;
+        var middle = car.Route.At((start + end) * .5).Position;
+        if (!BodyHull.WithinReach(middle, position, Math.Abs(end - start))) return false;
+
         foreach (var run in car.Route.SweptRuns(start, end))
             if (SweptBodiesOverlap(run, car.Kind, (position, position, yaw), kind)) return true;
         return false;
@@ -174,6 +178,13 @@ internal sealed class Maneuvers(TownSimulation town)
     /// <returns><see langword="true"/> if any pair of swept segments conflicts.</returns>
     internal static bool CorridorsOverlap(Car a, double startA, double endA, Car b, double startB, double endB)
     {
+        // Reject the entire pair before clipping every segment of one
+        // maneuver against every segment of the other.
+        if (a.Route.Length == 0 || b.Route.Length == 0) return false;
+        var middleA = a.Route.At((startA + endA) * .5).Position;
+        var middleB = b.Route.At((startB + endB) * .5).Position;
+        if (!BodyHull.WithinReach(middleA, middleB, Math.Abs(endA - startA) + Math.Abs(endB - startB))) return false;
+
         var otherRuns = b.Route.SweptRuns(startB, endB);
         foreach (var run in a.Route.SweptRuns(startA, endA))
             foreach (var other in otherRuns)
@@ -190,7 +201,7 @@ internal sealed class Maneuvers(TownSimulation town)
     internal static bool SweptBodiesOverlap((Point A, Point B, double Yaw) a, string kindA, (Point A, Point B, double Yaw) b, string kindB)
     {
         var travelA = a.B - a.A; var travelB = b.B - b.A;
-        if ((a.A + travelA * .5).Distance(b.A + travelB * .5) > (travelA.Length + travelB.Length) * .5 + 7) return false;
+        if (!BodyHull.WithinReach(a.A + travelA * .5, b.A + travelB * .5, travelA.Length + travelB.Length)) return false;
         return SweepsOverlap(Society.VehicleHull(a.A, a.Yaw, kindA), travelA, Society.VehicleHull(b.A, b.Yaw, kindB), travelB);
     }
 
@@ -210,10 +221,8 @@ internal sealed class Maneuvers(TownSimulation town)
         foreach (var axis in axes)
         {
             if (axis.Length < .001) continue;
-            var extentA = hullA.Length * Math.Abs(hullA.Forward.Dot(axis)) + hullA.Width * Math.Abs(hullA.Side.Dot(axis)) +
-                Math.Abs(travelA.Dot(axis)) * .5;
-            var extentB = hullB.Length * Math.Abs(hullB.Forward.Dot(axis)) + hullB.Width * Math.Abs(hullB.Side.Dot(axis)) +
-                Math.Abs(travelB.Dot(axis)) * .5;
+            var extentA = hullA.ProjectedRadius(axis) + Math.Abs(travelA.Dot(axis)) * .5;
+            var extentB = hullB.ProjectedRadius(axis) + Math.Abs(travelB.Dot(axis)) * .5;
             if (Math.Abs(separation.Dot(axis)) >= extentA + extentB + .05) return false;
         }
         return true;

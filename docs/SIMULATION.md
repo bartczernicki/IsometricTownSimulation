@@ -57,7 +57,7 @@ When no whole step remains, `SocietySnapshot` collects the frame. A paused frame
 | 6 | `TryChoose` | Score eligible activities, draw one and plan the trip. |
 | 7 | `Idle` | Wait until the next decision. |
 
-During replanning, `Evaluate` can run twice. `ProtectGoal` compares alternatives while the resident still holds a reservation. After release, `TryChoose` scores the options again because the old destination must now pass the same travel and response checks as the others.
+`ProtectGoal` uses `ScoreActivities` to compare utilities while the resident still holds a reservation. If the goal changes, `TryChoose` calls `Evaluate` to score the options again and assign probabilities. Releasing the reservation matters because the old destination must now pass the same travel and response checks as the others.
 
 ### Where to change a calculation
 
@@ -68,9 +68,14 @@ During replanning, `Evaluate` can run twice. `ProtectGoal` compares alternatives
 | Entrance placement | [`TownSimulation.FindSidewalkCorners`](../IsometricTownSimulation/TownSimulation.cs) | Stores and apartments share a block lookup. [Apartment entrances](../IsometricTownSimulation/Housing/Neighborhood.cs) adjust for shallow parking bays. |
 | Pedestrian clearance | [`SceneGeometry.WalkingPositionClear` and `WalkingPathClear`](../IsometricTownSimulation/Geometry/SceneGeometry.cs) | Check standing spots and whole steps with one body radius. [`Society.VehicleBlocksStep`](../IsometricTownSimulation/Residents/Society.cs) checks moving vehicles. [`WalkDetours`](../IsometricTownSimulation/Transportation/Roads/WalkDetours.cs) reuses both kinds of clearance around obstacles. |
 | Decision timing | [`IntelligenceWorld.UpdateMinds`](../IsometricTownSimulation/Intelligence/IntelligenceWorld.cs) | Camera distance sets a minimum interval. Duties and physical assignments determine who can respond. |
-| Activity scores and chances | [`ActivityEvaluation.Estimate`](../IsometricTownSimulation/Intelligence/DecisionMaking/ActivityEvaluation.cs) and [`ActivitySelection.AssignProbabilities`](../IsometricTownSimulation/Intelligence/DecisionMaking/ActivitySelection.cs) | `Evaluate` filters destinations. `TryChoose` calls `ActivitySelection.Sample` once for the draw. The inspector reads recorded choices. |
+| Activity scores and chances | [`ActivityEvaluation.Estimate`](../IsometricTownSimulation/Intelligence/DecisionMaking/ActivityEvaluation.cs) and [`ActivitySelection.AssignProbabilities`](../IsometricTownSimulation/Intelligence/DecisionMaking/ActivitySelection.cs) | `ScoreActivities` filters destinations. `TryChoose` calls `ActivitySelection.Sample` once for the draw. The inspector reads recorded choices. |
+| Memory strength | [`MemoryRetention.Decay`](../IsometricTownSimulation/Intelligence/Memory/MemoryRetention.cs) | `Snapshot` captures the current strength of each episode for the inspector and saved towns. |
 | Directions and distances | [`Point.FromYaw`, `Dot` and `Cross`](../IsometricTownSimulation/Geometry/Point.cs) | Movement and collision checks choose their own clearance margins. |
-| Junction clearance | [`Maneuvers.JunctionEnd`](../IsometricTownSimulation/Transportation/Roads/Maneuvers.cs) | Parking and recovery can extend the check to the end of the route. |
+| Junction clearance | [`Maneuvers.JunctionEnd`](../IsometricTownSimulation/Transportation/Roads/Maneuvers.cs) | `InGrantedJunction` tests the vehicle's position. `ReleaseClearedJunctions` also accounts for trailers and reserved maneuvers. |
+| Blocked lanes | [`VehicleRecovery.BlocksLane`](../IsometricTownSimulation/Transportation/Recovery/VehicleRecovery.cs) | Police, departing drivers and recovery routes use the same rule. `Recovery.BlocksTraffic` ends when towing begins. |
+| Crossing on foot | [`TownSimulation.FollowWalkingPath`](../IsometricTownSimulation/TownSimulation.cs) | Start the curb wait, check the signal, then check junction priority in `TrafficBlocksCrossing` and the walking segment in `CrosswalkOccupied`. |
+| Vehicle clearance | [`BodyHull.WithinReach` and `ProjectedRadius`](../IsometricTownSimulation/Geometry/BodyHull.cs) | `Society` checks parked positions. `Maneuvers` checks the full route interval before comparing individual segments. |
+| Parking layout | [`ParkingManager.BayAccessPath`](../IsometricTownSimulation/Transportation/Parking/ParkingManager.cs) | During setup, `BayClear` and `BayConflict` share the entry and exit curves for each space. |
 | Parking space overlap | [`ParkingManager.BlockedByAnotherVehicle`](../IsometricTownSimulation/Transportation/Parking/ParkingManager.cs) | Trip planners check reservations, bay type and walking distance separately. Initial placement checks only vehicles already placed. |
 | Resident and vehicle reports | [`Society.Inspect`](../IsometricTownSimulation/Residents/Society.cs) | `InspectResident` reads one [room](../IsometricTownSimulation/Housing/Neighborhood.cs). `InspectVehicle` adds road details only for a full report. |
 | Event bubble text and icon | [`bubbles` in event-bubbles.js](../wwwroot/js/event-bubbles.js) | `draw` picks the entry for the visible event or uses the default pair. |

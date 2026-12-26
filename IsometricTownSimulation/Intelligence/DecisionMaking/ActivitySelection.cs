@@ -40,14 +40,19 @@ internal sealed class ActivitySelection
     }
 
     /// <summary>After commitment expires, only a substantially stronger option warrants a new plan.</summary>
-    /// <param name="choices">Current estimates for the resident's eligible activities.</param>
+    /// <param name="scores">Utilities for the resident's eligible activities, before probability assignment.</param>
     /// <param name="goalId">Destination key of the existing goal.</param>
     /// <returns>True if another score exceeds the current one by more than 1.4, or a missing goal has an alternative.</returns>
-    internal static bool ShouldReplan(List<ChoiceEstimate> choices, string goalId)
+    internal static bool ShouldReplan(ReadOnlySpan<ActivityScore> scores, string goalId)
     {
-        if (choices.Count == 0) return false;
-        var current = choices.FirstOrDefault(c => c.AffordanceId == goalId)?.Utility ?? double.NegativeInfinity;
-        return choices.Max(c => c.Utility) > current + 1.4;
+        var current = double.NegativeInfinity;
+        var best = double.NegativeInfinity;
+        foreach (var score in scores)
+        {
+            if (score.AffordanceId == goalId) current = score.Utility;
+            if (score.Utility > best) best = score.Utility;
+        }
+        return best > current + 1.4;
     }
 
     /// <summary>Uses one draw from the resident's stream, or none if no activity is eligible.</summary>

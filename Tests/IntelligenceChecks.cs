@@ -176,14 +176,14 @@ public static class IntelligenceChecks
             "An empty choice set leaves the resident's random stream untouched");
 
         var selector = new ActivitySelection();
-        var choices = selector.AssignProbabilities(
-            [new("bench", "read", 0, "", 0, default), new("cafe", "eat", 1.4, "", 0, default)],
-            ActivitySelection.Temperature(1));
+        ActivityScore[] scores = [new("bench", "read", 0, 0, default, 0, true), new("cafe", "eat", 1.4, 0, default, 0, true)];
+        var choices = selector.AssignProbabilities(scores, ActivitySelection.Temperature(1));
         var expected = reference.Next() <= choices[0].Probability ? choices[0] : choices[1];
         Check(ActivitySelection.Sample(choices, random)?.Choice == expected && random.State == reference.State,
             "Selection uses one draw and respects the order of the candidates");
-        Check(!ActivitySelection.ShouldReplan(choices, "bench") && ActivitySelection.ShouldReplan(choices, "closed"),
+        Check(!ActivitySelection.ShouldReplan(scores, "bench") && ActivitySelection.ShouldReplan(scores, "closed"),
             "A utility gain of exactly 1.4 preserves the current goal unless it is unavailable");
+        Check(!ActivitySelection.ShouldReplan([], "closed"), "An empty alternative set cannot start a new plan");
 
         var shortVisit = ActivityDuration.Sample(random, 15, 0);
         var longVisit = ActivityDuration.Sample(new SeededRandom(reference.State), 15, 1);

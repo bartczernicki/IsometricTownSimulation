@@ -1,12 +1,15 @@
 namespace IsometricTownSimulation.Intelligence.DecisionMaking;
 
 /// <summary>
-/// Holds the score in the world's temporary buffer until softmax has a probability.
-/// Only the finished estimate is allocated and shared with the inspector and history.
+/// Holds the utility used to compare goals. Build explanations only for
+/// probability estimates that can be sampled, inspected or remembered.
 /// </summary>
 internal readonly record struct ActivityScore(string AffordanceId, string Activity, double Utility,
-    string Reason, double Distance, UtilityBreakdown Breakdown)
+    double Distance, UtilityBreakdown Breakdown, double Importance, bool Learned)
 {
-    internal ChoiceEstimate WithProbability(double probability) =>
-        new(AffordanceId, Activity, Utility, probability, Reason) { Distance = this.Distance, UtilityBreakdown = Breakdown };
+    internal ChoiceEstimate WithProbability(double probability)
+    {
+        var reason = $"distance {Distance:F1}; schedule {Importance:F2}; learned {Learned}";
+        return new(AffordanceId, Activity, Utility, probability, reason) { Distance = this.Distance, UtilityBreakdown = Breakdown };
+    }
 }

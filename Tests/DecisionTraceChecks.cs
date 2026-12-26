@@ -26,14 +26,17 @@ public sealed partial class IntelligenceWorld
         var sample = Draw(26.5 / 128);
         var memory = new MemoryRetention();
         memory.RememberDecision(1, 17, DecisionSource.FreeChoice, .495, sample, choices, "A seat", null);
-        var decision = memory.Entries.Single().Decision!;
+        var original = memory.Snapshot().Single();
+        var decision = original.Decision!;
         IntelligenceChecks.Check(decision.Candidates.Count == 12 && decision.Candidates[^1].AffordanceId == "s04" &&
             decision.Evidence is { CandidateCount: 15, IntervalStart: .203125, IntervalEnd: .2109375, OtherProbability: .046875 } &&
             decision.Candidates.Sum(c => c.Probability) + decision.Evidence.OtherProbability == 1,
             "Retaining a tail winner preserves its original interval and sums the disjoint omitted probabilities");
         memory.Decay(5, 4);
         memory.EndDecision(5, DecisionOutcome.Completed, "Read the book.");
-        IntelligenceChecks.Check(memory.Entries.Single().Decision!.Evidence is { Outcome: DecisionOutcome.Completed, OutcomeTime: 5 } &&
+        var completed = memory.Snapshot().Single();
+        IntelligenceChecks.Check(completed.Salience == original.Salience * Math.Exp(-4d / 600) &&
+            completed.Decision!.Evidence is { Outcome: DecisionOutcome.Completed, OutcomeTime: 5 } &&
             decision.Evidence!.Outcome == DecisionOutcome.Pending, "Finalization updates the same episode and preserves earlier snapshots");
 
         CheckTraceLifecycle();

@@ -55,7 +55,7 @@ internal sealed class Breakdowns(TownSimulation town)
         }
         if (car.Broken)
         {
-            if (car.Trip && car.Passed.Any(id => car.Position.Distance(town.StreetPosition(id)) < 9))
+            if (car.Trip && town.InGrantedJunction(car))
             {
                 town.MoveCar(car, dt, town.Population);
                 car.Status = "Coasting clear of the junction";

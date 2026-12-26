@@ -20,6 +20,6 @@ internal sealed class ParkingBay(int id, int laneId, Point position, Point direc
     public Point Approach => LanePoint - Direction * Transition;
     public Point Exit => LanePoint + Direction * (IsTowStand ? 3.6 : Transition);
     public bool IsTowStand { get; init; }
-    public double Yaw => Math.Atan2(Direction.X, Direction.Z);
+    public double Yaw { get; } = Math.Atan2(direction.X, direction.Z);
     public int CarId = -1;
 }
