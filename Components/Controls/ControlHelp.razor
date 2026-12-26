@@ -1,16 +1,26 @@
-<button type="button" class="control-help-button" data-control-help="@HelpId"
-        aria-label="@($"Help: {Title}")" aria-controls="@HelpId" aria-expanded="false" aria-haspopup="dialog">
+<button type="button" class="control-help-button @(ChildContent is null ? null : "decision-help-button")"
+        data-control-help="@HelpId" aria-label="@($"Help: {Title}")" aria-describedby="@TooltipId"
+        aria-controls="@HelpId" aria-expanded="false" aria-haspopup="dialog">
     <span aria-hidden="true">i</span>
 </button>
-<div id="@HelpId" class="control-help-content" role="dialog" aria-labelledby="@($"{HelpId}-title")" hidden>
+@if (ChildContent is not null)
+{
+    <span id="@TooltipId" class="decision-help-tooltip" role="tooltip" hidden>@Text</span>
+}
+<div id="@HelpId" class="control-help-content @(ChildContent is null ? null : "decision-help-content")"
+     role="dialog" aria-labelledby="@($"{HelpId}-title")" tabindex="-1" hidden>
     <strong id="@($"{HelpId}-title")">@Title</strong>
     <p>@Text</p>
-    <button type="button" class="control-help-close" aria-label="@($"Close {Title} help")">Got it</button>
+    @ChildContent
+    <button type="button" class="control-help-close @(ChildContent is null ? null : "decision-help-close")"
+            aria-label="@($"Close {Title} help")">Got it</button>
 </div>
 
 @code {
     [Parameter, EditorRequired] public string Id { get; set; } = "";
     [Parameter, EditorRequired] public string Title { get; set; } = "";
     [Parameter, EditorRequired] public string Text { get; set; } = "";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
     private string HelpId => $"help-{Id}";
+    private string? TooltipId => ChildContent is null ? null : $"{HelpId}-tip";
 }

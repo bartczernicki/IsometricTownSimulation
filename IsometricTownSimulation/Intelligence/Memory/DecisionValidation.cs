@@ -49,7 +49,6 @@ internal static class DecisionValidation
             Math.Abs(candidates.Sum(c => c.Probability) + e.OtherProbability - 1) > Tolerance ||
             candidates.Select(c => c.AffordanceId).Distinct().Count() != candidates.Count) return false;
 
-        var beforeWinner = 0d;
         var previousProbability = 1d;
         foreach (var c in candidates)
         {
@@ -58,17 +57,60 @@ internal static class DecisionValidation
                 Math.Abs(factors.Total - c.Utility) > Tolerance * Math.Max(1, Math.Abs(c.Utility)) ||
                 c.Probability > previousProbability) return false;
             previousProbability = c.Probability;
-            if (StringComparer.Ordinal.Compare(c.AffordanceId, winner.AffordanceId) < 0)
-                beforeWinner += c.Probability;
         }
-        // Discovery order is ordinal. Only the omitted mass can be missing from the prefix.
-        if (e.IntervalStart < beforeWinner - Tolerance ||
-            e.IntervalStart > beforeWinner + e.OtherProbability + Tolerance) return false;
+        if (e.DrawRank is { } rank)
+        {
+            if (!RankedDrawValid(candidates, winner, e, rank)) return false;
+        }
+        else
+        {
+            // Older saves sampled in ordinal ID order, then ranked the retained choices for display.
+            var beforeWinner = 0d;
+            foreach (var c in candidates)
+                if (StringComparer.Ordinal.Compare(c.AffordanceId, winner.AffordanceId) < 0)
+                    beforeWinner += c.Probability;
+            if (e.IntervalStart < beforeWinner - Tolerance ||
+                e.IntervalStart > beforeWinner + e.OtherProbability + Tolerance) return false;
+        }
         if (e.Outcome == DecisionOutcome.Pending)
             return e.OutcomeTime is null && e.OutcomeReason is null &&
                 (goalId == winner.AffordanceId || goalId is null && winner.AffordanceId == "general");
         return e.OutcomeTime is { } end && end >= entry.At && end <= world.Elapsed &&
             e.OutcomeReason is { Length: > 0 and <= 4096 };
+    }
+
+    // Ranked histories keep either the leading choices or those choices with the last one
+    // replaced by the winner. The rank refers to the full distribution before truncation.
+    private static bool RankedDrawValid(IReadOnlyList<ChoiceEstimate> candidates, ChoiceEstimate winner,
+        DecisionEvidence e, int rank)
+    {
+        if (rank < 1 || rank > e.CandidateCount) return false;
+        var index = Math.Min(rank, candidates.Count) - 1;
+        if (candidates[index] != winner) return false;
+
+        var prefix = 0d;
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            if (i > 0 && ActivitySelection.CompareForDraw(candidates[i - 1], candidates[i]) > 0) return false;
+            if (i < index) prefix += candidates[i].Probability;
+        }
+
+        // Shared endpoints belong to the earlier choice. The final range absorbs rounding error.
+        var end = ActivitySelection.RangeEnd(e.IntervalStart, winner.Probability, rank == e.CandidateCount);
+        if (e.IntervalEnd != end || e.RandomDraw > end || rank > 1 && e.RandomDraw <= e.IntervalStart) return false;
+        if (rank <= candidates.Count)
+            return e.IntervalStart == prefix &&
+                e.OtherProbability <= (e.CandidateCount - candidates.Count) * candidates[^1].Probability + Tolerance;
+
+        // A winner from the omitted tail splits that tail. Each missing choice before it
+        // was at least as probable as the winner, and each choice after it at most as probable.
+        var before = rank - candidates.Count;
+        var after = e.CandidateCount - rank;
+        var massBefore = e.IntervalStart - prefix;
+        var massAfter = e.OtherProbability - massBefore;
+        return massBefore >= before * winner.Probability - Tolerance &&
+            massBefore <= before * candidates[index - 1].Probability + Tolerance &&
+            massAfter >= -Tolerance && massAfter <= after * winner.Probability + Tolerance;
     }
 
     /// <summary>Validates both histories together. A resident can have only one active commitment.</summary>

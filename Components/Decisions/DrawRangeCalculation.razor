@@ -1,0 +1,28 @@
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+@using static IsometricTownSimulation.Components.Decisions.DecisionNumbers
+
+@{
+    var chosen = Trace.SelectedCandidate;
+    var earlier = EarlierProbabilities ?? DecisionMath.DrawRanges(Trace)
+        .TakeWhile(r => r.Candidate != chosen).Select(r => r.Probability);
+    var terms = earlier.Select(FormulaPercent).ToArray();
+    var start = FormulaPercent(Trace.IntervalStart);
+}
+<div class="decision-formula">
+    <b>Range start = sum of earlier probabilities</b>
+    @if (terms.Length > 1)
+    {
+        <div>@string.Join(" + ", terms) ≈ <strong>@start</strong></div>
+    }
+    else
+    {
+        <div>@ChoiceName(Trace, chosen) starts at <strong>@start</strong>.</div>
+    }
+    <b>Range end = range start + probability</b>
+    <div>@start + @FormulaPercent(chosen.Probability) ≈ <strong>@FormulaPercent(Trace.IntervalEnd)</strong></div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DecisionTrace Trace { get; set; } = default!;
+    [Parameter] public IEnumerable<double>? EarlierProbabilities { get; set; }
+}

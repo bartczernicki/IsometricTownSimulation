@@ -93,10 +93,16 @@
                 {
                     <p>Earlier decision unavailable.</p>
                 }
-                <JourneyGraph Timeline="timeline" SelectedId="choice.DecisionId" OnSelect="Select" OnCompare="Compare"
+                <JourneyGraph Timeline="timeline" SelectedId="choice.DecisionId" OnSelect="id => Select(id, showDetails: true)" OnCompare="Compare"
                               Forecast="@(pinned ? null : forecast)" Name="@Name">
                     <section id="journey-evidence" class="journey-detail decision-entry" aria-label="Decision evidence">
-                        <h3 aria-live="polite" aria-atomic="true">#@choice.DecisionId · @JourneyGraph.Plan(choice) · @JourneyGraph.Status(choice)</h3>
+                        <div class="journey-detail-heading">
+                            <h3 tabindex="-1" aria-live="polite" aria-atomic="true">#@choice.DecisionId · @JourneyGraph.Plan(choice) · @JourneyGraph.Status(choice)</h3>
+                            @if (pinned)
+                            {
+                                <button type="button" class="journey-back" @onclick="() => reveal = true">Back to card ↑</button>
+                            }
+                        </div>
                         <DecisionExplanation @key="choice.DecisionId" Record="choice" History="history" Embedded="true"
                                              ComparisonId="@comparison" OnCompare="Compare" />
                     </section>

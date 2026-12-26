@@ -179,7 +179,8 @@ export async function runExperienceChecks() {
     const current = ui('.current-decision');
     check(ui('.inspector-section') === current && current.dataset.decision === String(rule.decisionId) &&
         current.querySelector('.decision-type') && current.textContent.includes(rule.trigger.explanation) &&
-        !current.querySelector('.decision-scale'), 'Current decision must lead with the actual rule and no softmax draw');
+        !current.querySelector('.decision-scale, .decision-equation, .decision-weights, .decision-softmax'),
+        'Current decision must lead with the actual rule and no softmax draw');
     check(current.querySelector('.decision-commitment')?.textContent.includes(rule.commitment.phase),
         'Missing current commitment phase');
     check(document.querySelectorAll(`[data-decision="${rule.decisionId}"]`).length === 1,
@@ -218,14 +219,15 @@ export async function runExperienceChecks() {
     await until(() => !ui('.story-card'), 'Escape left the preview open');
 
     // A car shows its owner's live choices even though resident cards use the journey forecast.
-    let vehicle, live;
+    let vehicle, live, ownerDecision;
     for (const car of state().snapshot.cars) {
         if (!car.active || car.kind !== 'sedan') continue;
         vehicle = await maplewood.intelligence('car-' + car.id);
         live = vehicle.sections.find(s => s.title === 'Live choices')?.rows;
-        if (live?.length > 5) break;
+        ownerDecision = vehicle.decisionHistory?.find(d => d.probabilisticTrace);
+        if (live?.length > 5 && ownerDecision) break;
     }
-    check(live?.length > 5, 'No active sedan with more than five choices');
+    check(live?.length > 5 && ownerDecision, 'No active sedan with a recorded draw and more than five choices');
     maplewood.select(vehicle.id);
     await until(() => ui('.intelligence-inspector'), 'Missing vehicle inspector');
     ui('.intelligence-inspector > summary').click();
@@ -238,6 +240,11 @@ export async function runExperienceChecks() {
         extra.querySelectorAll('.inspector-row').length === live.length - 5 &&
         extra.querySelector('summary').textContent === `${live.length - 5} more ${live.length === 6 ? 'choice' : 'choices'} · ${chanceLabel(total)} total`,
         'Incorrect vehicle choice preview, overflow count or combined probability');
+    const ownerEntry = ui(`[data-decision="${ownerDecision.decisionId}"]`);
+    const ownerName = state().snapshot.neighbors[ownerDecision.residentId].name;
+    if (!ownerEntry.open) ownerEntry.querySelector('summary').click();
+    await until(() => ownerEntry.querySelector('.decision-stage h4')?.textContent === `1 · Gather Eligible Activities (${ownerName})`,
+        'The vehicle inspector should name the resident who made the decision');
     key('Escape');
     await until(() => !ui('.story-card'), 'Escape left the vehicle inspector open');
 
@@ -249,27 +256,64 @@ export async function runExperienceChecks() {
     const section = decision().closest('.inspector-section');
     if (!section.open) section.querySelector('summary').click();
     if (!decision().open) decision().querySelector('summary').click();
-    await until(() => decision()?.open && decision().querySelector('table'), 'The decision did not expand');
+    const comparison = 'table[aria-label="Utility contributions at decision time"]';
+    await until(() => decision()?.open && decision().querySelector(comparison), 'The decision did not expand');
     const box = decision();
+    const residentName = state().snapshot.neighbors[trace.residentId].name;
+    check(box.querySelector('.decision-stage h4')?.innerText === `1 · Gather Eligible Activities (${residentName})` &&
+        box.querySelector('.decision-stage > .decision-conditional')?.innerText.includes('The vertical bar | means given'),
+        'The inspector should identify the resident and explain conditional probability');
     const select = box.querySelector('select');
-    const interval = box.querySelector('.decision-scale span');
+    const interval = box.querySelector('.decision-scale .draw-winner');
+    const draw = box.querySelector('.decision-draw-description');
     check(box.dataset.type === 'ProbabilisticChoice' &&
-        box.querySelector('.decision-draw').textContent === percent(trace.randomDraw) &&
-        box.querySelector('.decision-body p').textContent.includes(percent(trace.intervalStart) + '–' + percent(trace.intervalEnd)),
+        draw?.querySelector('.decision-draw')?.textContent === percent(trace.randomDraw) &&
+        draw.textContent.includes(percent(trace.intervalStart) + '–' + percent(trace.intervalEnd)),
         'The draw and winning interval must use percentages with two decimal places');
-    check([...box.querySelectorAll('summary strong span, tfoot tr:last-child td, option')].every(
+    check([...box.querySelectorAll(`:scope > summary strong span, ${comparison} tfoot tr:last-child td, option`)].every(
         cell => /\d+\.\d{2}%$/.test(cell.textContent.trim())), 'Expected two decimal places on every candidate probability');
-    check(near(box.querySelector('.decision-scale i').style.left, trace.randomDraw) &&
+    const pointer = box.querySelector('.draw-pointer');
+    const trackWidth = box.querySelector('.draw-track').getBoundingClientRect().width;
+    check(Math.abs(parseFloat(getComputedStyle(pointer).left) - trace.randomDraw * trackWidth) < 1 &&
         near(interval.style.left, trace.intervalStart) && near(interval.style.width, trace.intervalEnd - trace.intervalStart),
         'The displayed draw or range differs from the recorded sample');
+    const chosen = trace.candidates.find(c => c.affordanceId === trace.selectedAffordanceId);
+    const winnerRow = box.querySelector('.ranked-draw tbody .draw-winner');
+    check(trace.drawRank > 0 && winnerRow?.querySelector('.draw-option b').textContent === String(trace.drawRank) &&
+        winnerRow.textContent.includes(chosen.displayName) &&
+        winnerRow.querySelector('.draw-bounds').textContent === percent(trace.intervalStart) + '–' + percent(trace.intervalEnd),
+        'A new decision must show its recorded rank and winning range in the probability table');
+    const result = box.querySelector('.decision-softmax > div:last-child strong')?.textContent;
+    check(box.querySelector('.decision-equation') && box.querySelector('.decision-weights') &&
+        result?.endsWith('%') && Math.abs(Number(result.slice(0, -1)) - chosen.probability * 100) <= .005 &&
+        !box.querySelector('button button, summary .decision-help-button'),
+        'The inspector should explain the recorded choice without nesting help inside other controls');
     const alternatives = trace.candidates.filter(c => c.affordanceId !== trace.selectedAffordanceId);
     check(select.options.length === alternatives.length && select.value === alternatives[0].affordanceId &&
-        box.querySelector('tbody tr'), 'Missing comparison against the most likely alternative');
+        box.querySelector(`${comparison} tbody tr`), 'Missing comparison against the most likely alternative');
     const alternate = alternatives[1];
     select.value = alternate.affordanceId;
     select.dispatchEvent(new Event('change', { bubbles: true }));
-    await until(() => box.querySelector('thead th:last-child').textContent === (alternate.displayName ?? alternate.affordanceId),
+    await until(() => box.querySelector(`${comparison} thead th:last-child`).textContent === (alternate.displayName ?? alternate.affordanceId),
         'Changing the comparison left the previous destination on screen');
+    const help = box.querySelector('.decision-help-button[aria-label="Help: Temperature"]');
+    check(help, 'Missing help in the inspector');
+    help.click();
+    const popup = () => document.getElementById(help.getAttribute('aria-controls'));
+    await until(() => popup()?.checkVisibility(), 'Inspector help did not open');
+    popup().querySelector('.decision-help-close').click();
+    await until(() => !popup()?.checkVisibility(), 'Inspector help did not close');
+    check(decision()?.open && select.value === alternate.affordanceId, 'Inspector help reset the comparison or collapsed the decision');
+    const configure = box.querySelector('.decision-stage > .decision-temperature .configure-randomness');
+    const controlsWereOpen = !!ui('#randomness');
+    configure.click();
+    await until(() => ui('.society-controls')?.open && ui('#randomness') === document.activeElement,
+        'Inspector did not focus Behavioral randomness');
+    ui('.decision-return').click();
+    await until(() => !ui('.decision-return') && document.activeElement === configure,
+        'Back to decision did not restore inspector focus');
+    check(!!ui('#randomness') === controlsWereOpen && decision()?.open && select.value === alternate.affordanceId,
+        'Returning from town controls changed the previous panel or inspector state');
     check(box.scrollWidth <= box.clientWidth + 1, 'Decision comparison overflows the story card');
     key('Escape');
     await until(() => !ui('.story-card'), 'Escape left the comparison open');

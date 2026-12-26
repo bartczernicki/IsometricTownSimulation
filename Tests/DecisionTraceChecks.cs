@@ -12,26 +12,45 @@ public sealed partial class IntelligenceWorld
         List<ChoiceEstimate> choices = [new("a", "read", 0, .25, ""), new("b", "read", 0, .125, ""),
             new("c", "read", 0, .625, "")];
         SampledChoice Draw(double draw) => ActivitySelection.Select(choices, draw);
-        IntelligenceChecks.Check(Draw(0).IntervalStart == 0 && Draw(.25).Choice == choices[0] &&
-            Draw(Math.BitIncrement(.25)) is { IntervalStart: .25, IntervalEnd: .375 } &&
-            Draw(.375).Choice == choices[1] && Draw(Math.BitDecrement(1d)) is { IntervalStart: .375, IntervalEnd: 1 },
-            "A shared endpoint belongs to the earlier candidate and the first interval includes zero");
-        choices[2] = choices[2] with { Probability = .6249999999999997 };
-        IntelligenceChecks.Check(Draw(Math.BitDecrement(1d)).Choice == choices[2], "A rounding remainder still selects the last site");
+        IntelligenceChecks.Check(Draw(0) is { Choice.AffordanceId: "c", DrawRank: 1, IntervalStart: 0 } &&
+            Draw(.625).Choice.AffordanceId == "c" &&
+            Draw(Math.BitIncrement(.625)) is { Choice.AffordanceId: "a", DrawRank: 2, IntervalStart: .625, IntervalEnd: .875 } &&
+            Draw(.875).Choice.AffordanceId == "a" &&
+            Draw(Math.BitDecrement(1d)) is { Choice.AffordanceId: "b", DrawRank: 3, IntervalStart: .875, IntervalEnd: 1 },
+            "Draws start at the strongest candidate and shared endpoints belong to the earlier candidate");
+        choices[2] = choices[2] with { Probability = .1249999999999997 };
+        IntelligenceChecks.Check(Draw(Math.BitDecrement(1d)) is { Choice.AffordanceId: "b", IntervalEnd: 1 },
+            "A rounding remainder still selects the last site");
+        choices = [new("z", "read", 0, .5, ""), new("a", "read", 0, .5, "")];
+        IntelligenceChecks.Check(Draw(.5).Choice.AffordanceId == "a" && Draw(Math.BitIncrement(.5)).Choice.AffordanceId == "z",
+            "Ties use ordinal site ID regardless of evaluation order");
 
         // The low-probability winner lies between other alternatives in sampling order.
         // Two omitted candidates precede it and one follows it.
         choices = Enumerable.Range(0, 15).Select(i => new ChoiceEstimate($"s{i:00}", "read", 0,
-            (i switch { 0 or 2 or 14 => 2, 4 => 1, _ => 11 }) / 128d, "")).ToList();
-        var sample = Draw(26.5 / 128);
+            (i switch { 0 => 6, 2 => 5, 14 => 4, 4 => 3, _ => 10 }) / 128d, "")
+            { Distance = 1, UtilityBreakdown = new UtilityBreakdown() }).ToList();
+        var sample = Draw(123d / 128);
         var memory = new MemoryRetention();
         memory.RememberDecision(1, 17, DecisionSource.FreeChoice, .495, sample, choices, "A seat", null);
         var original = memory.Snapshot().Single();
         var decision = original.Decision!;
-        IntelligenceChecks.Check(decision.Candidates.Count == 12 && decision.Candidates[^1].AffordanceId == "s04" &&
-            decision.Evidence is { CandidateCount: 15, IntervalStart: .203125, IntervalEnd: .2109375, OtherProbability: .046875 } &&
-            decision.Candidates.Sum(c => c.Probability) + decision.Evidence.OtherProbability == 1,
+        var evidence = decision.Evidence!;
+        IntelligenceChecks.Check(decision.Candidates.Count == 12 && decision.Candidates[^1].AffordanceId == "s14" &&
+            evidence is { CandidateCount: 15, DrawRank: 14 } && evidence.IntervalStart == 121d / 128 &&
+            evidence.IntervalEnd == 125d / 128 && evidence.OtherProbability == 14d / 128 &&
+            decision.Candidates.Sum(c => c.Probability) + evidence.OtherProbability == 1,
             "Retaining a tail winner preserves its original interval and sums the disjoint omitted probabilities");
+        bool Valid(DecisionMemory d) => DecisionValidation.IsValid(original with { Decision = d }, "s14",
+            new WorldMemory { Elapsed = 1, DecisionSequence = 17 }, []);
+        var swapped = decision.Candidates.ToArray();
+        (swapped[0], swapped[1]) = (swapped[1], swapped[0]);
+        IntelligenceChecks.Check(Valid(decision) && !Valid(decision with { Candidates = swapped }) &&
+            !Valid(decision with { Evidence = evidence with { DrawRank = 12 } }) &&
+            !Valid(decision with { Evidence = evidence with { DrawRank = 13 } }) &&
+            !Valid(decision with { Evidence = evidence with { IntervalStart = 119d / 128, IntervalEnd = 123d / 128 } }) &&
+            !Valid(decision with { Evidence = evidence with { RandomDraw = evidence.IntervalStart } }),
+            "Tied ranks, omitted mass before and after the winner, and draw boundaries survive validation");
         memory.Decay(5, 4);
         memory.EndDecision(5, DecisionOutcome.Completed, "Read the book.");
         var completed = memory.Snapshot().Single();
@@ -65,7 +84,7 @@ public sealed partial class IntelligenceWorld
         world.ObserveTrace(1);
         var first = world.GetDecisionTraces(0).Single();
         IntelligenceChecks.Check(first is { DecisionId: 1, SimulationTime: 1, DecisionSource: DecisionSource.FreeChoice,
-                CandidateCount: 1, IntervalStart: 0, IntervalEnd: 1, OtherProbability: 0, Temperature: .495 } &&
+                CandidateCount: 1, DrawRank: 1, IntervalStart: 0, IntervalEnd: 1, OtherProbability: 0, Temperature: .495 } &&
             first.RandomDraw == rng.Next() && mind.Random.State == rng.State && first.SelectedCandidate.Distance > 100,
             "The episode records the actual single draw, time, temperature and distance");
         world.Configure("randomness", 2);
@@ -131,7 +150,25 @@ public sealed partial class IntelligenceWorld
         restored.ImportMemory(saved);
         var pending = restored.GetDecisionTraces(0).Single();
         IntelligenceChecks.Check(pending.SelectedCandidate == world.GetDecisionTraces(0).Single().SelectedCandidate &&
-            pending.Outcome == DecisionOutcome.Pending, "Reload preserves the original pending draw");
+            pending is { Outcome: DecisionOutcome.Pending, DrawRank: 1 }, "Reload preserves the original pending draw");
+
+        // Recreate an older save. The clock preceded the fountain in ID order, although
+        // the stored candidates were already ranked with the fountain first.
+        var ordinal = JsonNode.Parse(saved)!;
+        var oldDecision = ordinal["residents"]![0]!["memories"]![0]!["decision"]!;
+        var oldEvidence = oldDecision["evidence"]!.AsObject();
+        oldEvidence.Remove("drawRank");
+        oldEvidence["intervalStart"] = .25;
+        oldEvidence["randomDraw"] = .5;
+        var choices = oldDecision["candidates"]!.AsArray();
+        var clock = choices[0]!.DeepClone();
+        clock["affordanceId"] = "clock";
+        clock["probability"] = .25;
+        choices.Add(clock);
+        choices[0]!["probability"] = .75;
+        oldDecision["probability"] = .75;
+        oldEvidence["candidateCount"] = 2;
+        restored.ImportMemory(ordinal.ToJsonString());
         restored.ObserveTrace(2, 5, 4);
         restored.ObserveTrace(3, 5, 4);
         restored.ObserveTrace(190, 5, 4);
@@ -139,11 +176,16 @@ public sealed partial class IntelligenceWorld
             "The resumed activity completes the original decision");
         restored.ObserveTrace(201);
         IntelligenceChecks.Check(restored.GetDecisionTraces(0)[0].DecisionId == 2, "A new draw after reload receives the next ID");
+        restored.ImportMemory(restored.ExportMemory());
+        IntelligenceChecks.Check(restored.GetDecisionTraces(0) is [
+                { DecisionId: 2, DrawRank: > 0 },
+                { DecisionId: 1, DrawRank: null, SelectedAffordanceId: "fountain", IntervalStart: .25, IntervalEnd: 1, RandomDraw: .5 }],
+            "A single save retains old ID-ordered intervals alongside new probability-ranked draws");
 
         var stable = restored.ExportMemory();
-        void RejectTrace(Action<JsonObject> change)
+        void RejectTrace(Action<JsonObject> change, string? source = null)
         {
-            var payload = JsonNode.Parse(saved)!;
+            var payload = JsonNode.Parse(source ?? saved)!;
             var decision = payload["residents"]![0]!["memories"]![0]!["decision"]!.AsObject();
             change(decision);
             try { restored.ImportMemory(payload.ToJsonString()); }
@@ -155,6 +197,9 @@ public sealed partial class IntelligenceWorld
             throw new InvalidOperationException("Corrupted decision evidence was accepted.");
         }
         RejectTrace(d => d["evidence"]!.AsObject().Remove("randomDraw"));
+        RejectTrace(d => d["evidence"]!["drawRank"] = 0);
+        RejectTrace(d => d["evidence"]!["drawRank"] = 2);
+        RejectTrace(d => d["evidence"]!["drawRank"] = 1, ordinal.ToJsonString());
         RejectTrace(d => d["evidence"]!["randomDraw"] = 1);
         RejectTrace(d => d["evidence"]!["intervalEnd"] = .5);
         RejectTrace(d => d["evidence"]!["otherProbability"] = .3);

@@ -1,8 +1,8 @@
 namespace IsometricTownSimulation.Intelligence.Memory;
 
 /// <summary>
-/// Tracks the places a resident knows. Choices and saved memories use the same ordinal
-/// order, so rediscovering a place cannot change which site a seeded draw selects.
+/// Tracks the places a resident knows. Stable ID order keeps score evaluation and
+/// saved discoveries independent of the order in which places were discovered.
 /// </summary>
 internal sealed class Discoveries
 {

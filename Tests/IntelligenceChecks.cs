@@ -178,9 +178,10 @@ public static class IntelligenceChecks
         var selector = new ActivitySelection();
         ActivityScore[] scores = [new("bench", "read", 0, 0, default, 0, true), new("cafe", "eat", 1.4, 0, default, 0, true)];
         var choices = selector.AssignProbabilities(scores, ActivitySelection.Temperature(1));
-        var expected = reference.Next() <= choices[0].Probability ? choices[0] : choices[1];
-        Check(ActivitySelection.Sample(choices, random)?.Choice == expected && random.State == reference.State,
-            "Selection uses one draw and respects the order of the candidates");
+        var expected = reference.Next() <= choices[1].Probability ? choices[1] : choices[0];
+        Check(ActivitySelection.Sample(choices, random)?.Choice == expected && random.State == reference.State &&
+              choices[0].AffordanceId == "cafe",
+            "Selection uses one draw and gives the highest probability the first interval");
         Check(!ActivitySelection.ShouldReplan(scores, "bench") && ActivitySelection.ShouldReplan(scores, "closed"),
             "A utility gain of exactly 1.4 preserves the current goal unless it is unavailable");
         Check(!ActivitySelection.ShouldReplan([], "closed"), "An empty alternative set cannot start a new plan");

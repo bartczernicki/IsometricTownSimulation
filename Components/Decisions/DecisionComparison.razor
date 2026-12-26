@@ -1,92 +1,189 @@
-@using System.Globalization
 @using IsometricTownSimulation.Intelligence
 @using IsometricTownSimulation.Intelligence.DecisionMaking
+@using static IsometricTownSimulation.Components.Decisions.DecisionNumbers
+@using static IsometricTownSimulation.Intelligence.InspectorRow
 
 @{
     var chosen = Trace.SelectedCandidate;
     var options = Trace.Candidates.Where(c => c.AffordanceId != chosen.AffordanceId).ToArray();
     var other = options.FirstOrDefault(c => c.AffordanceId == (OnCompare.HasDelegate ? ComparisonId : comparisonId)) ?? options.MaxBy(c => c.Probability);
     var omitted = Trace.CandidateCount - Trace.Candidates.Count;
+    var highest = DecisionMath.MaxUtility(Trace);
+    var leaders = Trace.Candidates.Where(c => c.Utility == highest).Select(Name);
+    var weight = DecisionMath.Weight(chosen.Utility, highest, Trace.Temperature);
+    var total = DecisionMath.TotalWeight(Trace);
+    var temperature = Setting(Trace.Temperature);
 }
-<div class="decision-context">
-    @(Trace.DecisionSource == DecisionSource.Replanning ? "Replanning" : "New choice") ·
-    @Trace.CandidateCount @(Trace.CandidateCount == 1 ? "option" : "options") ·
-    Temperature @Trace.Temperature.ToString("0.###")
-</div>
-<p>The draw of <strong class="decision-draw">@DecisionExplanation.Percent(Trace.RandomDraw)</strong>
-    landed in the range <strong>@DecisionExplanation.Percent(Trace.IntervalStart)–@DecisionExplanation.Percent(Trace.IntervalEnd)</strong>
-    for @Name(chosen).</p>
-<div class="decision-scale" aria-hidden="true">
-    0%
-    <div>
-        <span style="left:@Position(Trace.IntervalStart);width:@Position(Trace.IntervalEnd - Trace.IntervalStart)"></span>
-        <i style="left:@Position(Trace.RandomDraw)"></i>
+<section class="decision-stage">
+    <div class="decision-term">
+        <h4>1 · Gather Eligible Activities (@ResidentName)</h4>
+        @Help("Eligible activities")
     </div>
-    100%
-</div>
-@if (other is not null)
-{
-    <label>Compare with
-        <select value="@other.AffordanceId" @onchange="Compare">
-            @foreach (var candidate in options)
-            {
-                <option value="@candidate.AffordanceId">@Name(candidate) · @InspectorRow.Chance(candidate.Probability)</option>
-            }
-        </select>
-    </label>
-    @if (other.Probability > chosen.Probability)
+    <p>@Record.Trigger.Explanation</p>
+    @if (Trace.DecisionSource == DecisionSource.Replanning)
     {
-        <p>@Name(other) @(other.Distance < chosen.Distance ? "was closer and" : "was") more likely to win.
-            Each option had a chance proportional to the width of its range.</p>
+        <p>After a commitment expires, the resident can reconsider if another option scores over 1.4 points higher or the original choice is missing. The simulation checks availability again before the new draw.</p>
     }
-}
-<table aria-label="Utility contributions at decision time">
-    <caption>Signed contributions to the score</caption>
-    <thead>
-        <tr>
-            <th scope="col">Factor</th>
-            <th scope="col">@Name(chosen)</th>
-            @if (other is not null) { <th scope="col">@Name(other)</th> }
-        </tr>
-    </thead>
-    <tbody>
-        @if (chosen.UtilityBreakdown is { } weights)
-        {
-            foreach (var (label, contribution) in Factors)
+    <div class="decision-formula">
+        <b>Eligible = known AND open AND available AND requirements met AND trip feasible</b>
+        <div>@Trace.CandidateCount @(Trace.CandidateCount == 1 ? "activity passed" : "activities passed") all the checks.</div>
+    </div>
+</section>
+<section class="decision-stage">
+    <div class="decision-term">
+        <h4>2 · Calculate Utility (@JourneyGraph.Plan(Record))</h4>
+        @Help("Utility")
+    </div>
+    <div class="decision-formula decision-equation">
+        <b>@UtilityFormula(Record)</b>
+        <div>@Equation(chosen)</div>
+    </div>
+    @if (other is not null)
+    {
+        <label>Compare with
+            <select value="@other.AffordanceId" @onchange="Compare">
+                @foreach (var candidate in options)
+                {
+                    <option value="@candidate.AffordanceId">@Name(candidate) · @Chance(candidate.Probability)</option>
+                }
+            </select>
+        </label>
+    }
+    <table aria-label="Utility contributions at decision time">
+        <thead>
+            <tr>
+                <th scope="col">Factor</th>
+                <th scope="col">@Name(chosen)</th>
+                @if (other is not null) { <th scope="col">@Name(other)</th> }
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var (label, contribution) in DecisionMath.Factors)
             {
-                var a = contribution(weights);
-                double? b = other?.UtilityBreakdown is { } alternate ? contribution(alternate) : null;
-                if (a == 0 && (b is null or 0)) continue;
+                double? a = chosen.UtilityBreakdown is { } first ? contribution(first) : null;
+                double? b = other?.UtilityBreakdown is { } second ? contribution(second) : null;
+                if (a is null or 0 && b is null or 0) continue;
                 <tr>
                     <th scope="row">@label</th>
-                    <td>@Signed(a)</td>
-                    @if (other is not null) { <td>@(b.HasValue ? Signed(b.Value) : "—")</td> }
+                    @Cell(a)
+                    @if (other is not null) { @Cell(b) }
                 </tr>
             }
-        }
-    </tbody>
-    <tfoot>
-        <tr>
-            <th scope="row">Total utility</th>
-            <td>@chosen.Utility.ToString("F2")</td>
-            @if (other is not null) { <td>@other.Utility.ToString("F2")</td> }
-        </tr>
-        <tr>
-            <th scope="row">Probability</th>
-            <td>@InspectorRow.Chance(chosen.Probability)</td>
-            @if (other is not null) { <td>@InspectorRow.Chance(other.Probability)</td> }
-        </tr>
-    </tfoot>
-</table>
-@if (omitted > 0)
-{
-    <p>Other (@omitted) · @InspectorRow.Chance(Trace.OtherProbability) combined probability</p>
-}
+        </tbody>
+        <tfoot>
+            <tr>
+                <th scope="row">Total utility</th>
+                <td>@Points(chosen.Utility)</td>
+                @if (other is not null) { <td>@Points(other.Utility)</td> }
+            </tr>
+            <tr>
+                <th scope="row">Probability</th>
+                <td>@Chance(chosen.Probability)</td>
+                @if (other is not null) { <td>@Chance(other.Probability)</td> }
+            </tr>
+        </tfoot>
+    </table>
+    @if (chosen.Distance is double distance && chosen.UtilityBreakdown is { } factors)
+    {
+        <div class="decision-term">Travel cost @Help("Travel cost")
+            <span>@Points(distance, 1) units away · @Points(factors.TravelCost) points</span>
+        </div>
+    }
+    <div class="decision-context">The simulation uses full precision. Displayed values are rounded.</div>
+</section>
+<section class="decision-stage">
+    <div class="decision-term">
+        <h4>3 · Calculate Temperature (Town Configuration)</h4>
+        @Help("Temperature")
+    </div>
+    <div>@TemperatureCalculation.Explanation</div>
+    <TemperatureCalculation Trace="Trace" />
+</section>
+<section class="decision-stage">
+    <div class="decision-term">
+        <h4>4 · Calculate Probability (@JourneyGraph.Plan(Record))</h4>
+        @Help("Probability")
+    </div>
+    <ConditionalProbability Record="Record" />
+    <div class="decision-term">Softmax @Help("Softmax")</div>
+    <div class="decision-formula decision-softmax">
+        <div>
+            <b>@WeightFormula(Record)</b>
+            <dl class="weight-inputs">
+                <dt>Utility</dt><dd><strong>@Points(chosen.Utility)</strong></dd>
+                <dt>Highest utility</dt><dd><strong>@Points(highest)</strong> (@string.Join(", ", leaders))</dd>
+                <dt>Temperature</dt><dd><strong>@temperature</strong></dd>
+            </dl>
+            <div>Weight = exp((@Points(chosen.Utility) − @Points(highest)) ÷ @temperature) ≈ <strong>@Points(weight, 5)</strong></div>
+        </div>
+        <div>
+            <b>Total weight = sum of weights for all eligible options</b>
+            <div>@WeightSum(Trace, highest, total) ≈ <strong>@Points(total, 5)</strong></div>
+        </div>
+        <div>
+            <b>@ProbabilityFormula(Record)</b>
+            <div>@Points(weight, 5) ÷ @Points(total, 5) ≈ <strong>@FormulaPercent(chosen.Probability)</strong></div>
+        </div>
+    </div>
+    @if (omitted > 0)
+    {
+        <div class="decision-context">The last weight in the sum covers @omitted @(omitted == 1 ? "option" : "options") without saved individual scores.</div>
+    }
+    @if (Trace.DrawRank is null)
+    {
+        <table class="decision-weights">
+            <caption>Options ranked by probability, highest first</caption>
+            <thead>
+                <tr><th scope="col">Option</th><th scope="col">Utility</th><th scope="col">Weight</th><th scope="col">Probability</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var candidate in Trace.Candidates)
+                {
+                    var selected = candidate.AffordanceId == chosen.AffordanceId;
+                    <tr class="@(selected ? "chosen-weight" : null)">
+                        <th scope="row">@Name(candidate)@if (selected) { <small> · Chosen</small> }</th>
+                        <td>@Points(candidate.Utility)</td>
+                        <td>@Points(DecisionMath.Weight(candidate.Utility, highest, Trace.Temperature), 5)</td>
+                        <td>@Chance(candidate.Probability)</td>
+                    </tr>
+                }
+                @if (omitted > 0)
+                {
+                    <tr>
+                        <th scope="row">@omitted other @(omitted == 1 ? "option" : "options")</th>
+                        <td>—</td>
+                        <td>@Points(total * Trace.OtherProbability, 5)</td>
+                        <td>@Chance(Trace.OtherProbability)</td>
+                    </tr>
+                }
+            </tbody>
+            <tfoot>
+                <tr><th scope="row">Total</th><td></td><td>@Points(total, 5)</td><td>100%</td></tr>
+            </tfoot>
+        </table>
+    }
+</section>
+<section class="decision-stage @(drawPaused ? null : "draw-playing")">
+    <div class="decision-term">
+        <h4>5 · Perform Random Draw (From all Calculated Probabilities)</h4>
+        @Help("Random draw")
+        <button type="button" class="draw-motion-toggle" aria-label="@(drawPaused ? "Play draw animation" : "Pause draw animation")"
+                @onclick="() => drawPaused = !drawPaused">
+            <DockIcon Name="@(drawPaused ? "play" : "pause")" />
+            <span>@(drawPaused ? "Play animation" : "Pause animation")</span>
+        </button>
+    </div>
+    <DecisionDraw Trace="Trace" Highest="highest" Total="total" />
+</section>
 
 @code {
-    [Parameter, EditorRequired] public DecisionTrace Trace { get; set; } = default!;
+    [CascadingParameter(Name = "DecisionResidentName")] public string ResidentName { get; set; } = "";
+    [Parameter, EditorRequired] public DecisionRecord Record { get; set; } = default!;
+    [Parameter, EditorRequired] public string Scope { get; set; } = "";
     [Parameter] public string? ComparisonId { get; set; }
     [Parameter] public EventCallback<string?> OnCompare { get; set; }
+    private DecisionTrace Trace => Record.ProbabilisticTrace!;
+    private bool drawPaused;
     private string? comparisonId;
     private async Task Compare(ChangeEventArgs e)
     {
@@ -94,22 +191,11 @@
         if (OnCompare.HasDelegate) await OnCompare.InvokeAsync(comparisonId);
     }
 
-    private string Name(ChoiceEstimate c)
-    {
-        var name = c.DisplayName ?? c.AffordanceId;
-        return Trace.Candidates.Any(other => other.Activity != c.Activity && other.DisplayName == name)
-            ? $"{JourneyGraph.ActionAt(c.Activity)} {name}" : name;
-    }
-    private static string Position(double n) => Math.Clamp(n * 100, 0, 100).ToString("0.######", CultureInfo.InvariantCulture) + "%";
-    private static string Signed(double n) => n == 0 ? "—" : n.ToString(Math.Abs(n) < .005 ? "+0.##E0;−0.##E0" : "+0.00;−0.00");
+    private RenderFragment Help(string topic) => @<DecisionHelp Record="Record" Scope="@Scope" Topic="@topic" />;
 
-    private static readonly (string Label, Func<UtilityBreakdown, double> Contribution)[] Factors =
-    [
-        ("Hunger", b => b.Hunger), ("Fatigue", b => b.Fatigue), ("Social", b => b.Social),
-        ("Stimulation", b => b.Stimulation), ("Safety", b => b.Safety), ("Comfort", b => b.Comfort),
-        ("Work obligation", b => b.WorkObligation), ("Personality", b => b.Personality),
-        ("Schedule", b => b.Schedule), ("Preference", b => b.Preference), ("Familiarity", b => b.Familiarity),
-        ("Travel cost", b => b.TravelCost), ("Weather", b => b.Weather),
-        ("Assistance", b => b.Assistance), ("Destination", b => b.Destination)
-    ];
+    private static RenderFragment Cell(double? value) => @<td class="@Direction(value ?? 0)">
+        @(value is null or 0 ? "—" : Points(value.Value, signed: true))
+    </td>;
+
+    private string Name(ChoiceEstimate c) => ChoiceName(Trace, c);
 }

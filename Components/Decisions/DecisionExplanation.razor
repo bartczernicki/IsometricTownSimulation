@@ -1,4 +1,5 @@
 @using System.Globalization
+@using static IsometricTownSimulation.Components.Decisions.DecisionNumbers
 @using static IsometricTownSimulation.Intelligence.InspectorRow
 @using IsometricTownSimulation.Intelligence.DecisionMaking
 
@@ -13,7 +14,7 @@
         @Label(Record.DecisionType)
         @if (trace is not null)
         {
-            <span> · @Chance(trace.SelectedCandidate.Probability) chance · @Ranking(trace)</span>
+            <span> · Probability @Chance(trace.SelectedCandidate.Probability) · @Ranking(trace)</span>
         }
     </div>
     @Evidence()
@@ -54,6 +55,7 @@ else
     [Parameter] public string? ComparisonId { get; set; }
     [Parameter] public EventCallback<string?> OnCompare { get; set; }
     private bool expanded;
+    private string Scope => Embedded ? "detail" : "inspector";
     private RenderFragment PriorityBadge() => @<text>
         @if (Record.Priority is { } priority)
         {
@@ -61,6 +63,14 @@ else
         }
     </text>;
     private RenderFragment Evidence() => @<div class="decision-body">
+        @if (Record.Priority is not null || Record.Commitment is not null)
+        {
+            <div class="decision-term">
+                Commitment
+                <DecisionHelp Record="Record" Scope="@Scope" Topic="Commitment" />
+                <b>@Record.Priority</b>
+            </div>
+        }
         @if (Record.Commitment is { } commitment)
         {
             <div class="decision-commitment">
@@ -76,9 +86,9 @@ else
                 <div>@commitment.Reason</div>
             </div>
         }
-        @if (Record.ProbabilisticTrace is { } trace)
+        @if (Record.ProbabilisticTrace is not null)
         {
-            <DecisionComparison Trace="trace" ComparisonId="@ComparisonId" OnCompare="OnCompare" />
+            <DecisionComparison Record="Record" Scope="@Scope" ComparisonId="@ComparisonId" OnCompare="OnCompare" />
         }
         else
         {
@@ -106,16 +116,24 @@ else
             }
             @if (Record.SocialEvidence is { } social)
             {
-                <p>The first draw decides whether to invite. Only then does the other resident decide whether to accept.</p>
+                <p>Each draw must be at or below its probability. The first resident chose to invite and the second agreed to talk.</p>
                 <table aria-label="Conversation probabilities and actual draws">
                     <thead>
-                        <tr><th scope="col">Stage</th><th scope="col">Chance</th><th scope="col">Draw</th></tr>
+                        <tr><th scope="col">Stage</th><th scope="col">Probability</th><th scope="col">Draw</th></tr>
                     </thead>
                     <tbody>
                         <tr><th scope="row">Willingness</th><td>@Chance(social.Willingness)</td><td>@Percent(social.InitiatorDraw)</td></tr>
                         <tr><th scope="row">Acceptance if invited</th><td>@Chance(social.Acceptance)</td><td>@Percent(social.RecipientDraw)</td></tr>
                     </tbody>
                 </table>
+                <div class="decision-formula">
+                    <b>Probability of both agreeing = invitation probability × probability of acceptance if invited</b>
+                    <div>@FormulaPercent(social.Willingness) × @FormulaPercent(social.Acceptance) ≈ @FormulaPercent(social.Willingness * social.Acceptance)</div>
+                </div>
+            }
+            else
+            {
+                <div class="decision-context">This rule selected the plan without an activity draw.</div>
             }
         }
         @if (Record.InterruptedDecisionId is { } interruptedId)

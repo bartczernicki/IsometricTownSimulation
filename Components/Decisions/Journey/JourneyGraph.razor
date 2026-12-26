@@ -13,7 +13,7 @@
 <div class="journey-graph">
     <div class="journey-guide">
         <span>Decision @(active + 1) of @steps.Count</span>
-        <small>Select a decision to see why. Solid lines show recorded decisions. @if (showForecast)
+        <small>Select a card for the full calculation or a rule. Use ⓘ to explore a term. @if (showForecast)
             { <text>Dashed lines show estimates.</text> }</small>
     </div>
     <ol class="journey-path" data-columns="@Math.Min(Columns, cells)" aria-label="Decisions in order">
@@ -24,7 +24,7 @@
             var trace = step.ProbabilisticTrace;
             var branches = trace is null ? null : DecisionJourney.Branches(trace);
             var next = i < Timeline.Replacements.Count ? Timeline.Replacements[i] : null;
-            <li @key="step.DecisionId" class="journey-node" style="@Position(i)" data-reversed="@Reverse(i)">
+            <li @key="step.DecisionId" class="journey-node" data-decision-id="@step.DecisionId" style="@Position(i)" data-reversed="@Reverse(i)">
                 <div class="journey-meta">
                     <strong id="decision-label-@step.DecisionId">Decision @(i + 1)</strong>
                     @if (trace is not null)
@@ -33,34 +33,38 @@
                     }
                     else { <span>@DecisionExplanation.Label(step.DecisionType)</span> }
                 </div>
-                <button class="journey-step" data-step="@step.DecisionId" aria-pressed="@(selected ? "true" : "false")"
-                        aria-describedby="decision-label-@step.DecisionId" aria-controls="journey-evidence" data-outcome="@step.Outcome"
-                        @onclick="() => OnSelect.InvokeAsync(step.DecisionId)">
-                    <JourneyIllustration Step="step" />
-                    @if (step.Destination is not null)
-                    {
-                        <span class="journey-verb">@ActionAt(step.Activity)</span>
-                    }
-                    <strong class="journey-place">@DecisionExplanation.Title(step)</strong>
+                <div class="journey-card" data-outcome="@step.Outcome">
+                    <button class="journey-step" data-step="@step.DecisionId" aria-pressed="@(selected ? "true" : "false")"
+                            aria-describedby="decision-label-@step.DecisionId" aria-controls="journey-evidence"
+                            @onclick="() => OnSelect.InvokeAsync(step.DecisionId)">
+                        <JourneyIllustration Step="step" />
+                        @if (step.Destination is not null)
+                        {
+                            <span class="journey-verb">@ActionAt(step.Activity)</span>
+                        }
+                        <strong class="journey-place">@DecisionExplanation.Title(step)</strong>
+                        <span class="sr-only">View decision details</span>
+                        @if (trace is null)
+                        {
+                            <span class="journey-rule">
+                                @if (step.SocialEvidence is { } social)
+                                {
+                                    <span>Invitation · Probability @Chance(social.Willingness) · Draw @DecisionExplanation.Percent(social.InitiatorDraw)</span>
+                                    <span>Acceptance · Probability @Chance(social.Acceptance) · Draw @DecisionExplanation.Percent(social.RecipientDraw)</span>
+                                }
+                                else
+                                {
+                                    @if (step.Trigger.Rule != DecisionExplanation.Title(step)) { <b>Rule · @step.Trigger.Rule</b> }
+                                    <span>@step.Trigger.Explanation</span>
+                                    @if (step.Trigger.Eligibility is { } eligibility) { <span>Requirement · @eligibility</span> }
+                                    <b>No activity draw</b>
+                                }
+                            </span>
+                        }
+                    </button>
                     @if (trace is not null)
                     {
-                        @Bar(trace.SelectedCandidate.Probability)
-                        <span class="journey-winner"><span>Chosen</span><b>@Chance(trace.SelectedCandidate.Probability)</b></span>
-                    }
-                    else
-                    {
-                        <span class="journey-rule">
-                            @if (step.SocialEvidence is { } social)
-                            {
-                                <span>Invitation @Chance(social.Willingness) · Acceptance if invited @Chance(social.Acceptance)</span>
-                            }
-                            else
-                            {
-                                @if (step.Trigger.Rule != DecisionExplanation.Title(step)) { <b>Rule · @step.Trigger.Rule</b> }
-                                <span>@step.Trigger.Explanation</span>
-                                @if (step.Trigger.Eligibility is { } eligibility) { <span>Requirement · @eligibility</span> }
-                            }
-                        </span>
+                        <JourneyCalculation Record="step" />
                     }
                     <span class="journey-status">
                         @Status(step)
@@ -68,6 +72,7 @@
                         {
                             <span class="decision-priority" data-priority="@priority">@priority</span>
                         }
+                        <span class="journey-more" aria-hidden="true">@(trace is null ? "Details" : "Full math") ↓</span>
                     </span>
                     @if (step.Commitment is { } commitment)
                     {
@@ -80,7 +85,7 @@
                     {
                         <span aria-hidden="true" class="journey-arrow @(i + 1 == steps.Count ? "future-arrow" : null)"></span>
                     }
-                </button>
+                </div>
                 @if (branches?.Rival is { } rival)
                 {
                     @if (selected)
@@ -111,7 +116,7 @@
                         @if (trace is not null && steps[i + 1].ProbabilisticTrace is not null)
                         {
                             <b>@ShortPlace(step) · @Chance(trace.SelectedCandidate.Probability) →
-                                @(next.NewChance is { } chance ? Chance(chance) : "New chance unavailable.")</b>
+                                @(next.NewChance is { } chance ? Chance(chance) : "New probability unavailable.")</b>
                             @if (next.ChosenAgain) { <b>Chosen again</b> }
                         }
                     </div>

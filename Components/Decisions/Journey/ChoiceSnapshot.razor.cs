@@ -18,7 +18,7 @@ public partial class ChoiceSnapshot : IDisposable
 
     public bool IsOpen { get; private set; }
     private string FirstName => Name.Split(' ')[0];
-    private bool pinned, loading, focusToggle, reveal;
+    private bool pinned, loading, focusToggle, reveal, revealDetails;
     private ElementReference expandButton, closeButton, panel;
     private int revision;
     private IReadOnlyList<DecisionRecord> history = [];
@@ -26,6 +26,7 @@ public partial class ChoiceSnapshot : IDisposable
     private DecisionTimeline? timeline;
     private DecisionForecast? forecast;
     private string? comparison, message;
+    private const string ExpiredDecision = "That decision is no longer available. Showing the newest decision.";
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -36,8 +37,9 @@ public partial class ChoiceSnapshot : IDisposable
         }
         if (IsOpen && reveal && choice is not null)
         {
-            reveal = false;
-            try { await Module.InvokeVoidAsync("revealDecision", panel); }
+            var details = revealDetails;
+            reveal = revealDetails = false;
+            try { await Module.InvokeVoidAsync("revealDecision", panel, details); }
             catch (JSException error) { Console.WriteLine(error.Message); }
         }
     }
@@ -93,7 +95,8 @@ public partial class ChoiceSnapshot : IDisposable
         timeline = DecisionTimeline.Build(history);
         forecast = report.Forecast;
         var next = history.FirstOrDefault(d => d.DecisionId == wanted) ?? history.FirstOrDefault();
-        if (choice?.DecisionId != next?.DecisionId)
+        var changed = choice?.DecisionId != next?.DecisionId;
+        if (changed)
         {
             comparison = null;
             reveal = true;
@@ -101,8 +104,9 @@ public partial class ChoiceSnapshot : IDisposable
         choice = next;
         var expired = wanted.HasValue && wanted != next?.DecisionId;
         pinned = !expired && (pinned || requested.HasValue && next != history.FirstOrDefault());
-        message = next is null ? $"Waiting for {FirstName}’s first decision."
-            : expired ? "That decision is no longer available. Showing the newest decision." : null;
+        // Let the reader see why the selection moved, even across rapid live updates.
+        if (expired || automatic && !changed && message == ExpiredDecision) message = ExpiredDecision;
+        else message = next is null ? $"Waiting for {FirstName}’s first decision." : null;
     }
 
     private void Pick(ChangeEventArgs args)
@@ -118,12 +122,13 @@ public partial class ChoiceSnapshot : IDisposable
         message = null;
     }
 
-    private void Select(long id)
+    private void Select(long id, bool showDetails = false)
     {
         if (history.FirstOrDefault(d => d.DecisionId == id) is not { } selected) return;
         Pin();
+        if (choice?.DecisionId != id) comparison = null;
         choice = selected;
-        comparison = null;
+        revealDetails = showDetails;
         reveal = true;
     }
 
@@ -143,7 +148,7 @@ public partial class ChoiceSnapshot : IDisposable
     public void Close()
     {
         revision++;
-        IsOpen = pinned = loading = reveal = false;
+        IsOpen = pinned = loading = reveal = revealDetails = false;
         choice = null;
         history = [];
         timeline = null;

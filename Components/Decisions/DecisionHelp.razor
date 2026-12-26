@@ -1,0 +1,113 @@
+@using IsometricTownSimulation.Intelligence
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+@using static IsometricTownSimulation.Intelligence.InspectorRow
+@using static IsometricTownSimulation.Components.Decisions.DecisionNumbers
+
+<ControlHelp Id="@($"{Scope}-{Record.DecisionId}-{Topic.Replace(' ', '-')}")" Title="@Topic" Text="@Preview">
+    @if (Topic == "Commitment")
+    {
+        <p>Residents give new plans time to work. Once that time expires, a flexible trip can change if another eligible option scores more than 1.4 points higher or the current option is missing.</p>
+        <p>Progress protects important plans. Urgent needs and emergencies can take priority.</p>
+    }
+    else if (Record.ProbabilisticTrace is { } trace)
+    {
+        var chosen = trace.SelectedCandidate;
+        var name = chosen.DisplayName ?? chosen.AffordanceId;
+        @switch (Topic)
+        {
+            case "Eligible activities":
+                <p>The town checks whether the destination is open, has room for the resident and can be reached in time.</p>
+                <p>Some activities also have special requirements. For example, only postal workers can deliver mail.</p>
+                <p><b>@trace.CandidateCount @(trace.CandidateCount == 1 ? "activity" : "activities")</b> passed these checks and received a utility score in Step 2.</p>
+                break;
+            case "Utility":
+                <b>@UtilityFormula(Record)</b>
+                <p>Hunger can add points to a meal. A long trip subtracts points. Adding all the signed contributions gives the score, which can be negative. Even a negative score can win.</p>
+                <p>@Equation(chosen)</p>
+                break;
+            case "Travel cost":
+                <p>The base cost is straight-line distance × (0.013 + 0.012 × (1 − patience)). A patient resident loses fewer points per unit of distance.</p>
+                <p>On a moving clock, flexible trips also cost 0.03 points per estimated minute beyond 25. Some destinations add a penalty for holding a spot during a long walk.</p>
+                @if (chosen.Distance is double distance && chosen.UtilityBreakdown is { } factors)
+                {
+                    <b>@Points(distance, 1) units · @Points(factors.TravelCost) points</b>
+                    <p>The record combines travel penalties into one amount.</p>
+                }
+                break;
+            case "Temperature":
+                <TemperatureCalculation Trace="trace" />
+                <p>Changing Behavioral randomness affects future decisions. The default is @Setting(IntelligenceWorld.DefaultRandomness).</p>
+                @if (trace.CandidateCount == trace.Candidates.Count)
+                {
+                    var recorded = DecisionMath.RandomnessAtDecision(trace);
+                    // The inverse temperature calculation can differ from a preset by rounding.
+                    var settings = Examples.Prepend(recorded).DistinctBy(Setting).Order();
+                    <table class="decision-illustration">
+                        <caption>Probability of choosing @name at different randomness settings</caption>
+                        <thead><tr><th scope="col">Setting</th><th scope="col">Temperature</th><th scope="col">Probability</th></tr></thead>
+                        <tbody>
+                            @foreach (var randomness in settings)
+                            {
+                                var actual = randomness == recorded;
+                                var temperature = actual ? trace.Temperature : ActivitySelection.Temperature(randomness);
+                                var probability = actual ? chosen.Probability : DecisionMath.IllustrativeChance(trace, randomness)!.Value;
+                                <tr class="@(actual ? "recorded-setting" : null)">
+                                    <th scope="row">@Setting(randomness)@if (actual) { <small>Recorded</small> }</th>
+                                    <td>@Setting(temperature)</td>
+                                    <td>@Chance(probability)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+                else
+                {
+                    <p>Recorded probability for @name was <b>@Chance(chosen.Probability)</b>. Comparing other temperatures requires scores for every option. Some were grouped together in this record.</p>
+                }
+                break;
+            case "Softmax":
+                <b>@WeightFormula(Record)</b>
+                <p>First subtract the highest score from each score. Divide by the temperature and raise the number e (about 2.718) to that power. This gives the best option a weight of 1.</p>
+                <p>Divide each weight by the sum of all weights. The resulting probabilities add up to 100% before rounding.</p>
+                break;
+            case "Probability":
+                <ConditionalProbability Record="Record" />
+                <b>@ProbabilityFormula(Record)</b>
+                <p>Add the weights of all eligible options to get the total weight. Divide the weight for @name by that total, then express the result as a percentage.</p>
+                <p>@Points(DecisionMath.Weight(chosen.Utility, DecisionMath.MaxUtility(trace), trace.Temperature), 5) ÷ @Points(DecisionMath.TotalWeight(trace), 5) ≈ <b>@FormulaPercent(chosen.Probability)</b></p>
+                break;
+            case "Random draw":
+                @if (trace.DrawRank is not null)
+                {
+                    <p>The options run from highest to lowest probability. The first range starts at 0%.</p>
+                }
+                else
+                {
+                    <p>This earlier decision used destination ID order. The saved draw still refers to those original ranges.</p>
+                }
+                <DrawRangeCalculation Trace="trace" />
+                <b>@DecisionExplanation.Percent(trace.RandomDraw) fell in @ChoiceName(trace, chosen)’s range of @DecisionExplanation.Percent(trace.IntervalStart)–@DecisionExplanation.Percent(trace.IntervalEnd).</b>
+                <p>At a shared boundary, the earlier section wins. The simulation uses unrounded values.</p>
+                break;
+        }
+    }
+</ControlHelp>
+
+@code {
+    [Parameter, EditorRequired] public DecisionRecord Record { get; set; } = default!;
+    [Parameter, EditorRequired] public string Scope { get; set; } = "";
+    [Parameter, EditorRequired] public string Topic { get; set; } = "";
+    private static readonly double[] Examples = [0, IntelligenceWorld.DefaultRandomness, 1];
+    private string Preview => Topic switch
+    {
+        "Eligible activities" => "The resident can choose only from activities they know about and can do at the time of the decision.",
+        "Utility" => "How attractive this option was to the resident, in points. Higher scores increase the probability of selection.",
+        "Travel cost" => "Points deducted for the trip, based on distance, patience and any extra travel penalties.",
+        "Temperature" => TemperatureCalculation.Explanation,
+        "Probability" => "This option’s share of the total weight of all eligible activities.",
+        "Random draw" => "The town picks one point on the bar at random. The option at that point wins.",
+        "Softmax" => "The formula that turns utility scores into probabilities totaling 100%.",
+        "Commitment" => "How strongly the resident protects this plan when another opportunity comes along.",
+        _ => throw new ArgumentOutOfRangeException(nameof(Topic))
+    };
+}

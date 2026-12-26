@@ -57,6 +57,8 @@ if (journeyChecks)
     // Send trusted browser input, including the native focus traversal that
     // dispatchEvent(new KeyboardEvent(...)) cannot exercise.
     await page.ExposeFunctionAsync("__journeyKey", (string key) => page.Keyboard.PressAsync(key));
+    await page.ExposeFunctionAsync("__journeyHover", (string selector) =>
+        page.Locator(selector).HoverAsync(new() { Timeout = 5000 }));
     if (mobile) await page.ExposeFunctionAsync("__journeyTap", (string selector) =>
         page.Locator(selector).TapAsync(new() { Timeout = 5000 }));
 }

@@ -1,0 +1,170 @@
+@using System.Globalization
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+@using static IsometricTownSimulation.Intelligence.InspectorRow
+@using static IsometricTownSimulation.Components.Decisions.DecisionNumbers
+@using static IsometricTownSimulation.Components.Decisions.DecisionExplanation
+
+@{
+    var chosen = Trace.SelectedCandidate;
+    var ranges = DecisionMath.DrawRanges(Trace);
+    var winningIndex = Array.FindIndex(ranges, r => r.Candidate == chosen);
+    var leader = Trace.Candidates[0];
+    var leaderIndex = Array.FindIndex(ranges, r => r.Candidate == leader);
+    var draw = Percent(Trace.RandomDraw);
+    var ranked = Trace.DrawRank.HasValue;
+    var numbers = new string[ranges.Length];
+    var rank = 1;
+    for (var i = 0; i < ranges.Length; i++)
+    {
+        numbers[i] = ranges[i].Count == 1 ? $"{rank}" : $"{rank}–{rank + ranges[i].Count - 1}";
+        rank += ranges[i].Count;
+    }
+}
+@if (Trace.CandidateCount == 1)
+{
+    <p>Only one option was available, so every draw picked it.</p>
+}
+else if (ranked)
+{
+    <p>The most likely option starts at <b>0%</b>. The first option whose range reaches the draw wins.</p>
+}
+else
+{
+    <p><b>Earlier decision.</b> This draw used destination ID order. The bar shows the original ranges for this decision.</p>
+}
+<DrawRangeCalculation Trace="Trace" EarlierProbabilities="ranges.Take(winningIndex).Select(r => r.Probability)" />
+<div @key="Trace.DecisionId" class="decision-scale" aria-hidden="true" style="--draw:@Trace.RandomDraw.ToString(CultureInfo.InvariantCulture)">
+    <b class="draw-label">Draw @draw</b>
+    <div class="draw-track">
+        @for (var i = 0; i < ranges.Length; i++)
+        {
+            var r = ranges[i];
+            <span class="draw-band @(r.Candidate == chosen ? "draw-winner" : null)"
+                  style="left:@Position(r.Start);width:@Position(r.End - r.Start);background:@Color(r, i)"
+                  title="@($"{Label(r)} · {Bounds(r)} · Probability {Chance(r.Probability)}")">
+                <b>@numbers[i]</b><em>@Label(r)</em>
+            </span>
+        }
+    </div>
+    <i class="draw-pointer"></i>
+    @if (ranked)
+    {
+        <div class="draw-axis draw-ends">
+            <span>0%</span>
+            @foreach (var range in ranges)
+            {
+                @* Leave room for the label on the left and the fixed 100% label on the right. *@
+                var space = Math.Min(range.End - range.Start, 1 - range.End);
+                <div class="draw-tick" style="left:@Position(range.End);width:@Position(space)">
+                    <span>@Percent(range.End)</span>
+                </div>
+            }
+            <span>100%</span>
+        </div>
+    }
+    else
+    {
+        <div class="draw-axis"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+    }
+</div>
+<div class="decision-draw-description">
+    <p class="draw-option">
+        @Badge(ranges[winningIndex], winningIndex, numbers[winningIndex])
+        <span><strong>@ChoiceName(Trace, chosen)</strong> won. The random draw of <strong class="decision-draw">@draw</strong>
+            fell inside its range of <strong>@Percent(Trace.IntervalStart)–@Percent(Trace.IntervalEnd)</strong>.</span>
+    </p>
+    @if (!ranked && leaderIndex >= 0 && leader.Probability > chosen.Probability)
+    {
+        var widest = ranges[leaderIndex];
+        <p class="draw-option">
+            @Badge(widest, leaderIndex, numbers[leaderIndex])
+            <span><strong>@ChoiceName(Trace, leader)</strong> ranked first at <strong>@Chance(leader.Probability)</strong>.
+                Its section covered <strong>@Bounds(widest)</strong>.</span>
+        </p>
+    }
+</div>
+@if (!ranked && (ranges.Length != Trace.CandidateCount || ranges.Any(r => r.Candidate is null)))
+{
+    <p class="decision-context">Only the winning range is known in full. Gray sections group the other options on each side.</p>
+}
+@if (ranked || ranges.Length > 1)
+{
+    <table class="@(ranked ? "decision-weights ranked-draw" : "draw-key")">
+        <caption>@(ranked ? "Draw ranges, highest probability first" : "Original draw order, from left to right")
+            @if (ranges.Any(r => r.End - r.Start < .03))
+            {
+                <small>Some sections are too narrow to label on the bar.</small>
+            }
+        </caption>
+        <thead>
+            <tr>
+                <th scope="col">Option</th>
+                @if (ranked)
+                {
+                    <th scope="col">Utility</th><th scope="col">Weight</th>
+                }
+                <th scope="col">Probability</th>
+                <th class="draw-bounds" scope="col">Draw range</th>
+            </tr>
+        </thead>
+        <tbody>
+            @for (var i = 0; i < ranges.Length; i++)
+            {
+                var r = ranges[i];
+                var won = r.Candidate == chosen;
+                <tr class="@(won ? "draw-winner chosen-weight" : null)">
+                    <th scope="row">
+                        <div class="draw-option">
+                            @Badge(r, i, numbers[i])
+                            <span>@Label(r)@if (won) { <strong> · Chosen</strong> }</span>
+                        </div>
+                    </th>
+                    @if (ranked)
+                    {
+                        <td>@(r.Candidate is { } c ? Points(c.Utility) : "—")</td>
+                        <td>@Points(r.Candidate is { } option ? DecisionMath.Weight(option.Utility, Highest, Trace.Temperature) : Total * r.Probability, 5)</td>
+                    }
+                    <td>@Chance(r.Probability)</td>
+                    <td class="draw-bounds" title="@($"{Position(r.Start)}–{Position(r.End)}")">@Bounds(r)</td>
+                </tr>
+            }
+        </tbody>
+        @if (ranked)
+        {
+            <tfoot>
+                <tr><th scope="row">Total</th><td></td><td>@Points(Total, 5)</td><td>100%</td><td class="draw-bounds">0%–100%</td></tr>
+            </tfoot>
+        }
+    </table>
+    <div class="decision-context">Probabilities and range endpoints are rounded separately. The draw uses the full values.</div>
+}
+
+@code {
+    [Parameter, EditorRequired] public DecisionTrace Trace { get; set; } = default!;
+    [Parameter, EditorRequired] public double Highest { get; set; }
+    [Parameter, EditorRequired] public double Total { get; set; }
+
+    private string Label(DecisionMath.DrawRange range)
+    {
+        if (range.Candidate is { } candidate) return ChoiceName(Trace, candidate);
+        if (Trace.DrawRank.HasValue) return range.Count == 1 ? "1 other option" : $"{range.Count} other options";
+        return range.Start == 0 ? "Other options before" : "Other options after";
+    }
+
+    private static string Position(double value) => value.ToString("0.########%", CultureInfo.InvariantCulture);
+
+    private static string Bounds(DecisionMath.DrawRange range)
+    {
+        var start = Percent(range.Start);
+        var end = Percent(range.End);
+        return start == end && range.Probability > 0 ? $"≈ {start}" : $"{start}–{end}";
+    }
+
+    private RenderFragment Badge(DecisionMath.DrawRange range, int index, string number) =>
+        @<b style="background:@Color(range, index)">@number</b>;
+
+    private static readonly string[] Colors = ["#49688b", "#91602c", "#715d87", "#356983", "#944c55", "#627033",
+        "#514d84", "#8d5128", "#446b6c", "#796132", "#88465d", "#5d6777"];
+    private string Color(DecisionMath.DrawRange range, int index) => range.Candidate is null ? "#65736e"
+        : range.Candidate.AffordanceId == Trace.SelectedAffordanceId ? "#146145" : Colors[index % Colors.Length];
+}

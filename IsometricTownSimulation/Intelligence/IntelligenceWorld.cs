@@ -493,7 +493,8 @@ public sealed partial class IntelligenceWorld
         }).ToArray();
         return new(data.DecisionId, residentId, entry.At, data.DecisionSource, Array.AsReadOnly(candidates),
             data.CandidateCount, data.Temperature, data.RandomDraw, data.IntervalStart, data.IntervalEnd,
-            decision.SelectedAffordanceId, data.OtherProbability, data.Outcome, data.OutcomeTime, data.OutcomeReason);
+            decision.SelectedAffordanceId, data.OtherProbability, data.Outcome, data.OutcomeTime, data.OutcomeReason)
+            { DrawRank = data.DrawRank };
     }
 
     /// <summary>

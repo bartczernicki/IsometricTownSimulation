@@ -1,0 +1,26 @@
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+@using static IsometricTownSimulation.Components.Decisions.DecisionNumbers
+
+@{
+    var randomness = Setting(DecisionMath.RandomnessAtDecision(Trace));
+    var minimum = Setting(ActivitySelection.MinimumTemperature);
+    var scale = Setting(ActivitySelection.TemperatureScale);
+}
+<div class="decision-formula decision-temperature">
+    <b>Temperature = @minimum + (@scale × Behavioral randomness)</b>
+    <div>@minimum + (@scale × @randomness) = <strong>@Setting(Trace.Temperature)</strong></div>
+    <dl>
+        <dt>@minimum</dt><dd>Fixed minimum temperature</dd>
+        <dt>@scale</dt><dd>Fixed multiplier for Behavioral randomness</dd>
+        <dt>@randomness</dt><dd>Town’s Behavioral randomness configurable setting when this decision was made</dd>
+    </dl>
+    <button type="button" class="configure-randomness" @onclick="ConfigureRandomness">
+        Configure Behavioral randomness <span aria-hidden="true">→</span>
+    </button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DecisionTrace Trace { get; set; } = default!;
+    [CascadingParameter(Name = "ConfigureRandomness")] public EventCallback ConfigureRandomness { get; set; }
+    internal const string Explanation = "Lower temperatures favor the highest-scoring option. Higher temperatures make the probabilities more even.";
+}

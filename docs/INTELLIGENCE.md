@@ -327,7 +327,8 @@ reads left to right, the second right to left and so on. Narrow screens show
 one column. **Decision 1** is the oldest retained decision. The number after
 **#** is the permanent decision ID.
 
-Select a card or use **Recorded decision** to see the evidence below its row.
+Select a numbered card to jump to the evidence below its row. **Back to card**
+returns to that decision. **Recorded decision** lets you find a card by ID.
 The selection stays pinned while the town runs. If a new decision arrives
 while you are reading away from the live end, the graph holds your place.
 Use **Live ↓** to jump to the latest decision or **Back to live** to resume
@@ -335,14 +336,19 @@ tracking a pinned history. **Refresh** retries a failed update or reloads
 the selection.
 
 Solid connections show recorded plans in order. Each sampled decision preserves
-the winner’s original chance, its strongest rival and the combined chance of
+the winner’s original probability, its strongest rival and the combined probability of
 the remaining alternatives. A replacement draw can show how the previous
-destination’s chance changed. Its new chance is unknown if the candidate was
+destination’s probability changed. Its new probability is unknown if the candidate was
 absent from the saved alternatives.
 
-In a recorded example, [Mary Harris](../Tests/Fixtures/MaryHarris.json) picked the
-diner at 29.75% even though the market had a 57.13% chance. She abandoned
-the diner and reading room plans. Only her playground visit finished.
+In [Mary Harris’s first recorded decision](../Tests/Fixtures/MaryHarris.json),
+the diner and the market earned the same points for hunger, personality and
+preference. Travel cost Mary 1.2587 points for the diner and 0.9357 for the
+market. The market had a probability of 57.13% and the diner 29.75%.
+Mary's recorded decision used the earlier destination ID order. Her **8.51%**
+draw fell inside the diner's **0.28%–30.03%** range. She abandoned the diner
+and reading room plans. Only her playground visit finished.
+
 [Arthur Clark](../Tests/Fixtures/ArthurClark.json) interrupted his trip to
 the newsstand when hunger reached 68.35%. The 68% food rule sent him to
 the café without another draw. These fixtures retain the original behavior
@@ -385,6 +391,53 @@ diagnostics. Neither operation draws randomness or changes the resident’s plan
 
 #### Recorded evidence
 
+Each sampled card shows the points contributed by the resident’s needs,
+personality, plans and surroundings. Positive values add to the score.
+Negative values, including travel costs, reduce it. The sum is **utility**.
+An option with negative utility can still win.
+
+Lower **temperatures** favor the highest-scoring option. Higher temperatures
+make the probabilities more even. Step 3 shows the inputs to
+`Temperature = 0.12 + (0.75 × Behavioral randomness)`.
+The model fixes the minimum temperature at **0.12** and the multiplier at
+**0.75**. The third number comes from the town setting at decision time.
+With the default setting of **0.50**, the temperature is **0.495**.
+
+Select **Configure Behavioral randomness** in Step 3 or its help to open
+the slider under **Town controls → The Artificial Society**. Changes affect
+future choices. **Back to decision** returns to the saved calculation.
+To see how different settings affect the same choice, select **ⓘ** beside Temperature.
+The **Recorded** row gives the setting, temperature and probability for this
+decision. The other rows keep the original scores fixed and show what the
+probability would have been at different settings.
+When the saved history groups some scores together, only the original probabilities
+are available.
+
+Hover over an **ⓘ** or focus it with the keyboard for a definition. Click,
+tap or press Enter for an explanation using the decision’s recorded values.
+Press Escape or select **Got it** to return to the same place.
+
+Select a sampled decision to see its five steps and recorded values. The Utility,
+Weight and Probability formulas use the activity name from the decision heading.
+Step 4 names the option with the highest utility across all eligible activities.
+Changing **Compare with** in Step 2 only changes the side-by-side comparison.
+
+| Step | Calculation |
+| --- | --- |
+| 1 · Gather Eligible Activities (resident name) | The resident knows the activity, it is open and available, the resident meets its requirements and the trip is feasible. |
+| 2 · Calculate Utility (activity name) | Utility (activity name) = sum of all positive and negative points. |
+| 3 · Calculate Temperature (Town Configuration) | Temperature = 0.12 + (0.75 × Behavioral randomness). |
+| 4 · Calculate Probability (activity name) | Weight (activity name) = exp((utility − highest utility) ÷ temperature). Total weight = sum of weights for all eligible options. Probability (activity name) = weight ÷ total weight. |
+| 5 · Perform Random Draw (From all Calculated Probabilities) | Range start = sum of earlier probabilities. Range end = range start + probability. The first range that reaches the draw wins. |
+
+In Step 4, the vertical bar in `P(Eat at Zofia’s Diner | Utility Scores, Temperature)`
+means **given**. Given the utility scores of Mary Harris’s six eligible activities
+and a temperature of **0.495**, the probability of choosing the diner was **29.75%**.
+
+Equations show extra digits for probabilities near zero or one. For example,
+Mary’s reading room calculation uses **0.00342%** where the table shows **<0.01%**.
+Rule-based choices show their trigger and requirements. Conversations show both draws.
+
 [`GetCurrentDecision`](../IsometricTownSimulation/Intelligence/Decisions.cs)
 returns the active [record](../IsometricTownSimulation/Intelligence/DecisionMaking/DecisionRecord.cs)
 or `null`. `GetDecisionHistory` merges the latest 16 records across all types,
@@ -411,11 +464,25 @@ survive reloads.
 For a sampled choice, compare the selected destination with the most probable
 alternative. Use **Compare with** to change the second column.
 
-For example, in a seeded run Park bench 2 won even though Founders’ Fountain
-was about five times as likely. The resident drew **5.90%** inside the
-bench's **3.60%–8.79%** interval. The scale shows where the draw landed.
-Higher scores give a destination a wider interval. The winner depends on
-which interval contains the draw.
+Step 4 calculates each probability. Step 5 lays the options out from highest
+to lowest probability, starting at 0%. Match the numbers and colors on the bar
+to the table below it. The arrow replays the same recorded draw every
+5.5 seconds. Replays consume no randomness. **Pause animation** holds the
+arrow on the result. With reduced motion enabled, the arrow stays there
+automatically.
+
+For example, the first three options in a decision might have these ranges.
+
+| Option | Probability | Draw range |
+| --- | ---: | ---: |
+| Maple Court · 2, apartment 33 | 35.34% | 0%–35.34% |
+| Corner Newsstand | 31.13% | 35.34%–66.47% |
+| Bijou Theatre | 17.47% | 66.47%–83.94% |
+
+A draw of **50%** picks Corner Newsstand. **79.27%** picks Bijou Theatre.
+The remaining options share the rest of the bar up to 100%. The simulation
+uses full precision. A range marked **≈** starts and ends at the same
+displayed percentage after rounding.
 
 Each [utility breakdown](../IsometricTownSimulation/Intelligence/DecisionMaking/UtilityBreakdown.cs)
 records signed points as the scorer evaluates the activity. Need rows include
@@ -435,14 +502,20 @@ an existing goal during the same decision cycle. Looking at choices,
 keeping a commitment, accepting an assignment or responding directly to an
 emergency produces no softmax draw.
 
-The sampler subtracts probabilities in ordinal destination ID order. An exact
-boundary goes to the earlier candidate, zero belongs to the first interval
-and the last candidate absorbs any rounding remainder. The trace records the
-winning interval before ranking the candidates for display. Each trace
-includes the winner and up to 11 of the most probable remaining choices.
-**Other** combines the omitted probabilities,
-which may occupy separate parts of the scale. The displayed probabilities
-keep their original values.
+The sampler ranks all eligible choices by descending probability and breaks
+exact ties by ordinal destination ID. It adds the probabilities in this order
+until the running total reaches the draw. Zero belongs to the first interval,
+an exact boundary goes to the earlier candidate, and the last interval ends
+at 100%. The trace records the winning interval and the winner's one-based
+`DrawRank` before trimming the history to the winner and up to 11 of the most
+probable remaining choices. Gray sections show the combined probability of omitted
+options at their original positions, even if a rare winner splits the group.
+
+Earlier decisions have no `DrawRank`. They keep the original destination ID
+order, draw, winner and interval. When an older record lacks some scores,
+only its winning interval is certain. The graph groups the space on either
+side in gray. New draws in a restored town use the ranked order, so a given
+seed can lead to different future plans than it did in the earlier version.
 
 ```csharp
 foreach (var trace in brain.GetDecisionTraces(residentId))
@@ -1137,7 +1210,7 @@ duties, linked conversations, emergency interruptions, history limits and reload
 event probabilities, volunteer admission, completion and reloads. `--forecast`
 checks projected needs, venue hours, train timing, compact and detailed reports,
 worker serialization and the next real draw. `--decision-journey` checks the
-recorded examples, replacement links, probability totals and deterministic replay.
+recorded examples, replacement links, ranked intervals, probability totals and deterministic replay.
 
 `--decision-days` runs one day each for seeds 1946–1950. Append a single seed
 to inspect just that run. Rates use resolved decisions as the denominator.

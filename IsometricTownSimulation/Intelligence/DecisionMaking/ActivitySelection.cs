@@ -9,10 +9,13 @@ internal sealed class ActivitySelection
     private double[] weights = new double[32];
     private ActivityScore[] scores = new ActivityScore[32];
 
+    internal const double MinimumTemperature = .12;
+    internal const double TemperatureScale = .75;
+
     /// <summary>Maps the town's randomness setting to a positive softmax temperature.</summary>
     /// <param name="randomness">Randomness setting from zero to three.</param>
     /// <returns>Temperature controlling how strongly utility differences affect probabilities.</returns>
-    internal static double Temperature(double randomness) => .12 + .75 * randomness;
+    internal static double Temperature(double randomness) => MinimumTemperature + TemperatureScale * randomness;
 
     /// <summary>Reserves enough scratch space for the current evaluation, including any closed sites.</summary>
     /// <param name="capacity">Maximum number of candidate scores needed.</param>
@@ -24,7 +27,7 @@ internal sealed class ActivitySelection
     }
 
     /// <summary>Assigns probabilities in candidate order, preserving the scores for the inspector.</summary>
-    /// <param name="candidates">Scored destinations in the order used for sampling.</param>
+    /// <param name="candidates">Scored destinations in stable evaluation order.</param>
     /// <param name="temperature">Positive, finite temperature. Higher values spread probability more evenly.</param>
     /// <returns>An independent list of choice estimates and their softmax probabilities.</returns>
     internal List<ChoiceEstimate> AssignProbabilities(ReadOnlySpan<ActivityScore> candidates, double temperature)
@@ -55,31 +58,38 @@ internal sealed class ActivitySelection
         return best > current + 1.4;
     }
 
+    /// <summary>Rank most likely first. Stable site IDs break exact probability ties.</summary>
+    internal static int CompareForDraw(ChoiceEstimate left, ChoiceEstimate right)
+    {
+        var order = right.Probability.CompareTo(left.Probability);
+        return order != 0 ? order : StringComparer.Ordinal.Compare(left.AffordanceId, right.AffordanceId);
+    }
+
+    // Sampling and the recorded graph must accumulate the same unrounded endpoints.
+    internal static double RangeEnd(double start, double probability, bool last) =>
+        last ? 1 : Math.Min(1, start + probability);
+
     /// <summary>Uses one draw from the resident's stream, or none if no activity is eligible.</summary>
-    /// <param name="choices">Eligible choices in sampling order with normalized probabilities.</param>
+    /// <param name="choices">Eligible choices, reordered in place for sampling and retention.</param>
     /// <param name="random">Resident's random stream.</param>
     /// <returns>The sampled choice with its draw and interval, or <see langword="null"/> for an empty list.</returns>
     internal static SampledChoice? Sample(List<ChoiceEstimate> choices, SeededRandom random) =>
         choices.Count == 0 ? null : Select(choices, random.Next());
 
-    /// <summary>Locates an observed draw before candidates are ranked or omitted from history.</summary>
-    /// <param name="choices">Nonempty list of candidates in original sampling order.</param>
+    /// <summary>Ranks the complete distribution and finds the first section containing the draw.</summary>
+    /// <param name="choices">Nonempty list to put in descending probability order in place.</param>
     /// <param name="draw">Uniform draw in [0, 1) to locate in the distribution.</param>
     /// <returns>The winning choice and interval. A draw on a shared boundary favors the earlier choice.</returns>
     /// <exception cref="ArgumentException">The candidate list is empty.</exception>
-    internal static SampledChoice Select(IReadOnlyList<ChoiceEstimate> choices, double draw)
+    internal static SampledChoice Select(List<ChoiceEstimate> choices, double draw)
     {
-        var remaining = draw;
+        choices.Sort(CompareForDraw);
         var start = 0d;
         for (var i = 0; i < choices.Count; i++)
         {
             var choice = choices[i];
-            // Preserve the original subtraction and tie rule. Comparing the draw to a
-            // running sum instead can change the winner at a floating-point boundary.
-            remaining -= choice.Probability;
-            var last = i == choices.Count - 1;
-            var end = last ? 1 : Math.Min(1, start + choice.Probability);
-            if (remaining <= 0 || last) return new(choice, draw, start, end);
+            var end = RangeEnd(start, choice.Probability, i == choices.Count - 1);
+            if (draw <= end) return new(choice, draw, start, end, i + 1);
             start = end;
         }
         throw new ArgumentException("Sampling requires at least one candidate.", nameof(choices));

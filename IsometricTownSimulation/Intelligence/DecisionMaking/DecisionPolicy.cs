@@ -89,7 +89,7 @@ public static class DecisionPolicy
     }
 
     /// <summary>Converts utilities into selection probabilities while preserving the input scores.</summary>
-    /// <param name="utilities">Finite candidate scores in sampling order.</param>
+    /// <param name="utilities">Finite candidate scores in evaluation order.</param>
     /// <param name="temperature">Positive, finite temperature. Higher values spread probability more evenly.</param>
     /// <returns>Probabilities in candidate order, or an empty array when there are no scores.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The temperature is nonpositive or nonfinite.</exception>

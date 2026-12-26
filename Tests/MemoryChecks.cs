@@ -17,7 +17,7 @@ internal static class MemoryChecks
         for (var i = 0; i < 17; i++)
         {
             memory.RememberDecision(65 + i, i + 1, DecisionSource.FreeChoice, .495,
-                ActivitySelection.Select(choices, .005), choices, "Selected a seat", null);
+                ActivitySelection.Select(choices, .995), choices, "Selected a seat", null);
             memory.EndDecision(65 + i, DecisionOutcome.Completed, "Finished.");
         }
         var decisions = memory.Snapshot().Where(e => e.Decision is not null).ToList();

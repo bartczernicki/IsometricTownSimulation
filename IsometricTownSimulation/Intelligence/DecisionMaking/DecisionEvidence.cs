@@ -18,4 +18,9 @@ public sealed record DecisionEvidence(
     [property: JsonRequired] DecisionOutcome Outcome = DecisionOutcome.Pending,
     double? OutcomeTime = null, string? OutcomeReason = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? InterruptedDecisionId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DecisionPriority? Priority = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DecisionPriority? Priority = null)
+{
+    /// <summary>One-based probability rank in the full draw. Absent on older destination-ID draws.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? DrawRank { get; init; }
+}

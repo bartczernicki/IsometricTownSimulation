@@ -16,6 +16,10 @@ public sealed record DecisionTrace(long DecisionId, int ResidentId, double Simul
     double IntervalStart, double IntervalEnd, string SelectedAffordanceId, double OtherProbability,
     DecisionOutcome Outcome, double? OutcomeTime, string? OutcomeReason)
 {
+    /// <summary>One-based position of the winner before trimming. Null preserves the original ID order of older draws.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? DrawRank { get; init; }
+
     /// <summary>The actual choice, which can differ from the most probable candidate.</summary>
     [JsonIgnore]
     public ChoiceEstimate SelectedCandidate => Candidates.First(c => c.AffordanceId == SelectedAffordanceId);

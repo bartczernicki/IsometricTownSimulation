@@ -46,6 +46,8 @@ public partial class App : IAsyncDisposable
     private DateTime retryAfter;
 
     private bool panelOpen = true, panelToggled, narrow, eventsOpen;
+    private bool configuringRandomness, randomnessFocused;
+    private bool ControlsVisible => panelOpen || configuringRandomness;
     private SocietyIncident[] incidents = [];
     private MomentVisit? moment;
     private bool visiting, startingFire;
@@ -94,11 +96,16 @@ public partial class App : IAsyncDisposable
         StateHasChanged();
     }
 
-    /// <summary>Starts one simulation after the player chooses a town and its canvas has rendered.</summary>
+    /// <summary>Starts the town and moves focus when switching between decisions and town controls.</summary>
     /// <param name="firstRender">True for the opening menu, which does not need the simulation host.</param>
-    /// <returns>A task that completes after startup and worker selection, or immediately on later renders.</returns>
+    /// <returns>A task that completes after any pending focus change or startup work.</returns>
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (randomnessFocused != configuringRandomness && helpController is not null)
+        {
+            randomnessFocused = configuringRandomness;
+            await helpController.InvokeVoidAsync(configuringRandomness ? "focusRandomness" : "returnToDecision");
+        }
         if (launch is null || starting) return;
         starting = true;
         try
@@ -199,8 +206,14 @@ public partial class App : IAsyncDisposable
     // Panels and town events
     // -----------------------------------------------------------------------------
 
+    // Opening the menu normally clears the story on phones. This shortcut needs
+    // to keep the decision mounted and leave the previous panel state intact.
+    private void OpenRandomness() => configuringRandomness = true;
+    private void ReturnToDecision() => configuringRandomness = false;
+
     private async Task TogglePanel()
     {
+        if (configuringRandomness) { ReturnToDecision(); return; }
         panelToggled = true;
         panelOpen = !panelOpen;
         if (panelOpen && narrow)
@@ -475,6 +488,7 @@ public partial class App : IAsyncDisposable
                 clockRevision = 0;
                 draggingClock = false;
                 memoryWritable = true;
+                configuringRandomness = false;
                 selected = null; inspector = null; moment = null; incidents = [];
                 following = cinematic = eventsOpen = false;
                 notice = null;
@@ -664,7 +678,7 @@ public partial class App : IAsyncDisposable
             // Worker replies can arrive after a newer edit has already moved
             // the thumb. Only accept a frame that includes our latest edit.
             if (dayCycle && !draggingClock && value.ClockRevision == clockRevision) time = value.Time;
-            if (story is not null)
+            if (story is not null && !configuringRandomness)
             {
                 if (snapshot?.IsOpen == true) await snapshot.RefreshLive();
                 else await RefreshStory();
@@ -690,7 +704,8 @@ public partial class App : IAsyncDisposable
             case "+": await ZoomIn(); break;
             case "-": await ZoomOut(); break;
             case "Escape":
-                if (snapshot?.IsOpen == true) await snapshot.Collapse();
+                if (configuringRandomness) ReturnToDecision();
+                else if (snapshot?.IsOpen == true) await snapshot.Collapse();
                 else if (moment is not null) await CloseMoment();
                 else if (eventsOpen) eventsOpen = false;
                 else if (selected is not null) await ClearSelection();

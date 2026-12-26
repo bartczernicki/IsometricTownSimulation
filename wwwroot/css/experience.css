@@ -244,6 +244,12 @@ summary { cursor: pointer; }
     box-shadow: 0 12px 40px #19383128, 0 2px 8px #1938310d;
 }
 .control-panel { top: calc(var(--top) + 80px); right: var(--edge-right); width: clamp(268px, 21vw, 312px); }
+.decision-settings-shade { position: absolute; inset: 0; z-index: 8; background: #142f2940; }
+.story-card[inert] { opacity: 1; }
+.museum .control-panel:has(.decision-return) { z-index: 9; background: #fbf8ee; }
+.control-panel .decision-return { color: #175e45; font: bold 13px Arial, sans-serif; }
+.control-panel:has(.decision-return) #randomness:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.control-panel .randomness-note { margin-top: 4px; color: var(--quiet); font: 13px/1.4 Arial, sans-serif; }
 .panel-heading {
     position: sticky;
     top: 0;
@@ -401,24 +407,158 @@ summary { cursor: pointer; }
 .decision-window { font-weight: bold; }
 .decision-interruption { border-left: 2px solid var(--accent); padding-left: 8px; }
 .decision-body > .decision-context:last-child { margin-top: 10px; }
-.decision-draw { color: var(--accent); }
-.decision-scale { display: flex; gap: 9px; align-items: center; margin: 12px 0; }
-.decision-scale > div {
-    position: relative;
-    height: 10px;
-    border-radius: 3px;
-    flex: 1;
-    background: #d7dbcd;
+.decision-draw { color: #92400e; }
+.decision-scale { position: relative; container-type: inline-size; padding-top: 35px; margin: 14px 0 10px; }
+.draw-track { position: relative; height: 46px; border-radius: 6px; overflow: hidden; background: #d7dbcd; }
+.draw-band {
+    position: absolute;
+    height: 100%;
+    container: band / inline-size;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: white;
+    font: bold 13px/1.3 Arial, sans-serif;
+    box-shadow: inset 1px 0 #fff9;
 }
-.decision-scale span, .decision-scale i { position: absolute; border-radius: 2px; }
-.decision-scale span { height: 100%; min-width: 1px; background: #47644e; }
-.decision-scale i {
-    height: 20px;
-    width: 3px;
-    top: -5px;
+.draw-band > * { display: none; }
+@container band (min-width: 26px) {
+    .draw-band b { display: block; }
+}
+@container band (min-width: 96px) {
+    .draw-band em {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        margin-left: 6px;
+        max-width: calc(100% - 31px);
+        font-style: normal;
+        line-height: 1.15;
+        text-align: center;
+        text-wrap: balance;
+        overflow: hidden;
+    }
+}
+.draw-label {
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    left: clamp(52px, 100% * var(--draw), 100% - 52px);
     transform: translateX(-50%);
-    background: var(--accent);
-    box-shadow: 0 0 0 1px var(--paper);
+    width: 104px;
+    text-align: center;
+    font: bold 13px/26px Arial, sans-serif;
+    color: white;
+    background: #92400e;
+    border-radius: 6px;
+}
+.draw-pointer {
+    position: absolute;
+    left: calc(100% * var(--draw));
+    top: 21px;
+    width: 3px;
+    height: 16px;
+    background: #92400e;
+    transform: translateX(-50%);
+    filter: drop-shadow(0 1px 1px white);
+}
+.draw-pointer::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: -5px;
+    border: 7px solid transparent;
+    border-top: 9px solid #92400e;
+    border-bottom: none;
+}
+.draw-motion-toggle {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-width: var(--touch);
+    min-height: var(--touch);
+    margin-left: auto;
+    padding: 0 8px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--ink);
+    font: bold 12px Arial, sans-serif;
+}
+.draw-motion-toggle:is(:hover, :focus-visible) { background: #e4eee3; }
+@container (max-width: 325px) {
+    .draw-motion-toggle span { display: none; }
+}
+@container (max-width: 250px) {
+    .decision-term:has(.draw-motion-toggle) h4 { font-size: 15px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .draw-motion-toggle { display: inline-flex; }
+    .draw-playing .decision-scale { --draw-cycle: 5.5s; }
+    .draw-playing .draw-pointer {
+        --landing: calc(100cqi * var(--draw));
+        animation: draw-sweep var(--draw-cycle) ease-in-out infinite;
+    }
+    .draw-playing .draw-label { animation: draw-reveal var(--draw-cycle) ease-out infinite; }
+}
+/* Move relative to the saved draw. At rest the arrow is exactly over that point. */
+@keyframes draw-sweep {
+    0%, 47%, 100% { translate: 0 0; }
+    9%, 31% { translate: calc(8px - var(--landing)) -4px; }
+    20% { translate: calc(100cqi - 8px - var(--landing)) -4px; }
+    41% { translate: min(10px, 100cqi - var(--landing)) -4px; }
+    45% { translate: 0 2px; }
+}
+@keyframes draw-reveal {
+    0%, 46%, 100% { opacity: 1; }
+    2%, 41% { opacity: 0; }
+}
+.draw-axis { display: grid; grid-template-columns: 1fr 2fr 2fr 2fr 1fr; font-size: 12px; color: var(--quiet); }
+.draw-axis span { text-align: center; white-space: nowrap; min-width: 0; }
+.draw-axis span::before { content: ""; display: block; margin: 0 auto 3px; width: 1px; height: 5px; background: currentColor; }
+.draw-axis > span:first-child { text-align: left; }
+.draw-axis > span:first-child::before { margin-left: 0; }
+.draw-axis > span:last-child { text-align: right; justify-self: end; }
+.draw-axis > span:last-child::before { margin-right: 0; }
+.draw-ends { display: flex; justify-content: space-between; position: relative; }
+.draw-tick { position: absolute; transform: translateX(-50%); container: tick / inline-size; }
+.draw-tick span { display: block; }
+@container tick (width < 62px) {
+    .draw-tick span { display: none; }
+}
+.decision-entry :is(.draw-key, .ranked-draw) { margin-bottom: 8px; }
+:is(.draw-key, .ranked-draw) caption small { display: block; margin-top: 3px; font-weight: normal; }
+.decision-entry .draw-key th:first-child { width: 47%; }
+.draw-key thead th:nth-child(2) { width: 21%; }
+.draw-key tr.draw-winner > * { background: #d9ebdd; color: #174737; font-weight: bold; }
+.draw-option { display: flex; align-items: center; gap: 7px; }
+.draw-option > b {
+    flex: none;
+    min-width: 23px;
+    padding-inline: 4px;
+    white-space: nowrap;
+    text-align: center;
+    border-radius: 5px;
+    color: white;
+    font: bold 12px/23px Arial, sans-serif;
+}
+@container (max-width: 500px) {
+    .draw-key thead { display: none; }
+    .draw-key, .draw-key caption, .draw-key tbody { display: block; }
+    .draw-key tr {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        padding: 6px 3px;
+        border-top: 1px solid var(--rule);
+    }
+    .draw-key tr.draw-winner { background: #d9ebdd; }
+    .decision-entry .draw-key tr > :is(th, td):first-child, .decision-entry .draw-key td { width: auto; padding: 0; }
+    .decision-entry .draw-key td.draw-bounds { grid-area: 2 / 1 / auto / -1; text-align: left; padding-left: 30px; font-size: 12px; }
+    .draw-key td:nth-child(2) { grid-area: 1 / 2; margin-left: 5px; }
 }
 .decision-entry label { color: var(--quiet); }
 .decision-entry select {
@@ -437,10 +577,88 @@ summary { cursor: pointer; }
 .decision-entry table { width: 100%; table-layout: fixed; border-collapse: collapse; }
 .decision-entry th, .decision-entry td { padding: 5px 4px; text-align: right; }
 .decision-entry th:first-child { width: 36%; text-align: left; padding-left: 0; }
-.decision-entry :is(th, td):nth-child(2) { background: #47644e12; }
+.decision-entry table[aria-label] :is(th, td):nth-child(2) { background: #47644e12; }
 .decision-entry thead th { vertical-align: bottom; border-bottom: 1px solid var(--rule); }
 .decision-entry tbody th { color: var(--quiet); font-weight: normal; }
 .decision-entry tfoot { border-top: 1px solid var(--rule); font-weight: bold; }
+.decision-stage { margin-top: 12px; border-top: 1px solid var(--rule); padding-top: 8px; container-type: inline-size; }
+.decision-stage h4 { margin: 0; font: bold 17px/1.35 Georgia, serif; text-wrap: balance; overflow-wrap: anywhere; }
+.decision-term { display: flex; flex-wrap: wrap; align-items: center; }
+.decision-term:has(> h4) {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) max-content 1fr;
+}
+.decision-formula {
+    padding: 10px;
+    margin: 5px 0 12px;
+    border-left: 3px solid var(--path, #1d6046);
+    background: #e4eee3;
+    font-size: 1.05em;
+    line-height: 1.6;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.decision-formula > b, .decision-softmax b { display: block; }
+.decision-formula strong { color: #146145; }
+.decision-formula > div + b, .decision-softmax > div + div { margin-top: 8px; }
+.decision-temperature dl, .weight-inputs {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 5px 12px;
+    margin: 6px 0;
+    font-size: .94em;
+    line-height: 1.4;
+}
+.decision-temperature dl {
+    margin: 9px 0 4px;
+    padding-top: 9px;
+    border-top: 1px solid var(--rule);
+}
+.decision-temperature dt { font-weight: bold; color: #146145; }
+.decision-temperature dd, .weight-inputs dd { margin: 0; }
+.decision-temperature button.configure-randomness {
+    min-height: var(--touch);
+    padding: 4px 0;
+    border: 0;
+    background: transparent;
+    color: #175e45;
+    text-align: left;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    font: bold 13px/1.45 Arial, sans-serif;
+}
+.decision-temperature .configure-randomness:hover { color: var(--accent); }
+.decision-weights .chosen-weight > :is(th, td) { background: #d9ebdd; font-weight: bold; color: #174737; }
+.chosen-weight small { white-space: nowrap; }
+.ranked-draw .draw-bounds { white-space: nowrap; }
+.ranked-draw thead .draw-bounds { width: 24%; }
+.ranked-draw thead th:nth-child(4) { width: 16%; }
+@container (max-width: 620px) {
+    .ranked-draw { font-size: 13px; }
+}
+@container (max-width: 535px) {
+    .ranked-draw, .ranked-draw :is(caption, tbody, tfoot) { display: block; }
+    .ranked-draw thead { display: none; }
+    .ranked-draw tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); font-size: 13px; }
+    .ranked-draw tbody tr { border-top: 1px solid var(--rule); }
+    .ranked-draw tr > th:first-child { grid-column: 1 / -1; width: 100%; padding: 6px 4px 0; }
+    .ranked-draw td::before { display: block; font-size: 12px; font-weight: normal; color: var(--quiet); }
+    .ranked-draw tbody td:nth-child(2)::before { content: "Utility"; }
+    .ranked-draw td:nth-child(3)::before { content: "Weight"; }
+    .ranked-draw td:nth-child(4)::before { content: "Probability"; }
+    .ranked-draw td.draw-bounds { grid-column: 1 / -1; display: flex; justify-content: space-between; padding-top: 0; }
+    .ranked-draw td.draw-bounds::before { content: "Draw range"; }
+    .ranked-draw td:nth-child(2) { text-align: left; }
+}
+/* Give each number a full column even in the narrow inspector. */
+@container (max-width: 405px) {
+    .decision-weights :is(caption, tbody, tfoot), .decision-weights:not(.ranked-draw) thead { display: block; }
+    .decision-weights { display: block; font-size: 12px; }
+    .decision-weights tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .decision-weights tr > th:first-child { grid-column: 1 / -1; width: 100%; padding: 5px 4px 0; }
+    .decision-weights tbody tr { border-top: 1px solid var(--rule); }
+    .decision-weights tr > :is(td, th):nth-child(2) { text-align: left; }
+}
 
 .event-guide { margin-top: 12px; padding: 4px 12px; border-radius: 8px; background: #e9eddf; }
 .event-guide p { margin: 5px 0 10px; }
@@ -937,14 +1155,14 @@ summary { cursor: pointer; }
     background: var(--sheet);
     box-shadow: 0 1px var(--rule);
 }
-.journey-context, .journey-guide, .journey-meta, .journey-winner {
+.journey-context, .journey-guide, .journey-meta {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 5px;
     justify-content: space-between;
 }
-.journey-context > span, .journey-guide > span, .journey-end b, .journey-winner > span {
+.journey-context > span, .journey-guide > span, .journey-end b {
     color: var(--quiet);
     font: bold 10px/1.4 Arial, sans-serif;
     text-transform: uppercase;
@@ -970,7 +1188,7 @@ summary { cursor: pointer; }
 .journey-insight { padding-block: 14px 20px; }
 .journey-meta { color: var(--quiet); font-size: 12px; margin-bottom: 5px; }
 .journey-meta strong { color: var(--ink); font: bold 17px/1.2 Georgia, serif; }
-.choice-tools .journey-step {
+.choice-tools .journey-step, .journey-card {
     position: relative;
     display: flex;
     flex-direction: column;
@@ -984,24 +1202,56 @@ summary { cursor: pointer; }
     border-radius: 13px;
     font: 13px/1.3 Arial, sans-serif;
 }
-.choice-tools .journey-step[aria-pressed=true] {
+.journey-card:has(.journey-step[aria-pressed=true]) {
     border-color: var(--path);
     box-shadow: inset 0 0 0 1.5px var(--path);
     background: #dfefdf;
 }
-.choice-tools .journey-step[data-outcome=Interrupted] { background: #fff0d4; border-color: #c58943; }
-.choice-tools .journey-step[data-outcome=Abandoned] { background: #f1f1e9; border-color: #afb8aa; }
-.choice-tools .journey-step[data-outcome=Pending] { background: #def1e6; border-color: #388068; }
+.choice-tools :is(.journey-card, .journey-step)[data-outcome=Interrupted] { background: #fff0d4; border-color: #c58943; }
+.choice-tools :is(.journey-card, .journey-step)[data-outcome=Abandoned] { background: #f1f1e9; border-color: #afb8aa; }
+.choice-tools :is(.journey-card, .journey-step)[data-outcome=Pending] { background: #def1e6; border-color: #388068; }
 .journey-illustration { display: block; height: 64px; width: 100%; }
 .journey-verb, .journey-phase { color: var(--quiet); }
 .journey-place { font: bold 20px/1.12 Georgia, serif; margin: 1px 0 8px; text-wrap: balance; }
-.journey-winner { width: 100%; margin-top: 6px; color: var(--path); }
-.journey-winner > span { color: inherit; }
-.journey-winner b { font-size: 20px; }
+/* Stretch the decision button over the card, with independent help controls above it. */
+.journey-card .journey-step {
+    position: static;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+}
+.journey-card .journey-step::after { content: ""; position: absolute; inset: 0; border-radius: 12px; }
+.journey-card .journey-step:hover::after { box-shadow: inset 0 0 0 2px var(--path); }
+.journey-card :is(.decision-help-button, .decision-help-content:not([popover])) { position: relative; z-index: 1; }
+.journey-calculation {
+    width: 100%;
+    text-align: left;
+    padding: 6px 10px;
+    background: #fffdf6d9;
+    border-radius: 8px;
+    margin: auto 0 9px;
+}
+.journey-factor {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    min-height: 21px;
+}
+.journey-factor > b { grid-area: 1 / 3; font-variant-numeric: tabular-nums; }
+.journey-total { font-weight: bold; border-top: 1px solid var(--rule); }
+.journey-total > b { font-size: 16px; }
+.journey-chance { color: var(--path); font-weight: bold; }
+.journey-chance > b { font-size: 19px; }
+.decision-gain { color: #166443; }
+.decision-cost { color: #a03129; }
 .journey-bar { display: block; background: #c6decb; border-radius: 5px; height: 6px; width: 100%; margin-top: auto; }
 .journey-bar > i { display: block; background: var(--path); border-radius: inherit; height: 100%; }
 .journey-status { font-size: 12px; font-weight: bold; color: #604727; align-self: flex-start; display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
-.journey-step[data-outcome=Completed] .journey-status { color: var(--path); }
+.journey-card[data-outcome=Completed] .journey-status { color: var(--path); }
+.journey-card .journey-status { width: 100%; align-items: center; }
+.journey-more { margin-left: auto; color: var(--path); text-decoration: underline; text-underline-offset: 2px; }
 .journey-phase { margin-top: 5px; text-align: left; }
 .journey-rule { display: grid; gap: 4px; margin-bottom: 8px; }
 .journey-branch, .choice-tools .journey-branch {
@@ -1059,8 +1309,10 @@ summary { cursor: pointer; }
     background: #f6f8f1;
     font-size: 13px;
 }
+.journey-detail-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-top: 10px; }
+.journey-detail-heading .journey-back { margin-left: auto; }
 .journey-detail h3 {
-    margin: 12px 0 4px;
+    margin: 2px 0 4px;
     color: var(--ink);
     letter-spacing: normal;
     text-transform: none;
@@ -1070,7 +1322,7 @@ summary { cursor: pointer; }
 .choice-tools .decision-entry p { font: inherit; }
 
 /* Solid lines connect recorded plans. Each short, muted branch stops at a past option. */
-.journey-path .journey-step::before, .journey-branch::before, .journey-branch::after {
+.journey-path .journey-card::before, .journey-branch::before, .journey-branch::after {
     content: "";
     position: absolute;
     top: 50%;
@@ -1079,8 +1331,8 @@ summary { cursor: pointer; }
     border-top: 2px solid var(--twig);
 }
 .journey-branch::after { left: -4px; width: 6px; height: 6px; transform: translateY(-50%); border: 0; border-radius: 50%; background: var(--twig); }
-.journey-path .journey-step::before { border-color: var(--path); border-width: 3px; }
-.journey-path .journey-step::after {
+.journey-path .journey-card::before { border-color: var(--path); border-width: 3px; }
+.journey-path .journey-card::after {
     content: "";
     position: absolute;
     top: 50%;
@@ -1162,7 +1414,7 @@ summary { cursor: pointer; }
     .journey-illustration { grid-column: 1; grid-row: 1 / 3; height: 50px; }
     .journey-verb, .journey-place { grid-column: 2; }
     .journey-place { font-size: 18px; }
-    .journey-step > :is(.journey-winner, .journey-bar, .journey-rule, .journey-phase, .journey-status) { grid-column: 1 / -1; }
+    .journey-step > .journey-rule { grid-column: 1 / -1; }
 }
 @media (min-width: 900px) {
     .story-card:has(.choice-snapshot.is-wide) {
@@ -1202,11 +1454,10 @@ summary { cursor: pointer; }
     .is-wide .journey-path[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 820px; margin-inline: auto; }
     .is-wide .journey-meta { grid-row: 1; margin-block: 26px 9px; font-size: 14px; }
     .is-wide .journey-meta strong { font-size: 22px; }
-    .is-wide .journey-step { grid-row: 2; }
+    .is-wide .journey-card { grid-row: 2; }
     .is-wide .journey-illustration { height: clamp(69px, 6.2vw, 94px); }
     .is-wide .journey-verb { font-size: 16px; }
     .is-wide .journey-place { font-size: clamp(20px, 1.9vw, 26px); }
-    .is-wide .journey-winner b { font-size: 22px; }
     .is-wide .journey-rule { font-size: 14px; }
     .is-wide .journey-status { font-size: 14px; }
     .is-wide .journey-branch { grid-row: 3; font-size: 15px; padding: 10px 12px; }
@@ -1224,14 +1475,14 @@ summary { cursor: pointer; }
     .is-wide .journey-detail { padding: 6px 24px; font-size: 14px; }
     .is-wide .journey-detail > * { max-width: 800px; margin-inline: auto; }
     .is-wide .journey-path > li::before { display: none; }
-    .is-wide .journey-step::before, .is-wide .journey-arrow {
+    .is-wide .journey-card::before, .is-wide .journey-arrow {
         position: absolute;
         width: var(--rail);
         top: 50%;
         left: calc(-1 * var(--rail) - 1px);
         border-top: 4px solid var(--path);
     }
-    .is-wide .journey-step::after { transform: translate(-43%, -37%); }
+    .is-wide .journey-card::after { transform: translate(-43%, -37%); }
     .is-wide .journey-arrow {
         left: 100%;
         width: calc(var(--gap) - var(--rail) + 3px);
@@ -1245,7 +1496,7 @@ summary { cursor: pointer; }
         border-block: 6px solid transparent;
         pointer-events: none;
     }
-    .is-wide .journey-step:has(~ .journey-branch)::before {
+    .is-wide .journey-card:has(~ .journey-branch)::before {
         height: 50%;
         border-left: 2px solid var(--twig);
         box-sizing: border-box;
@@ -1270,13 +1521,13 @@ summary { cursor: pointer; }
     /* Only the connections change direction. Text, controls and reading order stay intact. */
     .is-wide [data-reversed] .journey-arrow { left: auto; right: 100%; }
     .is-wide [data-reversed] .journey-head { left: auto; right: -11px; transform: scaleX(-1); }
-    .is-wide [data-reversed] :is(.journey-step, .journey-branch)::before,
+    .is-wide [data-reversed] :is(.journey-card, .journey-branch)::before,
     .is-wide [data-reversed] .journey-branch:has(+ .journey-others)::after {
         left: auto;
         right: calc(-1 * var(--rail) - 1px);
         transform: scaleX(-1);
     }
-    .is-wide [data-reversed] .journey-step::after {
+    .is-wide [data-reversed] .journey-card::after {
         left: auto;
         right: calc(-1 * var(--rail) - 1px);
         transform: translate(43%, -37%);

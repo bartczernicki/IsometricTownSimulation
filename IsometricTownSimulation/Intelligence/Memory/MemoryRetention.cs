@@ -81,7 +81,7 @@ internal sealed class MemoryRetention
     /// <param name="source">Whether this draw began a free choice or replaced an earlier plan.</param>
     /// <param name="temperature">Softmax temperature used for this selection.</param>
     /// <param name="sample">Selected candidate, random draw and winning interval.</param>
-    /// <param name="choices">All candidates scored for this draw, including any later omitted from history.</param>
+    /// <param name="choices">All candidates in the same ranked order used by ActivitySelection.Select.</param>
     /// <param name="reason">Explanation recorded with the selection.</param>
     /// <param name="eventId">ID of the incident behind the choice, if any.</param>
     /// <param name="interruptedId">ID of the displaced decision, if any.</param>
@@ -91,20 +91,17 @@ internal sealed class MemoryRetention
         DecisionPriority? priority = null)
     {
         var choice = sample.Choice;
-        var ranked = choices.OrderByDescending(c => c.Probability).ToArray();
-        var candidates = ranked.Length <= CandidateLimit ? ranked : ranked[..CandidateLimit];
+        var candidates = new ChoiceEstimate[Math.Min(choices.Count, CandidateLimit)];
+        choices.CopyTo(0, candidates, 0, candidates.Length);
         var other = 0d;
-        for (var i = CandidateLimit; i < ranked.Length; i++)
+        if (sample.DrawRank > CandidateLimit)
         {
-            // If the winner came from the tail, group the displaced twelfth choice
-            // with the omitted alternatives. Sum even very small probabilities directly.
-            if (ranked[i].AffordanceId == choice.AffordanceId)
-            {
-                other += candidates[^1].Probability;
-                candidates[^1] = choice;
-            }
-            else other += ranked[i].Probability;
+            other = candidates[^1].Probability;
+            candidates[^1] = choice;
         }
+        // Sum the omitted mass directly, including values too small to survive 1 - retained.
+        for (var i = CandidateLimit; i < choices.Count; i++)
+            if (i + 1 != sample.DrawRank) other += choices[i].Probability;
         while (entries.Count(e => e.Episode.Kind == "decision") >= DecisionLimit)
             entries.RemoveAt(entries.FindIndex(e => e.Episode.Kind == "decision"));
         Remember(now, "decision", reason, null, eventId, .7,
@@ -113,6 +110,7 @@ internal sealed class MemoryRetention
             {
                 Evidence = new(id, source, choices.Count, temperature, sample.RandomDraw,
                     sample.IntervalStart, sample.IntervalEnd, other, InterruptedDecisionId: interruptedId, Priority: priority)
+                    { DrawRank = sample.DrawRank }
             });
         tracked = entries[^1].Episode;
     }

@@ -1,0 +1,68 @@
+@using System.Globalization
+@using IsometricTownSimulation.Intelligence.DecisionMaking
+@using static IsometricTownSimulation.Intelligence.InspectorRow
+@using static IsometricTownSimulation.Components.Decisions.DecisionNumbers
+
+@{
+    var trace = Record.ProbabilisticTrace!;
+    var chosen = trace.SelectedCandidate;
+}
+<div class="journey-calculation">
+    @if (chosen.UtilityBreakdown is { } breakdown)
+    {
+        foreach (var (label, contribution) in DecisionMath.Factors)
+        {
+            var value = contribution(breakdown);
+            if (value == 0 && label != "Travel cost") continue;
+            <div class="journey-factor">
+                <span>@label</span>
+                @if (label == "Travel cost")
+                {
+                    <DecisionHelp Record="Record" Scope="card" Topic="Travel cost" />
+                }
+                <b class="@Direction(value)">@Points(value, 3, signed: true)</b>
+            </div>
+        }
+    }
+    else
+    {
+        <span>Individual contributions unavailable.</span>
+    }
+    <div class="journey-factor journey-total">
+        <span>Utility</span>
+        <DecisionHelp Record="Record" Scope="card" Topic="Utility" />
+        <b class="journey-total-utility">@Points(chosen.Utility, 3)</b>
+    </div>
+    <div class="journey-factor">
+        <span>Behavioral randomness</span>
+        <b>@Setting(DecisionMath.RandomnessAtDecision(trace))</b>
+    </div>
+    <div class="journey-factor">
+        <span>Temperature</span>
+        <DecisionHelp Record="Record" Scope="card" Topic="Temperature" />
+        <b>@Setting(trace.Temperature)</b>
+    </div>
+    <div class="journey-factor journey-chance">
+        <span>Probability</span>
+        <DecisionHelp Record="Record" Scope="card" Topic="Probability" />
+        <b>@Chance(chosen.Probability)</b>
+    </div>
+    <span class="journey-bar" aria-hidden="true"><i style="width:@((100 * chosen.Probability).ToString("0.####", CultureInfo.InvariantCulture))%"></i></span>
+    <div class="journey-factor">
+        <span>Winning range</span>
+        <b>@DecisionExplanation.Percent(trace.IntervalStart)–@DecisionExplanation.Percent(trace.IntervalEnd)</b>
+    </div>
+    <div class="journey-factor">
+        <span>Random draw</span>
+        <DecisionHelp Record="Record" Scope="card" Topic="Random draw" />
+        <b>@DecisionExplanation.Percent(trace.RandomDraw)</b>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DecisionRecord Record { get; set; } = default!;
+
+    // The parent keys each card by decision ID. Its score and draw are immutable
+    // even when the live phase, outcome or selected comparison changes.
+    protected override bool ShouldRender() => false;
+}
